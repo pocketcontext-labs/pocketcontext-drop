@@ -78,3 +78,9 @@ Back up the hosted project before starting the new server. The archive provenanc
 
 No migration and no configuration change. Replace the control plane's executable and restart it. Agents, host services and gateways may stay on 0.11.0.
 
+## From 0.11.1 to 0.12.0
+
+1. Back up the project. The new migration adds move fields to placements, so a downgrade requires that backup.
+2. Finish or avoid moves during the upgrade. Upgrade the control plane, then every agent together with NibRunner v2026.11.22. A 0.11 agent ignores a handoff and never reports a fence, so a move to or from it aborts after two minutes, which is safe.
+3. Check that every node reports 0.12.0, then move a test app and confirm `placement.moved`; stop a node's agent during a test move and confirm `placement.move_aborted`.
+

@@ -2,7 +2,7 @@
 
 PocketContext Drop: a private, invite-only service that runs people's apps (one Linux executable each) on a PocketContext-managed host. It builds on the shared library [pocketcontext-core](https://github.com/pocketcontext-labs/pocketcontext-core), pinned to an exact release in `go.mod`, and is one Go executable with nothing else needed at run time: a server on PocketBase with hosted multi-account mode (email sign-in, remote MCP with OAuth) behind a TLS-terminating proxy, a browser reader, a command-line client and an agent skill for Claude Code, Codex and Antigravity.
 
-**[Drop 0.11.1](docs/releases/0.11.1.md)** syncs app DNS right after each change and logs slow operations by name. [Drop 0.11.0](docs/releases/0.11.0.md) made every node equal: each node's own Cloudflare Tunnel, per-app DNS records kept by the control plane, and the placement pool as a field on the node record.
+**[Drop 0.12.0](docs/releases/0.12.0.md)** fences moves: an app never runs on two nodes, and a move completes only after the old node's confirmed final sync, otherwise it aborts. Previous: [Drop 0.11.1](docs/releases/0.11.1.md).
 
 **[Drop 0.9.0](docs/releases/0.9.0.md)** hosts official Crew and Atlas apps, with owner-selected upgrades, a shared awake-time buffer and funded storage enforcement.
 
