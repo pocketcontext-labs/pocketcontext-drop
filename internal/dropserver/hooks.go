@@ -27,6 +27,10 @@ func Hooks() appserver.Hooks {
 			return nil
 		},
 		Register: func(app core.App, ctx appserver.RegisterContext) error {
+			// Litestream follows the private working database, not the project file.
+			if err := bindReplica(app, ctx.LivePath); err != nil {
+				return err
+			}
 			// The SQL and search reads (owner's local key only; never public).
 			server.RegisterDatabase(app, filepath.Join(ctx.AppDir, "server.json"), ctx.LivePath)
 			bindAccounts(app)

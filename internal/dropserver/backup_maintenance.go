@@ -86,6 +86,11 @@ func maintainBackups(ctx context.Context, app core.App, now time.Time) error {
 	if err := app.DB().NewQuery("SELECT id,owner FROM drop_backups WHERE state='expiring' ORDER BY created LIMIT 32").All(&expired); err != nil {
 		return err
 	}
+	if len(expired) > 0 {
+		if err := awaitReplica(ctx, app, "backup purge"); err != nil {
+			return err
+		}
+	}
 	for _, b := range expired {
 		if err := servicesOf(app).Backups.PurgeBackup(ctx, backupKey(b.Owner, b.ID)); err != nil {
 			return err

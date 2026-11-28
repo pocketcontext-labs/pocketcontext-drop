@@ -77,6 +77,10 @@ func syncDNS(ctx context.Context, app core.App, zone dnsx.Provider) error {
 	if err != nil {
 		return err
 	}
+	// The zone never shows a placement the replica does not hold.
+	if err := awaitReplica(ctx, app, "dns sync"); err != nil {
+		return err
+	}
 	have, err := zone.Managed(ctx)
 	if err != nil {
 		return err

@@ -10,6 +10,8 @@ Group=drop
 EnvironmentFile=/etc/drop/aws.env
 EnvironmentFile=/etc/drop/control-replica.env
 RuntimeDirectory=drop-control-litestream
+# drop.service gets the same path (DROP_REPLICA_SOCKET) to wait on this
+# socket before external effects: the durability barrier in docs/hosting.md.
 Environment=DROP_REPLICA_SOCKET=/run/drop-control-litestream/litestream.sock
 ExecStartPre=/usr/bin/test -s ${DROP_CONTROL_LIVE_DB}
 ExecStartPre=/usr/bin/curl --silent --fail --retry 15 --retry-connrefused --retry-delay 1 --output /dev/null http://127.0.0.1:8100/up

@@ -3,6 +3,7 @@ package client
 import (
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestServeFakeAWSNeedsLoopback(t *testing.T) {
@@ -64,5 +65,47 @@ func TestBetaNodePoolsAreDisjoint(t *testing.T) {
 	env["DROP_BETA_NODES"] = "private-node"
 	if _, err := serveServices(&args{}, false, "127.0.0.1:0", read); err == nil {
 		t.Fatal("accepted the same node in both pools")
+	}
+}
+
+// TestReplicaBarrierConfiguration: DROP_REPLICA_SOCKET turns the durability
+// barrier on; without it there is none, and a malformed setting refuses serve.
+func TestReplicaBarrierConfiguration(t *testing.T) {
+	env := map[string]string{}
+	read := func(key string) string { return env[key] }
+	if s, err := serveServices(&args{}, false, "127.0.0.1:0", read); err != nil || s.Replica != nil {
+		t.Fatalf("unset: %+v %v", s.Replica, err)
+	}
+	env[EnvReplicaSocket] = "/run/drop-control-litestream/litestream.sock"
+	s, err := serveServices(&args{}, false, "127.0.0.1:0", read)
+	if err != nil || s.Replica == nil {
+		t.Fatalf("set: %v", err)
+	}
+	if b, err := replicaBarrier(read); err != nil || b.Timeout() != 5*time.Second {
+		t.Fatalf("default timeout: %v", err)
+	}
+	env[EnvReplicaTimeout] = "2s"
+	if b, err := replicaBarrier(read); err != nil || b.Timeout() != 2*time.Second {
+		t.Fatalf("timeout: %v", err)
+	}
+	env[EnvControlLiveDB] = "/var/lib/drop/.cache/live/data.db"
+	b, err := replicaBarrier(read)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if b.BindPath("/elsewhere/live/data.db") == nil {
+		t.Fatal("a working database other than DROP_CONTROL_LIVE_DB was accepted")
+	}
+	for _, bad := range []map[string]string{
+		{EnvReplicaSocket: "relative.sock"},
+		{EnvReplicaSocket: "/run/x.sock", EnvReplicaTimeout: "500ms"},
+		{EnvReplicaSocket: "/run/x.sock", EnvReplicaTimeout: "2m"},
+		{EnvReplicaSocket: "/run/x.sock", EnvReplicaTimeout: "soon"},
+		{EnvReplicaSocket: "/run/x.sock", EnvControlLiveDB: "data.db"},
+		{EnvReplicaTimeout: "5s"},
+	} {
+		if _, err := serveServices(&args{}, false, "127.0.0.1:0", func(k string) string { return bad[k] }); err == nil {
+			t.Fatalf("accepted %v", bad)
+		}
 	}
 }

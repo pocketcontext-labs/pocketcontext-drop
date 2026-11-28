@@ -102,6 +102,7 @@ func deleteApp(c *Ctx, in *dropapi.AppDeleteInput) (any, error) {
 	}
 	c.planMetricsFilter(a)
 	c.Event(Event{App: a.Id, SubjectUser: a.GetString("owner"), Detail: map[string]any{"slug": in.ConfirmSlug}})
+	c.AnswerAfterReplica()
 	return map[string]bool{"accepted": true}, nil
 }
 
@@ -116,6 +117,10 @@ func runAppCleanup(ctx context.Context, app core.App) {
  AND NOT EXISTS(SELECT 1 FROM drop_volume_deletions v WHERE v.nib=d.nib) ORDER BY app`).Column(&ids)
 		if err != nil {
 			app.Logger().Error("Could not read app deletion queue")
+		}
+		// Each deletion intent must be in the replica before its S3 and SSM purges.
+		if len(ids) > 0 && awaitReplica(ctx, app, "app cleanup") != nil {
+			ids = nil
 		}
 		for _, id := range ids {
 			if ctx.Err() != nil {

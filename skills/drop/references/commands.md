@@ -47,6 +47,7 @@ drop secret delete APP NAME
 - `secret delete` removes the secret from the app and starts a new deployment. Drop then deletes every stored version and retries pending cleanup after a store failure.
 - An app's history: `drop op event.list '{"app": "hello-app"}'` prints `{"events", "has_more"}` newest first (`action`, `actor_email`, `detail`, `created`; details never hold secret values). Without input it lists the events of your apps; `{"all": true}` (admins) every event.
 - A server without a secret store (the local development server) answers `secrets_unavailable` (exit 1); a store that fails answers `secret_store_failed` (exit 1) and nothing changes.
+- A hosted server whose control-plane backup has not confirmed a change in time answers `replica_unavailable` (exit 1): the change is saved, but its effects (such as deleting a secret's stored versions) wait. Retry in a moment; a `secret set` right after a `secret delete` of the same name can answer it until the deletion finishes.
 
 ## release
 

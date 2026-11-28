@@ -12,4 +12,4 @@ dbs:
     replica:
       url: ${DROP_CONTROL_REPLICA_URL}
       region: ${AWS_REGION}
-      sync-interval: 10s
+      sync-interval: 1s

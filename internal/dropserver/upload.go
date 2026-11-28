@@ -389,6 +389,10 @@ func (u *uploader) serve(re *core.RequestEvent) error {
 	if err != nil {
 		return writeError(re, err)
 	}
+	// The link is spent: confirm only what a restore would keep.
+	if err := awaitReplica(re.Request.Context(), re.App, "release upload"); err != nil {
+		return writeError(re, err)
+	}
 	return re.JSON(http.StatusOK, result)
 }
 

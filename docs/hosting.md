@@ -46,6 +46,9 @@ The service reads these variables from its environment (never from the project):
 | `DROP_USAGE_LOG_PREFIX` | with `DROP_USAGE_LOG_BUCKET`: the access-log partition root, ending with `/`, before `YYYY/MM/DD/` (`access-logs/ACCOUNT/REGION/REPLICA_BUCKET/`) |
 | `DROP_MANIFEST_PROBE_SOCKET` | optional, only on a NibRunner host: send manifest probes to this local `drop agent manifest-probe` socket instead of the nodes ([ops](ops.md#public-manifest-interface)). Without it the control plane needs no KVM: each probe runs on an active node that advertises `manifestProbe` ([agent API](agent-api.md#manifest-probes)), and uploads that need one answer `409 probe_pending` while no such node reports |
 | `DROP_USAGE_INVENTORY_PREFIX` | optional: the inventory configuration's folder, ending with `/` (`inventory/REPLICA_BUCKET/CONFIGURATION_ID/`); without it stored bytes are not metered |
+| `DROP_REPLICA_SOCKET` | optional: the control socket of the Litestream process that replicates the control-plane database; turns on the [durability barrier](#durability-barrier) |
+| `DROP_REPLICA_TIMEOUT` | with `DROP_REPLICA_SOCKET`: the longest one wait for the replica, a duration from `1s` to `60s` (default `5s`) |
+| `DROP_CONTROL_LIVE_DB` | optional, with `DROP_REPLICA_SOCKET`: the database path Litestream follows; serve refuses to start when it is not the server's private working database |
 
 Keep the password in a root-owned environment file read by the service manager. The settings change only the server's memory; they are never saved into the database.
 
@@ -200,7 +203,58 @@ PYTHON
 
 For disaster recovery, fence the old Drop writer and its Litestream service. Restore into an empty project with a fresh private cache, verify integrity, and follow the hosted restore procedure above, including SSM reconciliation and a first start with `--hosted-restore`. Before enabling replication on the recovered instance, configure the new working path and a fresh replica prefix under `control/` to preserve the previous history.
 
-Run `deploy/drop-ax41/test-control-replica.py` after `make build` with Python, `aiosmtpd`, Moto's server extra and Litestream 0.5.18 on PATH to exercise the same configuration against loopback S3.
+Run `deploy/drop-ax41/test-control-replica.py` after `make build` with Python, `aiosmtpd`, Moto's server extra and Litestream 0.5.18 on PATH to exercise the same configuration against loopback S3. It runs the server with the durability barrier on and Litestream's own interval stretched to an hour, so the restored database proves that the barrier's sync requests uploaded the commits.
+
+The shipped configuration uses `sync-interval: 1s`: Litestream uploads changes about every second, which bounds what a host loss can lose and keeps the barrier's own sync requests small.
+
+### Durability barrier
+
+Litestream replicates asynchronously, so a database restored after a host loss can miss its last seconds. Where a commit leads to something outside the database that a restore cannot take back, the barrier waits, after the commit and before that effect, until Litestream has uploaded the commit. Turn it on by giving `drop.service` the replication unit's socket, with the drop-in `deploy/drop-ax41/drop-replica-barrier.conf` installed as `/etc/systemd/system/drop.service.d/replica-barrier.conf`:
+
+```ini
+[Service]
+Environment=DROP_REPLICA_SOCKET=/run/drop-control-litestream/litestream.sock
+Environment=DROP_REPLICA_TIMEOUT=5s
+```
+
+Optionally also set `DROP_CONTROL_LIVE_DB` to the value in `/etc/drop/control-replica.env`, so serve refuses to start on a mismatch. Run `systemctl daemon-reload` and restart `drop.service` (the replication unit restarts with it). The log shows `drop: durability barrier on`. Without `DROP_REPLICA_SOCKET` there is no barrier and no dependency on Litestream: tests and local development behave as before.
+
+The server speaks Litestream 0.5.18's control protocol itself (`internal/replica`): `POST /sync` over the Unix socket with `{"path": <working database>, "wait": true, "timeout": <s>}`, the request `litestream sync -wait` sends. It sends core's private working database path and accepts only a 200 answer whose `status` is `synced` or `no_change` and whose `replicated_txid` is at least its `txid`. This is Litestream's control API, not a versioned contract: check it, with the operator test above, before changing the Litestream version. The barrier never waits inside a transaction, so other writes go on. Concurrent waiters share one sync request: a waiter joins the next request that has not started yet, so the request that releases it always started after its commit.
+
+The barrier covers:
+
+| Where | What waits |
+| --- | --- |
+| `secret.set` | the answer, after the SSM put and the committed version pin |
+| `secret.delete` | the answer and the SSM delete, after the committed removal and its cleanup entry |
+| `node.create`, `node.rotate_secret` | the answer carrying the node's password |
+| `app.delete` | the answer accepting the deletion |
+| Any replayed idempotent answer | the replay |
+| `PUT /api/drop/upload/<token>` | the answer, after the link is spent and the release recorded |
+| `GET /api/drop/agent/desired` | the desired document, so a node acts on deployments, moves and volume deletions only once the replica holds them |
+| `GET /api/drop/agent/backup-jobs` | the job list, when it holds a capture or restore job |
+| Secret cleanup worker | each round of queued SSM deletes |
+| App cleanup worker | each round of S3 replica, release and SSM purges |
+| Backup maintenance | each round of expired backup purges |
+| Mail worker | each message (waitlist codes and links, admin invitations, restore notices) |
+| DNS sync | each round of record changes, after reading the placements |
+
+Deployments, placements, moves and their commits in agent reports need no barrier of their own: a node learns of them only through its desired document, and DNS only through the sync. Per-app metrics filters are reconciled from the database by the collector and need none. Core's sign-in codes and links are core's own and outside the barrier.
+
+When a wait fails (Litestream stopped, the socket missing, an error answer, or the timeout), the server performs no effect and answers a retriable error:
+
+| Case | Result |
+| --- | --- |
+| Operation answers | 503 `replica_unavailable`; the change is committed locally and replicates later. A replay with the same key waits again. `node.create` and `node.rotate_secret` store no result: rotate the node's secret again (a retried `node.create` answers `node_exists`). |
+| `secret.set` | The new SSM version exists and the database pins it locally. After a host loss the restored database pins the previous version, which SSM still holds (SSM keeps a parameter's last 100 versions). Setting the secret again is safe. |
+| `secret.delete` | The value stays in SSM and the cleanup entry stays queued; the cleanup worker deletes it after a successful wait (within a minute). Until then `secret.set` of the same name answers 503 `replica_unavailable` instead of deleting inside its transaction. After a host loss the restored database still declares the secret, and SSM still holds it. |
+| Desired document | 503 `desired_unavailable`; the node keeps what runs and retries. |
+| Upload | 503 `replica_unavailable`; the link is spent. After a host loss the restore has it unused, and `--hosted-restore` invalidates it; the stored bytes are content-addressed and harmless. |
+| Workers | The round is skipped; queued work stays and runs on the next round. A message gets its lease back without spending an attempt. |
+
+The SSM put of `secret.set` stays inside the writer transaction, before the version pin commits: moving it out would not change these outcomes, because a put is additive (a new version) and an unreferenced version is never read. Only deletes destroy data, and they always run after a successful wait.
+
+A wait costs one Litestream sync: a local WAL read plus one S3 upload of the new pages (expected tens to a few hundred milliseconds to S3 in eu-north-1; about 10 ms against a local file replica). It is logged as `Drop slow replica barrier` (`what`, `ms`) above 500 ms and `Drop replica barrier failed` (`what`, `ms`, `error`) on failure, never with an input; the operation's total time stays in `Drop slow operation`. While Litestream is down, every covered operation answers 503 and nodes keep what runs, so restart the replication unit, or remove the drop-in, before longer Litestream maintenance.
 
 ### Private Beta S3 pricing
 

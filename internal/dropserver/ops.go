@@ -52,6 +52,9 @@ type Ctx struct {
 	event           *Event
 	deleteParameter string               // parameter queued for cleanup after commit
 	metricsFilter   *metricsFilterAction // per-app metrics filter to apply after commit
+	// answerAfterReplica holds the answer and the after-commit effects until
+	// the control-plane replica has the commit (AnswerAfterReplica).
+	answerAfterReplica bool
 }
 
 // Event is the events row an operation writes. Action defaults to the
@@ -308,6 +311,13 @@ func serveOp(re *core.RequestEvent, keys *sync.Map) error {
 	})
 	if err != nil {
 		return writeError(re, err)
+	}
+	// After the commit, outside the transaction: a replayed answer may come
+	// from a commit the replica does not hold yet either.
+	if c.answerAfterReplica || replayed {
+		if err := awaitReplica(re.Request.Context(), re.App, spec.Name); err != nil {
+			return writeError(re, err) // a queued secret deletion stays for runSecretCleanup
+		}
 	}
 	if c.deleteParameter != "" {
 		_ = finishSecretDeletion(re.Request.Context(), re.App, c.deleteParameter) // queued for retry on failure

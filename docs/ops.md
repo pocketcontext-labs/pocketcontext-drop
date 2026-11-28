@@ -30,6 +30,7 @@ Content-Type: application/json
 | 502 | `secret_store_failed` (the secret store refused or timed out; nothing changed) |
 | 502 | `usage_collect_failed` (the log bucket could not be listed; nothing was counted twice) |
 | 503 | `usage_unavailable` (this server does not meter usage), `secrets_unavailable`, `releases_unavailable` (this server has no secret or release store: the local development server without `--fake-aws`) |
+| 503 | `replica_unavailable` (the [durability barrier](hosting.md#durability-barrier) could not confirm that the control-plane replica holds the commit; the change is saved, nothing outside Drop happened; retry) |
 
 The upload route has its own answers ([Releases](#releases)).
 

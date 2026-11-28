@@ -11,6 +11,7 @@ import (
 	"github.com/pocketcontext-labs/pocketcontext-drop/internal/awsx"
 	"github.com/pocketcontext-labs/pocketcontext-drop/internal/dnsx"
 	"github.com/pocketcontext-labs/pocketcontext-drop/internal/dropapi"
+	"github.com/pocketcontext-labs/pocketcontext-drop/internal/replica"
 )
 
 // Services are what the server's operations use outside the database.
@@ -55,6 +56,9 @@ type Services struct {
 	// DNS is the app domain's zone (DROP_DNS_ZONE_ID, DROP_DNS_TOKEN_FILE);
 	// nil leaves app DNS to the operator (dns.go).
 	DNS dnsx.Provider
+	// Replica is the durability barrier (DROP_REPLICA_SOCKET, replica_barrier.go);
+	// nil means no barrier: effects and answers follow the commit at once.
+	Replica replica.Barrier
 }
 
 // metering reports whether the usage collector runs on this server.

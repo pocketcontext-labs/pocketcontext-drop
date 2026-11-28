@@ -107,5 +107,11 @@ func serveDesired(re *core.RequestEvent, state *agentState) error {
 		return writeError(re, &dropapi.Error{Status: http.StatusServiceUnavailable, Code: dropapi.CodeDesiredFailed,
 			Message: "The desired document is not available. Keep what runs and retry."})
 	}
+	// A node acts only on a document the replica holds (deployments, moves,
+	// volume deletions); otherwise it keeps what runs and retries.
+	if err := awaitReplica(re.Request.Context(), re.App, "agent desired"); err != nil {
+		return writeError(re, &dropapi.Error{Status: http.StatusServiceUnavailable, Code: dropapi.CodeDesiredFailed,
+			Message: "The desired document is not available. Keep what runs and retry."})
+	}
 	return re.JSON(http.StatusOK, d)
 }

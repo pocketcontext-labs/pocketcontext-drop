@@ -7,11 +7,13 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/pocketcontext-labs/pocketcontext-drop/internal/awsx"
 	"github.com/pocketcontext-labs/pocketcontext-drop/internal/dnsx"
 	"github.com/pocketcontext-labs/pocketcontext-drop/internal/dropapi"
 	"github.com/pocketcontext-labs/pocketcontext-drop/internal/dropserver"
+	"github.com/pocketcontext-labs/pocketcontext-drop/internal/replica"
 )
 
 // EnvAppDomain names the domain under which apps get their hostnames.
@@ -32,6 +34,45 @@ const EnvManifestProbeSocket = "DROP_MANIFEST_PROBE_SOCKET"
 
 // EnvReleaseMaxBytes optionally lowers the release upload cap below 90 MiB.
 const EnvReleaseMaxBytes = "DROP_RELEASE_MAX_BYTES"
+
+// EnvReplicaSocket turns on the durability barrier: the control socket of the
+// Litestream process that replicates the server's private working database.
+// EnvReplicaTimeout bounds one wait (a Go duration, 1s-60s, default 5s), and
+// EnvControlLiveDB, when set, is the database path Litestream follows; serve
+// refuses to start when it is not the server's working database.
+const (
+	EnvReplicaSocket  = "DROP_REPLICA_SOCKET"
+	EnvReplicaTimeout = "DROP_REPLICA_TIMEOUT"
+	EnvControlLiveDB  = "DROP_CONTROL_LIVE_DB"
+)
+
+// replicaBarrier reads the durability barrier's configuration; nil when
+// DROP_REPLICA_SOCKET is unset.
+func replicaBarrier(getenv func(string) string) (*replica.Socket, error) {
+	socket := getenv(EnvReplicaSocket)
+	if socket == "" {
+		if getenv(EnvReplicaTimeout) != "" {
+			return nil, fail(2, "%s needs %s", EnvReplicaTimeout, EnvReplicaSocket)
+		}
+		return nil, nil
+	}
+	if !filepath.IsAbs(socket) {
+		return nil, fail(2, "%s must be an absolute path", EnvReplicaSocket)
+	}
+	timeout := replica.DefaultTimeout
+	if raw := getenv(EnvReplicaTimeout); raw != "" {
+		d, err := time.ParseDuration(raw)
+		if err != nil || d < time.Second || d > time.Minute {
+			return nil, fail(2, "%s must be a duration from 1s to 60s", EnvReplicaTimeout)
+		}
+		timeout = d
+	}
+	live := getenv(EnvControlLiveDB)
+	if live != "" && !filepath.IsAbs(live) {
+		return nil, fail(2, "%s must be an absolute path", EnvControlLiveDB)
+	}
+	return replica.NewSocket(socket, timeout, live), nil
+}
 
 // serveServices opens the stores for serve and returns what the server's
 // operations get: only the secret store's write side (the server never reads
@@ -78,6 +119,14 @@ func serveServices(a *args, hosted bool, listenAddr string, getenv func(string) 
 			return s, fail(2, "%s must be an absolute path", EnvManifestProbeSocket)
 		}
 		s.ProbeSocket = socket
+	}
+	barrier, err := replicaBarrier(getenv)
+	if err != nil {
+		return s, err
+	}
+	if barrier != nil {
+		s.Replica = barrier
+		log.Printf("drop: durability barrier on (Litestream socket %s, timeout %s)", getenv(EnvReplicaSocket), barrier.Timeout())
 	}
 	if raw := getenv(EnvReleaseMaxBytes); raw != "" {
 		n, err := strconv.ParseInt(raw, 10, 64)

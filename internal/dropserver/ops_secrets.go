@@ -26,7 +26,9 @@ import (
 //
 // SSM puts run inside the writer transaction and a rolled-back version goes
 // unreferenced. SSM deletes run after the database commits the removal and
-// its cleanup entry; outstanding deletions survive process restarts.
+// its cleanup entry; outstanding deletions survive process restarts. With a
+// durability barrier (replica_barrier.go) both answers, and every SSM delete,
+// wait until the control-plane replica holds the commit.
 
 func init() {
 	register("secret.list", secretList)
@@ -156,6 +158,17 @@ func secretSet(c *Ctx, in *dropapi.SecretSetInput) (any, error) {
 	}
 	ctx, cancel := c.storeContext()
 	defer cancel()
+	// With a durability barrier, a pending deletion may not be in the replica
+	// yet, and this transaction cannot wait for it: leave the delete to
+	// runSecretCleanup, which waits first, and let the caller retry.
+	if services.Replica != nil {
+		if pending, err := secretDeletionPending(c.App, parameter); err != nil || pending {
+			if err != nil {
+				return nil, err
+			}
+			return nil, replicaUnavailable()
+		}
+	}
 	// Serialize recreation with a previous deletion. Only the transaction that
 	// removes the durable cleanup entry may write a new version at this path.
 	if err := clearSecretDeletion(ctx, c.App, parameter); err != nil {
@@ -189,6 +202,7 @@ func secretSet(c *Ctx, in *dropapi.SecretSetInput) (any, error) {
 		return nil, err
 	}
 	c.Event(Event{App: app.Id, Detail: map[string]any{"name": in.Name, "version": version, "set_via": c.via(), "deployment_seq": app.GetInt("deployment_seq")}})
+	c.AnswerAfterReplica()
 	return dropapi.SecretSetResult{Secret: secretOut(record), DeploymentBumped: true, DeploymentID: deploymentID(app)}, nil
 }
 
@@ -228,6 +242,7 @@ func secretDelete(c *Ctx, in *dropapi.SecretDeleteInput) (any, error) {
 		return nil, err
 	}
 	c.deleteParameter = parameter
+	c.AnswerAfterReplica() // the SSM delete waits for the replica to hold the removal
 	c.Event(Event{App: app.Id, Detail: map[string]any{"name": in.Name, "deployment_seq": app.GetInt("deployment_seq")}})
 	return dropapi.SecretDeleteResult{Deleted: in.Name, DeploymentBumped: true, DeploymentID: deploymentID(app)}, nil
 }

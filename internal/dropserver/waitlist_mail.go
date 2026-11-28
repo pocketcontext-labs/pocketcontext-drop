@@ -116,6 +116,11 @@ func deliverWaitMail(app core.App) (bool, error) {
 		return false, err
 	}
 	m, err := waitMessage(app, job)
+	// The job and the codes or links it carries must be in the replica before
+	// the message leaves; otherwise give the lease back for a later round.
+	if err == nil && m != nil && awaitReplica(context.Background(), app, "mail") != nil {
+		return false, waitExec(app, "UPDATE drop_waitlist_mail SET due=unixepoch()+5,attempts=attempts-1 WHERE id={:id} AND attempts={:n} AND state='queued'", dbx.Params{"id": job.ID, "n": job.Attempts})
+	}
 	state := "cancelled"
 	if err == nil && m != nil {
 		err = app.NewMailClient().Send(m)

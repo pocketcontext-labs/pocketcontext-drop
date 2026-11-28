@@ -37,6 +37,11 @@ func registerBackupRoutes(e *core.ServeEvent) {
 		if err := re.App.DB().NewQuery(authorizedBackupJobs + " ORDER BY j.created,j.id LIMIT 32").Bind(dbx.Params{"node": node.Id}).All(&jobs); err != nil {
 			return writeError(re, err)
 		}
+		if len(jobs) > 0 {
+			if err := awaitReplica(re.Request.Context(), re.App, "agent backup jobs"); err != nil {
+				return writeError(re, err)
+			}
+		}
 		return re.JSON(200, dropapi.BackupJobsResult{Jobs: jobs})
 	})
 	archive := dropapi.AgentBackupJobsRoute + "/{job}/archive"

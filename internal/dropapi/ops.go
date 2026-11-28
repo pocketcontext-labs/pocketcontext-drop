@@ -295,7 +295,7 @@ func (e *Error) Error() string { return e.Message }
 // Error codes. Statuses: 400 invalid_input, unknown_op, invalid_request,
 // invalid_idempotency_key; 401 unauthenticated; 403 forbidden, suspended;
 // 404 not_found; 409 conflict codes; 500 internal; 502 secret_store_failed;
-// 503 secrets_unavailable.
+// 503 secrets_unavailable, replica_unavailable.
 const (
 	CodeInvalidRequest        = "invalid_request"
 	CodeInvalidInput          = "invalid_input"
@@ -317,6 +317,7 @@ const (
 	CodeDeploymentLimit       = "deployment_limit"
 	CodeSecretsUnavailable    = "secrets_unavailable"
 	CodeSecretStoreFailed     = "secret_store_failed"
+	CodeReplicaUnavailable    = "replica_unavailable"
 	CodeInternal              = "internal"
 	CodeUsageCollectFailed    = "usage_collect_failed"
 )

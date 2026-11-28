@@ -163,6 +163,7 @@ func nodeCreate(c *Ctx, in *dropapi.NodeCreateInput) (any, error) {
 	}
 	// The password is never in an event.
 	c.Event(Event{Detail: map[string]any{"node": node.Id, "name": in.Name, "host_id": in.HostID}})
+	c.AnswerAfterReplica()
 	return c.nodeSecret(node, password)
 }
 
@@ -178,6 +179,7 @@ func nodeRotateSecret(c *Ctx, in *dropapi.NodeRotateSecretInput) (any, error) {
 	}
 	agentStateOf(c.App).forget(node.Id)
 	c.Event(Event{Detail: map[string]any{"node": node.Id, "name": node.GetString("name")}})
+	c.AnswerAfterReplica()
 	return c.nodeSecret(node, password)
 }
 
