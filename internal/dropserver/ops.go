@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"reflect"
 	"sync"
+	"time"
 
 	"ganigeorgiev.com/pocketbase/pocketbase/core"
 
@@ -192,6 +193,9 @@ func authorizeOp(app core.App, re *core.RequestEvent, spec dropapi.Spec) (*Ctx, 
 	return c, nil
 }
 
+// slowOperation is the duration above which an operation is logged.
+const slowOperation = 500 * time.Millisecond
+
 func serveOp(re *core.RequestEvent, keys *sync.Map) error {
 	c, err := caller(re)
 	if err != nil {
@@ -213,6 +217,13 @@ func serveOp(re *core.RequestEvent, keys *sync.Map) error {
 	if err := c.checkRole(spec); err != nil {
 		return writeError(re, err)
 	}
+	// Slow operations name themselves in the server log (metadata only).
+	started := time.Now()
+	defer func() {
+		if took := time.Since(started); took > slowOperation {
+			re.App.Logger().Warn("Drop slow operation", "op", spec.Name, "ms", took.Milliseconds())
+		}
+	}()
 	input := reflect.New(reflect.TypeOf(spec.Input).Elem()).Interface()
 	raw := bytes.TrimSpace(req.Input)
 	if len(raw) == 0 || bytes.Equal(raw, []byte("null")) {
@@ -303,6 +314,9 @@ func serveOp(re *core.RequestEvent, keys *sync.Map) error {
 	}
 	if c.metricsFilter != nil {
 		applyMetricsFilter(re.Request.Context(), re.App, c.Auth.Id, *c.metricsFilter) // best effort; the collector reconciles
+	}
+	if !replayed {
+		nudgeDNS(re.App) // a placement, move, archive or deletion shows in DNS now, not at the next sync
 	}
 	return writeResult(re, encoded, replayed)
 }

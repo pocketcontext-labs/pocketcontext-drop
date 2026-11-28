@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net/http"
 	"testing"
+	"time"
 
 	"github.com/pocketcontext-labs/pocketcontext-drop/internal/dnsx"
 	"github.com/pocketcontext-labs/pocketcontext-drop/internal/dropapi"
@@ -122,5 +123,31 @@ func TestDNSSyncPointsPlacedAppsAtTheirNodeTunnel(t *testing.T) {
 	}
 	if got = sync(); len(got) != 0 {
 		t.Fatalf("archived app kept its record: %v", got)
+	}
+}
+
+func TestPlacementReachesDNSWithoutWaitingForTheInterval(t *testing.T) {
+	h := droptest.NewHosted(t, droptest.Options{})
+	admin := h.Token(h.Owner())
+	_, user := h.User("user@example.test", "developer")
+	_, _, token := h.Node("node-one", hostA)
+	r := reportOf(hostA)
+	r["tunnel"] = tunnelA
+	report(t, h, token, r)
+	app := deployedApp(t, h, user, "app-one", 1)
+	zone := dnsx.NewFake()
+	dropserver.SetServices(h.App, dropserver.Services{Releases: h.Releases, Secrets: h.Secrets, AppDomain: droptest.AppDomain, DNS: zone})
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() { dropserver.RunDNSSyncForTest(ctx, h.App); close(done) }()
+	defer func() { cancel(); <-done }()
+	time.Sleep(200 * time.Millisecond) // the first sync runs with nothing placed
+	h.MustOp(admin, "placement.set", map[string]any{"app": app, "node": "node-one"})
+	deadline := time.Now().Add(5 * time.Second)
+	for zone.Names()["app-one."+droptest.AppDomain] != dnsx.Target(tunnelA) {
+		if time.Now().After(deadline) {
+			t.Fatalf("the placement did not reach DNS within 5 s: %v", zone.Names())
+		}
+		time.Sleep(20 * time.Millisecond)
 	}
 }

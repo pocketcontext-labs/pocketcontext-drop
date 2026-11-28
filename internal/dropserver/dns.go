@@ -21,6 +21,19 @@ import (
 
 const dnsInterval = 30 * time.Second
 
+const dnsNudgeKey = "dropDNSNudge"
+
+// nudgeDNS asks the sync loop to run now. It never blocks: a pending nudge
+// already covers this change.
+func nudgeDNS(app core.App) {
+	if ch, ok := app.Store().Get(dnsNudgeKey).(chan struct{}); ok {
+		select {
+		case ch <- struct{}{}:
+		default:
+		}
+	}
+}
+
 // desiredDNS maps each hostname that should have a record to its CNAME target.
 func desiredDNS(app core.App) (map[string]string, error) {
 	domain := servicesOf(app).AppDomain
@@ -117,6 +130,9 @@ func runDNSSync(ctx context.Context, app core.App) {
 	if zone == nil {
 		return
 	}
+	nudge := make(chan struct{}, 1)
+	app.Store().Set(dnsNudgeKey, nudge)
+	defer app.Store().Remove(dnsNudgeKey)
 	ticker := time.NewTicker(dnsInterval)
 	defer ticker.Stop()
 	for {
@@ -127,6 +143,7 @@ func runDNSSync(ctx context.Context, app core.App) {
 		case <-ctx.Done():
 			return
 		case <-ticker.C:
+		case <-nudge:
 		}
 	}
 }

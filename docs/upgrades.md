@@ -73,3 +73,8 @@ Back up the hosted project before starting the new server. The archive provenanc
 2. Upgrade the control plane, then the agents. Give each node's agent `DROP_AGENT_TUNNEL_ID` once its own tunnel runs (drop-node does both). A 0.10.0 agent keeps working and reports no tunnel.
 3. Move the placement pool to the node records: `drop node set-pool NODE beta` for each node in `DROP_BETA_NODES` (`owner` for `DROP_BETA_OWNER_NODES`), then remove the variables and restart.
 4. To manage app DNS, create a Cloudflare API token with Zone DNS Edit on the app domain's zone, give it to the server as a credential file and set `DROP_DNS_ZONE_ID` and `DROP_DNS_TOKEN_FILE`. Check the log for `Drop added an app DNS record` and resolve one app hostname. A wildcard record can stay until every node reports a tunnel.
+
+## From 0.11.0 to 0.11.1
+
+No migration and no configuration change. Replace the control plane's executable and restart it. Agents, host services and gateways may stay on 0.11.0.
+
