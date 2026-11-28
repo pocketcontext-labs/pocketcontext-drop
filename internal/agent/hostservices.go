@@ -227,7 +227,7 @@ func RunHostServices(ctx context.Context, c HostServicesConfig, logf func(string
 }
 
 func runHostServices(ctx context.Context, c HostServicesConfig, signer *workloadSigner, client *http.Client, logf func(string, ...any)) error {
-	registry := &hostservices.Registry{DesiredPath: c.Desired, AppsPath: c.appsPath()}
+	registry := &hostservices.Registry{AppsPath: c.appsPath()}
 	srv := &hostservices.Server{Socket: c.Socket, PeerUID: c.PeerUID, Lookup: registry.Lookup, Logf: logf}
 	if c.mailCredential != "" {
 		mail, err := hostservices.NewSignInEmail(c.mailCredential, c.Desired)
@@ -335,37 +335,110 @@ func awsErrorCode(err error) string {
 	return "request failed"
 }
 
-// writeHostApps rewrites host-services.json when it changes: the apps
-// rendered with host S3 (refused ones aside), plus the previous entries of
-// apps whose previous desired.json entry is kept. It is written before
-// desired.json, so a new deployment is known to the proxy when it starts.
-func (a *Agent) writeHostApps(apps map[string]dropapi.DesiredApp, rejected []render.AppError, keep []string, revoked map[string]bool) error {
-	path := filepath.Join(a.cfg.StateDir, HostServicesAppsFile)
-	var previous hostservices.AppsFile
-	if raw, err := readOptional(path); err == nil && raw != nil {
-		_ = json.Unmarshal(raw, &previous)
-	}
+// hostPlan is what one applied desired document grants on host services.
+// Entries outlive the grant while their VM is alive: an app keeps S3 when
+// it is stopped, removed or redeployed until NibRunner reports that VM
+// stopped or gone, so its terminate hook can finish the final sync. Only a
+// local-only app loses it at once. Nothing else is remembered: each pass
+// derives host-services.json from this plan, the previous file and
+// reported.json.
+type hostPlan struct {
+	grants    []hostservices.AppEntry // running or on-request apps rendered with host S3
+	keep      []string                // apps whose previous desired.json entry is kept
+	localOnly map[string]bool
+}
+
+func newHostPlan(apps map[string]dropapi.DesiredApp, rejected []render.AppError, keep []string, localOnly map[string]bool) hostPlan {
 	refused := map[string]bool{}
 	for _, r := range rejected {
 		refused[r.AppID] = true
 	}
-	entries := []hostservices.AppEntry{}
+	p := hostPlan{keep: slices.Clone(keep), localOnly: localOnly}
 	for _, id := range slices.Sorted(maps.Keys(apps)) {
 		if !refused[id] {
-			entries = append(entries, hostAppEntry(apps[id]))
+			p.grants = append(p.grants, hostAppEntry(apps[id]))
 		}
 	}
-	for _, e := range previous.Apps {
-		if !revoked[e.AppID] && slices.Contains(keep, e.AppID) {
-			entries = append(entries, e)
+	return p
+}
+
+// entries derives host-services.json: the grants, plus each previous entry
+// that is not local-only and whose VM is not known to be down (an app whose
+// previous desired.json entry is kept keeps its entries as they were). A
+// nil vms counts every VM alive.
+func (p hostPlan) entries(previous []hostservices.AppEntry, vms *vmView) []hostservices.AppEntry {
+	out := slices.Clone(p.grants)
+	for _, e := range previous {
+		granted := slices.ContainsFunc(out, func(x hostservices.AppEntry) bool {
+			return x.AppID == e.AppID && x.DeploymentID == e.DeploymentID
+		})
+		if granted || p.localOnly[e.AppID] {
+			continue
+		}
+		if slices.Contains(p.keep, e.AppID) || vms == nil || !vms.deploymentDown(e.AppID, e.DeploymentID) {
+			out = append(out, e)
 		}
 	}
-	slices.SortFunc(entries, func(x, y hostservices.AppEntry) int { return strings.Compare(x.AppID, y.AppID) })
+	slices.SortFunc(out, func(x, y hostservices.AppEntry) int {
+		if c := strings.Compare(x.AppID, y.AppID); c != 0 {
+			return c
+		}
+		return strings.Compare(x.DeploymentID, y.DeploymentID)
+	})
+	return out
+}
+
+// writeHostApps rewrites host-services.json when it changes and returns the
+// entries it now holds. reconcile calls it before desired.json with every
+// VM alive; report passes call it with reported.json to revoke the entries
+// of VMs that are down.
+func (a *Agent) writeHostApps(plan hostPlan, vms *vmView) ([]hostservices.AppEntry, error) {
+	path := filepath.Join(a.cfg.StateDir, HostServicesAppsFile)
+	var previous hostservices.AppsFile
+	raw, err := readOptional(path)
+	if err != nil {
+		return nil, err
+	}
+	if raw != nil {
+		_ = json.Unmarshal(raw, &previous)
+	}
+	entries := plan.entries(previous.Apps, vms)
 	if previous.Schema == hostservices.AppsSchema && reflect.DeepEqual(previous.Apps, entries) {
-		return nil
+		return entries, nil
 	}
 	if len(entries) == 0 && previous.Schema == "" {
-		return nil
+		return entries, nil
 	}
-	return hostservices.WriteAppsFile(path, entries)
+	if err := hostservices.WriteAppsFile(path, entries); err != nil {
+		return nil, err
+	}
+	return entries, nil
+}
+
+// fence revokes host S3 from apps whose VM is down and sets Fence on each
+// handed-off app that is stopped, whose VM is down and that holds no
+// host-services.json entry any more (written to disk). The seq is always
+// the current desired Handoff; on any doubt there is no fence, and the
+// control plane decides when to give up.
+func (a *Agent) fence(apps []dropapi.AppReport, rep *nibReported) {
+	if a.host == nil {
+		return
+	}
+	vms := newVMView(rep, a.hostID, a.writtenRevision, a.now())
+	entries, err := a.writeHostApps(*a.host, &vms)
+	if err != nil {
+		a.logf("writing %s: %v", HostServicesAppsFile, err)
+		return
+	}
+	for _, in := range a.intents {
+		if in.Handoff <= 0 || !in.Stopped || in.AgentPhase != "" || !vms.down(in.AppID) ||
+			slices.ContainsFunc(entries, func(e hostservices.AppEntry) bool { return e.AppID == in.AppID }) {
+			continue
+		}
+		for i := range apps {
+			if apps[i].AppID == in.AppID {
+				apps[i].Fence = &dropapi.Fence{Seq: in.Handoff, HookOutcome: vms.hookOutcome(in.AppID)}
+			}
+		}
+	}
 }

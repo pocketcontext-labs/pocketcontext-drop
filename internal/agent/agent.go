@@ -152,6 +152,9 @@ type Agent struct {
 	appliedSeq      int64
 	writtenRevision string
 	pullSoon        bool
+	// host is what the last applied desired document grants on host
+	// services; report passes revoke from it as VMs stop (hostservices.go).
+	host *hostPlan
 }
 
 // New prepares an agent. version must match dropapi.AgentVersionPattern.
@@ -406,10 +409,14 @@ func (a *Agent) reconcile(ctx context.Context) (wrote bool, err error) {
 		fail(r.AppID, "", "failed", "The server rejected this app's configuration.")
 	}
 	hostApps := map[string]dropapi.DesiredApp{}
-	revokedS3 := map[string]bool{}
+	localOnly := map[string]bool{}
 	for _, app := range d.Apps {
 		id := app.AppID
-		revokedS3[id] = app.LocalOnly || app.DesiredState == "stopped"
+		localOnly[id] = app.LocalOnly
+		if app.Handoff < 0 || (app.Handoff > 0 && app.DesiredState != appspec.StateStopped) {
+			fail(id, app.DeploymentID, "failed", "refused on the node: a handoff needs desiredState stopped")
+			continue
+		}
 		if app.PrivateRoute != nil && !a.cfg.PrivateIngress {
 			fail(id, app.DeploymentID, "failed", "Private app ingress is disabled on this node.")
 			continue
@@ -438,10 +445,13 @@ func (a *Agent) reconcile(ctx context.Context) (wrote bool, err error) {
 			used[secretKey{app.DeploymentID, s.Parameter, s.Version}] = true
 		}
 		apps = append(apps, app.RenderApp(values))
-		if app.HostS3 && !revokedS3[id] {
+		// A stopped app never gains host S3; one it already holds is kept
+		// while its VM is alive (hostPlan).
+		if app.HostS3 && app.DesiredState != appspec.StateStopped {
 			hostApps[id] = app
 		}
-		intents = append(intents, appIntent{GenericBeta: app.GenericBeta, AppID: id, DeploymentID: app.DeploymentID})
+		intents = append(intents, appIntent{GenericBeta: app.GenericBeta, AppID: id, DeploymentID: app.DeploymentID,
+			Stopped: app.DesiredState == appspec.StateStopped, Handoff: app.Handoff})
 		phases[id] = StateApp{AppID: id, DeploymentID: app.DeploymentID, Phase: "rendered"}
 	}
 	a.secrets.Forget(used)
@@ -481,7 +491,10 @@ func (a *Agent) reconcile(ctx context.Context) (wrote bool, err error) {
 		phases[id] = StateApp{AppID: id, Phase: "tombstoned"}
 	}
 
-	if err := a.writeHostApps(hostApps, out.Rejected, keep, revokedS3); err != nil {
+	plan := newHostPlan(hostApps, out.Rejected, keep, localOnly)
+	// Before desired.json: a new deployment is known to the proxy when it
+	// starts. Every VM counts as alive here; report passes revoke.
+	if _, err := a.writeHostApps(plan, nil); err != nil {
 		return false, fmt.Errorf("writing %s: %w", HostServicesAppsFile, err)
 	}
 
@@ -503,6 +516,7 @@ func (a *Agent) reconcile(ctx context.Context) (wrote bool, err error) {
 	a.deleted = d.Deleted
 	a.appliedSeq = d.DesiredSeq
 	a.intents = intents
+	a.host = &plan
 	a.state.NodeID = a.client.NodeID()
 	a.state.LastSeq = d.DesiredSeq
 	a.state.LastRevision = a.writtenRevision
@@ -525,6 +539,7 @@ func (a *Agent) report(ctx context.Context) error {
 		a.logf("%v", err)
 	}
 	body := buildReport(a.hostID, a.version, a.appliedSeq, a.intents, rep, a.writtenRevision, a.now())
+	a.fence(body.Apps, rep)
 	body.Tunnel = a.cfg.TunnelID
 	if body.Nibrunner != nil {
 		if body.Nibrunner.Versions == nil {

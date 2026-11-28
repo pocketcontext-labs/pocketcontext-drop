@@ -176,6 +176,69 @@ type appIntent struct {
 	// (staging_failed, secret_failed, failed); Message explains it.
 	AgentPhase string
 	Message    string
+	// Stopped and Handoff come from the desired entry: Handoff > 0 asks for
+	// a fence once the stopped app's VM is down and its S3 access cut.
+	Stopped bool
+	Handoff int64
+}
+
+// vmView answers, from one reported.json, whether an app's VM is down. It
+// answers only for a fresh report of this host that has accepted the
+// desired.json the agent last wrote (so NibRunner will not start the VM
+// again from an older document); otherwise every VM counts as alive.
+type vmView struct {
+	settled   bool
+	instances map[string]nibInstance
+}
+
+func newVMView(r *nibReported, hostID, writtenRevision string, now time.Time) vmView {
+	v := vmView{instances: map[string]nibInstance{}}
+	if r == nil || r.HostID != hostID || writtenRevision == "" || deref(r.AcceptedRevision) != writtenRevision {
+		return v
+	}
+	at, err := time.Parse(time.RFC3339Nano, r.ReportedAt)
+	if err != nil || now.Sub(at) > StaleReport {
+		return v
+	}
+	for _, inst := range r.Instances {
+		if _, dup := v.instances[inst.AppID]; dup || (inst.DeploymentID != "" && !appDeploymentOK(inst.AppID, inst.DeploymentID)) {
+			return vmView{instances: map[string]nibInstance{}}
+		}
+		v.instances[inst.AppID] = inst
+	}
+	v.settled = true
+	return v
+}
+
+// down reports whether no VM of the app runs: NibRunner lists no instance
+// for it, or lists it stopped (stopping is still alive: the terminate hook
+// may be syncing).
+func (v vmView) down(appID string) bool {
+	if !v.settled {
+		return false
+	}
+	inst, ok := v.instances[appID]
+	return !ok || inst.State == "stopped"
+}
+
+// deploymentDown reports whether the VM of this deployment is gone: the app
+// is down, or NibRunner now runs another deployment of it.
+func (v vmView) deploymentDown(appID, deploymentID string) bool {
+	if !v.settled {
+		return false
+	}
+	inst, ok := v.instances[appID]
+	return !ok || inst.State == "stopped" || inst.DeploymentID != deploymentID
+}
+
+// hookOutcome is the terminate hook's outcome for a down app, or
+// dropapi.FenceNoVM when no terminate hook ran (no VM was running).
+func (v vmView) hookOutcome(appID string) string {
+	inst, ok := v.instances[appID]
+	if ok && inst.LastHook != nil && inst.LastHook.Valid() && inst.LastHook.Event == "terminate" {
+		return inst.LastHook.Outcome
+	}
+	return dropapi.FenceNoVM
 }
 
 // nibPhase maps a nibrunner instance state to a report phase (plan 7.7).
