@@ -45,10 +45,12 @@ func manifestUploadOwner(app core.App, hash string) (manifestUpload, error) {
 	return row, err
 }
 
-// probeFile sends validated ELF bytes to the local inspection service. Only the
-// NibRunner guest executes the file. A broken socket or service never means a
-// completed negative probe.
-func probeFile(ctx context.Context, socket string, file *os.File, size int64, digest string) (string, json.RawMessage, error) {
+// probeSocket sends validated ELF bytes to the local inspection service
+// (DROP_MANIFEST_PROBE_SOCKET, `drop agent manifest-probe`), the optional
+// alternative to a node's probe (probes.go). Only the NibRunner guest
+// executes the file. A broken socket or service never means a completed
+// negative probe.
+func probeSocket(ctx context.Context, socket string, file *os.File, size int64, digest string) (string, json.RawMessage, error) {
 	conn, err := (&net.Dialer{}).DialContext(ctx, "unix", socket)
 	if err != nil {
 		return "", nil, err
@@ -118,7 +120,7 @@ func (u *uploader) inspect(re *core.RequestEvent, hash string) error {
 		return writeError(re, err)
 	}
 	if attempt != "" {
-		outcome, manifest, probeErr := probeFile(re.Request.Context(), servicesOf(re.App).ProbeSocket, file, size, digest)
+		outcome, manifest, probeErr := probeFile(re.Request.Context(), re.App, file, size, digest)
 		if probeErr != nil {
 			outcome = "retry"
 		}
@@ -133,7 +135,7 @@ func (u *uploader) inspect(re *core.RequestEvent, hash string) error {
 			return writeError(re, err)
 		}
 		if probeErr != nil {
-			return writeError(re, Conflict("probe_pending", "The inspection service is unavailable. Try again shortly."))
+			return writeError(re, probePending(probeErr, "The inspection service is unavailable. Try again shortly."))
 		}
 	}
 	if err = waitExec(re.App, "DELETE FROM drop_manifest_uploads WHERE token_hash={:hash}", dbx.Params{"hash": hash}); err != nil {

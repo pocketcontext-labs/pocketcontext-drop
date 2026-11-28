@@ -70,7 +70,33 @@ func (s *Stager) Stage(ctx context.Context, rel render.Release) error {
 	if ok, err := s.present(dest, rel); err != nil || ok {
 		return err
 	}
-	body, info, err := s.Blobs.Get(ctx, rel.S3Key)
+	tmp, err := os.CreateTemp(s.Dir, ".dl-*")
+	if err != nil {
+		return err
+	}
+	tmpName := tmp.Name()
+	defer os.Remove(tmpName)
+	err = fetchRelease(ctx, s.Blobs, rel, tmp)
+	if closeErr := tmp.Close(); err == nil {
+		err = closeErr
+	}
+	if err != nil {
+		return err
+	}
+	if err := os.Rename(tmpName, dest); err != nil {
+		return err
+	}
+	if err := syncDir(s.Dir); err != nil {
+		return err
+	}
+	return s.remember(dest, rel.SHA256)
+}
+
+// fetchRelease writes exactly the release's verified bytes to tmp (private,
+// mode 0600) and syncs it: it refuses a stored size, length or digest
+// mismatch and decrypts an encrypted release with its key.
+func fetchRelease(ctx context.Context, blobs awsx.BlobReader, rel render.Release, tmp *os.File) error {
+	body, info, err := blobs.Get(ctx, rel.S3Key)
 	if err != nil {
 		if errors.Is(err, awsx.ErrNotFound) {
 			return fmt.Errorf("release %s is not in the store", rel.S3Key)
@@ -81,14 +107,7 @@ func (s *Stager) Stage(ctx context.Context, rel render.Release) error {
 	if info.Size != 0 && info.Size != storedReleaseSize(rel) {
 		return fmt.Errorf("release %s has %d bytes in the store, expected %d", rel.S3Key, info.Size, storedReleaseSize(rel))
 	}
-	tmp, err := os.CreateTemp(s.Dir, ".dl-*")
-	if err != nil {
-		return err
-	}
-	tmpName := tmp.Name()
-	defer os.Remove(tmpName)
 	if err := tmp.Chmod(0o600); err != nil {
-		tmp.Close()
 		return err
 	}
 	hash := sha256.New()
@@ -108,19 +127,7 @@ func (s *Stager) Stage(ctx context.Context, rel render.Release) error {
 	if err == nil {
 		err = tmp.Sync()
 	}
-	if closeErr := tmp.Close(); err == nil {
-		err = closeErr
-	}
-	if err != nil {
-		return err
-	}
-	if err := os.Rename(tmpName, dest); err != nil {
-		return err
-	}
-	if err := syncDir(s.Dir); err != nil {
-		return err
-	}
-	return s.remember(dest, rel.SHA256)
+	return err
 }
 
 // present reports whether dest already holds the release. A file whose size

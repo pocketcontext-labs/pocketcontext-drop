@@ -44,6 +44,7 @@ The service reads these variables from its environment (never from the project):
 | `DROP_CREW_REPLICA_BUCKET` | the replica bucket of managed Crew apps (each app under `<app id>/`); also the bucket whose per-app request-metrics filters metering manages |
 | `DROP_USAGE_LOG_BUCKET` | optional: the bucket the replica bucket delivers its S3 server access logs and inventory to; turns [usage metering](#usage-metering) on |
 | `DROP_USAGE_LOG_PREFIX` | with `DROP_USAGE_LOG_BUCKET`: the access-log partition root, ending with `/`, before `YYYY/MM/DD/` (`access-logs/ACCOUNT/REGION/REPLICA_BUCKET/`) |
+| `DROP_MANIFEST_PROBE_SOCKET` | optional, only on a NibRunner host: send manifest probes to this local `drop agent manifest-probe` socket instead of the nodes ([ops](ops.md#public-manifest-interface)). Without it the control plane needs no KVM: each probe runs on an active node that advertises `manifestProbe` ([agent API](agent-api.md#manifest-probes)), and uploads that need one answer `409 probe_pending` while no such node reports |
 | `DROP_USAGE_INVENTORY_PREFIX` | optional: the inventory configuration's folder, ending with `/` (`inventory/REPLICA_BUCKET/CONFIGURATION_ID/`); without it stored bytes are not metered |
 
 Keep the password in a root-owned environment file read by the service manager. The settings change only the server's memory; they are never saved into the database.

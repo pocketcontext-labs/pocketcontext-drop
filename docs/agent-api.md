@@ -153,6 +153,25 @@ The proxy supplies its own request marker in S3 access logs. On a known response
 
 An agent can include `nibrunner.guestMemory` in its node report. `used_mib` is the sum of guest memory used by simultaneously active microVMs, rounded up to MiB after addition. `running_vms` counts the guests contributing to that measurement and `at` is their common NibRunner sampling time in Unix seconds. An idle node reports zero. Missing, stale or incomplete measurements leave a gap. Drop keeps the last 24 hours and includes the peak measurement in each of 24 consecutive one-hour intervals ending at `memory_history_end` (Unix seconds, upper endpoint inclusive) in the admin-only `node.list` response. This measures guest RAM, excluding host services and virtualization overhead. Upgrade the control plane before the agents to enable the new report field.
 
+## Manifest probes
+
+The control plane never executes an uploaded executable and needs no KVM: it hands each `--drop-manifest` inspection (beta probe uploads, catalog candidates, developer builds and private releases) to one node. A node advertises the capability with `nibrunner.versions.manifestProbe: true` in its report (an agent newer than 0.12.0 with `nibrunnerd` on its PATH and `DROP_AGENT_MANIFEST_PROBE` not `false`). The server picks the active node with the fewest jobs among those that advertise it and reported within two minutes, records the job (table `drop_probe_jobs`) and bumps that node's `desiredSeq`. Only such nodes receive jobs: older agents decode the desired document strictly and would refuse the field.
+
+The job arrives in the optional desired array `probes` (at most 4, sorted by `id`):
+
+```json
+"probes": [{"id": "<15 [a-z0-9]>", "kind": "manifest",
+  "release": {"sha256": "<plaintext sha256>", "s3Key": "releases/<stored sha256>", "sizeBytes": 4096, "privateKey": "<64 hex>"}}]
+```
+
+The release object is sealed with a key made for this job only (`privateblob`, the same format as private releases), so the object is useless to every other node; the server deletes it with the job. The agent treats a job as untrusted input: malformed or unsorted ids, or more than 4 jobs, refuse the document whole; an unknown `kind`, an unencrypted or malformed release, a store, size, decryption or sha256 failure fail that job alone. It decrypts the verified bytes into a private file under `<state>/probes` (never nibrunner's artifact store), runs `nibrunnerd probe-manifest --config /etc/nibrunner/config.toml --binary FILE --sha256 SHA` (an isolated, time-limited microVM with no credentials, network or volume), removes the file and reports, in the optional report array `probes`, one answer per finished job of the applied document until the job leaves it:
+
+```json
+"probes": [{"id": "<job id>", "outcome": "success", "manifest": {"schema": "drop.manifest/v1", "...": "..."}}]
+```
+
+`outcome` is `success` (with `manifest`, at most 16 KiB of JSON), `invalid` (a completed isolated probe found no valid manifest: definite for those bytes) or `error` (anything else, with a `message` for operators; retriable). A malformed answer refuses the report (400). Answers to another node's job, to a job that is no longer pending or that no longer exists are ignored. The waiting request takes the answer, deletes the job (bumping `desiredSeq` again) and purges the object; after 85 seconds without an answer it does the same and answers `409 probe_pending`. A server start deletes every job a previous process left.
+
 ## App backup jobs
 
 An enabled node polls `GET /api/drop/agent/backup-jobs`. Each pending job names its kind, capture source, target app, exact deployment, backup ID, and (for restore) byte count and SHA-256. The control plane fences every transfer to the current owner, placement and deployment. The node authenticates the correct guest before transferring any data.

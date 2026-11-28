@@ -246,9 +246,9 @@ func (u *uploader) serve(re *core.RequestEvent) error {
 	var manifest *dropapi.BetaManifest
 	blob, storedSize, storedHash := file, size, sha
 	if app.GetBool("developer_private") {
-		outcome, raw, err := probeFile(re.Request.Context(), services.ProbeSocket, file, size, sha)
+		outcome, raw, err := probeFile(re.Request.Context(), re.App, file, size, sha)
 		if err != nil {
-			return writeError(re, Conflict("probe_pending", "The private release checker is unavailable. Retry this upload."))
+			return writeError(re, probePending(err, "The private release checker is unavailable. Retry this upload."))
 		}
 		if app.GetBool("private_tiered") && outcome != "success" {
 			return writeError(re, Invalid("manifest", "The executable must implement --drop-manifest."))

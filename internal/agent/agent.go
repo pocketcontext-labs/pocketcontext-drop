@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"os/exec"
 	"path/filepath"
 	"sort"
 	"strings"
@@ -155,6 +156,12 @@ type Agent struct {
 	// host is what the last applied desired document grants on host
 	// services; report passes revoke from it as VMs stop (hostservices.go).
 	host *hostPlan
+	// probes holds the manifest probe jobs and answers (probes.go);
+	// runProbe is nil when this node runs none (and does not advertise
+	// dropapi.ManifestProbeCapability). reportNow asks for a report.
+	probes    *probeWorker
+	runProbe  probeRunner
+	reportNow chan struct{}
 }
 
 // New prepares an agent. version must match dropapi.AgentVersionPattern.
@@ -162,11 +169,18 @@ func New(cfg Config, secret, version string, stores Stores, logf func(string, ..
 	if !dropapi.AgentVersionPattern.MatchString(version) {
 		version = "dev"
 	}
-	return &Agent{
+	a := &Agent{
 		cfg: cfg, version: version, client: NewClient(cfg, secret, version), stores: stores,
 		secrets: &Secrets{Store: stores.Secrets, Prefix: cfg.SSMPrefix},
 		logf:    logf, now: time.Now,
+		probes: newProbeWorker(), reportNow: make(chan struct{}, 1),
 	}
+	if cfg.ManifestProbe {
+		if _, err := exec.LookPath("nibrunnerd"); err == nil {
+			a.runProbe = nibrunnerProbe
+		}
+	}
+	return a
 }
 
 func (a *Agent) limits(rep *nibReported) render.Limits {
@@ -211,6 +225,7 @@ func (a *Agent) Run(ctx context.Context) error {
 	if err := a.cfg.identity.clearGuestFiles(); err != nil {
 		return err
 	}
+	a.clearProbeFiles()
 	if err := a.signIn(ctx); err != nil || ctx.Err() != nil {
 		return err
 	}
@@ -218,6 +233,7 @@ func (a *Agent) Run(ctx context.Context) error {
 	rtCtx, stopRealtime := context.WithCancel(ctx)
 	defer stopRealtime()
 	go a.backupLoop(rtCtx)
+	go a.probeLoop(rtCtx)
 	go (&Realtime{client: a.client, logf: a.logf, min: time.Second, max: 30 * time.Second}).Run(rtCtx, wakes)
 
 	pull := time.NewTicker(a.cfg.PullInterval)
@@ -242,6 +258,8 @@ func (a *Agent) Run(ctx context.Context) error {
 		case <-pull.C:
 			err = a.cycle(ctx)
 		case <-report.C:
+			err = a.report(ctx)
+		case <-a.reportNow:
 			err = a.report(ctx)
 		case <-refresh.C:
 			if rerr := a.client.Refresh(ctx); rerr != nil && ctx.Err() == nil {
@@ -337,6 +355,9 @@ func checkEnvelope(d *dropapi.Desired) error {
 	case d.Apps == nil || d.Rejected == nil:
 		return errors.New("desired document needs apps and rejected arrays")
 	}
+	if err := checkProbeJobs(d.Probes); err != nil {
+		return err
+	}
 	hash, err := d.ComputeContentHash()
 	if err != nil || hash != d.ContentHash {
 		return errors.New("desired document content hash mismatch")
@@ -371,6 +392,8 @@ func (a *Agent) reconcile(ctx context.Context) (wrote bool, err error) {
 		return false, &Refusal{Message: fmt.Sprintf("the server's node %s is for host %q but this host is %q; check the node host_id", d.Node, d.HostID, a.hostID)}
 	}
 	a.state.LastPullAt = a.now().UTC().Format(time.RFC3339)
+	// Probe jobs need nothing from desired.json; they run beside it.
+	a.probes.set(d.Probes)
 
 	current, err := readOptional(a.cfg.Desired)
 	if err != nil {
@@ -549,7 +572,11 @@ func (a *Agent) report(ctx context.Context) error {
 		if a.cfg.PrivateIngress {
 			body.Nibrunner.Versions["privateIngress"] = true
 		}
+		if a.runProbe != nil {
+			body.Nibrunner.Versions[dropapi.ManifestProbeCapability] = true
+		}
 	}
+	body.Probes = a.probes.answers()
 	body.Deleted = confirmedVolumeRemovals(a.deleted, rep, a.hostID, a.writtenRevision)
 	logs := filepath.Join(filepath.Dir(a.cfg.Reported), "logs")
 	for _, intent := range a.intents {

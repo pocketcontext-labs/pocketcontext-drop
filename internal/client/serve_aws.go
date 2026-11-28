@@ -25,6 +25,11 @@ const (
 	EnvDNSTokenFile = "DROP_DNS_TOKEN_FILE"
 )
 
+// EnvManifestProbeSocket optionally sends manifest probes to a local
+// `drop agent manifest-probe` socket instead of the nodes (a control plane
+// on a NibRunner host only).
+const EnvManifestProbeSocket = "DROP_MANIFEST_PROBE_SOCKET"
+
 // EnvReleaseMaxBytes optionally lowers the release upload cap below 90 MiB.
 const EnvReleaseMaxBytes = "DROP_RELEASE_MAX_BYTES"
 
@@ -67,6 +72,12 @@ func serveServices(a *args, hosted bool, listenAddr string, getenv func(string) 
 			return s, fail(2, "%v", err)
 		}
 		s.DNS = cf
+	}
+	if socket := getenv(EnvManifestProbeSocket); socket != "" {
+		if !filepath.IsAbs(socket) {
+			return s, fail(2, "%s must be an absolute path", EnvManifestProbeSocket)
+		}
+		s.ProbeSocket = socket
 	}
 	if raw := getenv(EnvReleaseMaxBytes); raw != "" {
 		n, err := strconv.ParseInt(raw, 10, 64)

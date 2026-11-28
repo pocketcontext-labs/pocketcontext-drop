@@ -31,7 +31,9 @@ import (
 //     changed. A phase change writes an app.phase event with actor_node,
 //     except between running, sleeping and starting (an on-request app's
 //     ordinary sleep and wake).
-//  3. When nothing changed, the request writes nothing: no transaction runs.
+//  3. Probe results (probes.go) are written only for this node's pending
+//     manifest probe jobs; the waiting request is woken after the commit.
+//  4. When nothing changed, the request writes nothing: no transaction runs.
 //
 // The answer carries the node's current desiredSeq and state, so an agent
 // that missed a realtime event pulls again.
@@ -55,6 +57,9 @@ func serveReport(re *core.RequestEvent, state *agentState) error {
 	if err := checkReport(&report); err != nil {
 		return writeError(re, err)
 	}
+	if err := checkProbeResults(report.Probes); err != nil {
+		return writeError(re, err)
+	}
 	if report.HostID != node.GetString("host_id") {
 		return writeError(re, Conflict(dropapi.CodeHostMismatch, "This report is for another host than the node's: check the agent's node and nibrunner's host id."))
 	}
@@ -76,6 +81,12 @@ func serveReport(re *core.RequestEvent, state *agentState) error {
 	if err != nil {
 		return writeError(re, err)
 	}
+	// Answers to this node's pending manifest probes (probes.go).
+	probeAnswers, err := pendingProbeAnswers(re.App, node.Id, report.Probes)
+	if err != nil {
+		return writeError(re, err)
+	}
+	var probesDone []string
 	var memory *dropapi.GuestMemory
 	if h := report.Nibrunner; h != nil && h.State == "ready" && h.GuestMemory != nil {
 		m := h.GuestMemory
@@ -104,6 +115,11 @@ func serveReport(re *core.RequestEvent, state *agentState) error {
 		if outcome, err = ingest(tx, true); err != nil {
 			return err
 		}
+		if len(probeAnswers) > 0 {
+			if probesDone, err = ingestProbeResults(tx, node.Id, probeAnswers); err != nil {
+				return err
+			}
+		}
 		if memory != nil {
 			if err := saveGuestMemory(tx, node.Id, memory, now); err != nil {
 				return err
@@ -130,7 +146,7 @@ func serveReport(re *core.RequestEvent, state *agentState) error {
 		}
 		return err
 	}
-	if memory != nil || writeNode || outcome.changes > 0 || len(report.Deleted) > 0 {
+	if memory != nil || writeNode || outcome.changes > 0 || len(report.Deleted) > 0 || len(probeAnswers) > 0 {
 		err = re.App.RunInTransaction(func(tx core.App) error {
 			if err := applyReport(tx); err != nil {
 				return err
@@ -149,6 +165,7 @@ func serveReport(re *core.RequestEvent, state *agentState) error {
 		if outcome.moved {
 			nudgeDNS(re.App) // the app's record follows the committed move now
 		}
+		probeHubOf(re.App).notify(probesDone)
 		if writeNode {
 			state.persisted(node.Id, fingerprint, now)
 		}

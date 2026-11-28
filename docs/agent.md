@@ -76,7 +76,12 @@ On the source node of a move the desired entry carries `desiredState: stopped` a
    4. render with the node's limits (`DROP_AGENT_ALLOWED_HOST_SUFFIX`, `DROP_SSM_PREFIX`, nibrunner's reported allocatable) and the current file as the previous document;
    5. if the content hash differs from the current file's, copy the current file to `desired.json.drop-prev` and write the new one atomically (temporary file, fsync, rename, fsync the directory, mode 0600). A file that changed while rendering is not overwritten. An unchanged content (only `desiredSeq` moved) is not rewritten;
    6. update `state.json` and send a report.
-5. **Report** (`POST /api/drop/agent/report`) after each reconcile and every `DROP_AGENT_REPORT_INTERVAL` (30 s).
+5. **Report** (`POST /api/drop/agent/report`) after each reconcile, after each finished manifest probe and every `DROP_AGENT_REPORT_INTERVAL` (30 s).
+6. **Manifest probes** run one at a time beside the loop: each pull hands the document's `probes` to the probe worker, which forgets the answers of jobs that left (below).
+
+### Manifest probes
+
+The control plane runs no executable and needs no KVM; it hands each `--drop-manifest` inspection to one node in its desired document ([agent API](agent-api.md#manifest-probes)). The agent advertises `versions.manifestProbe` only when `DROP_AGENT_MANIFEST_PROBE` is not `false` and `nibrunnerd` is on its PATH; otherwise it answers every job with `error`. For each job it checks the id, kind and release (encrypted with the job's own key, content-addressed, within 90 MiB), downloads and decrypts the object into a private file under `<DROP_AGENT_STATE_DIR>/probes` while verifying size and sha256 (never into nibrunner's artifact store), runs `nibrunnerd probe-manifest --config /etc/nibrunner/config.toml` (60 s, an isolated microVM without credentials, network or volume), deletes the file and reports `success` with the manifest (at most 16 KiB of JSON), `invalid` (NibRunner's exit code 3) or `error` with a message. Start removes files a killed agent left. The job key stays in memory: never in `state.json`, a report or a log. `drop agent manifest-probe` is the same probe behind a local systemd socket, used only by a control plane configured with `DROP_MANIFEST_PROBE_SOCKET`.
 
 ## Report mapping
 
@@ -159,6 +164,7 @@ Environment (`/etc/drop/agent.env`, example `deploy/walter-aws/agent.env.example
 | `DROP_AWS_REGION`, `DROP_S3_BUCKET` | S3 and SSM through the default credential chain (`docs/aws.md`) |
 | `DROP_AGENT_TUNNEL_ID` | The node's own Cloudflare Tunnel ID, sent in every report so the control plane can point the node's apps at it (optional) |
 | `DROP_AGENT_PULL_INTERVAL`, `DROP_AGENT_REPORT_INTERVAL` | Seconds, default 60 (5–3600) and 30 (5–300) |
+| `DROP_AGENT_MANIFEST_PROBE` | `false` stops this node from running manifest probes (default `true`; advertised only with `nibrunnerd` on the PATH) |
 | `DROP_AGENT_HOST_SERVICES` | Empty, or `s3` to give managed Crew apps the node's S3 proxy (above) |
 | `DROP_HOST_SERVICES_SOCKET`, `DROP_HOST_SERVICES_PEER_UID` | `drop agent host-services`: its socket (default `/run/drop-agent/host-services.sock`) and nibrunnerd's uid (default 0) |
 | `DROP_HOST_SERVICES_STS_REGION`, `DROP_HOST_SERVICES_S3_ENDPOINT`, `DROP_HOST_SERVICES_STS_ENDPOINT` | STS region (default `DROP_AWS_REGION`). The endpoint overrides are for offline tests: HTTPS, or HTTP on loopback only. The host-services process also needs `DROP_IDENTITY_ISSUER`, `DROP_IDENTITY_ROLE_ARN` and `DROP_IDENTITY_KEY_FILE`. |

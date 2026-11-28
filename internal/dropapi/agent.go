@@ -71,6 +71,9 @@ type Desired struct {
 	Apps        []DesiredApp      `json:"apps"`
 	Deleted     []string          `json:"deleted,omitempty"`
 	Rejected    []render.AppError `json:"rejected"`
+	// Probes are the manifest probes this node runs (probes.go), sorted by
+	// id; only nodes that advertise ManifestProbeCapability get any.
+	Probes []ProbeJob `json:"probes,omitempty"`
 }
 
 // ComputeContentHash identifies the versioned content of this node's desired document.
@@ -149,6 +152,9 @@ type Report struct {
 	Nibrunner        *HostReport `json:"nibrunner"`
 	Deleted          []string    `json:"deleted,omitempty"`
 	Apps             []AppReport `json:"apps"`
+	// Probes answer the finished ProbeJobs of the applied desired document
+	// (probes.go).
+	Probes []ProbeResult `json:"probes,omitempty"`
 }
 
 // HostReport is the host part of nibrunner's reported.json. Capacity and

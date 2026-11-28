@@ -271,6 +271,8 @@ type env struct {
 	cfg    Config
 	stores *awsx.Stores
 	server *fakeServer
+	// probe, when set, is the agent's manifest probe runner.
+	probe probeRunner
 
 	logMu sync.Mutex
 	log   strings.Builder
@@ -411,6 +413,7 @@ func (e *env) start() (*Agent, chan error) {
 		e.t.Fatal(err)
 	}
 	a := New(e.cfg, secret, "0.0.0-test", Stores{Blobs: e.stores.Blobs, Secrets: e.stores.Secrets}, e.logf)
+	a.runProbe = e.probe
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
 	finished := make(chan struct{})

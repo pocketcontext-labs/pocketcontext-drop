@@ -1,3 +1,6 @@
+# Optional: only for a control plane on a NibRunner host started with
+# DROP_MANIFEST_PROBE_SOCKET=/run/drop-manifest-probe.sock. By default the
+# control plane hands manifest probes to the nodes (docs/agent-api.md).
 [Unit]
 Description=Drop isolated manifest inspection socket
 

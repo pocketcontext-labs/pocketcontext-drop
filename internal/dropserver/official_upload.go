@@ -76,9 +76,9 @@ func checkAndStageCandidate(ctx context.Context, app core.App, body io.Reader, l
 	if err != nil {
 		return nil, err
 	}
-	outcome, raw, err := probeFile(ctx, services.ProbeSocket, file, size, digest)
+	outcome, raw, err := probeFile(ctx, app, file, size, digest)
 	if err != nil {
-		return nil, Conflict("probe_pending", "The release checker is unavailable. Retry the check.")
+		return nil, probePending(err, "The release checker is unavailable. Retry the check.")
 	}
 	m, minimum, err := workspaceManifest(raw)
 	if err != nil {

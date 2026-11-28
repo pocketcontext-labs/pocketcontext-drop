@@ -44,6 +44,12 @@ func Hooks() appserver.Hooks {
 		},
 		// After core has checked or created the owner.
 		OnServeStart: func(e *core.ServeEvent, _ *appserver.Project) error {
+			// Probe jobs of a previous process have no waiting request.
+			keys, err := clearProbeJobs(e.App)
+			if err != nil {
+				return err
+			}
+			go purgeProbeObjects(e.App, keys)
 			return ensureOwnerAdmin(e.App)
 		},
 		Background: func(ctx context.Context, app core.App) {

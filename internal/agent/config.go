@@ -50,6 +50,8 @@ const (
 	// EnvTunnelID is the ID of the node's own Cloudflare Tunnel, reported so
 	// the control plane can point the node's apps at it.
 	EnvTunnelID = "DROP_AGENT_TUNNEL_ID"
+	// EnvManifestProbe turns the node's manifest probes off (false).
+	EnvManifestProbe = "DROP_AGENT_MANIFEST_PROBE"
 	// EnvCredentialsDirectory is set by systemd for LoadCredential=.
 	EnvCredentialsDirectory = "CREDENTIALS_DIRECTORY"
 	// EnvStateDirectory is set by systemd for StateDirectory=.
@@ -104,6 +106,10 @@ type Config struct {
 	PrivateIngress bool
 	// TunnelID is the node's own Cloudflare Tunnel (DROP_AGENT_TUNNEL_ID).
 	TunnelID string
+	// ManifestProbe runs the control plane's manifest probes with
+	// nibrunnerd (DROP_AGENT_MANIFEST_PROBE, default true; advertised only
+	// when nibrunnerd is on the PATH).
+	ManifestProbe bool
 }
 
 // StatePath is the full path of state.json.
@@ -166,6 +172,12 @@ func LoadConfig(getenv func(string) string, o Overrides, needServer bool) (Confi
 	if value := getenv("DROP_AGENT_PRIVATE_INGRESS"); value != "" {
 		if c.PrivateIngress, err = strconv.ParseBool(value); err != nil {
 			return c, fmt.Errorf("DROP_AGENT_PRIVATE_INGRESS must be true or false")
+		}
+	}
+	c.ManifestProbe = true
+	if value := getenv(EnvManifestProbe); value != "" {
+		if c.ManifestProbe, err = strconv.ParseBool(value); err != nil {
+			return c, fmt.Errorf("%s must be true or false", EnvManifestProbe)
 		}
 	}
 	if c.TunnelID = getenv(EnvTunnelID); c.TunnelID != "" && !dropapi.TunnelIDPattern.MatchString(c.TunnelID) {

@@ -30,7 +30,8 @@ import (
 // Left out: apps that are archived or have no current release. The agent
 // turns an app it ran before and no longer receives into a stopped tombstone.
 // During a move (moves.go) the app is only in its source's document, stopped
-// and with Handoff set to the move's seq.
+// and with Handoff set to the move's seq. Probes are the node's manifest
+// probe jobs (probes.go).
 
 // fallbackHostSuffix is the host suffix of the server's check when it has no
 // app domain (apps then have no hostname, so it never matches anything).
@@ -113,6 +114,9 @@ func buildDesired(app core.App, node *core.Record) (*dropapi.Desired, error) {
 		}
 	}
 	if err := app.DB().NewQuery("SELECT nib FROM drop_volume_deletions WHERE node={:node} ORDER BY nib").Bind(dbx.Params{"node": node.Id}).Column(&d.Deleted); err != nil {
+		return nil, err
+	}
+	if d.Probes, err = desiredProbes(app, node.Id); err != nil {
 		return nil, err
 	}
 	d.Rejected = append(d.Rejected, out.Rejected...)

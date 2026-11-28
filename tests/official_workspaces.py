@@ -226,6 +226,8 @@ def run(args, root):
         DROP_BETA_NODES=NODE,
         DROP_CREW_REPLICA_BUCKET="fixture",
         DROP_AWS_REGION="eu-north-1",
+        # This rehearsal answers probes on the control plane's local socket.
+        DROP_MANIFEST_PROBE_SOCKET="/run/drop-manifest-probe.sock",
     )
     mailbox = hosted_mailbox(server_root, env)
     server = Server(args.drop, server_root, env)

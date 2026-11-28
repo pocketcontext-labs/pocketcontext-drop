@@ -171,9 +171,9 @@ func inspectPrivateBuild(ctx context.Context, app core.App, link buildLink, hash
 	if err != nil {
 		return nil, err
 	}
-	outcome, raw, err := probeFile(ctx, services.ProbeSocket, file, size, digest)
+	outcome, raw, err := probeFile(ctx, app, file, size, digest)
 	if err != nil {
-		return nil, Conflict("probe_pending", "The private release checker is unavailable. Retry the inspection.")
+		return nil, probePending(err, "The private release checker is unavailable. Retry the inspection.")
 	}
 	if outcome != "success" {
 		return nil, Invalid("manifest", "The executable must implement --drop-manifest.")

@@ -55,6 +55,13 @@ import (
 //	             a restore invalidates node tokens                            TestHostedRestoreInvalidatesNodeTokens (hardening_test.go)
 //	             host services usage (node_reports.host_usage*): N2's usage   TestHostUsageReports (host_usage_test.go)
 //	             about N1's app ignored; owners read only their apps' rows
+//	             manifest probes (Desired.probes, drop_probe_jobs): a job     TestManifestProbeIsolation (probes_test.go)
+//	             is only in its node's document, with a key for that job;
+//	             N2's answer to N1's job is ignored; malformed results 400;
+//	             drop_probe_jobs on no records API, SQL reader or realtime;
+//	             only capable, active, fresh nodes get jobs; the agent       TestManifestProbeTimeoutAndStaleNodes,
+//	             verifies and probes jobs outside its artifact store and      TestProbeJobsRunIsolatedAndReport (internal/agent)
+//	             never reports or logs a job key
 //	Host         the node's S3 proxy socket: only nibrunnerd's uid; only a    TestHostServicesEndToEnd,
 //	services     current deployment; only its app's prefix, bucket and        TestHostServicesRefuseOtherPeers (internal/agent),
 //	             operations; the STS session never leaves the agent           TestParseRequestAllowsOnlyTheAppsOperations (internal/hostservices)

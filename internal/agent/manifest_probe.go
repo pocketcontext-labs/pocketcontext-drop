@@ -16,7 +16,8 @@ import (
 	"github.com/pocketcontext-labs/pocketcontext-drop/internal/dropapi"
 )
 
-// ManifestProbe serves one systemd-accepted socket. The caller provides only
+// ManifestProbe serves one systemd-accepted socket (the optional local
+// alternative to node probes, DROP_MANIFEST_PROBE_SOCKET on the server). The caller provides only
 // the digest, byte count and contents. Paths and the command are host-owned.
 func ManifestProbe(input io.Reader, output io.Writer) error {
 	reader := bufio.NewReaderSize(input, 128)
@@ -42,24 +43,46 @@ func ManifestProbe(input io.Reader, output io.Writer) error {
 	if err != nil {
 		return err
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+	outcome, manifest, err := nibrunnerProbe(context.Background(), file.Name(), digest)
+	if err != nil {
+		return err
+	}
+	if outcome == dropapi.ProbeInvalid {
+		return json.NewEncoder(output).Encode(map[string]string{"outcome": outcome})
+	}
+	return json.NewEncoder(output).Encode(struct {
+		Outcome  string          `json:"outcome"`
+		Manifest json.RawMessage `json:"manifest"`
+	}{outcome, manifest})
+}
+
+// probeRunner runs one isolated manifest probe of the executable at binary
+// (sha256 digest): dropapi.ProbeSuccess with the manifest, or
+// dropapi.ProbeInvalid; an error is a retriable infrastructure failure.
+type probeRunner func(ctx context.Context, binary, digest string) (string, json.RawMessage, error)
+
+// probeTimeout bounds one NibRunner probe.
+const probeTimeout = 60 * time.Second
+
+// nibrunnerProbe runs NibRunner's isolated, time-limited microVM for
+// `--drop-manifest`: the guest gets no credentials, network or volume. Paths
+// and the command are host-owned; the caller gives a verified file only.
+func nibrunnerProbe(ctx context.Context, binary, digest string) (string, json.RawMessage, error) {
+	ctx, cancel := context.WithTimeout(ctx, probeTimeout)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, "nibrunnerd", "probe-manifest", "--config", "/etc/nibrunner/config.toml", "--binary", file.Name(), "--sha256", digest)
+	cmd := exec.CommandContext(ctx, "nibrunnerd", "probe-manifest", "--config", "/etc/nibrunner/config.toml", "--binary", binary, "--sha256", digest)
 	// nibrunnerd bounds guest stdout and returns code 3 only after the guest
 	// completed an isolated probe with an invalid or absent manifest.
 	raw, err := cmd.Output()
 	var exit *exec.ExitError
 	if errors.As(err, &exit) && exit.ExitCode() == 3 {
-		return json.NewEncoder(output).Encode(map[string]string{"outcome": "invalid"})
+		return dropapi.ProbeInvalid, nil, nil
 	}
 	if err != nil {
-		return errors.New("NibRunner inspection failed")
+		return "", nil, errors.New("NibRunner inspection failed")
 	}
-	if len(raw) > 16<<10 || !json.Valid(raw) {
-		return errors.New("invalid NibRunner response")
+	if len(raw) > dropapi.MaxProbeManifest || !json.Valid(raw) {
+		return "", nil, errors.New("invalid NibRunner response")
 	}
-	return json.NewEncoder(output).Encode(struct {
-		Outcome  string          `json:"outcome"`
-		Manifest json.RawMessage `json:"manifest"`
-	}{"success", raw})
+	return dropapi.ProbeSuccess, raw, nil
 }
