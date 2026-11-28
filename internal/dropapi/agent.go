@@ -93,6 +93,11 @@ type DesiredApp struct {
 	// Limits bound the app's S3 traffic through the node's host services
 	// proxy (hostservices.go); nil gives the node's defaults.
 	Limits *HostLimits `json:"limits,omitempty"`
+	// Handoff is set, with DesiredState stopped, on the source node of a
+	// move: the move's MoveSeq. The agent stops the app as usual, keeps its
+	// S3 access until NibRunner reports the VM stopped, then cuts it and
+	// reports Fence with the same seq (docs/hosting.md#moves).
+	Handoff int64 `json:"handoff,omitempty"`
 }
 
 // DesiredSecret names one secret version; the agent reads its value from SSM
@@ -167,6 +172,19 @@ type HostReport struct {
 	Versions    map[string]any `json:"versions"`
 }
 
+// Fence confirms that a node stopped a handed-off app and cut its S3
+// access. Seq is the Handoff it answers. HookOutcome is the terminate hook's
+// outcome (ok, error, timeout, unreachable), or none when no VM was running.
+// The control plane completes the move only for its current seq and an ok
+// (or none) outcome; anything else, or no fence before the deadline, aborts.
+type Fence struct {
+	Seq         int64  `json:"seq"`
+	HookOutcome string `json:"hookOutcome"`
+}
+
+// Fence hook outcomes besides NibRunner's.
+const FenceNoVM = "none"
+
 // HookResult contains only bounded lifecycle metadata. Guest response bodies never leave the node.
 type HookResult struct {
 	Event      string `json:"event"`
@@ -211,6 +229,8 @@ type AppReport struct {
 	LogTail      string             `json:"logTail,omitempty"`
 	AwakeCounter *AwakeCounter      `json:"awakeCounter,omitempty"`
 	LastHook     *HookResult        `json:"lastHook,omitempty"`
+	// Fence is set once a Handoff app's VM is down and its S3 access is cut.
+	Fence *Fence `json:"fence,omitempty"`
 	AppID        string             `json:"appId"`
 	DeploymentID string             `json:"deploymentId"`
 	Phase        string             `json:"phase"`
