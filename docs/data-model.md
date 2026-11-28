@@ -110,7 +110,7 @@ What the node needs to run a release (M7 and M9) is `sha256`, `s3_key` and `size
 
 ## Placements
 
-`pb_migrations/1820001100_placements.js` creates `placements`, which node runs an app: `app` (unique: one node per app in v0), `node`, `generation` (up by one per move), `created_by`, `created`, `updated`. List and view: admins, and a node its own placements; writes closed (`placement.set`, `placement.clear`). It also adds `apps.first_placed_at`.
+`pb_migrations/1820001100_placements.js` creates `placements`, which node runs an app: `app` (unique: one node per app in v0), `node`, `generation` (up by one per move), `created_by`, `created`, `updated`. List and view: admins, and a node its own placements; writes closed (`placement.set`, `placement.clear`). It also adds `apps.first_placed_at`. `pb_migrations/1820002860_fenced_moves.js` adds the move state ([Hosting](hosting.md#moves)), all hidden (never returned by the records API, to admins or nodes): `moving_to` (the target node while a move is under way, else empty; `node` stays the source until the move commits), `move_seq` (the placement's move attempts, up by one per move and never reused, so a fence for an earlier attempt never matches) and `move_deadline` (when the move aborts without the source's fence). Not SQL columns.
 
 ## Node reports
 

@@ -289,6 +289,10 @@ export interface AppStatus {
   converged_at: string;
   observed_at: string;
   last_seen: string;
+  /** True while the app moves to another node (admins also see where). */
+  moving?: boolean;
+  moving_to?: string;
+  move_deadline?: string;
 }
 
 /** The largest release (90 MiB, dropapi.MaxReleaseBytes). */
@@ -539,7 +543,7 @@ async function setNodePool(node: string, pool: NodePool): Promise<DropNode> {
 async function placeApp(
   app: string,
   node: string,
-): Promise<{ moved: boolean; previous_node?: string }> {
+): Promise<{ moved: boolean; moving?: boolean; previous_node?: string }> {
   return op("placement.set", { app, node });
 }
 /** One app's S3 usage counts (internal/usage Counts). */

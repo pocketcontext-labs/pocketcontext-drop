@@ -55,6 +55,7 @@ func Hooks() appserver.Hooks {
 			workers.Go(func() { runWaitlistMail(ctx, app) })
 			workers.Go(func() { runUsageCollector(ctx, app) })
 			workers.Go(func() { runDNSSync(ctx, app) })
+			workers.Go(func() { runMoveTimeouts(ctx, app) })
 			runOpKeyPruning(ctx, app)
 			workers.Wait()
 		},

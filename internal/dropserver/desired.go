@@ -29,6 +29,8 @@ import (
 //
 // Left out: apps that are archived or have no current release. The agent
 // turns an app it ran before and no longer receives into a stopped tombstone.
+// During a move (moves.go) the app is only in its source's document, stopped
+// and with Handoff set to the move's seq.
 
 // fallbackHostSuffix is the host suffix of the server's check when it has no
 // app domain (apps then have no hostname, so it never matches anything).
@@ -70,6 +72,13 @@ func buildDesired(app core.App, node *core.Record) (*dropapi.Desired, error) {
 			}
 			if err := renderDiskRequest(record, &desired.Volume, node.Id, p.GetInt("generation")); err != nil {
 				return nil, err
+			}
+			if moving(p) {
+				// The source of a move stops the app and fences it
+				// (moves.go); the target receives nothing until the move
+				// commits.
+				desired.DesiredState, desired.DeferUntilRequest = appspec.StateStopped, false
+				desired.Handoff = int64(p.GetInt("move_seq"))
 			}
 			apps = append(apps, desired)
 		}

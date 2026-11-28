@@ -154,9 +154,11 @@ function PlaceForm({
       } else {
         const result = await dropApi.placeApp(app.trim(), node);
         setDone(
-          result.moved
-            ? `${app.trim()} moved to ${node}.`
-            : `${app.trim()} is placed on ${node}.`,
+          result.moving
+            ? `${app.trim()} is moving to ${node}. It moves once its old node confirms the app stopped; otherwise the move aborts within two minutes.`
+            : result.moved
+              ? `${app.trim()} moved to ${node}.`
+              : `${app.trim()} is placed on ${node}.`,
         );
       }
       onPlaced();
@@ -221,8 +223,9 @@ function PlaceForm({
         </div>
         {lookupError && <p className="quiet" role="status">App suggestions are unavailable. Enter an ID or slug to continue.</p>}
         <p className="quiet">
-          A moved app stops on its old node, which keeps its data. The disk
-          size is fixed from the first placement.
+          A moved app stops on its old node, which keeps its data, before
+          its new node starts it. The disk size is fixed from the first
+          placement.
         </p>
       </form>
       {error && (
