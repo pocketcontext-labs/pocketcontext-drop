@@ -149,46 +149,43 @@ func TestUsageSequenceGoesUpOnlyWithChangesAndPersists(t *testing.T) {
 	}
 }
 
-func TestRegistryNeedsBothFilesToAgree(t *testing.T) {
+func TestRegistryServesExactlyTheAgentsEntries(t *testing.T) {
 	dir := t.TempDir()
-	desired, apps := filepath.Join(dir, "desired.json"), filepath.Join(dir, "host-services.json")
-	write := func(path, body string) {
-		if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
+	apps := filepath.Join(dir, "host-services.json")
+	entry := func(dep string) AppEntry {
+		return AppEntry{AppID: testApp, DeploymentID: dep, Bucket: testBucket, Region: "eu-north-1", Limits: FileLimits{RPS: 5}}
+	}
+	oldDep, newDep := testDep, testApp+"-dep-2"
+	for _, c := range []struct {
+		name    string
+		entries []AppEntry
+		dep     string
+		want    bool
+	}{
+		{"listed", []AppEntry{entry(oldDep)}, oldDep, true},
+		{"another deployment is unknown", []AppEntry{entry(oldDep)}, newDep, false},
+		{"a new deployment never reuses the old entry", []AppEntry{entry(newDep)}, oldDep, false},
+		{"old VM still stopping beside the new deployment", []AppEntry{entry(oldDep), entry(newDep)}, oldDep, true},
+		{"new deployment beside the old", []AppEntry{entry(oldDep), entry(newDep)}, newDep, true},
+		{"deployment of another app", []AppEntry{entry("d-000000000000002-dep-1")}, "d-000000000000002-dep-1", false},
+		{"empty", nil, oldDep, false},
+	} {
+		if err := WriteAppsFile(apps, c.entries); err != nil {
 			t.Fatal(err)
 		}
-	}
-	instance := func(state, dep string, s3 bool) string {
-		hs := ""
-		if s3 {
-			hs = `,"hostServices":{"s3":true}`
+		app, ok := (&Registry{AppsPath: apps}).Lookup(testApp, c.dep)
+		if ok != c.want || (ok && (app.Bucket != testBucket || app.Limits.RPS != 5 || app.DeploymentID != c.dep)) {
+			t.Errorf("%s: %v %+v", c.name, ok, app)
 		}
-		return `{"instances":[{"appId":"` + testApp + `","deploymentId":"` + dep + `","desiredState":"` + state + `"` + hs + `}]}`
 	}
-	if err := WriteAppsFile(apps, []AppEntry{{AppID: testApp, DeploymentID: testDep, Bucket: testBucket, Region: "eu-north-1", Limits: FileLimits{RPS: 5}}}); err != nil {
+	if err := os.WriteFile(apps, []byte("not json"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	for _, c := range []struct {
-		doc  string
-		dep  string
-		want bool
-	}{
-		{instance("on-request", testDep, true), testDep, true},
-		{instance("on-request", testDep, true), testApp + "-dep-2", false},
-		{instance("on-request", testDep, false), testDep, false},
-		{instance("stopped", testDep, true), testDep, false},
-		{instance("running", testApp+"-dep-2", true), testDep, false},
-		{"not json", testDep, false},
-	} {
-		write(desired, c.doc)
-		r := &Registry{DesiredPath: desired, AppsPath: apps}
-		app, ok := r.Lookup(testApp, c.dep)
-		if ok != c.want || (ok && (app.Bucket != testBucket || app.Limits.RPS != 5)) {
-			t.Errorf("%s %s: %v %+v", c.doc, c.dep, ok, app)
-		}
+	if _, ok := (&Registry{AppsPath: apps}).Lookup(testApp, oldDep); ok {
+		t.Fatal("served from an unreadable apps file")
 	}
-	write(desired, instance("running", testDep, true))
 	os.Remove(apps)
-	if _, ok := (&Registry{DesiredPath: desired, AppsPath: apps}).Lookup(testApp, testDep); ok {
+	if _, ok := (&Registry{AppsPath: apps}).Lookup(testApp, oldDep); ok {
 		t.Fatal("served without the agent's apps file")
 	}
 }

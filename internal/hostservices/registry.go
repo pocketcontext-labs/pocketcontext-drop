@@ -7,14 +7,18 @@ import (
 	"regexp"
 	"sync"
 	"time"
+
+	"github.com/pocketcontext-labs/pocketcontext-drop/internal/appspec"
 )
 
 // AppsSchema names the file the node agent writes for this process.
 const AppsSchema = "drop.host-services/v1"
 
-// AppsFile is <agent state dir>/host-services.json: the apps whose rendered
-// nibrunner entry enables host services, with what only Drop knows (bucket,
-// region and limits). The agent writes it before desired.json.
+// AppsFile is <agent state dir>/host-services.json: the app deployments
+// that may use host services, with what only Drop knows (bucket, region and
+// limits). The agent writes it before desired.json. An app can have two
+// entries for a moment: its new deployment and the old one whose VM is still
+// stopping.
 type AppsFile struct {
 	Schema string     `json:"schema"`
 	Apps   []AppEntry `json:"apps"`
@@ -44,19 +48,28 @@ var (
 	regionPattern = regexp.MustCompile(`^[a-z]{2}(-[a-z]+)+-[0-9]$`)
 )
 
-// Registry answers Lookup from nibrunner's applied desired.json and the
-// agent's host-services.json, read again when either changes (checked at
-// most once a second). A deployment is current when both name it, its
-// nibrunner entry is not stopped and enables hostServices.s3.
+// Registry answers Lookup from the agent's host-services.json alone, read
+// again when it changes (checked at most once a second). An app's
+// deployment is served exactly while the file lists that pair.
+//
+// The agent decides the lifetime of each entry (docs/agent.md "Host
+// services"): it writes a new deployment's entry before desired.json, keeps an
+// entry while NibRunner reports that deployment's VM alive (also when the
+// desired document says stopped, so the terminate hook can finish its final
+// sync), and drops it once the VM is reported stopped or gone. The registry
+// no longer second-guesses that from desired.json, whose stopped entries
+// carry no hostServices: NibRunner relays guest connections only for VMs it
+// started with hostServices.s3, so a connection always comes from a live VM.
 type Registry struct {
-	DesiredPath string
-	AppsPath    string
+	AppsPath string
 
 	mu      sync.Mutex
 	checked time.Time
-	stamp   [2]fileStamp
-	apps    map[string]App
+	stamp   fileStamp
+	apps    map[appKey]App
 }
+
+type appKey struct{ appID, deploymentID string }
 
 type fileStamp struct {
 	size  int64
@@ -78,48 +91,26 @@ func (r *Registry) Lookup(appID, deploymentID string) (App, bool) {
 	defer r.mu.Unlock()
 	if time.Since(r.checked) >= time.Second {
 		r.checked = time.Now()
-		stamp := [2]fileStamp{stampOf(r.DesiredPath), stampOf(r.AppsPath)}
+		stamp := stampOf(r.AppsPath)
 		if stamp != r.stamp || r.apps == nil {
-			apps, err := load(r.DesiredPath, r.AppsPath)
+			apps, err := load(r.AppsPath)
 			if err != nil {
-				apps = map[string]App{}
+				apps = map[appKey]App{}
 			}
 			r.apps, r.stamp = apps, stamp
 		}
 	}
-	a, ok := r.apps[appID]
-	if !ok || a.DeploymentID != deploymentID {
+	a, ok := r.apps[appKey{appID, deploymentID}]
+	if !ok || deploymentID == "" {
 		return App{}, false
 	}
 	return a, true
 }
 
-// load reads both files; any doubt yields no app at all.
-func load(desiredPath, appsPath string) (map[string]App, error) {
-	raw, err := os.ReadFile(desiredPath)
-	if err != nil {
-		return nil, err
-	}
-	var desired struct {
-		Instances []struct {
-			AppID        string `json:"appId"`
-			DeploymentID string `json:"deploymentId"`
-			DesiredState string `json:"desiredState"`
-			HostServices *struct {
-				S3 bool `json:"s3"`
-			} `json:"hostServices"`
-		} `json:"instances"`
-	}
-	if err := json.Unmarshal(raw, &desired); err != nil {
-		return nil, err
-	}
-	running := map[string]string{}
-	for _, i := range desired.Instances {
-		if i.DesiredState != "stopped" && i.HostServices != nil && i.HostServices.S3 {
-			running[i.AppID] = i.DeploymentID
-		}
-	}
-	raw, err = os.ReadFile(appsPath)
+// load reads the agent's file; any doubt yields no app at all, and an entry
+// that fails a check is left out alone.
+func load(appsPath string) (map[appKey]App, error) {
+	raw, err := os.ReadFile(appsPath)
 	if err != nil {
 		return nil, err
 	}
@@ -127,14 +118,14 @@ func load(desiredPath, appsPath string) (map[string]App, error) {
 	if err := json.Unmarshal(raw, &f); err != nil || f.Schema != AppsSchema {
 		return nil, errors.New("invalid host services apps file")
 	}
-	apps := map[string]App{}
+	apps := map[appKey]App{}
 	for _, e := range f.Apps {
 		if !appIDPattern.MatchString(e.AppID) || !bucketPattern.MatchString(e.Bucket) || !regionPattern.MatchString(e.Region) ||
-			running[e.AppID] != e.DeploymentID || e.DeploymentID == "" {
+			!appspec.DeploymentIDOK(e.AppID, e.DeploymentID) {
 			continue
 		}
 		l := e.Limits
-		apps[e.AppID] = App{AppID: e.AppID, DeploymentID: e.DeploymentID, Bucket: e.Bucket, Region: e.Region, Limits: Limits{
+		apps[appKey{e.AppID, e.DeploymentID}] = App{AppID: e.AppID, DeploymentID: e.DeploymentID, Bucket: e.Bucket, Region: e.Region, Limits: Limits{
 			RPS: float64(l.RPS), Burst: l.Burst, MaxObjectBytes: l.MaxObjectBytes, StoredBytesQuota: l.StoredBytesQuota, MonthlyBytesOut: l.MonthlyBytesOut,
 		}}
 	}
