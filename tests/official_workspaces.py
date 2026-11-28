@@ -260,7 +260,7 @@ def run(args, root):
             operation(
                 server,
                 user,
-                "workspace.create",
+                "catalog.install",
                 product=r[1],
                 name="Disposable " + r[1],
                 multiplier=size,
@@ -285,7 +285,7 @@ def run(args, root):
                 operation(
                     server,
                     users[index],
-                    "workspace.upgrade",
+                    "app.upgrade",
                     app=app["id"],
                     sha256=release[3],
                 )
@@ -293,7 +293,7 @@ def run(args, root):
                 operation(
                     server,
                     users[index],
-                    "workspace.resize",
+                    "app.resize",
                     app=app["id"],
                     multiplier=2,
                 )

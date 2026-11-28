@@ -19,7 +19,7 @@ type directoryRow struct {
 	Invite    string `db:"invite" json:"invite"`
 	Status    string `db:"status" json:"status"`
 	Role      string `db:"role" json:"role"`
-	Spaces    int    `db:"spaces" json:"workspaces"`
+	Spaces    int    `db:"spaces" json:"apps"`
 	Credits   int64  `db:"credits" json:"microcredits"`
 	Joined    string `db:"joined" json:"joined"`
 	Total     int    `db:"total" json:"-"`
@@ -30,7 +30,7 @@ func userDirectory(c *Ctx, in *dropapi.DirectoryInput) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	if in.Offset < 0 || len(in.Search) > 254 || !slices.Contains([]string{"", "active", "suspended", "waiting", "invited", "revoked", "expired"}, in.Status) || !slices.Contains([]string{"", "admin", "developer", "user"}, in.Role) || !slices.Contains([]string{"", "yes", "no"}, in.Workspaces) || !slices.Contains([]string{"", "yes", "no"}, in.Credits) {
+	if in.Offset < 0 || len(in.Search) > 254 || !slices.Contains([]string{"", "active", "suspended", "waiting", "invited", "revoked", "expired"}, in.Status) || !slices.Contains([]string{"", "admin", "developer", "user"}, in.Role) || !slices.Contains([]string{"", "yes", "no"}, in.Apps) || !slices.Contains([]string{"", "yes", "no"}, in.Credits) {
 		return nil, Invalid("filters", "Choose a supported directory filter.")
 	}
 	// Include direct invites, established accounts without waitlist records,
@@ -54,7 +54,7 @@ func userDirectory(c *Ctx, in *dropapi.DirectoryInput) (any, error) {
 	SELECT *,email={:ownerEmail} owner,COUNT(*) OVER() total FROM directory WHERE (instr(email,{:search}) OR instr(account,{:search}))
 	AND (status={:status} OR {:status}='') AND (role={:role} OR {:role}='')
 	AND ({:spaces}='' OR (spaces>0)=({:spaces}='yes')) AND ({:funds}='' OR (credits>0)=({:funds}='yes'))
-	ORDER BY joined,email LIMIT {:limit} OFFSET {:offset}`).Bind(dbx.Params{"viewer": c.Auth.Id, "ownerEmail": accountsOf(c.App).owner, "search": strings.ToLower(strings.TrimSpace(in.Search)), "status": in.Status, "role": in.Role, "spaces": in.Workspaces, "funds": in.Credits, "limit": limit, "offset": in.Offset}).All(&rows)
+	ORDER BY joined,email LIMIT {:limit} OFFSET {:offset}`).Bind(dbx.Params{"viewer": c.Auth.Id, "ownerEmail": accountsOf(c.App).owner, "search": strings.ToLower(strings.TrimSpace(in.Search)), "status": in.Status, "role": in.Role, "spaces": in.Apps, "funds": in.Credits, "limit": limit, "offset": in.Offset}).All(&rows)
 	total := 0
 	if len(rows) > 0 {
 		total = rows[0].Total

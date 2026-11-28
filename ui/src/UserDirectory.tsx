@@ -12,7 +12,7 @@ type DirectoryUser = {
   email: string;
   role: Role;
   status: string;
-  workspaces: number;
+  apps: number;
   microcredits: number;
   joined: string;
 };
@@ -20,7 +20,7 @@ const initialFilters = {
   search: "",
   status: "",
   role: "",
-  workspaces: "",
+  apps: "",
   credits: "",
 };
 const pageSize = 25;
@@ -198,7 +198,7 @@ export default function UserDirectory({
           [
             ["status", "Status", statuses],
             ["role", "Role", accountRoles],
-            ["workspaces", "Has apps", ["yes", "no"]],
+            ["apps", "Has apps", ["yes", "no"]],
             ["credits", "Has credits", ["yes", "no"]],
           ] as const
         ).map(([key, label, options]) => (
@@ -387,7 +387,7 @@ export default function UserDirectory({
                         </span>
                       </td>
                       <td>{r.role}</td>
-                      <td>{r.workspaces}</td>
+                      <td>{r.apps}</td>
                       <td>
                         <CreditCell user={r} editable={me.admin} refresh={() => setRevision(n => n + 1)} />
                       </td>

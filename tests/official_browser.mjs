@@ -133,7 +133,7 @@ try {
     const creation = page.waitForResponse(
       (r) =>
         r.url().endsWith("/api/drop/op") &&
-        r.request().postDataJSON()?.op === "workspace.create",
+        r.request().postDataJSON()?.op === "catalog.install",
     );
     await page.getByRole("button", { name: "Create app" }).click();
     const result = await (await creation).json();

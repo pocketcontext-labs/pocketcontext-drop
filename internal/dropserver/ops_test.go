@@ -214,7 +214,7 @@ func TestHostedRoleBoundaries(t *testing.T) {
 			wantError(t, h.Op(token, op, nil), 403, "forbidden")
 		}
 	}
-	wantError(t, h.Op(admin, "workspace.create", nil), 403, "forbidden")
+	wantError(t, h.Op(admin, "catalog.install", nil), 403, "forbidden")
 	wantError(t, h.Op(admin, "user.set", map[string]any{"user": h.Owner().Id, "role": "developer"}), 403, "forbidden")
 	for _, role := range []string{"developer", "user"} {
 		target := map[string]any{"user": member.Id, "role": role}

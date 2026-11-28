@@ -28,7 +28,7 @@ func TestVolumeDowngradeReasons(t *testing.T) {
 	dropserver.SetAgentClock(h.App, func() time.Time { return now })
 	check := func(reason string) {
 		t.Helper()
-		r := h.Op(user, "workspace.resize", map[string]any{"app": app.Id, "multiplier": 1})
+		r := h.Op(user, "app.resize", map[string]any{"app": app.Id, "multiplier": 1})
 		wantError(t, r, 409, dropapi.CodeDiskLocked)
 		if !strings.Contains(r.Error["message"].(string), reason) {
 			t.Fatal(r.Raw)

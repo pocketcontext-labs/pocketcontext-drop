@@ -258,7 +258,7 @@ func (p mcpProfile) writeNames() []string {
 	if !p.official {
 		return dropapi.MCPWriteNames(p.role)
 	}
-	names := []string{"workspace.create", "workspace.resize", "workspace.upgrade"}
+	names := []string{"catalog.install", "app.resize", "app.upgrade"}
 	for _, spec := range dropapi.Specs() {
 		if p.role == dropapi.RoleDeveloper && (strings.HasPrefix(spec.Name, "developer.") || spec.PrivateOwnerWrite()) && spec.MCP && spec.Allows(p.role) && !slices.Contains(names, spec.Name) {
 			names = append(names, spec.Name)

@@ -130,7 +130,7 @@ export function CreateWorkspace({ catalog, loadError, releaseSelection = true, p
               const settings = {name: name.trim(), multiplier: size};
               const r = privateBuild
                 ? await op<{app: App}>("developer.build_create", { ...settings, sha256: selected.sha256 }, key)
-                : await op<{app: App}>("workspace.create", {
+                : await op<{app: App}>("catalog.install", {
                     ...settings, product,
                     ...(releaseSelection && {sha256: selected.sha256}),
                     ...(release?.archived && {allow_archived: true}),
@@ -566,7 +566,7 @@ export function WorkspaceDetail({ app, reload, latest, loadError, children }: {
                 disabled={busy}
                 onClick={() =>
                   void mutate(() =>
-                    op("workspace.upgrade", {
+                    op("app.upgrade", {
                       app: app.id,
                       sha256: latest.sha256,
                     }),
@@ -594,7 +594,7 @@ export function WorkspaceDetail({ app, reload, latest, loadError, children }: {
           disabled={busy || app.archived || resizing || (size === app.memory_mib / 256 && (!app.disk_resize_supported || size * 2048 === app.disk_mib))}
           onClick={() =>
             void mutate(() =>
-              op("workspace.resize", { app: app.id, multiplier: size }),
+              op("app.resize", { app: app.id, multiplier: size }),
             )
           }
         >

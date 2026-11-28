@@ -102,9 +102,9 @@ var specs = []Spec{
 	{Name: "developer.submit", Role: RoleDeveloper, Input: &CommitSubmission{}, MCP: true, Summary: "Submit an exact GitHub commit for catalog review."},
 	{Name: "catalog.publish", Role: RoleAdmin, Input: &OfficialPublish{}, Summary: "Publish a checked candidate for new apps."},
 	{Name: "catalog.activate", Role: RoleAdmin, Input: &MeInput{}, Summary: "Switch hosted customer deployment to the official catalog."},
-	{Name: "workspace.create", Role: RoleUser, Input: &WorkspaceCreate{}, MCP: true, Summary: "Provision an official app at a selected size."},
-	{Name: "workspace.resize", Role: RoleUser, Input: &WorkspaceResize{}, MCP: true, Summary: "Change app resources and resize the disk on a supported node."},
-	{Name: "workspace.upgrade", Role: RoleUser, Input: &WorkspaceUpgrade{}, MCP: true, Summary: "Install the reviewed current official release on one app."},
+	{Name: "catalog.install", Role: RoleUser, Input: &CatalogInstall{}, MCP: true, Summary: "Provision an official app at a selected size."},
+	{Name: "app.resize", Role: RoleUser, Input: &AppResize{}, MCP: true, Summary: "Change app resources and resize the disk on a supported node."},
+	{Name: "app.upgrade", Role: RoleUser, Input: &AppUpgrade{}, MCP: true, Summary: "Install the reviewed current official release on one app."},
 	{Name: "user.directory", Role: RoleAdmin, Input: &DirectoryInput{}, Read: true, Summary: "Search users and access requests with filters and pagination."},
 
 	{Name: "credits.accounts", Role: RoleAdmin, Read: true, Input: &CreditAccountListInput{}, Summary: "List account balances and simulated purchases for the administrator."},

@@ -16,9 +16,9 @@ export const OPS = [
   "developer.submit",
   "catalog.publish",
   "catalog.activate",
-  "workspace.create",
-  "workspace.resize",
-  "workspace.upgrade",
+  "catalog.install",
+  "app.resize",
+  "app.upgrade",
   "user.directory",
 
   "credits.accounts",

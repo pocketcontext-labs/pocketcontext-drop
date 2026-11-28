@@ -42,7 +42,7 @@ func TestOfficialDiskResizeKeepsSourceUntilMatchingTerminalReceipt(t *testing.T)
 	h.MustOp(admin, "placement.set", map[string]any{"node": "resize-node", "app": id})
 	resize := func(n int) map[string]any {
 		t.Helper()
-		return appOf(t, h.MustOp(user, "workspace.resize", map[string]any{"app": id, "multiplier": n}))
+		return appOf(t, h.MustOp(user, "app.resize", map[string]any{"app": id, "multiplier": n}))
 	}
 	out := resize(4)
 	if out["memory_mib"] != float64(256) || out["disk_mib"] != float64(2048) || out["disk_resize"].(map[string]any)["outcome"] != "pending" {

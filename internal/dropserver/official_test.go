@@ -102,10 +102,10 @@ func TestOfficialWorkspaceLifecycle(t *testing.T) {
 	wantError(t, h.Op(alice, "beta.import_url", map[string]any{"url": "https://example.test/file"}), 403, dropapi.CodeForbidden)
 	create := func(user, product, name string) map[string]any {
 		t.Helper()
-		return appOf(t, h.MustOp(user, "workspace.create", map[string]any{"product": product, "name": name, "multiplier": 1}))
+		return appOf(t, h.MustOp(user, "catalog.install", map[string]any{"product": product, "name": name, "multiplier": 1}))
 	}
-	wantError(t, h.Op(alice, "workspace.create", map[string]any{"product": "crew", "name": "Invalid multiplier", "multiplier": 0}), 400, dropapi.CodeInvalidInput)
-	old := appOf(t, h.MustOp(alice, "workspace.create", map[string]any{"product": "crew", "name": "Historical Crew", "multiplier": 1}))
+	wantError(t, h.Op(alice, "catalog.install", map[string]any{"product": "crew", "name": "Invalid multiplier", "multiplier": 0}), 400, dropapi.CodeInvalidInput)
+	old := appOf(t, h.MustOp(alice, "catalog.install", map[string]any{"product": "crew", "name": "Historical Crew", "multiplier": 1}))
 	for _, op := range []string{"app.start", "app.stop"} {
 		wantError(t, h.Op(alice, op, map[string]any{"app": old["id"]}), 403, dropapi.CodeForbidden)
 		wantError(t, h.Op(bob, op, map[string]any{"app": old["id"]}), 404, dropapi.CodeNotFound)
@@ -113,7 +113,7 @@ func TestOfficialWorkspaceLifecycle(t *testing.T) {
 	if old["disk_mib"] != float64(2048) {
 		t.Fatalf("1× disk: %v", old["disk_mib"])
 	}
-	resized := appOf(t, h.MustOp(alice, "workspace.resize", map[string]any{"app": old["id"], "multiplier": 2}))
+	resized := appOf(t, h.MustOp(alice, "app.resize", map[string]any{"app": old["id"], "multiplier": 2}))
 	if resized["memory_mib"] != float64(512) {
 		t.Fatal(resized)
 	}
@@ -121,8 +121,8 @@ func TestOfficialWorkspaceLifecycle(t *testing.T) {
 	if a["official_product"] != "atlas" || a["name"] != "Research" {
 		t.Fatal(a)
 	}
-	wantError(t, h.Op(bob, "workspace.resize", map[string]any{"app": a["id"], "multiplier": 2}), 404, dropapi.CodeNotFound)
-	a2 := appOf(t, h.MustOp(alice, "workspace.resize", map[string]any{"app": a["id"], "multiplier": 8}))
+	wantError(t, h.Op(bob, "app.resize", map[string]any{"app": a["id"], "multiplier": 2}), 404, dropapi.CodeNotFound)
+	a2 := appOf(t, h.MustOp(alice, "app.resize", map[string]any{"app": a["id"], "multiplier": 8}))
 	if a2["volume_id"] != a["volume_id"] || a2["disk_mib"] != a["disk_mib"] || a2["memory_mib"] != float64(2048) {
 		t.Fatal(a2)
 	}
@@ -138,26 +138,26 @@ func TestOfficialWorkspaceLifecycle(t *testing.T) {
 		t.Fatalf("resize billing units %d: %v", units, err)
 	}
 	// Return to 1× before installing a release that recommends 4×.
-	a1 := appOf(t, h.MustOp(alice, "workspace.resize", map[string]any{"app": a["id"], "multiplier": 1}))
+	a1 := appOf(t, h.MustOp(alice, "app.resize", map[string]any{"app": a["id"], "multiplier": 1}))
 	reportApp(a1, "running")
 	newVersion := stage("atlas", "1.1.0", 3)
 	publish(newVersion, atlas)
 	up := map[string]any{"app": a["id"], "sha256": newVersion}
-	wantError(t, h.Op(bob, "workspace.upgrade", up), 404, dropapi.CodeNotFound)
-	r := h.Op(alice, "workspace.upgrade", up, "upgrade-atlas")
+	wantError(t, h.Op(bob, "app.upgrade", up), 404, dropapi.CodeNotFound)
+	r := h.Op(alice, "app.upgrade", up, "upgrade-atlas")
 	if r.Status != 200 {
 		t.Fatal(r.Raw)
 	}
 	upgraded := appOf(t, r.Result)
-	if got := h.Op(alice, "workspace.upgrade", up, "upgrade-atlas"); got.Status != 200 || !got.Replayed {
+	if got := h.Op(alice, "app.upgrade", up, "upgrade-atlas"); got.Status != 200 || !got.Replayed {
 		t.Fatal(got.Raw)
 	}
 	if upgraded["volume_id"] != a["volume_id"] || upgraded["hostname"] != a["hostname"] || upgraded["installed_version"] != "1.0.0" {
 		t.Fatal(upgraded)
 	}
 	reportApp(upgraded, "failed")
-	wantError(t, h.Op(alice, "workspace.upgrade", map[string]any{"app": a["id"], "sha256": atlas}), 409, "release_changed")
-	retry := appOf(t, h.MustOp(alice, "workspace.upgrade", up))
+	wantError(t, h.Op(alice, "app.upgrade", map[string]any{"app": a["id"], "sha256": atlas}), 409, "release_changed")
+	retry := appOf(t, h.MustOp(alice, "app.upgrade", up))
 	reportApp(retry, "running")
 	if actual := appOf(t, h.MustOp(alice, "app.get", map[string]any{"app": a["id"]})); actual["installed_version"] != "1.1.0" {
 		t.Fatal(actual)
@@ -182,9 +182,9 @@ func TestOfficialWorkspaceLifecycle(t *testing.T) {
 	}
 	_, eve := h.User("eve@example.test", "user")
 	choose := map[string]any{"product": "atlas", "name": "Selected version", "multiplier": 1, "sha256": crew}
-	wantError(t, h.Op(eve, "workspace.create", choose), 409, "release_unavailable")
+	wantError(t, h.Op(eve, "catalog.install", choose), 409, "release_unavailable")
 	choose["sha256"] = newVersion
-	wantError(t, h.Op(eve, "workspace.create", choose), 409, "release_archived")
+	wantError(t, h.Op(eve, "catalog.install", choose), 409, "release_archived")
 	for _, token := range []string{eve, admin} {
 		options := map[string]any{"all_versions": true, "include_archived": true}
 		results := h.MustOp(token, "catalog.list", options)["releases"].([]any)
@@ -197,7 +197,7 @@ func TestOfficialWorkspaceLifecycle(t *testing.T) {
 		}
 	}
 	choose["allow_archived"] = true
-	if pinned := appOf(t, h.MustOp(eve, "workspace.create", choose)); pinned["beta_sha256"] != newVersion {
+	if pinned := appOf(t, h.MustOp(eve, "catalog.install", choose)); pinned["beta_sha256"] != newVersion {
 		t.Fatal(pinned)
 	}
 	if fallback := create(eve, "atlas", "Default version"); fallback["beta_sha256"] != atlas {
@@ -219,7 +219,7 @@ func TestOfficialWorkspaceLifecycle(t *testing.T) {
 	ref["prefix"] = "renamed"
 	wantError(t, h.Op(admin, "catalog.publish", ref), 409, "prefix_assigned")
 	h.MustOp(admin, "catalog.publish", map[string]any{"sha256": thirdDigest})
-	thirdApp := appOf(t, h.MustOp(bob, "workspace.create", map[string]any{"product": thirdProduct, "name": "New app type", "multiplier": 4}))
+	thirdApp := appOf(t, h.MustOp(bob, "catalog.install", map[string]any{"product": thirdProduct, "name": "New app type", "multiplier": 4}))
 	if !strings.HasPrefix(thirdApp["slug"].(string), "notes-") || thirdApp["official_product"] != thirdProduct {
 		t.Fatal(thirdApp)
 	}
@@ -228,9 +228,9 @@ func TestOfficialWorkspaceLifecycle(t *testing.T) {
 	next := stage(thirdProduct, "1.1.0", 100)
 	wantError(t, h.Op(admin, "catalog.publish", map[string]any{"sha256": next, "upgrade_from": []string{crew}}), 400, dropapi.CodeInvalidInput)
 	publish(next, "")
-	wantError(t, h.Op(bob, "workspace.upgrade", map[string]any{"app": thirdApp["id"], "sha256": next}), 409, "upgrade_unavailable")
+	wantError(t, h.Op(bob, "app.upgrade", map[string]any{"app": thirdApp["id"], "sha256": next}), 409, "upgrade_unavailable")
 	wantError(t, h.Op(alice, "user.directory", nil), 403, dropapi.CodeForbidden)
-	if users := h.MustOp(admin, "user.directory", map[string]any{"search": "alice", "status": "active", "workspaces": "yes", "credits": "no"})["users"].([]any); len(users) != 1 {
+	if users := h.MustOp(admin, "user.directory", map[string]any{"search": "alice", "status": "active", "apps": "yes", "credits": "no"})["users"].([]any); len(users) != 1 {
 		t.Fatal(users)
 	}
 	t.Run("platform backups", func(t *testing.T) {

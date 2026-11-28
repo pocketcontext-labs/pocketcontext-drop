@@ -216,7 +216,7 @@ func backupRestore(c *Ctx, in *dropapi.BackupRestoreInput) (any, error) {
 	}
 	target := b.App
 	if in.NewName != "" {
-		out, err := workspaceCreate(c, &dropapi.WorkspaceCreate{Product: "crew", SHA256: b.Release, Name: in.NewName, Multiplier: b.Multiplier, AllowArchived: true})
+		out, err := catalogInstall(c, &dropapi.CatalogInstall{Product: "crew", SHA256: b.Release, Name: in.NewName, Multiplier: b.Multiplier, AllowArchived: true})
 		if err != nil {
 			return nil, err
 		}

@@ -19,27 +19,27 @@ type CatalogListInput struct {
 	AllVersions     bool `json:"all_versions,omitempty"`
 	IncludeArchived bool `json:"include_archived,omitempty"`
 }
-type WorkspaceCreate struct {
+type CatalogInstall struct {
 	SHA256        string `json:"sha256,omitempty"`
 	AllowArchived bool   `json:"allow_archived,omitempty"`
 	Product       string `json:"product"`
 	Name          string `json:"name"`
 	Multiplier    int    `json:"multiplier"`
 }
-type WorkspaceResize struct {
+type AppResize struct {
 	App        string `json:"app"`
 	Multiplier int    `json:"multiplier"`
 }
-type WorkspaceUpgrade struct {
+type AppUpgrade struct {
 	App    string `json:"app"`
 	SHA256 string `json:"sha256"`
 }
 type DirectoryInput struct {
-	Search     string `json:"search,omitempty"`
-	Status     string `json:"status,omitempty"`
-	Role       string `json:"role,omitempty"`
-	Workspaces string `json:"workspaces,omitempty"`
-	Credits    string `json:"credits,omitempty"`
-	Limit      int    `json:"limit,omitempty"`
-	Offset     int    `json:"offset,omitempty"`
+	Search  string `json:"search,omitempty"`
+	Status  string `json:"status,omitempty"`
+	Role    string `json:"role,omitempty"`
+	Apps    string `json:"apps,omitempty"`
+	Credits string `json:"credits,omitempty"`
+	Limit   int    `json:"limit,omitempty"`
+	Offset  int    `json:"offset,omitempty"`
 }

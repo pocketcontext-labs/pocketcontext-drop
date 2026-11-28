@@ -295,12 +295,12 @@ The source migration preserves existing publications and previously eligible pub
 
 With `catalog.list {all_versions:true}`, customers and administrators see every published version, newest first per product. Add `include_archived:true` to include archived releases. When used alone, `include_archived:true` returns the newest published release per product even if archived. The default customer list shows the latest active release per product. Administrators retain their candidate management view with an empty input.
 
-`workspace.create` optionally accepts `sha256` to pin a published version of the selected product. For an archived digest, also pass `allow_archived:true`. An unavailable digest returns an error. Omitting the digest installs the latest active version.
+`catalog.install` optionally accepts `sha256` to pin a published version of the selected product. For an archived digest, also pass `allow_archived:true`. An unavailable digest returns an error. Omitting the digest installs the latest active version.
 
 Official apps suspend automatically and wake on HTTP requests. Manual `app.start` and `app.stop` return 403 for an official app.
 
-Customers use `catalog.list`, `workspace.create {product,name,multiplier}`,
-`workspace.resize {app,multiplier}` and `workspace.upgrade {app,sha256}`.
+Customers use `catalog.list`, `catalog.install {product,name,multiplier}`,
+`app.resize {app,multiplier}` and `app.upgrade {app,sha256}`.
 Every catalog release supports 1×–8× compute. Manifest resource values guide the recommendation. Creating, resizing and upgrading an app accept any of the eight tiers, subject to node capacity and safe disk resizing. Each unit provides
 256 MiB memory and a quarter vCPU. New catalog apps reserve 2 GiB of persistent disk per unit, independently of the legacy per-account disk quota. On a node reporting `localVolumeResize`, a change of disk size creates a durable resize request. Drop reserves the target resources on that placement while serving and metering the current allocation. The node fences traffic during maintenance. A matching successful receipt applies the new allocation; a refusal keeps the original disk and allocation. Older nodes support compute-only upgrades and refuse a downgrade that needs a smaller disk. A fresh guest filesystem measurement can explain when the data already exceeds the selected tier. Publication affects
 new apps immediately. Existing apps install only the specific

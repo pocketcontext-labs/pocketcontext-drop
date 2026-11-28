@@ -22,9 +22,9 @@ func init() {
 	register("catalog.publish", officialPublish)
 	register("catalog.archive", officialArchive)
 	register("catalog.activate", officialActivate)
-	register("workspace.create", workspaceCreate)
-	register("workspace.resize", workspaceResize)
-	register("workspace.upgrade", workspaceUpgrade)
+	register("catalog.install", catalogInstall)
+	register("app.resize", appResize)
+	register("app.upgrade", appUpgrade)
 }
 
 type officialRelease struct {
@@ -237,7 +237,7 @@ func currentOfficial(app core.App, product string) (officialRelease, error) {
 	return r, err
 }
 
-func selectedOfficial(app core.App, in *dropapi.WorkspaceCreate) (officialRelease, error) {
+func selectedOfficial(app core.App, in *dropapi.CatalogInstall) (officialRelease, error) {
 	if in.SHA256 == "" {
 		return currentOfficial(app, in.Product)
 	}
@@ -253,7 +253,7 @@ func selectedOfficial(app core.App, in *dropapi.WorkspaceCreate) (officialReleas
 	return r, err
 }
 
-func workspaceCreate(c *Ctx, in *dropapi.WorkspaceCreate) (any, error) {
+func catalogInstall(c *Ctx, in *dropapi.CatalogInstall) (any, error) {
 	enabled, err := officialEnabled(c.App)
 	if err != nil {
 		return nil, err
@@ -349,7 +349,7 @@ func installOfficial(c *Ctx, a *core.Record, r officialRelease) (any, error) {
 	return dropapi.AppResult{App: c.appOut(a, nil)}, nil
 }
 
-func workspaceResize(c *Ctx, in *dropapi.WorkspaceResize) (any, error) {
+func appResize(c *Ctx, in *dropapi.AppResize) (any, error) {
 	a, err := c.writableApp(in.App)
 	if err != nil {
 		return nil, err
@@ -400,7 +400,7 @@ func workspaceResize(c *Ctx, in *dropapi.WorkspaceResize) (any, error) {
 	return dropapi.AppResult{App: c.appOut(a, nil)}, nil
 }
 
-func workspaceUpgrade(c *Ctx, in *dropapi.WorkspaceUpgrade) (any, error) {
+func appUpgrade(c *Ctx, in *dropapi.AppUpgrade) (any, error) {
 	a, err := c.writableApp(in.App)
 	if err != nil {
 		return nil, err

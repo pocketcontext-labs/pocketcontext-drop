@@ -79,7 +79,7 @@ func (c *Ctx) writableApp(ref string) (*core.Record, error) {
 	if (c.Spec.Name == "app.start" || c.Spec.Name == "app.stop") && app.GetString("official_product") != "" {
 		return nil, Forbidden("Official apps suspend automatically and wake on HTTP requests.")
 	}
-	if pendingDiskRequest(app) && c.Spec.Name != "workspace.resize" {
+	if pendingDiskRequest(app) && c.Spec.Name != "app.resize" {
 		return nil, resizeBusy()
 	}
 	if app.GetBool("developer_private") && !isDeveloper(c.Auth) {

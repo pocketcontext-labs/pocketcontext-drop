@@ -128,7 +128,7 @@ func testPrivateBuild(t *testing.T, archive bool) {
 	if detail["private_tiered"] != true || detail["installed_version"] != "1.2.3" {
 		t.Fatal(detail)
 	}
-	resized := appOf(t, h.MustOp(dev, "workspace.resize", map[string]any{"app": app["id"], "multiplier": 2}))
+	resized := appOf(t, h.MustOp(dev, "app.resize", map[string]any{"app": app["id"], "multiplier": 2}))
 	if num(resized["memory_mib"]) != 512 || resized["developer_private"] != true {
 		t.Fatal(resized)
 	}

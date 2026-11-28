@@ -116,7 +116,7 @@ func applyDiskReceipt(app core.App, a, p *core.Record, r *dropapi.ResizeObservat
 	if err := app.Save(a); err != nil {
 		return false, err
 	}
-	if err := WriteEvent(app, EventRecord{ActorNode: req.Node, App: a.Id, Action: "workspace.resize." + req.Outcome, Detail: map[string]any{"multiplier": req.Target}}); err != nil {
+	if err := WriteEvent(app, EventRecord{ActorNode: req.Node, App: a.Id, Action: "app.resize." + req.Outcome, Detail: map[string]any{"multiplier": req.Target}}); err != nil {
 		return false, err
 	}
 	return true, nil

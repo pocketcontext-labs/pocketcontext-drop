@@ -273,7 +273,7 @@ export function BetaStatus({
   const retry = async () => {
     setBusy(true);
     try {
-      if(officialDigest)await op("workspace.upgrade",{app:id,sha256:officialDigest});else await dropApi.deployBeta(id, release);
+      if(officialDigest)await op("app.upgrade",{app:id,sha256:officialDigest});else await dropApi.deployBeta(id, release);
       setStatus(undefined);
       setError("");
       setRefresh((x) => x + 1);

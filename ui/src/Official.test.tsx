@@ -40,7 +40,7 @@ it("offers the same resource units for Atlas and creates the named app", async (
   fireEvent.click(screen.getByRole("button", { name: "Create app" }));
   await waitFor(() =>
     expect(ops).toHaveBeenCalledWith(
-      "workspace.create",
+      "catalog.install",
       { product: "atlas", name: "Research", multiplier: 8, sha256: "abc" },
       expect.any(String),
     ),
@@ -77,7 +77,7 @@ it("keeps the combined directory paginated and sends selected filters to the ser
           email: "a@example.test",
           role: "user",
           status: "active",
-          workspaces: 2,
+          apps: 2,
           microcredits: 52000000,
           joined: "2026-11-26 10:00:00.000Z",
         },
@@ -170,7 +170,7 @@ it("deploys an archived version only after the user enables and selects it", asy
   expect(resources.querySelectorAll("option")).toHaveLength(8);
   fireEvent.change(resources, {target: {value: "1"}});
   fireEvent.click(screen.getByRole("button", { name: "Create app" }));
-  await waitFor(() => expect(ops).toHaveBeenCalledWith("workspace.create",
+  await waitFor(() => expect(ops).toHaveBeenCalledWith("catalog.install",
     { product: "crew", name: "My Crew", multiplier: 1, sha256: "older", allow_archived: true }, expect.any(String)));
 });
 
@@ -186,7 +186,7 @@ it("offers both active Crew versions and pins the older selection", async () => 
   expect(release.querySelectorAll("option")).toHaveLength(2);
   fireEvent.change(release, { target: { value: "older" } });
   fireEvent.click(screen.getByRole("button", { name: "Create app" }));
-  await waitFor(() => expect(ops).toHaveBeenCalledWith("workspace.create",
+  await waitFor(() => expect(ops).toHaveBeenCalledWith("catalog.install",
     expect.objectContaining({ sha256: "older" }), expect.any(String)));
 });
 
