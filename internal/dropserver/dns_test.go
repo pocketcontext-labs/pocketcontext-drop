@@ -99,6 +99,10 @@ func TestDNSSyncPointsPlacedAppsAtTheirNodeTunnel(t *testing.T) {
 	// A move follows the app; the other node gains a tunnel.
 	report(t, h, tokenB, withTunnel(hostB, tunnelB))
 	h.MustOp(admin, "placement.set", map[string]any{"app": appOne, "node": "node-two"})
+	if got = sync(); got["app-one."+droptest.AppDomain] != dnsx.Target(tunnelA) {
+		t.Fatalf("records before the fence %v", got)
+	}
+	finishMove(t, h, tokenA, hostA, appOne)
 	got = sync()
 	if len(got) != 2 || got["app-one."+droptest.AppDomain] != dnsx.Target(tunnelB) || got["app-two."+droptest.AppDomain] != dnsx.Target(tunnelB) {
 		t.Fatalf("records after move %v", got)

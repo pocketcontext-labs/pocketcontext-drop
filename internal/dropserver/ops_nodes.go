@@ -243,7 +243,26 @@ func placementOf(app core.App, appID string) (*core.Record, error) {
 
 func placementOut(p, node *core.Record) dropapi.Placement {
 	return dropapi.Placement{App: p.GetString("app"), Node: node.Id, NodeName: node.GetString("name"),
-		Generation: p.GetInt("generation"), Updated: dateString(p, "updated")}
+		Generation: p.GetInt("generation"), Updated: dateString(p, "updated"), MoveSeq: p.GetInt("move_seq")}
+}
+
+// placementOutOf maps a placement with its node and, during a move, its
+// target and deadline (admins only: placement ops are admin operations).
+func placementOutOf(app core.App, p *core.Record) (dropapi.Placement, error) {
+	node, err := app.FindRecordById(dropapi.NodeCollection, p.GetString("node"))
+	if err != nil {
+		return dropapi.Placement{}, err
+	}
+	out := placementOut(p, node)
+	if moving(p) {
+		target, err := app.FindRecordById(dropapi.NodeCollection, p.GetString("moving_to"))
+		if err != nil {
+			return out, err
+		}
+		out.MovingTo, out.MovingToName = target.Id, target.GetString("name")
+		out.MoveDeadline = p.GetDateTime("move_deadline").Time().UTC().Format(time.RFC3339)
+	}
+	return out, nil
 }
 
 // dropReportsElsewhere deletes an app's node reports from nodes other than
@@ -264,6 +283,10 @@ func checkPlacedAppRoom(app core.App, placed *core.Record) error {
 	p, err := placementOf(app, placed.Id)
 	if err != nil || p == nil {
 		return err
+	}
+	if moving(p) {
+		// The target's room was reserved at the app's size when it started.
+		return moveInProgress()
 	}
 	node, err := app.FindRecordById(dropapi.NodeCollection, p.GetString("node"))
 	if err != nil {
@@ -318,7 +341,7 @@ func nodeMemoryRoom(app core.App, node, placed *core.Record) (int, error) {
 			SELECT apps.*, CASE WHEN json_extract(NULLIF(local_resize,''),'$.outcome') = 'pending'
 				THEN json_extract(local_resize,'$.target') ELSE 0 END AS reservation FROM apps
 		) a ON a.id = p.app
-		WHERE p.node = {:node} AND p.app != {:app} AND a.archived = FALSE`).
+		WHERE (p.node = {:node} OR p.moving_to = {:node}) AND p.app != {:app} AND a.archived = FALSE`).
 		Bind(dbx.Params{"node": node.Id, "app": placed.Id}).One(&used)
 	if err != nil {
 		return 0, err
@@ -357,14 +380,28 @@ func placementSet(c *Ctx, in *dropapi.PlacementSetInput) (any, error) {
 	if app.GetBool("developer_private") && jsonMap(node, "versions")[dropapi.CustomPublicIngress] != true {
 		return nil, Conflict(dropapi.CodeNodeUnavailable, "This node does not support public routes for custom apps.")
 	}
+	placement, err := placementOf(c.App, app.Id)
+	if err != nil {
+		return nil, err
+	}
+	if moving(placement) {
+		// One move at a time: repeating it is idempotent, anything else
+		// waits until it commits or aborts.
+		if placement.GetString("moving_to") != node.Id {
+			return nil, moveInProgress()
+		}
+		result := dropapi.PlacementResult{Moving: true, PreviousNode: placement.GetString("node")}
+		if result.Placement, err = placementOutOf(c.App, placement); err != nil {
+			return nil, err
+		}
+		c.Event(Event{App: app.Id, Detail: map[string]any{"node": node.Id, "previous_node": result.PreviousNode,
+			"generation": placement.GetInt("generation"), "moved": false, "moving": true, "move_seq": placement.GetInt("move_seq")}})
+		return result, nil
+	}
 	if node.GetString("state") != dropapi.NodeActive {
 		return nil, Conflict(dropapi.CodeNodeUnavailable, "Node "+node.GetString("name")+" is "+node.GetString("state")+": only an active node takes apps.")
 	}
 	if err := checkNodeRoom(c.App, node, app); err != nil {
-		return nil, err
-	}
-	placement, err := placementOf(c.App, app.Id)
-	if err != nil {
 		return nil, err
 	}
 	result := dropapi.PlacementResult{}
@@ -382,7 +419,16 @@ func placementSet(c *Ctx, in *dropapi.PlacementSetInput) (any, error) {
 		if err := c.App.Save(placement); err != nil {
 			return nil, err
 		}
+	case placement.GetString("node") != node.Id && app.GetString("current_release") != "":
+		// The app may run on its node: a fenced move (moves.go). The
+		// placement, DNS and the target's desired document change only
+		// when the source confirms the app stopped.
+		result.Moving, result.PreviousNode = true, placement.GetString("node")
+		if err := startMove(c.App, placement, node, agentStateOf(c.App).clock()); err != nil {
+			return nil, err
+		}
 	case placement.GetString("node") != node.Id:
+		// Without a release nothing runs on the old node: move at once.
 		result.Moved, result.PreviousNode = true, placement.GetString("node")
 		placement.Set("node", node.Id)
 		placement.Set("generation", placement.GetInt("generation")+1)
@@ -390,8 +436,10 @@ func placementSet(c *Ctx, in *dropapi.PlacementSetInput) (any, error) {
 			return nil, err
 		}
 	}
-	if err := dropReportsElsewhere(c.App, app.Id, node.Id); err != nil {
-		return nil, err
+	if !result.Moving {
+		if err := dropReportsElsewhere(c.App, app.Id, node.Id); err != nil {
+			return nil, err
+		}
 	}
 	// The disk is fixed from now on: the volume is created on the node.
 	if app.GetDateTime("first_placed_at").IsZero() {
@@ -400,10 +448,18 @@ func placementSet(c *Ctx, in *dropapi.PlacementSetInput) (any, error) {
 			return nil, err
 		}
 	}
-	result.Placement = placementOut(placement, node)
+	if result.Placement, err = placementOutOf(c.App, placement); err != nil {
+		return nil, err
+	}
+	// node is the requested node, also for a move that is only starting, so
+	// app.delete finds every node that may hold the app's volume.
 	detail := map[string]any{"node": node.Id, "generation": placement.GetInt("generation"), "moved": result.Moved}
-	if result.Moved {
+	if result.Moved || result.Moving {
 		detail["previous_node"] = result.PreviousNode
+	}
+	if result.Moving {
+		detail["moving"], detail["move_seq"] = true, placement.GetInt("move_seq")
+		detail["move_deadline"] = placement.GetDateTime("move_deadline").Time().UTC().Format(time.RFC3339)
 	}
 	c.Event(Event{App: app.Id, Detail: detail})
 	return result, nil
@@ -425,13 +481,19 @@ func placementClear(c *Ctx, in *dropapi.PlacementClearInput) (any, error) {
 		return nil, NotFound("Placement")
 	}
 	nodeID := placement.GetString("node")
+	detail := map[string]any{"node": nodeID}
+	if moving(placement) {
+		// Clearing ends a move too: the source stops the app (a tombstone)
+		// and the target never received it.
+		detail["moving_to"], detail["move_seq"] = placement.GetString("moving_to"), placement.GetInt("move_seq")
+	}
 	if err := c.App.Delete(placement); err != nil {
 		return nil, err
 	}
 	if err := dropReportsElsewhere(c.App, app.Id, ""); err != nil {
 		return nil, err
 	}
-	c.Event(Event{App: app.Id, Detail: map[string]any{"node": nodeID}})
+	c.Event(Event{App: app.Id, Detail: detail})
 	return dropapi.PlacementClearResult{App: app.Id, ClearedNode: nodeID}, nil
 }
 
@@ -460,6 +522,15 @@ func appStatus(c *Ctx, in *dropapi.StatusInput) (any, error) {
 		out.Placed = true
 		if c.Admin {
 			out.Node = node.GetString("name")
+		}
+		if moving(placement) {
+			out.Moving = true
+			if c.Admin {
+				if target, err := c.App.FindRecordById(dropapi.NodeCollection, placement.GetString("moving_to")); err == nil {
+					out.MovingTo = target.GetString("name")
+				}
+				out.MoveDeadline = placement.GetDateTime("move_deadline").Time().UTC().Format(time.RFC3339)
+			}
 		}
 	}
 	switch {

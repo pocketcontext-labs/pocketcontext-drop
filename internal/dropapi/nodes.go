@@ -129,18 +129,31 @@ type NodeResult struct {
 	Node Node `json:"node"`
 }
 
-// Placement is where one app runs.
+// Placement is where one app runs. During a move (docs/hosting.md#moves)
+// Node is still the source; MovingTo (and MovingToName) is the target,
+// MoveSeq the move's number and MoveDeadline (RFC 3339) when it aborts
+// without the source's fence.
 type Placement struct {
-	App        string `json:"app"`
-	Node       string `json:"node"`
-	NodeName   string `json:"node_name"`
-	Generation int    `json:"generation"`
-	Updated    string `json:"updated"`
+	App          string `json:"app"`
+	Node         string `json:"node"`
+	NodeName     string `json:"node_name"`
+	Generation   int    `json:"generation"`
+	Updated      string `json:"updated"`
+	MovingTo     string `json:"moving_to,omitempty"`
+	MovingToName string `json:"moving_to_name,omitempty"`
+	MoveSeq      int    `json:"move_seq,omitempty"`
+	MoveDeadline string `json:"move_deadline,omitempty"`
 }
 
+// MoveTimeoutSeconds bounds a move: without the source node's fence in this
+// time the control plane aborts it and the app stays on its source.
+const MoveTimeoutSeconds = 120
+
 // PlacementSetInput places an app (any account's, by id or slug) on a node
-// (by id or name). Moving it to another node leaves its data on the old one
-// (no volume moves in v0).
+// (by id or name). The first placement is immediate. Placing an app that is
+// on another node starts a fenced move (docs/hosting.md#moves): the source
+// stops the app and confirms, then the target starts it, restoring its data
+// from the app's replica; the source keeps its volume.
 type PlacementSetInput struct {
 	App  string `json:"app"`
 	Node string `json:"node"`
@@ -153,10 +166,13 @@ type PlacementClearInput struct {
 }
 
 // PlacementResult is the answer of placement.set: Moved is true when the app
-// left another node (PreviousNode).
+// left another node (PreviousNode) at once (it had no release, so nothing
+// could run there); Moving when a fenced move started (or was already under
+// way to the same node) and completes only after the source's fence.
 type PlacementResult struct {
 	Placement    Placement `json:"placement"`
 	Moved        bool      `json:"moved"`
+	Moving       bool      `json:"moving,omitempty"`
 	PreviousNode string    `json:"previous_node,omitempty"`
 }
 
@@ -209,6 +225,11 @@ type Status struct {
 	ConvergedAt          string      `json:"converged_at"`
 	ObservedAt           string      `json:"observed_at"`
 	LastSeen             string      `json:"last_seen"`
+	// Moving is true while the app moves to another node; admins also see
+	// the target's name (MovingTo) and the deadline (RFC 3339).
+	Moving       bool   `json:"moving,omitempty"`
+	MovingTo     string `json:"moving_to,omitempty"`
+	MoveDeadline string `json:"move_deadline,omitempty"`
 }
 
 // Error codes of nodes and placements.
@@ -220,4 +241,5 @@ const (
 	CodeNodeDisabled    = "node_disabled"
 	CodeHostMismatch    = "host_mismatch"
 	CodeDesiredFailed   = "desired_unavailable"
+	CodeMoveInProgress  = "move_in_progress"
 )

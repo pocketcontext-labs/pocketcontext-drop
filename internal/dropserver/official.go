@@ -354,6 +354,11 @@ func appResize(c *Ctx, in *dropapi.AppResize) (any, error) {
 	if err != nil {
 		return nil, err
 	}
+	if p, err := placementOf(c.App, a.Id); err != nil {
+		return nil, err
+	} else if moving(p) {
+		return nil, moveInProgress()
+	}
 	if a.GetString("official_product") == "" && !(a.GetBool("developer_private") && a.GetBool("private_tiered")) {
 		return nil, Invalid("app", "Select an app with resource tiers.")
 	}

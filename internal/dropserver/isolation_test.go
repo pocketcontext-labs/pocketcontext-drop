@@ -46,6 +46,11 @@ import (
 //	             N1's desired document holds only N1's apps; reports about    TestNodeIsolation
 //	             another node's app are ignored; another host is 409
 //	             Crew mailbox snapshot and node isolation through a move       TestCrewSignInProvisioning
+//	             moves: the source reads its placement without the hidden      TestMoveIsolation (moves_test.go)
+//	             move fields, the target nothing of the app until the fence
+//	             commits; placement.moved and placement.move_aborted follow
+//	             the events rules; fences from another node, with another     TestFencedMoveCommits (moves_test.go)
+//	             seq or after the deadline never commit a move
 //	             per-address node sign-in limiter, per-node route limiter     TestNodeSignInRateLimit, TestAgentRouteRateLimit (hardening_test.go)
 //	             a restore invalidates node tokens                            TestHostedRestoreInvalidatesNodeTokens (hardening_test.go)
 //	             host services usage (node_reports.host_usage*): N2's usage   TestHostUsageReports (host_usage_test.go)
@@ -840,6 +845,10 @@ func TestCrewSignInProvisioning(t *testing.T) {
 	h.MustOp(next.Token, "app.set", map[string]any{"app": idA, "memory_mib": 768})
 	assertRecipient(nodeA, alice, updated, true)
 	h.MustOp(admin, "placement.set", map[string]any{"app": idA, "node": "node-two"})
+	if d, _ := desired(t, h, nodeB); len(d.Apps) != 1 {
+		t.Fatal("destination received the app before the source's fence")
+	}
+	finishMove(t, h, nodeA, hostA, idA)
 	if d, _ := desired(t, h, nodeA); len(d.Apps) != 0 {
 		t.Fatal("old node still receives moved app")
 	}

@@ -83,56 +83,71 @@ func serveReport(re *core.RequestEvent, state *agentState) error {
 			memory = m
 		}
 	}
+	applyReport := func(tx core.App) error {
+		fresh, err := tx.FindRecordById(dropapi.NodeCollection, node.Id)
+		if err != nil {
+			return err
+		}
+		if fresh.GetString("state") == dropapi.NodeDisabled || fresh.TokenKey() != node.TokenKey() {
+			return Forbidden("This node no longer has access.")
+		}
+		if len(report.Deleted) > 0 && int64(fresh.GetInt("desired_seq")) == report.DesiredSeq {
+			for _, nib := range report.Deleted {
+				if err := waitExec(tx, "DELETE FROM drop_volume_deletions WHERE node={:node} AND nib={:nib}", dbx.Params{"node": node.Id, "nib": nib}); err != nil {
+					return err
+				}
+			}
+			if _, err := syncNode(tx, fresh); err != nil {
+				return err
+			}
+		}
+		if outcome, err = ingest(tx, true); err != nil {
+			return err
+		}
+		if memory != nil {
+			if err := saveGuestMemory(tx, node.Id, memory, now); err != nil {
+				return err
+			}
+		}
+		if !writeNode {
+			if outcome.resizeFinished {
+				_, err := syncNode(tx, fresh)
+				return err
+			}
+			return nil
+		}
+		publicCustomBefore := jsonMap(fresh, "versions")[dropapi.CustomPublicIngress] == true
+		allocatableBefore := normalizedValue(fresh.Get("allocatable"))
+		nodeFields.apply(fresh, now)
+		if err := tx.Save(fresh); err != nil {
+			return err
+		}
+		// An upgraded agent can switch existing custom apps to the public
+		// route without changing their placement, volume or deployment ID.
+		publicCustomAfter := jsonMap(fresh, "versions")[dropapi.CustomPublicIngress] == true
+		if outcome.resizeFinished || publicCustomBefore != publicCustomAfter || string(allocatableBefore) != string(normalizedValue(fresh.Get("allocatable"))) {
+			_, err = syncNode(tx, fresh)
+		}
+		return err
+	}
 	if memory != nil || writeNode || outcome.changes > 0 || len(report.Deleted) > 0 {
 		err = re.App.RunInTransaction(func(tx core.App) error {
-			fresh, err := tx.FindRecordById(dropapi.NodeCollection, node.Id)
-			if err != nil {
+			if err := applyReport(tx); err != nil {
 				return err
 			}
-			if fresh.GetString("state") == dropapi.NodeDisabled || fresh.TokenKey() != node.TokenKey() {
-				return Forbidden("This node no longer has access.")
+			// A fence that committed or aborted a move changes the desired
+			// documents of both its nodes; synced last, after any save of
+			// this node's record above (moves.go).
+			if len(outcome.moveNodes) > 0 {
+				return syncDesiredSeqs(tx, outcome.moveNodes...)
 			}
-			if len(report.Deleted) > 0 && int64(fresh.GetInt("desired_seq")) == report.DesiredSeq {
-				for _, nib := range report.Deleted {
-					if err := waitExec(tx, "DELETE FROM drop_volume_deletions WHERE node={:node} AND nib={:nib}", dbx.Params{"node": node.Id, "nib": nib}); err != nil {
-						return err
-					}
-				}
-				if _, err := syncNode(tx, fresh); err != nil {
-					return err
-				}
-			}
-			if outcome, err = ingest(tx, true); err != nil {
-				return err
-			}
-			if memory != nil {
-				if err := saveGuestMemory(tx, node.Id, memory, now); err != nil {
-					return err
-				}
-			}
-			if !writeNode {
-				if outcome.resizeFinished {
-					_, err := syncNode(tx, fresh)
-					return err
-				}
-				return nil
-			}
-			publicCustomBefore := jsonMap(fresh, "versions")[dropapi.CustomPublicIngress] == true
-			allocatableBefore := normalizedValue(fresh.Get("allocatable"))
-			nodeFields.apply(fresh, now)
-			if err := tx.Save(fresh); err != nil {
-				return err
-			}
-			// An upgraded agent can switch existing custom apps to the public
-			// route without changing their placement, volume or deployment ID.
-			publicCustomAfter := jsonMap(fresh, "versions")[dropapi.CustomPublicIngress] == true
-			if outcome.resizeFinished || publicCustomBefore != publicCustomAfter || string(allocatableBefore) != string(normalizedValue(fresh.Get("allocatable"))) {
-				_, err = syncNode(tx, fresh)
-			}
-			return err
+			return nil
 		})
 		if err != nil {
 			return writeError(re, err)
+		}
+		if outcome.moved {
+			nudgeDNS(re.App) // the app's record follows the committed move now
 		}
 		if writeNode {
 			state.persisted(node.Id, fingerprint, now)
@@ -259,6 +274,10 @@ func checkReport(r *dropapi.Report) error {
 		if !a.LastHook.Valid() {
 			return reportInvalid(field+".lastHook", "Invalid lifecycle hook result.")
 		}
+		if f := a.Fence; f != nil && (f.Seq < 1 || f.Seq > appspec.MaxDeploymentSeq ||
+			!slices.Contains([]string{"ok", "error", "timeout", "unreachable", dropapi.FenceNoVM}, f.HookOutcome)) {
+			return reportInvalid(field+".fence", "A fence names a positive handoff seq and a hook outcome (ok, error, timeout, unreachable or none).")
+		}
 		if !shortText(a.ConvergedAt, 40) {
 			return reportInvalid(field+".convergedAt", "convergedAt is at most 40 characters.")
 		}
@@ -333,6 +352,10 @@ type reportOutcome struct {
 	resizeFinished    bool
 	accepted, changes int
 	ignored           []string
+	// moveNodes are the nodes whose desired documents a fence changed
+	// (moves.go); moved is true when a move committed (DNS follows).
+	moveNodes []string
+	moved     bool
 }
 
 // ingestApps compares the app reports of node with its node_reports rows
@@ -363,6 +386,11 @@ func ingestApps(app core.App, nodeID string, reports []dropapi.AppReport, now ti
 	if err != nil {
 		return out, err
 	}
+	type fence struct {
+		app   *core.Record
+		fence *dropapi.Fence
+	}
+	var fences []fence
 	for _, r := range reports {
 		appRecord := placed[r.AppID]
 		if appRecord == nil {
@@ -374,6 +402,9 @@ func ingestApps(app core.App, nodeID string, reports []dropapi.AppReport, now ti
 		} else if changed {
 			out.changes++
 			out.resizeFinished = true
+		}
+		if r.Fence != nil {
+			fences = append(fences, fence{appRecord, r.Fence})
 		}
 		privateOutput := appRecord.GetBool("generic_beta") && r.DeploymentID == deploymentID(appRecord)
 		if !privateOutput {
@@ -473,6 +504,20 @@ func ingestApps(app core.App, nodeID string, reports []dropapi.AppReport, now ti
 			if err := WriteEvent(app, EventRecord{ActorNode: nodeID, App: appRecord.Id, Action: "app.phase", Detail: detail}); err != nil {
 				return out, err
 			}
+		}
+	}
+	// A fence for the placement's current move commits or aborts it
+	// (moves.go), after the app's own report is stored; a commit drops this
+	// node's row with the other reports.
+	for _, f := range fences {
+		fenced, err := applyFence(app, nodeID, f.app, byAppPlacement[f.app.Id], f.fence, now, apply)
+		if err != nil {
+			return out, err
+		}
+		if fenced.changed {
+			out.changes++
+			out.moveNodes = append(out.moveNodes, fenced.nodes...)
+			out.moved = out.moved || fenced.committed
 		}
 	}
 	return out, nil

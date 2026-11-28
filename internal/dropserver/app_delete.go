@@ -81,7 +81,8 @@ func deleteApp(c *Ctx, in *dropapi.AppDeleteInput) (any, error) {
  SELECT node FROM placements WHERE app={:app}
  UNION SELECT node FROM node_reports WHERE app={:app}
  UNION SELECT json_extract(detail,'$.node') FROM events WHERE app={:app} AND action IN ('placement.set','placement.clear')
- UNION SELECT json_extract(detail,'$.previous_node') FROM events WHERE app={:app} AND action='placement.set')`, params); err != nil {
+ UNION SELECT json_extract(detail,'$.previous_node') FROM events WHERE app={:app} AND action='placement.set'
+ UNION SELECT json_extract(detail,'$.to') FROM events WHERE app={:app} AND action='placement.moved')`, params); err != nil {
 		return nil, err
 	}
 	// A top-up must never restart an app after its owner confirms deletion.

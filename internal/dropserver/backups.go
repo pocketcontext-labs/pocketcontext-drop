@@ -179,7 +179,7 @@ func queueBackupJob(app core.App, a *core.Record, backup, kind string) (map[stri
 	if err != nil {
 		return nil, err
 	}
-	if p == nil || a.GetString("desired_state") == "stopped" {
+	if p == nil || moving(p) || a.GetString("desired_state") == "stopped" {
 		return nil, Conflict("backup_app_unavailable", "This app must have an active placement.")
 	}
 	job := core.GenerateDefaultRandomId()

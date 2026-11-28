@@ -124,6 +124,11 @@ function Phase({ app }: { app: App }) {
           </span>
         )}
         {status.node && <span className="quiet"> · node {status.node}</span>}
+        {status.moving && (
+          <span className="quiet">
+            {" "}· moving{status.moving_to ? ` to ${status.moving_to}` : " to another node"}
+          </span>
+        )}
       </dd>
       {status.last_hook && <>
         <dt>Last lifecycle hook</dt>
