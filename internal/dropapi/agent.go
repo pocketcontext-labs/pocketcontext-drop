@@ -230,14 +230,14 @@ type AppReport struct {
 	AwakeCounter *AwakeCounter      `json:"awakeCounter,omitempty"`
 	LastHook     *HookResult        `json:"lastHook,omitempty"`
 	// Fence is set once a Handoff app's VM is down and its S3 access is cut.
-	Fence *Fence `json:"fence,omitempty"`
-	AppID        string             `json:"appId"`
-	DeploymentID string             `json:"deploymentId"`
-	Phase        string             `json:"phase"`
-	Message      string             `json:"message"`
-	RestartCount int                `json:"restartCount"`
-	LastExitCode *int               `json:"lastExitCode"`
-	ConvergedAt  string             `json:"convergedAt"`
+	Fence        *Fence `json:"fence,omitempty"`
+	AppID        string `json:"appId"`
+	DeploymentID string `json:"deploymentId"`
+	Phase        string `json:"phase"`
+	Message      string `json:"message"`
+	RestartCount int    `json:"restartCount"`
+	LastExitCode *int   `json:"lastExitCode"`
+	ConvergedAt  string `json:"convergedAt"`
 
 	// Usage is the host services proxy's counters of the app's deployment
 	// (hostservices.go), when the app used it.
