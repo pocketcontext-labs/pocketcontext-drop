@@ -97,7 +97,7 @@ type DesiredApp struct {
 	// move: the move's MoveSeq. The agent stops the app as usual, keeps its
 	// S3 access until NibRunner reports the VM stopped, then cuts it and
 	// reports Fence with the same seq (docs/hosting.md#moves).
-	Handoff int64 `json:"handoff,omitempty"`
+	Handoff int64 `json:"handoff,omitzero"`
 }
 
 // DesiredSecret names one secret version; the agent reads its value from SSM
