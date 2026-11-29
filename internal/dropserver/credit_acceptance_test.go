@@ -248,7 +248,7 @@ func TestExistingManagedCrewEntersTrial(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	for _, table := range []string{"settings", "accounts", "ledger", "s3_receipts", "s3_carry", "meter", "comparison", "local_deploy", "holds", "executions", "compute_carry"} {
+	for _, table := range []string{"settings", "accounts", "ledger", "meter", "comparison", "local_deploy", "holds", "executions", "compute_carry"} {
 		if _, err := db.NewQuery("DROP TABLE drop_credit_" + table).Execute(); err != nil {
 			t.Fatal(err)
 		}
