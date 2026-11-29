@@ -15,6 +15,7 @@ import (
 	"github.com/pocketcontext-labs/pocketcontext-drop/internal/awsx"
 	"github.com/pocketcontext-labs/pocketcontext-drop/internal/dropapi"
 	"github.com/pocketcontext-labs/pocketcontext-drop/internal/manifestprobe"
+	"github.com/pocketcontext-labs/pocketcontext-drop/internal/offlinebudget"
 	"github.com/pocketcontext-labs/pocketcontext-drop/internal/render"
 )
 
@@ -137,6 +138,7 @@ func CheckLocal(cfg Config, limits render.Limits) (*Local, error) {
 
 // Agent is one running `drop agent run`.
 type Agent struct {
+	grants  *offlinebudget.Store
 	cfg     Config
 	version string
 	client  *Client
@@ -206,6 +208,13 @@ func (a *Agent) Run(ctx context.Context) error {
 	local, err := CheckLocal(a.cfg, a.limits(nil))
 	if err != nil {
 		return err
+	}
+	if a.cfg.OfflineGrants {
+		a.grants, err = offlinebudget.Open(a.cfg.StateDir)
+		if err != nil {
+			return err
+		}
+		defer a.grants.Close()
 	}
 	a.hostID = local.HostID
 	state, err := loadState(a.cfg.StatePath())
@@ -442,6 +451,11 @@ func (a *Agent) reconcile(ctx context.Context) (wrote bool, err error) {
 	for _, app := range d.Apps {
 		id := app.AppID
 		localOnly[id] = app.LocalOnly
+		if app.Grant != nil {
+			if a.grants == nil || a.grants.Apply(d.NodeID, id, app.DeploymentID, *app.Grant) != nil {
+				return false, fmt.Errorf("refused offline grant for %s", id)
+			}
+		}
 		if app.Handoff < 0 || (app.Handoff > 0 && app.DesiredState != appspec.StateStopped) {
 			fail(id, app.DeploymentID, "failed", "refused on the node: a handoff needs desiredState stopped")
 			continue

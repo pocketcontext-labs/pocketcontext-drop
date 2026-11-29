@@ -51,6 +51,7 @@ const (
 	// the control plane can point the node's apps at it.
 	EnvTunnelID = "DROP_AGENT_TUNNEL_ID"
 	// EnvManifestProbe turns the node's manifest probes off (false).
+	EnvOfflineGrants           = "DROP_AGENT_OFFLINE_GRANTS"
 	EnvManifestProbe           = "DROP_AGENT_MANIFEST_PROBE"
 	EnvManifestProbeSocket     = "DROP_AGENT_MANIFEST_PROBE_SOCKET"
 	DefaultManifestProbeSocket = "/run/drop-node-manifest-probe.sock"
@@ -109,6 +110,7 @@ type Config struct {
 	// TunnelID is the node's own Cloudflare Tunnel (DROP_AGENT_TUNNEL_ID).
 	TunnelID string
 	// The root-only helper runs NibRunner outside the credentialed agent sandbox.
+	OfflineGrants       bool
 	ManifestProbe       bool
 	ManifestProbeSocket string
 }
@@ -181,6 +183,11 @@ func LoadConfig(getenv func(string) string, o Overrides, needServer bool) (Confi
 	}
 	if !filepath.IsAbs(c.ManifestProbeSocket) {
 		return c, fmt.Errorf("%s must be an absolute path", EnvManifestProbeSocket)
+	}
+	if value := getenv(EnvOfflineGrants); value != "" {
+		if c.OfflineGrants, err = strconv.ParseBool(value); err != nil {
+			return c, fmt.Errorf("%s must be true or false", EnvOfflineGrants)
+		}
 	}
 	c.ManifestProbe = true
 	if value := getenv(EnvManifestProbe); value != "" {

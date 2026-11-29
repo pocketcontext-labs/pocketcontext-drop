@@ -92,6 +92,7 @@ func (d Desired) ComputeContentHash() (string, error) {
 // have no value field.
 type DesiredApp struct {
 	render.App
+	Grant   *OfflineGrant   `json:"grant,omitempty"`
 	Secrets []DesiredSecret `json:"secrets"`
 	// Limits bound the app's S3 traffic through the node's host services
 	// proxy (hostservices.go); nil gives the node's defaults.
