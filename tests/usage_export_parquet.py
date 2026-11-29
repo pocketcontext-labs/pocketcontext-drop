@@ -62,7 +62,7 @@ class ParquetProjection(unittest.TestCase):
                         reportDate=DAY, reportFormat="Parquet", reportVersion="V_1", reportFiles=[part])
         (self.args.expanded if expanded else self.args.lens).write_text(json.dumps(manifest))
 
-    def cur(self, include_small=True):
+    def cur(self, include_small=True, rounding=False):
         arn = f"arn:aws:s3:{REGION}:{ACCOUNT}:prefix/{BUCKET}/"
         def row(resource, usage, cost, split=False):
             return dict(line_item_line_item_type="Usage", line_item_usage_account_id=ACCOUNT,
@@ -79,6 +79,10 @@ class ParquetProjection(unittest.TestCase):
                 row(BUCKET, "EUN1-S3G-DataTransfer-Out-Bytes", 15), row("other", "EUN1-DataTransfer-Out-Bytes", 10)]
         if include_small:
             rows.append(row(arn + SMALL, storage, 0.1, True))
+        if rounding:
+            rows = [row(BUCKET, storage, 0.0000000012),
+                    row(arn + LARGE, storage, 0.0000000006, True),
+                    row(arn + SMALL, storage, 0.0000000006, True)]
         uri = f"s3://{DEST}/cur/part.snappy.parquet"
         path = self.args.root / DEST / "cur/part.snappy.parquet"
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -96,6 +100,12 @@ class ParquetProjection(unittest.TestCase):
         self.assertIn(dict(prefix=SMALL, storage_nanousd=100_000_000, tier1_nanousd=0, tier2_nanousd=0), bundle["cur"])
         self.assertIn(dict(prefix=LARGE, storage_nanousd=600_000_000, tier1_nanousd=0, tier2_nanousd=1000), bundle["cur"])
         self.assertIn("(unattributed)", [row["prefix"] for row in bundle["cur"]])
+
+    def test_split_rounding_preserves_bucket_total(self):
+        self.cur(rounding=True)
+        manifest = json.loads(self.args.cur.read_text())
+        rows, _ = projector.cur_costs(self.args, manifest)
+        self.assertEqual([r["storage_nanousd"] for r in rows], [1, 0])
 
     def test_missing_charged_prefix(self):
         self.cur(include_small=False)

@@ -23,7 +23,7 @@ APP_PREFIX = re.compile(r"d-[a-z0-9]{15}")
 
 
 def local_object(root, bucket, key):
-    if not re.fullmatch(r"[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]", bucket) or key.startswith("/") or ".." in key.split("/"):
+    if not re.fullmatch(r"[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]", bucket) or any(part in ("", ".", "..") for part in key.split("/")):
         raise ValueError("Invalid report object path")
     path = (root / bucket / key).resolve()
     if not key or not path.is_relative_to((root / bucket).resolve()) or not (root / bucket).resolve().is_relative_to(root.resolve()):
@@ -122,7 +122,7 @@ def cur_costs(args, manifest):
         loc = urlsplit(uri)
         if loc.scheme != "s3" or not loc.netloc or loc.query or loc.fragment:
             raise ValueError("Invalid CUR delivery URI")
-        path = local_object(args.root, loc.netloc, loc.path.lstrip("/"))
+        path = local_object(args.root, loc.netloc, loc.path.removeprefix("/"))
         for row in parquet_rows(path, CUR_COLUMNS):
             count += 1
             stamp = row["line_item_usage_start_date"]
@@ -165,12 +165,17 @@ def cur_costs(args, manifest):
         raise ValueError("Bucket charges and CUR prefix split totals disagree")
     if count != manifest["additionalInfo"]["rowCount"] or not costs:
         raise ValueError("Incomplete CUR delivery or no prefix split costs for the bucket and day")
-    projection = []
-    for prefix, amounts in sorted(costs.items()):
-        row = {"prefix": prefix}
-        for category in ("storage_nanousd", "tier1_nanousd", "tier2_nanousd"):
-            row[category] = nanodollars(amounts[category])
-        projection.append(row)
+    projection = [{"prefix": prefix} for prefix in sorted(costs)]
+    for category in ("storage_nanousd", "tier1_nanousd", "tier2_nanousd"):
+        # Allocate fractional nanodollars once, preserving the provider bucket total.
+        scaled = [costs[row["prefix"]][category] * 10**9 for row in projection]
+        whole = [int(amount) for amount in scaled]
+        remaining = nanodollars(parent_totals[category]) - sum(whole)
+        order = sorted(range(len(whole)), key=lambda i: whole[i] - scaled[i])
+        for i in order[:remaining]:
+            whole[i] += 1
+        for row, amount in zip(projection, whole, strict=True):
+            row[category] = amount
     return projection, nanodollars(eligible_egress)
 
 

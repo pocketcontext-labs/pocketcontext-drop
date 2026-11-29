@@ -6,6 +6,14 @@ Local grants authorize S3 during the private beta. Drop covers platform-funded d
 - Use a CUR 2.0 Data Exports execution with whole-day coverage, resource IDs, S3 split cost allocation at prefix depth one, USD billing, bucket lines and prefix lines. Keep the complete execution, including unassigned prefixes. Select every column in `CUR_COLUMNS` in the script. Preserve all rows for these measures. The local manifest and its files must come from one execution. Prefer create-new report delivery or record exact S3 VersionIds when copying an overwritten delivery. The CUR manifest supplies row counts and execution identity. It provides no object checksum. [AWS CUR manifest](https://docs.aws.amazon.com/cur/latest/userguide/dataexports-manifest.html) · [AWS split allocation example](https://docs.aws.amazon.com/cur/latest/userguide/example-split-cost-allocation-data-s3.html)
 - Mirror each manifest-listed object under `reports/BUCKET/KEY`. The files on disk retain their native Parquet compression. Supply the expected dashboard ID and the configured payer export ARN. Each source revision is a positive monotonically increasing integer assigned to a verified delivery. Keep the same revision when replaying it. A replacement of either the standard or expanded report advances the Lens revision. Preserve the original manifests and source revision mapping for audit.
 
+## Automated beta imports
+
+The Stockholm writer runs `daily_report_import.py` twice an hour. It checks for a closed UTC day with both Lens manifests and a subsequent CUR delivery for the matching billing month. The worker submits the projection through the local admin operation `usage.import_daily`. Subsequent deliveries can revise the evidence for an earlier day.
+
+The daily receipt in `/var/lib/drop-daily-import/YYYY-MM-DD.json` records the provider manifests, CUR execution, projection and a comparison for a small active app. Review the app prefix, AWS costs, transferred bytes and available Drop access-log hours before signing off. A missing comparison or a difference stays pending. Importing evidence and recording a match both leave beta days platform-funded. Enrollment and settlement are separate administrative operations.
+
+## Manual projection
+
 Run from the repository, substituting the verified identities, date and revisions.
 
 ```sh

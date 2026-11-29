@@ -49,8 +49,9 @@ jobs:
       - name: Synthetic daily AWS Parquet reports
         run: |
           python3 -m venv "$RUNNER_TEMP/daily-export"
-          "$RUNNER_TEMP/daily-export/bin/pip" install --only-binary=:all: pyarrow==21.0.0
+          "$RUNNER_TEMP/daily-export/bin/pip" install --only-binary=:all: pyarrow==21.0.0 boto3==1.44.13
           "$RUNNER_TEMP/daily-export/bin/python" tests/usage_export_parquet.py
+          "$RUNNER_TEMP/daily-export/bin/python" tests/daily_report_import.py
       - name: Build the binary
         run: |
           CGO_ENABLED=1 go build -trimpath -tags "$(cat build-tags.txt)" -o bin/drop ./cmd/drop
