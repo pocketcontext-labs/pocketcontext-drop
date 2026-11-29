@@ -26,6 +26,7 @@ type AppsFile struct {
 
 // AppEntry is one app of AppsFile.
 type AppEntry struct {
+	GrantID      string     `json:"grantId,omitempty"`
 	AppID        string     `json:"appId"`
 	DeploymentID string     `json:"deploymentId"`
 	Bucket       string     `json:"bucket"`
@@ -125,7 +126,7 @@ func load(appsPath string) (map[appKey]App, error) {
 			continue
 		}
 		l := e.Limits
-		apps[appKey{e.AppID, e.DeploymentID}] = App{AppID: e.AppID, DeploymentID: e.DeploymentID, Bucket: e.Bucket, Region: e.Region, Limits: Limits{
+		apps[appKey{e.AppID, e.DeploymentID}] = App{GrantID: e.GrantID, AppID: e.AppID, DeploymentID: e.DeploymentID, Bucket: e.Bucket, Region: e.Region, Limits: Limits{
 			RPS: float64(l.RPS), Burst: l.Burst, MaxObjectBytes: l.MaxObjectBytes, StoredBytesQuota: l.StoredBytesQuota, MonthlyBytesOut: l.MonthlyBytesOut,
 		}}
 	}

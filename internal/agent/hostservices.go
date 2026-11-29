@@ -24,6 +24,7 @@ import (
 	"github.com/pocketcontext-labs/pocketcontext-drop/internal/awsx"
 	"github.com/pocketcontext-labs/pocketcontext-drop/internal/dropapi"
 	"github.com/pocketcontext-labs/pocketcontext-drop/internal/hostservices"
+	"github.com/pocketcontext-labs/pocketcontext-drop/internal/offlinebudget"
 	"github.com/pocketcontext-labs/pocketcontext-drop/internal/render"
 )
 
@@ -269,6 +270,14 @@ func runHostServices(ctx context.Context, c HostServicesConfig, signer *workload
 	region := c.STSRegion
 	creds := &stsSessions{signer: signer, region: region, endpoint: c.STSEndpoint, client: client, now: time.Now}
 	srv.Proxy = &hostservices.Proxy{Budget: c.budget, Upstream: hostservices.Upstream{Endpoint: c.S3Endpoint, Client: client}, Creds: creds, Usage: usage, Logf: logf}
+	if c.nodeConfig.OfflineGrants {
+		store, err := offlinebudget.Open(c.StateDir)
+		if err != nil {
+			return err
+		}
+		defer store.Close()
+		srv.Proxy.LocalBudget = store
+	}
 	flushed := make(chan struct{})
 	go func() {
 		defer close(flushed)
@@ -296,6 +305,9 @@ func runHostServices(ctx context.Context, c HostServicesConfig, signer *workload
 // hostAppEntry is the host-services.json entry of one rendered app.
 func hostAppEntry(app dropapi.DesiredApp) hostservices.AppEntry {
 	e := hostservices.AppEntry{AppID: app.AppID, DeploymentID: app.DeploymentID, Bucket: app.CrewReplicaBucket, Region: app.AWSRegion}
+	if app.Grant != nil {
+		e.GrantID = app.Grant.ID
+	}
 	if l := app.Limits; l != nil {
 		e.Limits = hostservices.FileLimits{RPS: l.RPS, Burst: l.Burst, MaxObjectBytes: l.MaxObjectBytes, StoredBytesQuota: l.StoredBytesQuota, MonthlyBytesOut: l.MonthlyBytesOut}
 	}

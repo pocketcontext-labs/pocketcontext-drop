@@ -52,19 +52,11 @@ func (p *Proxy) upstreamClient() *http.Client {
 // it. Quota inventory calls use the same path. The node supplies the marker,
 // which is visible in provider access logs, never the guest.
 func (p *Proxy) exchange(out *http.Request, app App, op Op, limit int64) (*http.Response, error) {
-	if p.Budget == nil {
-		return nil, errors.New("storage budget service unavailable")
-	}
-	var id [16]byte
-	if _, err := rand.Read(id[:]); err != nil {
-		return nil, err
-	}
-	grant := dropapi.StorageBudget{Schema: dropapi.StorageBudgetSchema, Action: "reserve", Token: hex.EncodeToString(id[:]), App: app.AppID, Deployment: app.DeploymentID, Class: op.Class(), Bytes: limit}
-	if err := p.Budget(out.Context(), grant); err != nil {
+	observe, err := p.reserveExchange(out, app, op, limit)
+	if err != nil {
 		p.Usage.deployment(app.AppID, app.DeploymentID).update(func(c *Counters) { c.BudgetRefusals++ })
 		return nil, err
 	}
-	out.Header.Set("User-Agent", dropapi.StorageMarker+grant.Token)
 	resp, err := p.upstreamClient().Do(out)
 	if err != nil {
 		// Ambiguous delivery leaves the hold for provider reconciliation.
@@ -79,15 +71,45 @@ func (p *Proxy) exchange(out *http.Request, app App, op Op, limit int64) (*http.
 		expected = 0
 	}
 	resp.Body = &budgetBody{ReadCloser: resp.Body, remaining: limit, expected: expected, observe: func(n int64) {
-		grant.Action = "observed"
-		grant.Bytes = n
-		ctx, cancel := context.WithTimeout(context.WithoutCancel(out.Context()), 5*time.Second)
-		defer cancel()
-		if err := p.Budget(ctx, grant); err != nil {
+		if observe(n) != nil {
 			p.logf("host services: %s: storage usage awaits provider settlement", app.AppID)
 		}
 	}}
 	return resp, nil
+}
+
+func (p *Proxy) reserveExchange(out *http.Request, app App, op Op, limit int64) (func(int64) error, error) {
+	if app.GrantID != "" {
+		if p.LocalBudget == nil {
+			return nil, errors.New("local storage budget unavailable")
+		}
+		write := op == OpUploadPart || op == OpPutObject
+		var size int64
+		if write {
+			size = out.ContentLength
+		}
+		out.Header.Set("User-Agent", "drop-grant-s3")
+		return p.LocalBudget.ReserveExchange(app.GrantID, app.AppID, app.DeploymentID, op.Class(), limit, size, write)
+	}
+	if p.Budget == nil {
+		return nil, errors.New("storage budget service unavailable")
+	}
+	var id [16]byte
+	if _, err := rand.Read(id[:]); err != nil {
+		return nil, err
+	}
+	grant := dropapi.StorageBudget{Schema: dropapi.StorageBudgetSchema, Action: "reserve", Token: hex.EncodeToString(id[:]), App: app.AppID, Deployment: app.DeploymentID, Class: op.Class(), Bytes: limit}
+	if err := p.Budget(out.Context(), grant); err != nil {
+		return nil, err
+	}
+	out.Header.Set("User-Agent", dropapi.StorageMarker+grant.Token)
+	return func(n int64) error {
+		grant.Action = "observed"
+		grant.Bytes = n
+		ctx, cancel := context.WithTimeout(context.WithoutCancel(out.Context()), 5*time.Second)
+		defer cancel()
+		return p.Budget(ctx, grant)
+	}, nil
 }
 
 type budgetBody struct {

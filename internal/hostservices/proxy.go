@@ -18,6 +18,7 @@ import (
 // App is one app the proxy serves: its current deployment, replica bucket
 // and limits, as the node agent last applied them.
 type App struct {
+	GrantID      string
 	AppID        string
 	DeploymentID string
 	Bucket       string
@@ -62,6 +63,9 @@ type Credentials interface {
 
 // Proxy is the S3 proxy shared by every app on the node.
 type Proxy struct {
+	LocalBudget interface {
+		ReserveExchange(id, app, deployment, class string, ceiling, stored int64, writesVersion bool) (func(int64) error, error)
+	}
 	Budget   Budget
 	Upstream Upstream
 	Creds    Credentials
