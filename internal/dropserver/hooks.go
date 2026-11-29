@@ -60,6 +60,9 @@ func Hooks() appserver.Hooks {
 			if err := ensureOwnerAdmin(e.App); err != nil {
 				return err
 			}
+			if err := releaseRetiredStorageHolds(e.App); err != nil {
+				return err
+			}
 			startPlatformCredentials(e.App)
 			return nil
 		},

@@ -27,9 +27,6 @@ func retentionBlocked(app core.App, id string) (bool, error) {
 
 func runRetention(ctx context.Context, app core.App) {
 	s := servicesOf(app)
-	if s.RetentionGrace <= 0 || s.Replica == nil {
-		return
-	}
 	tick := time.NewTicker(time.Minute)
 	defer tick.Stop()
 	for {
@@ -45,6 +42,9 @@ func runRetention(ctx context.Context, app core.App) {
 }
 
 func maintainRetention(ctx context.Context, app core.App, s Services, now time.Time) error {
+	if err := releasePlatformHolds(app, now); err != nil {
+		return err
+	}
 	if s.RetentionGrace <= 0 || s.OfflineRetentionDays != 7 || s.Replica == nil || s.CrewReplicaBucket == "" || s.CrewReplicaBucket != s.UsageConfig.ReplicaBucket {
 		return nil
 	}
@@ -52,7 +52,7 @@ func maintainRetention(ctx context.Context, app core.App, s Services, now time.T
 	err := waitExec(app, `INSERT OR IGNORE INTO drop_retention(app,owner,bucket,due)
  SELECT g.app,g.owner,{:bucket},MIN(g.ends)+604800 FROM drop_offline_grants g
  JOIN drop_export_enrollment e ON e.app=g.app AND e.owner=g.owner JOIN apps a ON a.id=g.app AND a.owner=g.owner
- WHERE g.node!='retention' AND g.s3_cap>0 GROUP BY g.app,g.owner`, dbx.Params{"bucket": s.CrewReplicaBucket})
+ WHERE g.node!='retention' AND g.platform_funded=0 AND g.s3_cap>0 GROUP BY g.app,g.owner`, dbx.Params{"bucket": s.CrewReplicaBucket})
 	if err != nil {
 		return err
 	}
@@ -154,9 +154,32 @@ func decideRetention(tx core.App, s Services, id string, now time.Time, allowDel
 	if nib != "d-"+id {
 		return fmt.Errorf("unexpected replica identity")
 	}
-	if r.State == "deleting" {
-		cmd.action = "delete"
+	// During a platform-funded interval no customer renewal or purge is due.
+	day := now.UTC().Truncate(24 * time.Hour)
+	sponsored, err := platformFundsGrant(tx, id, owner, day)
+	if err != nil {
+		return err
+	}
+	if sponsored {
+		if r.State == "notice" || r.State == "grace" {
+			// Sponsorship cancels a customer renewal that has not reached a
+			// committed delete order. Old fences cannot survive a resumed grant.
+			if err := waitExec(tx, "UPDATE drop_retention SET state='funded',deadline=0 WHERE app={:a}", p); err != nil {
+				return err
+			}
+			if err := waitExec(tx, "DELETE FROM drop_retention_fences WHERE app={:a}", p); err != nil {
+				return err
+			}
+			return syncDesiredSeqs(tx)
+		}
 		return nil
+	}
+	if r.State == "deleting" {
+		ready, err := retentionBillingEvidence(tx, s.CrewReplicaBucket, id, day)
+		if err == nil && ready {
+			cmd.action = "delete"
+		}
+		return err
 	}
 	wallet, err := balanceOf(tx, owner)
 	if err != nil {
@@ -203,6 +226,31 @@ func decideRetention(tx core.App, s Services, id string, now time.Time, allowDel
 		}
 		return nil
 	}
+	// Never translate missing daily reports or temporarily reserved collateral
+	// into a notice or purge order. Top-ups above can still resume access.
+	ready, err := retentionBillingEvidence(tx, s.CrewReplicaBucket, id, day)
+	if err != nil || !ready || wallet.Pending != 0 {
+		return err
+	}
+	// Delayed provider settlement may return enough collateral to renew.
+	// Do not equate a temporarily reserved balance with confirmed exhaustion.
+	var unresolved int64
+	err = tx.DB().NewQuery(`SELECT coalesce(sum((CASE WHEN closed=0 THEN s3_cap ELSE s3_spent END)-s3_charged),0) FROM drop_offline_grants
+         WHERE owner={:o} AND settled=0`).Bind(dbx.Params{"o": owner}).Row(&unresolved)
+	if err != nil {
+		return err
+	}
+	if unresolved > 0 {
+		potential := wallet
+		potential.Reserved -= unresolved
+		recoverable, err := renewalShare(tx, id, owner, now, potential)
+		if err != nil {
+			return err
+		}
+		if recoverable >= amount {
+			return nil
+		}
+	}
 	if r.State == "funded" {
 		// Freeze the last possible write window from any previously issued authority.
 		var safe int64
@@ -230,31 +278,10 @@ func decideRetention(tx core.App, s Services, id string, now time.Time, allowDel
 		return nil
 	}
 	if allowDelete && r.State == "grace" && now.Unix() >= r.Deadline && wallet.Pending == 0 {
-		// A disconnected grant or an ambiguous legacy exchange can still have an
-		// outstanding write. Keep the data until those grants are accounted for.
+		// A disconnected grant can still have an outstanding write.
 		var unsafe bool
-		if err := tx.DB().NewQuery(`SELECT EXISTS(SELECT 1 FROM drop_retention_fences f JOIN drop_offline_grants g ON g.id=f.grant_id WHERE f.app={:a} AND NOT g.closed)
-          OR EXISTS(SELECT 1 FROM drop_storage_reservations WHERE app={:a} AND state IN ('pending','observed'))`).Bind(p).Row(&unsafe); err != nil {
+		if err := tx.DB().NewQuery(`SELECT EXISTS(SELECT 1 FROM drop_retention_fences f JOIN drop_offline_grants g ON g.id=f.grant_id WHERE f.app={:a} AND NOT g.closed)`).Bind(p).Row(&unsafe); err != nil {
 			return err
-		}
-		// Delayed provider settlement may return enough collateral to renew.
-		// Do not equate a temporarily reserved balance with confirmed exhaustion.
-		var unresolved int64
-		err = tx.DB().NewQuery(`SELECT coalesce(sum((CASE WHEN closed=0 THEN s3_cap ELSE s3_spent END)-s3_charged),0) FROM drop_offline_grants
-         WHERE owner={:o} AND settled=0`).Bind(dbx.Params{"o": owner}).Row(&unresolved)
-		if err != nil {
-			return err
-		}
-		if unresolved > 0 {
-			potential := wallet
-			potential.Reserved -= unresolved
-			recoverable, err := renewalShare(tx, id, owner, now, potential)
-			if err != nil {
-				return err
-			}
-			if recoverable >= amount {
-				return nil
-			}
 		}
 		if unsafe {
 			return nil
@@ -266,6 +293,15 @@ func decideRetention(tx core.App, s Services, id string, now time.Time, allowDel
 		cmd.action = "delete"
 	}
 	return nil
+}
+
+// The most recently completed UTC day must cover this app in both reports.
+func retentionBillingEvidence(tx core.App, bucket, id string, day time.Time) (bool, error) {
+	var evidence bool
+	err := tx.DB().NewQuery(`SELECT EXISTS(SELECT 1 FROM drop_daily_prefix_costs r
+ JOIN drop_daily_exports e USING(bucket,day) WHERE r.bucket={:b} AND r.prefix='d-'||{:a} AND r.day={:day} AND r.has_lens=1 AND r.has_cur=1)`).
+		Bind(dbx.Params{"a": id, "b": bucket, "day": day.AddDate(0, 0, -1).Format(time.DateOnly)}).Row(&evidence)
+	return evidence, err
 }
 
 func retentionQuote(tx core.App, bucket, id string, now time.Time, completed int64, price dropapi.CreditSettings) (int64, bool, error) {

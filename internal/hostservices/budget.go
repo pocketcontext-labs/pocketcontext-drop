@@ -1,20 +1,13 @@
 package hostservices
 
 import (
-	"context"
-	"crypto/rand"
-	"encoding/hex"
 	"errors"
 	"io"
 	"net/http"
 	"strconv"
-	"time"
 
-	"github.com/pocketcontext-labs/pocketcontext-drop/internal/dropapi"
 	"github.com/pocketcontext-labs/pocketcontext-drop/internal/usage"
 )
-
-type Budget func(context.Context, dropapi.StorageBudget) error
 
 // A grant pays for exactly one physical S3 exchange. Go's pooled transport
 // may otherwise replay a GET or HEAD after a reused connection drops before
@@ -81,52 +74,31 @@ func (p *Proxy) exchange(out *http.Request, app App, op Op, limit int64) (*http.
 }
 
 func (p *Proxy) reserveExchange(out *http.Request, app App, op Op, limit int64) (func(int64) error, error) {
-	if app.GrantID != "" {
-		if p.LocalBudget == nil {
-			return nil, errors.New("local storage budget unavailable")
-		}
-		write := op == OpUploadPart || op == OpPutObject
-		var size int64
-		if write {
-			size = out.ContentLength
-			if out.Header.Get("Content-Encoding") == "aws-chunked" {
-				var err error
-				size, err = strconv.ParseInt(out.Header.Get("X-Amz-Decoded-Content-Length"), 10, 64)
-				if err != nil || size < 0 {
-					return nil, errors.New("invalid decoded object size")
-				}
-			}
-		}
-		out.Header.Set("User-Agent", usage.OfflineGrantMarker+app.GrantID)
-		if op == OpCompleteUpload {
+	if app.GrantID == "" || p.LocalBudget == nil {
+		return nil, errors.New("local storage budget unavailable")
+	}
+	write := op == OpUploadPart || op == OpPutObject
+	var size int64
+	if write {
+		size = out.ContentLength
+		if out.Header.Get("Content-Encoding") == "aws-chunked" {
 			var err error
-			size, err = strconv.ParseInt(out.Header.Get(multipartSizeHeader), 10, 64)
+			size, err = strconv.ParseInt(out.Header.Get("X-Amz-Decoded-Content-Length"), 10, 64)
 			if err != nil || size < 0 {
-				return nil, errors.New("missing completed object size")
+				return nil, errors.New("invalid decoded object size")
 			}
-			write = true
 		}
-		return p.LocalBudget.ReserveExchange(app.GrantID, app.AppID, app.DeploymentID, op.Class(), limit, size, write)
 	}
-	if p.Budget == nil {
-		return nil, errors.New("storage budget service unavailable")
+	out.Header.Set("User-Agent", usage.OfflineGrantMarker+app.GrantID)
+	if op == OpCompleteUpload {
+		var err error
+		size, err = strconv.ParseInt(out.Header.Get(multipartSizeHeader), 10, 64)
+		if err != nil || size < 0 {
+			return nil, errors.New("missing completed object size")
+		}
+		write = true
 	}
-	var id [16]byte
-	if _, err := rand.Read(id[:]); err != nil {
-		return nil, err
-	}
-	grant := dropapi.StorageBudget{Schema: dropapi.StorageBudgetSchema, Action: "reserve", Token: hex.EncodeToString(id[:]), App: app.AppID, Deployment: app.DeploymentID, Class: op.Class(), Bytes: limit}
-	if err := p.Budget(out.Context(), grant); err != nil {
-		return nil, err
-	}
-	out.Header.Set("User-Agent", dropapi.StorageMarker+grant.Token)
-	return func(n int64) error {
-		grant.Action = "observed"
-		grant.Bytes = n
-		ctx, cancel := context.WithTimeout(context.WithoutCancel(out.Context()), 5*time.Second)
-		defer cancel()
-		return p.Budget(ctx, grant)
-	}, nil
+	return p.LocalBudget.ReserveExchange(app.GrantID, app.AppID, app.DeploymentID, op.Class(), limit, size, write)
 }
 
 type budgetBody struct {

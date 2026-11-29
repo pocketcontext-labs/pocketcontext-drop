@@ -66,7 +66,6 @@ type Proxy struct {
 	LocalBudget interface {
 		ReserveExchange(id, app, deployment, class string, ceiling, stored int64, writesVersion bool) (func(int64) error, error)
 	}
-	Budget   Budget
 	Upstream Upstream
 	Creds    Credentials
 	Usage    *Usage

@@ -30,9 +30,8 @@ type agentState struct {
 	// routes limits each node on the agent routes; signIn limits each client
 	// address on the node sign-in routes (core's hosted budget counts users
 	// accounts only).
-	routes          map[string]*rate.Limiter
-	signIn          *clientLimiter
-	storageRequests *clientLimiter
+	routes map[string]*rate.Limiter
+	signIn *clientLimiter
 	// resume is the barrier and evidence of the reconciliation with the
 	// nodes after a start (resume.go).
 	resume resumeState
@@ -49,7 +48,7 @@ const agentStateKey = "dropAgentState"
 
 func newAgentState() *agentState {
 	return &agentState{now: time.Now, beats: map[string]*beat{}, routes: map[string]*rate.Limiter{},
-		storageRequests: newClientLimiter(100, 200), signIn: newClientLimiter(rate.Every(6*time.Second), 10)}
+		signIn: newClientLimiter(rate.Every(6*time.Second), 10)}
 }
 
 // agentStateOf returns the app's agent state, creating it on first use.

@@ -20,14 +20,6 @@ func enrollDailyExports(c *Ctx, in *dropapi.UsageEnrollDaily) (any, error) {
 		return nil, Invalid("first_day", "Enrollment must begin on a future UTC day.")
 	}
 	p := dbx.Params{"app": app.Id, "owner": app.GetString("owner"), "day": in.FirstDay}
-	var pending int
-	err = c.App.DB().NewQuery("SELECT count(*) FROM drop_storage_reservations WHERE app={:app} AND state IN ('pending','observed')").Bind(p).Row(&pending)
-	if err != nil {
-		return nil, err
-	}
-	if pending != 0 {
-		return nil, Invalid("app", "Unreconciled legacy requests remain.")
-	}
 	if _, err = c.App.DB().NewQuery("INSERT OR IGNORE INTO drop_export_enrollment VALUES({:app},{:owner},{:day})").Bind(p).Execute(); err != nil {
 		return nil, err
 	}
@@ -43,7 +35,7 @@ func enrollDailyExports(c *Ctx, in *dropapi.UsageEnrollDaily) (any, error) {
 }
 
 // dailyExportOwner is the frozen owner for an export-enrolled app and UTC day.
-// A blank owner means the legacy collector remains responsible.
+// A blank owner means the app-day is outside provider settlement.
 func dailyExportOwner(tx core.App, app, day string) (string, error) {
 	var owner string
 	err := tx.DB().NewQuery("SELECT owner FROM drop_export_enrollment WHERE app={:app} AND first_day<={:day}").Bind(dbx.Params{"app": app, "day": day}).Row(&owner)

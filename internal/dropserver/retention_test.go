@@ -42,7 +42,7 @@ func TestCentralReplicaRetention(t *testing.T) {
 			h := droptest.NewHosted(t, droptest.Options{})
 			owner, token := h.User("retention@example.test", "developer")
 			id := deployedApp(t, h, token, "retention", 1)
-			now := time.Now().UTC().Truncate(time.Second)
+			now := time.Now().UTC().Truncate(24 * time.Hour).Add(12 * time.Hour)
 			bucket := "crew-replica-fixture"
 			p := dbx.Params{"a": id, "o": owner.Id, "b": bucket, "n": now.Unix()}
 			sql := func(q string) {
@@ -94,6 +94,14 @@ func TestCentralReplicaRetention(t *testing.T) {
                 VALUES('open',{:o},{:a},'source','old','epoch',{:n}-950400,{:n}-864000,1,1,'{"retentionDays":7}')`)
 			}
 			inventory(now)
+			run(now, true)
+			state("funded") // platform sponsorship suppresses notices even with known inventory
+			t.Setenv("DROP_USAGE_EXPORT_START_DAY", "2020-01-01")
+			run(now, true)
+			state("funded") // a cutover without complete provider evidence is insufficient
+			p["yesterday"] = now.AddDate(0, 0, -1).Format(time.DateOnly)
+			sql("INSERT INTO drop_daily_exports VALUES({:b},{:yesterday},1,1,'lens','cur',0)")
+			sql("INSERT INTO drop_daily_prefix_costs VALUES({:b},{:yesterday},'d-'||{:a},0,0,0,0,0,0,1,1)")
 			run(now, false)
 			state("notice")
 			mailFails = false
@@ -108,6 +116,7 @@ func TestCentralReplicaRetention(t *testing.T) {
 				t.Fatal("early purge")
 			}
 			if renew {
+				sql("DELETE FROM drop_daily_prefix_costs") // missing reports cannot prevent a funded top-up
 				dropserver.SetAgentClock(h.App, func() time.Time { return now.Add(2 * time.Hour) })
 				result := h.Op(h.Token(h.Owner()), "credits.adjust", map[string]any{"account": owner.Id, "microcredits": 1000000000}, "retention-funding")
 				if result.Status != 200 {
@@ -131,6 +140,13 @@ func TestCentralReplicaRetention(t *testing.T) {
 					t.Fatal("deleted with a pre-suspension grant outstanding")
 				}
 				sql("UPDATE drop_offline_grants SET closed=1 WHERE id='open'")
+				sql("UPDATE drop_daily_prefix_costs SET has_cur=0")
+				run(now.Add(2*time.Hour), true)
+				state("grace")
+				if len(store.purged) != 0 {
+					t.Fatal("purged while provider evidence was missing")
+				}
+				sql("UPDATE drop_daily_prefix_costs SET has_cur=1")
 				barrier.set(true)
 				run(now.Add(2*time.Hour), false)
 				state("deleting")

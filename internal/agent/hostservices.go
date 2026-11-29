@@ -62,7 +62,6 @@ func hostServicesEnabled(getenv func(string) string) (bool, error) {
 // HostServicesConfig configures `drop agent host-services`.
 type HostServicesConfig struct {
 	nodeConfig     Config
-	budget         hostservices.Budget
 	identity       identityConfig
 	mailCredential string
 	Desired        string
@@ -202,28 +201,6 @@ func RunHostServices(ctx context.Context, c HostServicesConfig, logf func(string
 	if err != nil {
 		return err
 	}
-	if signer == nil {
-		return runHostServices(ctx, c, nil, nil, logf)
-	}
-	secret, err := ReadSecret(c.nodeConfig.SecretFile)
-	if err != nil {
-		return err
-	}
-	node := NewClient(c.nodeConfig, secret, "storage-proxy")
-	c.budget = func(ctx context.Context, in dropapi.StorageBudget) error {
-		ctx, cancel := context.WithTimeout(ctx, PullTimeout)
-		defer cancel()
-		var out struct {
-			Accepted bool `json:"accepted"`
-		}
-		if err := node.authed(ctx, http.MethodPost, dropapi.AgentReportRoute, in, &out); err != nil {
-			return err
-		}
-		if !out.Accepted {
-			return errors.New("storage budget authorization unavailable")
-		}
-		return nil
-	}
 	return runHostServices(ctx, c, signer, nil, logf)
 }
 
@@ -269,7 +246,7 @@ func runHostServices(ctx context.Context, c HostServicesConfig, signer *workload
 	}
 	region := c.STSRegion
 	creds := &stsSessions{signer: signer, region: region, endpoint: c.STSEndpoint, client: client, now: time.Now}
-	srv.Proxy = &hostservices.Proxy{Budget: c.budget, Upstream: hostservices.Upstream{Endpoint: c.S3Endpoint, Client: client}, Creds: creds, Usage: usage, Logf: logf}
+	srv.Proxy = &hostservices.Proxy{Upstream: hostservices.Upstream{Endpoint: c.S3Endpoint, Client: client}, Creds: creds, Usage: usage, Logf: logf}
 	if c.nodeConfig.OfflineGrants {
 		store, err := offlinebudget.OpenComputeGuard(c.StateDir, c.nodeConfig.OfflineGrantEpoch)
 		if err != nil {

@@ -2,6 +2,8 @@
 
 PocketContext Drop: a private, invite-only service that runs people's apps (one Linux executable each) on a PocketContext-managed host. It builds on the shared library [pocketcontext-core](https://github.com/pocketcontext-labs/pocketcontext-core), pinned to an exact release in `go.mod`, and is one Go executable with nothing else needed at run time: a server on PocketBase with hosted multi-account mode (email sign-in, remote MCP with OAuth) behind a TLS-terminating proxy, a browser reader, a command-line client and an agent skill for Claude Code, Codex and Antigravity.
 
+**[Drop 0.15.0](docs/releases/0.15.0.md)** moves S3 authorization to weighted grants on each node and retires per-request accounting from the control database. Drop covers replica S3 costs on platform-funded beta days.
+
 **[Drop 0.13.1](docs/releases/0.13.1.md)** runs node manifest probes through a dedicated local worker so the credentialed agent can keep its strict service sandbox.
 
 **[Drop 0.13.0](docs/releases/0.13.0.md)** moves manifest inspection to node agents and reconciles with them after a control-plane restart. Operators can enable a Litestream durability barrier and store platform credentials encrypted with AWS KMS. Previous: [Drop 0.12.0](docs/releases/0.12.0.md).

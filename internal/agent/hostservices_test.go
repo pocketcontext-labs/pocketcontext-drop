@@ -34,6 +34,7 @@ import (
 	"github.com/pocketcontext-labs/pocketcontext-drop/internal/dropapi"
 	"github.com/pocketcontext-labs/pocketcontext-drop/internal/hostservices"
 	"github.com/pocketcontext-labs/pocketcontext-drop/internal/leakscan"
+	"github.com/pocketcontext-labs/pocketcontext-drop/internal/offlinebudget"
 )
 
 const (
@@ -267,13 +268,27 @@ func TestHostServicesEndToEnd(t *testing.T) {
 		t.Fatal(err)
 	}
 	state := filepath.Join(dir, "state")
+	ledger, err := offlinebudget.Open(state)
+	if err != nil {
+		t.Fatal(err)
+	}
+	day := time.Now().UTC().Truncate(24 * time.Hour)
+	g := dropapi.OfflineGrant{ID: strings.Repeat("a", 32), Epoch: ledger.Epoch(), Node: "abc123abc123abc", App: hsApp, Deployment: hsDep,
+		Starts: day.Unix(), Ends: day.Add(24 * time.Hour).Unix(), S3: 1000000, ComputeUnits: 1, RetentionDays: 7,
+		Pricing: dropapi.CreditSettings{EuroMicrosPerCredit: 1000000, MarkupPPM: 1000000, EURPerUSDPPM: 1000000}}
+	if err := ledger.Apply(g.Node, hsApp, hsDep, g); err != nil {
+		t.Fatal(err)
+	}
+	if err := ledger.Close(); err != nil {
+		t.Fatal(err)
+	}
 	if err := hostservices.WriteAppsFile(filepath.Join(state, HostServicesAppsFile), []hostservices.AppEntry{{
-		AppID: hsApp, DeploymentID: hsDep, Bucket: hsBucket, Region: "eu-north-1",
+		GrantID: g.ID, AppID: hsApp, DeploymentID: hsDep, Bucket: hsBucket, Region: "eu-north-1",
 		Limits: hostservices.FileLimits{MaxObjectBytes: 1 << 20, StoredBytesQuota: 3 << 20},
 	}}); err != nil {
 		t.Fatal(err)
 	}
-	cfg := HostServicesConfig{budget: func(context.Context, dropapi.StorageBudget) error { return nil }, Desired: desired, StateDir: state, Socket: filepath.Join(dir, "run", "host-services.sock"), PeerUID: uint32(os.Getuid()),
+	cfg := HostServicesConfig{nodeConfig: Config{OfflineGrants: true, OfflineGrantEpoch: g.Epoch}, Desired: desired, StateDir: state, Socket: filepath.Join(dir, "run", "host-services.sock"), PeerUID: uint32(os.Getuid()),
 		S3Endpoint: s3srv.URL, STSEndpoint: stssrv.URL, STSRegion: "eu-north-1"}
 	var logs bytes.Buffer
 	var logMu sync.Mutex

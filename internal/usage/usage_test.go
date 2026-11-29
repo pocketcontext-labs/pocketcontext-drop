@@ -205,7 +205,7 @@ func TestOfflineGrantAccessLogAttribution(t *testing.T) {
 	}
 	hour := HourKey{"d-aaaaaaaaaaaaaaa", "2026-11-25T14:00:00Z"}
 	marked := summary.GrantUsage[hour][grant]
-	if marked.ClassB != 1 || marked.BytesOut != 5 || summary.Hours[hour].ClassB != 2 || len(summary.Budget) != 0 {
+	if marked.ClassB != 1 || marked.BytesOut != 5 || summary.Hours[hour].ClassB != 2 {
 		t.Fatalf("unexpected grant attribution: %+v", summary)
 	}
 }

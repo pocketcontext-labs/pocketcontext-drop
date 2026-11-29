@@ -156,15 +156,13 @@ func TestCreditS3Collection(t *testing.T) {
 	h.Usage.PutObject(data, gz(t, fmt.Sprintf("\"b\",\"%s/db\",\"v1\",\"true\",\"false\",\"1073741824\",\"t\",\"STANDARD\",\"false\"\n", nib)))
 	collect(t, h)
 	collect(t, h)
-	days := time.Date(now.Year(), now.Month()+1, 0, 0, 0, 0, 0, time.UTC).Day()
-	// 2 GETs cost 100 microcredits; a GiB-day costs 2,875,000 / days.
-	expected := 500_000_000 - 100 - 2_875_000/days
+	const expected = 500_000_000
 	view := h.MustOp(token, "credits.get", nil)
 	if n := num(view["state"].(map[string]any)["balance"]); n != expected {
 		t.Fatalf("balance %d, want %d: %+v", n, expected, view)
 	}
-	if len(view["entries"].([]any)) != 3 {
-		t.Fatal("duplicate or missing charges", view)
+	if len(view["entries"].([]any)) != 1 {
+		t.Fatal("usage monitoring changed the account ledger", view)
 	}
 }
 

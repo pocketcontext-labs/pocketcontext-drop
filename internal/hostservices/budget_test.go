@@ -12,7 +12,7 @@ import (
 
 	"github.com/aws/aws-sdk-go-v2/aws"
 
-	"github.com/pocketcontext-labs/pocketcontext-drop/internal/dropapi"
+	"github.com/pocketcontext-labs/pocketcontext-drop/internal/usage"
 )
 
 func TestUnavailableBudgetPreventsUpstreamExchange(t *testing.T) {
@@ -20,7 +20,7 @@ func TestUnavailableBudgetPreventsUpstreamExchange(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { count++; w.WriteHeader(200) }))
 	defer server.Close()
 	counter, _ := OpenUsage("")
-	p := Proxy{Usage: counter, Budget: func(context.Context, dropapi.StorageBudget) error { return errors.New("offline") }}
+	p := Proxy{Usage: counter, LocalBudget: &observedBudget{}}
 	for _, op := range []Op{OpHeadObject, OpPutObject, OpListObjectsV2, OpDeleteObject} {
 		req, _ := http.NewRequest("GET", server.URL, nil)
 		if _, err := p.exchange(req, App{AppID: testApp, DeploymentID: testDep}, op, 1024); err == nil {
@@ -35,25 +35,35 @@ func TestUnavailableBudgetPreventsUpstreamExchange(t *testing.T) {
 	}
 }
 
+type observedBudget struct {
+	reservations int
+	observed     int64
+}
+
+func (b *observedBudget) ReserveExchange(id, app, deployment, class string, ceiling, stored int64, writesVersion bool) (func(int64) error, error) {
+	b.reservations++
+	return func(n int64) error { b.observed = n; return nil }, nil
+}
+
 func TestBudgetMarkerAndBoundedObservation(t *testing.T) {
-	var events []dropapi.StorageBudget
+	budget := &observedBudget{}
 	var upstreamMarker string
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		upstreamMarker = r.Header.Get("User-Agent")
 		io.WriteString(w, "fixture")
 	}))
 	defer server.Close()
-	p := Proxy{Budget: func(_ context.Context, in dropapi.StorageBudget) error { events = append(events, in); return nil }}
+	p := Proxy{LocalBudget: budget}
 	req, _ := http.NewRequest("GET", server.URL, nil)
 	req.Header.Set("User-Agent", "tenant")
-	resp, err := p.exchange(req, App{AppID: testApp, DeploymentID: testDep}, OpGetObject, 7)
+	resp, err := p.exchange(req, App{GrantID: "grant", AppID: testApp, DeploymentID: testDep}, OpGetObject, 7)
 	if err != nil {
 		t.Fatal(err)
 	}
 	// A disconnected guest need not have read every byte S3 sent.
 	resp.Body.Close()
-	if len(events) != 2 || events[0].Action != "reserve" || events[1].Action != "observed" || events[1].Bytes != 7 || events[1].Token != events[0].Token || upstreamMarker != dropapi.StorageMarker+events[0].Token {
-		t.Fatalf("reservation lifecycle %+v", events)
+	if budget.reservations != 1 || budget.observed != 7 || upstreamMarker != usage.OfflineGrantMarker+"grant" {
+		t.Fatalf("reservation lifecycle %+v", budget)
 	}
 }
 
@@ -67,9 +77,9 @@ func TestOneReservationNeverFollowsS3Redirect(t *testing.T) {
 		followed.Add(1)
 	}))
 	defer srv.Close()
-	p := Proxy{Upstream: Upstream{Client: srv.Client()}, Budget: func(context.Context, dropapi.StorageBudget) error { return nil }}
+	p := Proxy{Upstream: Upstream{Client: srv.Client()}, LocalBudget: &observedBudget{}}
 	req, _ := http.NewRequest("GET", srv.URL+"/original", nil)
-	resp, err := p.exchange(req, App{AppID: testApp, DeploymentID: testDep}, OpGetObject, 65536)
+	resp, err := p.exchange(req, App{GrantID: "grant", AppID: testApp, DeploymentID: testDep}, OpGetObject, 65536)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -95,14 +105,9 @@ func TestBudgetTransportNeverReplaysOnDroppedConnection(t *testing.T) {
 		conn.Close()
 	}))
 	defer srv.Close()
-	var grants int
-	p := Proxy{Upstream: Upstream{Client: srv.Client()}, Budget: func(_ context.Context, in dropapi.StorageBudget) error {
-		if in.Action == "reserve" {
-			grants++
-		}
-		return nil
-	}}
-	app := App{AppID: testApp, DeploymentID: testDep}
+	budget := &observedBudget{}
+	p := Proxy{Upstream: Upstream{Client: srv.Client()}, LocalBudget: budget}
+	app := App{GrantID: "grant", AppID: testApp, DeploymentID: testDep}
 	req, _ := http.NewRequest("GET", srv.URL+"/warm", nil)
 	resp, err := p.exchange(req, app, OpGetObject, 65536)
 	if err != nil {
@@ -114,8 +119,8 @@ func TestBudgetTransportNeverReplaysOnDroppedConnection(t *testing.T) {
 	if _, err := p.exchange(req, app, OpGetObject, 65536); err == nil {
 		t.Fatal("dropped response succeeded")
 	}
-	if attempts.Load() != 1 || grants != 2 {
-		t.Fatalf("S3 saw %d attempts for the second of %d grants", attempts.Load(), grants)
+	if attempts.Load() != 1 || budget.reservations != 2 {
+		t.Fatalf("S3 saw %d attempts for the second of %d grants", attempts.Load(), budget.reservations)
 	}
 }
 
@@ -131,10 +136,10 @@ func TestBudgetTransportUsesFreshHTTP1ConnectionOnHTTP2Origin(t *testing.T) {
 	srv.EnableHTTP2 = true
 	srv.StartTLS()
 	defer srv.Close()
-	p := Proxy{Upstream: Upstream{Client: srv.Client()}, Budget: func(context.Context, dropapi.StorageBudget) error { return nil }}
+	p := Proxy{Upstream: Upstream{Client: srv.Client()}, LocalBudget: &observedBudget{}}
 	for range 2 {
 		req, _ := http.NewRequest("GET", srv.URL, nil)
-		resp, err := p.exchange(req, App{AppID: testApp, DeploymentID: testDep}, OpGetObject, 3)
+		resp, err := p.exchange(req, App{GrantID: "grant", AppID: testApp, DeploymentID: testDep}, OpGetObject, 3)
 		if err != nil {
 			t.Fatal(err)
 		}

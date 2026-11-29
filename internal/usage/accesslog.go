@@ -31,15 +31,15 @@ import (
 const OfflineGrantMarker = "drop-grant-s3/"
 
 type Line struct {
-	Grant       string // deployment grant named by the node proxy
-	Reservation string // node-generated request correlation token; raw user agents are discarded
-	Time        time.Time
-	Operation   string // REST.GET.OBJECT, BATCH.DELETE.OBJECT, S3.EXPIRE.OBJECT, ...
-	Key         string // URL-encoded object key, "" for "-"
-	RequestURI  string // "GET /key HTTP/1.1", "" for "-"
-	Status      int
-	BytesSent   int64
-	ObjectSize  int64
+	Grant string // deployment grant named by the node proxy
+
+	Time       time.Time
+	Operation  string // REST.GET.OBJECT, BATCH.DELETE.OBJECT, S3.EXPIRE.OBJECT, ...
+	Key        string // URL-encoded object key, "" for "-"
+	RequestURI string // "GET /key HTTP/1.1", "" for "-"
+	Status     int
+	BytesSent  int64
+	ObjectSize int64
 }
 
 // minFields is the number of fields up to and including the version id;
@@ -169,7 +169,7 @@ func ParseLine(line string) (Line, error) {
 		}
 		return ""
 	}
-	return Line{Grant: tokenID(OfflineGrantMarker), Reservation: tokenID("drop-s3/"), Time: t.UTC(), Operation: op, Key: dash(f[7]), RequestURI: dash(f[8]), Status: status, BytesSent: sent, ObjectSize: size}, nil
+	return Line{Grant: tokenID(OfflineGrantMarker), Time: t.UTC(), Operation: op, Key: dash(f[7]), RequestURI: dash(f[8]), Status: status, BytesSent: sent, ObjectSize: size}, nil
 }
 
 // Class is how S3 bills a request.
@@ -292,13 +292,8 @@ type HourKey struct {
 func HourOf(t time.Time) string { return t.UTC().Truncate(time.Hour).Format("2006-01-02T15:00:00Z") }
 
 // Summary is what one log object contributed.
-type BudgetUsage struct {
-	Token  string
-	Counts Counts
-}
 type Summary struct {
 	GrantUsage   map[HourKey]map[string]Counts
-	Budget       map[HourKey][]BudgetUsage
 	Lines        int // records read, malformed ones included
 	Malformed    int // lines that are not access-log records, skipped
 	Unattributed int // records whose key or prefix names no app
@@ -337,12 +332,6 @@ func (s *Summary) Record(l Line) {
 			counts := s.GrantUsage[k][l.Grant]
 			counts.Add(one)
 			s.GrantUsage[k][l.Grant] = counts
-		}
-		if l.Reservation != "" {
-			if s.Budget == nil {
-				s.Budget = make(map[HourKey][]BudgetUsage)
-			}
-			s.Budget[k] = append(s.Budget[k], BudgetUsage{l.Reservation, one})
 		}
 	}()
 	switch {

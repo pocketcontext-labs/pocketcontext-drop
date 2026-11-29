@@ -53,12 +53,28 @@ func settleDailyExports(c *Ctx, in *dropapi.UsageSettleDaily) (any, error) {
 	if err != nil {
 		return nil, err
 	}
+	// Sponsorship is immutable even if a later operator moves the cutover
+	// date backwards. During a transition AWS aggregates all stored versions
+	// for the prefix, so waive storage while an earlier sponsored hold covers it.
+	var sponsoredDay, sponsoredStorage bool
+	err = c.App.DB().NewQuery(`SELECT EXISTS(SELECT 1 FROM drop_offline_grants WHERE app={:app} AND platform_funded=1 AND starts={:start}),
+ EXISTS(SELECT 1 FROM drop_offline_grants WHERE app={:app} AND platform_funded=1 AND s3_cap>0 AND starts<{:start}
+ AND ends+86400*json_extract(body,'$.retentionDays')>{:start})`).Bind(p).Row(&sponsoredDay, &sponsoredStorage)
+	if err != nil {
+		return nil, err
+	}
+	if sponsoredDay {
+		return nil, Invalid("day", "Platform-funded app-days cannot be billed.")
+	}
+	if sponsoredStorage {
+		costs[0] = 0
+	}
 	var grants []dailyGrant
 	err = c.App.DB().NewQuery(`SELECT g.id,g.owner,g.node='retention' AS storage_only,g.starts,g.closed,g.settled,g.s3_spent-g.s3_charged AS remaining,
  coalesce(a.amount,0) AS previous,json_extract(g.body,'$.pricing.euro_micros_per_credit') AS price,
  json_extract(g.body,'$.pricing.markup_ppm') AS markup,json_extract(g.body,'$.pricing.eur_per_usd_ppm') AS fx
  FROM drop_offline_grants g LEFT JOIN drop_daily_grant_charges a ON a.grant_id=g.id AND a.day={:d}
- WHERE g.app={:app} AND g.starts<={:start} AND g.ends+86400*json_extract(g.body,'$.retentionDays')>{:start}
+ WHERE g.app={:app} AND g.platform_funded=0 AND g.starts<={:start} AND g.ends+86400*json_extract(g.body,'$.retentionDays')>{:start}
  ORDER BY g.starts,g.id`).Bind(p).All(&grants)
 	if err != nil {
 		return nil, err
@@ -96,9 +112,7 @@ func settleDailyExports(c *Ctx, in *dropapi.UsageSettleDaily) (any, error) {
 	}
 	var mixed int
 	err = c.App.DB().NewQuery(`SELECT EXISTS(SELECT 1 FROM drop_export_legacy_days WHERE app={:app} AND day={:d})
- OR EXISTS(SELECT 1 FROM drop_legacy_reservation_intervals WHERE app={:app} AND first_day<={:d} AND last_day>={:d})
- OR EXISTS(SELECT 1 FROM drop_storage_reservations WHERE app={:app} AND created< {:end} AND
- (created>= {:start} OR state IN ('pending','observed')))`).Bind(p).Row(&mixed)
+`).Bind(p).Row(&mixed)
 	if err != nil {
 		return nil, err
 	}
@@ -153,7 +167,7 @@ func settleDailyExports(c *Ctx, in *dropapi.UsageSettleDaily) (any, error) {
 		return nil, err
 	}
 	// Release only after every covered UTC day still has matching signed-off revisions.
-	_, err = c.App.DB().NewQuery(`UPDATE drop_offline_grants AS g SET settled=1 WHERE g.app={:app} AND g.owner={:owner} AND g.closed=1 AND g.settled=0 AND
+	_, err = c.App.DB().NewQuery(`UPDATE drop_offline_grants AS g SET settled=1 WHERE g.app={:app} AND g.owner={:owner} AND g.platform_funded=0 AND g.closed=1 AND g.settled=0 AND
  (SELECT count(*) FROM drop_daily_settlements s JOIN drop_daily_exports e USING(bucket,day)
  WHERE s.bucket={:b} AND s.app=g.app AND s.owner=g.owner AND s.lens_revision=e.lens_revision AND s.cur_revision=e.cur_revision
  AND NOT EXISTS(SELECT 1 FROM drop_export_legacy_days m WHERE m.app=s.app AND m.day=s.day)

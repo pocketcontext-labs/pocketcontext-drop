@@ -64,9 +64,6 @@ func runUsageCollector(ctx context.Context, app core.App) {
 			return
 		case <-timer.C:
 		}
-		if err := expireStorageReservations(app); err != nil && ctx.Err() == nil {
-			app.Logger().Error("Drop storage reservation expiry failed", "error", err.Error())
-		}
 		if !servicesOf(app).metering() {
 			timer.Reset(usageInterval)
 			continue
@@ -245,22 +242,6 @@ func collectLogObject(ctx context.Context, app core.App, store awsx.LogReader, k
 					return err
 				}
 			}
-			for _, observation := range summary.Budget[k] {
-				handled, err := reconcileStorageBudget(tx, id, observation)
-				if err != nil {
-					return err
-				}
-				if handled {
-					legacy.ClassA -= observation.Counts.ClassA
-					legacy.ClassB -= observation.Counts.ClassB
-					legacy.BytesOut -= observation.Counts.BytesOut
-				}
-			}
-			if legacy.ClassA > 0 || legacy.ClassB > 0 || legacy.BytesOut > 0 {
-				if err := chargeS3(tx, id, "access:"+key+":"+k.Hour, legacy, usage.Stored{}, 1); err != nil {
-					return err
-				}
-			}
 			hours++
 		}
 		applied = true
@@ -396,15 +377,6 @@ func collectInventory(ctx context.Context, app core.App, s Services, apps map[st
 			}
 			if err := setDaily(tx, id, day, stored); err != nil {
 				return err
-			}
-			owner, err := dailyExportOwner(tx, id, day)
-			if err != nil {
-				return err
-			}
-			if owner == "" {
-				if err := chargeInventory(tx, id, day, stored); err != nil {
-					return err
-				}
 			}
 			written++
 		}

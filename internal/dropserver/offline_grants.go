@@ -59,9 +59,8 @@ func issueOwnerGrants(tx core.App, owner string, now time.Time, retention int64)
 		if r.AlreadyIssued {
 			continue
 		}
-		if !dropapi.GrantIDPattern.MatchString(r.Epoch) {
-			return nil
-		}
+		// Keep a temporarily unavailable node's weight in the denominator.
+		// Each ready node can still receive its own share.
 		weights[r.App] = r.Units
 	}
 	shares := allocateOfflineGrants(max(0, state.Balance-state.Reserved), weights)
@@ -75,7 +74,7 @@ func issueOwnerGrants(tx core.App, owner string, now time.Time, retention int64)
 	start := now.UTC().Truncate(24 * time.Hour).Unix()
 	for _, r := range rows {
 		amount, ok := shares[r.App]
-		if !ok || r.Blocked || amount == [2]int64{} {
+		if !ok || r.Blocked || amount == [2]int64{} || !dropapi.GrantIDPattern.MatchString(r.Epoch) {
 			continue
 		}
 		blocked, err := retentionBlocked(tx, r.App)
@@ -97,7 +96,11 @@ func issueOwnerGrants(tx core.App, owner string, now time.Time, retention int64)
 		if err != nil {
 			return err
 		}
-		if _, err := tx.DB().Insert("drop_offline_grants", dbx.Params{"id": g.ID, "owner": owner, "app": r.App, "node": r.Node, "deployment": r.Deployment, "epoch": r.Epoch, "starts": g.Starts, "ends": g.Ends, "compute_cap": g.Compute, "s3_cap": g.S3, "body": string(body)}).Execute(); err != nil {
+		sponsored, err := platformFundsGrant(tx, r.App, owner, time.Unix(start, 0).UTC())
+		if err != nil {
+			return err
+		}
+		if _, err := tx.DB().Insert("drop_offline_grants", dbx.Params{"platform_funded": sponsored, "id": g.ID, "owner": owner, "app": r.App, "node": r.Node, "deployment": r.Deployment, "epoch": r.Epoch, "starts": g.Starts, "ends": g.Ends, "compute_cap": g.Compute, "s3_cap": g.S3, "body": string(body)}).Execute(); err != nil {
 			return err
 		}
 	}
@@ -145,37 +148,64 @@ func reconcileGrantReceipts(tx core.App, node string, rs []dropapi.GrantReceipt)
 	return nil
 }
 
-// prepareGrantDelivery commits the billing mode before a node first sees a
-// generation. A redeploy obtains a new generation and preserves the volume.
+// Convert funded deployments on the owner's whole roster before allocating any
+// one node's share. Zero-balance trial generations retain their compute meter.
 func prepareGrantDelivery(tx core.App, node string, now time.Time, retention int64) error {
-	p := dbx.Params{"node": node, "day": now.Format(time.DateOnly)}
-	// Inspect the whole owner's roster before allocating any one node's share.
+	if retention <= 0 {
+		return markMeteredDeliveries(tx, node)
+	}
+	p := dbx.Params{"node": node}
 	var owners []string
 	if err := tx.DB().NewQuery(`SELECT DISTINCT a.owner FROM apps a JOIN placements p ON p.app=a.id WHERE p.node={:node}`).Bind(p).Column(&owners); err != nil {
 		return err
 	}
 	for _, owner := range owners {
 		p["owner"] = owner
-		if retention > 0 {
-			if _, err := tx.DB().NewQuery(`UPDATE drop_credit_executions AS e SET offline_mode=1
-			WHERE offline_mode=-1 AND EXISTS(SELECT 1 FROM apps a JOIN placements p ON p.app=a.id JOIN nodes n ON n.id=p.node
-			JOIN drop_export_enrollment x ON x.app=a.id AND x.owner=a.owner AND x.first_day<={:day}
-			JOIN drop_credit_accounts c ON c.owner=a.owner
-			WHERE a.owner={:owner} AND c.balance>0 AND e.units BETWEEN 1 AND 16 AND a.id=e.app AND e.deployment=a.nib_app_id||'-dep-'||CAST(a.deployment_seq AS INTEGER)
-			AND length(json_extract(n.versions,'$.offlineGrantEpoch'))=32 AND n.state!='disabled' AND p.moving_to='' AND a.archived=0 AND a.desired_state!='stopped')`).Bind(p).Execute(); err != nil {
+		// A running metered VM started without a compute guard. Give every
+		// previously delivered metered deployment a new generation so the
+		// runner installs the guard before executing its replacement.
+		var started []string
+		if err := tx.DB().NewQuery(`SELECT a.id FROM apps a JOIN placements p ON p.app=a.id
+		JOIN drop_credit_executions e ON e.app=a.id AND e.deployment=a.nib_app_id||'-dep-'||CAST(a.deployment_seq AS INTEGER)
+		JOIN drop_credit_accounts c ON c.owner=a.owner WHERE a.owner={:owner} AND c.balance>0 AND e.offline_mode=0
+		AND a.archived=0 AND a.desired_state!='stopped' AND p.moving_to=''`).Bind(p).Column(&started); err != nil {
+			return err
+		}
+		for _, id := range started {
+			a, err := tx.FindRecordById("apps", id)
+			if err != nil {
 				return err
 			}
-			if err := issueOwnerGrants(tx, owner, now, retention); err != nil {
+			if err := bumpDeployment(tx, a); err != nil {
+				return err
+			}
+			if a.GetString("desired_state") == "on-request" {
+				a.Set("billing_deferred_seq", a.GetInt("deployment_seq"))
+			}
+			if err := tx.Save(a); err != nil {
 				return err
 			}
 		}
-		if _, err := tx.DB().NewQuery(`UPDATE drop_credit_executions AS e SET offline_mode=0 WHERE offline_mode=-1 AND EXISTS(
-			SELECT 1 FROM apps a JOIN placements p ON p.app=a.id WHERE a.owner={:owner} AND a.id=e.app AND p.node={:node}
-			AND e.deployment=a.nib_app_id||'-dep-'||CAST(a.deployment_seq AS INTEGER))`).Bind(p).Execute(); err != nil {
+		if _, err := tx.DB().NewQuery(`UPDATE drop_credit_executions AS e SET offline_mode=1
+		WHERE offline_mode=-1 AND EXISTS(SELECT 1 FROM apps a JOIN placements p ON p.app=a.id
+		JOIN drop_credit_accounts c ON c.owner=a.owner
+		WHERE a.owner={:owner} AND c.balance>0 AND a.id=e.app
+		AND e.deployment=a.nib_app_id||'-dep-'||CAST(a.deployment_seq AS INTEGER)
+		AND a.archived=0 AND a.desired_state!='stopped' AND p.moving_to='')`).Bind(p).Execute(); err != nil {
+			return err
+		}
+		if err := issueOwnerGrants(tx, owner, now, retention); err != nil {
 			return err
 		}
 	}
-	return nil
+	return markMeteredDeliveries(tx, node)
+}
+
+func markMeteredDeliveries(tx core.App, node string) error {
+	_, err := tx.DB().NewQuery(`UPDATE drop_credit_executions AS e SET offline_mode=0 WHERE offline_mode=-1 AND EXISTS(
+	SELECT 1 FROM apps a JOIN placements p ON p.app=a.id WHERE a.id=e.app AND p.node={:n}
+	AND e.deployment=a.nib_app_id||'-dep-'||CAST(a.deployment_seq AS INTEGER))`).Bind(dbx.Params{"n": node}).Execute()
+	return err
 }
 
 func attachDeploymentGrant(app core.App, bare, node, epoch string, d *dropapi.DesiredApp) error {

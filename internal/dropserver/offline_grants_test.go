@@ -22,7 +22,9 @@ func TestDistributedGrantDeliveryAndCumulativeReceipts(t *testing.T) {
 	b, _, agentB := h.Node("grant-b", hostB)
 	for i, x := range []struct{ token, host string }{{agentA, hostA}, {agentB, hostB}} {
 		body := reportOf(x.host)
-		body["nibrunner"].(map[string]any)["versions"].(map[string]any)["offlineGrantEpoch"] = strings.Repeat(string(rune('a'+i)), 32)
+		if i == 1 {
+			body["nibrunner"].(map[string]any)["versions"].(map[string]any)["offlineGrantEpoch"] = strings.Repeat("b", 32)
+		}
 		if status, msg := report(t, h, x.token, body); status != 200 {
 			t.Fatalf("report %d %v", status, msg)
 		}
@@ -36,13 +38,20 @@ func TestDistributedGrantDeliveryAndCumulativeReceipts(t *testing.T) {
 			units = 4
 		}
 		h.MustOp(admin, "placement.set", map[string]any{"app": id, "node": destination})
-		p := dbx.Params{"app": id, "o": owner.Id, "u": units}
-		if _, err := h.App.DB().NewQuery("INSERT INTO drop_export_enrollment VALUES({:app},{:o},'2020-01-01')").Bind(p).Execute(); err != nil {
-			t.Fatal(err)
-		}
+		p := dbx.Params{"app": id, "u": units}
 		if _, err := h.App.DB().NewQuery("UPDATE drop_credit_executions SET units={:u} WHERE app={:app}").Bind(p).Execute(); err != nil {
 			t.Fatal(err)
 		}
+	}
+	// Node A has already served both generations under the former compute
+	// meter. Node B is a first delivery. Neither has enrolled in CUR.
+	old, _ := desired(t, h, agentA)
+	former := map[string]string{}
+	for _, app := range old.Apps {
+		former[app.AppID] = app.DeploymentID
+	}
+	if len(former) != 2 {
+		t.Fatal("missing previously served deployments")
 	}
 	barrier := &fakeBarrier{}
 	services := dropserver.Services{AppDomain: droptest.AppDomain, Secrets: h.Secrets, Releases: h.Releases, OfflineRetentionDays: 7, Replica: barrier}
@@ -57,11 +66,25 @@ func TestDistributedGrantDeliveryAndCumulativeReceipts(t *testing.T) {
 	if !d.Apps[0].OfflineBudgeted || g.S3 != 2000000 || g.Compute != 2000000 || g.RetentionDays != 7 {
 		t.Fatalf("wrong grant %+v", g)
 	}
+	var sponsored bool
+	if err := h.App.DB().NewQuery("SELECT platform_funded FROM drop_offline_grants WHERE id={:id}").Bind(dbx.Params{"id": g.ID}).Row(&sponsored); err != nil || !sponsored {
+		t.Fatalf("provider-independent grant sponsorship %v: %v", sponsored, err)
+	}
+	// A's missing ledger capability did not prevent B from receiving its
+	// four-unit share or redistribute A's two units to B.
+	body := reportOf(hostA)
+	body["nibrunner"].(map[string]any)["versions"].(map[string]any)["offlineGrantEpoch"] = strings.Repeat("a", 32)
+	if s, msg := report(t, h, agentA, body); s != 200 {
+		t.Fatalf("capability report %d %v", s, msg)
+	}
 	d, _ = desired(t, h, agentA)
 	if len(d.Apps) != 2 {
 		t.Fatal("missing peer placements")
 	}
 	for _, app := range d.Apps {
+		if former[app.AppID] == "" || former[app.AppID] == app.DeploymentID {
+			t.Fatal("metered VM kept its unguarded generation")
+		}
 		if app.Grant == nil || app.Grant.S3 != 500000 || app.Grant.Compute != 500000 {
 			t.Fatalf("wrong peer grant %+v", app.Grant)
 		}

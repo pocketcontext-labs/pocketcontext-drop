@@ -1,8 +1,6 @@
 package agent
 
 import (
-	"context"
-	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -75,10 +73,6 @@ func TestOfflineGrantDownloadsAfterSTSSessionExpiry(t *testing.T) {
 		LocalBudget: ledger, Usage: usage, Now: now,
 		Upstream: hostservices.Upstream{Endpoint: s3.URL, Client: s3.Client()},
 		Creds:    &stsSessions{signer: signer, region: "eu-north-1", endpoint: sts.URL, client: sts.Client(), now: now},
-		Budget: func(context.Context, dropapi.StorageBudget) error {
-			t.Error("grant-funded request contacted the control plane")
-			return errors.New("control plane is offline")
-		},
 	}
 	for i, elapsed := range []time.Duration{0, time.Hour + time.Second} {
 		seconds.Store(start.Add(elapsed).Unix())

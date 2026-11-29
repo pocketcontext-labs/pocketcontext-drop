@@ -37,8 +37,7 @@ type creditAccount struct {
 }
 
 // creditReservedSQL is correlated to the account in the outer query.
-const creditReservedSQL = `COALESCE((SELECT SUM(held) FROM drop_storage_reservations WHERE owner=drop_credit_accounts.owner AND held>0),0)
-	+ COALESCE((SELECT SUM((CASE WHEN closed=0 THEN compute_cap-compute_spent ELSE 0 END)
+const creditReservedSQL = `COALESCE((SELECT SUM((CASE WHEN closed=0 THEN compute_cap-compute_spent ELSE 0 END)
 	+ (CASE WHEN settled=0 THEN (CASE WHEN closed=1 THEN s3_spent ELSE s3_cap END)-s3_charged ELSE 0 END)) FROM drop_offline_grants WHERE owner=drop_credit_accounts.owner AND settled=0),0)`
 
 func balanceOf(app core.App, owner string) (creditAccount, error) {
@@ -252,4 +251,68 @@ func changeStorageMode(tx core.App, owner string, funded bool) error {
 		return err
 	}
 	return syncDesiredSeqs(tx)
+}
+
+func settleWalletChange(tx core.App, owner string, before creditAccount) error {
+	if before.Pending > 0 {
+		if err := settlePendingCompute(tx, owner); err != nil {
+			return err
+		}
+	}
+	after, err := balanceOf(tx, owner)
+	if err != nil {
+		return err
+	}
+	resume := creditBlocked(before) && !creditBlocked(after)
+	storageChanged := (before.Balance == 0) != (after.Balance == 0)
+	if resume {
+		if err := resumeCreditHolds(tx, owner, storageChanged); err != nil {
+			return err
+		}
+	}
+	if storageChanged {
+		if err := changeStorageMode(tx, owner, after.Balance > 0); err != nil {
+			return err
+		}
+	} else if resume {
+		if err := syncDesiredSeqs(tx); err != nil {
+			return err
+		}
+	}
+	if !creditBlocked(before) && creditBlocked(after) {
+		return enforceCredits(tx, owner, after)
+	}
+	return nil
+}
+
+// releaseRetiredStorageHolds finishes the upgrade for wallets whose legacy S3
+// holds delayed compute accounting. The migration recorded one entry per wallet.
+// Removing that entry and settling deferred compute commit together.
+func releaseRetiredStorageHolds(app core.App) error {
+	const prefix = "retired-s3-hold:"
+	return app.RunInTransaction(func(tx core.App) error {
+		var holds []struct {
+			Name string `db:"name"`
+			Held int64  `db:"held"`
+		}
+		err := tx.DB().NewQuery("SELECT name,CAST(value AS INTEGER) AS held FROM drop_usage_state WHERE name GLOB 'retired-s3-hold:*'").All(&holds)
+		if err != nil {
+			return err
+		}
+		for _, h := range holds {
+			owner := strings.TrimPrefix(h.Name, prefix)
+			before, err := balanceOf(tx, owner)
+			if err != nil {
+				return err
+			}
+			before.Reserved += h.Held
+			if err := settleWalletChange(tx, owner, before); err != nil {
+				return err
+			}
+			if _, err := tx.DB().Delete("drop_usage_state", dbx.HashExp{"name": h.Name}).Execute(); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
 }

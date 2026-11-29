@@ -269,7 +269,7 @@ A wait costs one Litestream sync: a local WAL read plus one S3 upload of the new
 
 ### Private Beta S3 pricing
 
-The S3 collector settles billable usage within the transaction that records each access-log object or inventory. Storage includes current and noncurrent bytes, priced per UTC inventory day using the number of days in that calendar month. S3 Standard Stockholm inputs are USD 0.005 per thousand class A requests, 0.0004 per thousand class B, 0.023 per GiB-month and 0.09 per GiB of outbound data. The server applies the configured USD-to-EUR rate and markup, carries sub-microcredit fractions, and limits deductions to remaining funds. The source for request and storage rates is the [AWS eu-north-1 S3 offer](https://pricing.us-east-1.amazonaws.com/offers/v1.0/aws/AmazonS3/current/eu-north-1/index.json).
+The proxy prices admission using the grant’s currency and markup settings and reserves the maximum S3 cost locally. Access logs and inventory continue to measure traffic, stored versions and quotas. Drop pays for replica usage on platform-funded days. Daily provider settlement applies only to eligible customer-funded days. Separate app backup storage still accrues its own charges.
 
 ### App backup storage
 
@@ -336,7 +336,7 @@ An operation that takes longer than 500 ms writes `Drop slow operation` with its
 
 ### Offline deployment grants
 
-An operator can enroll an app for daily S3 exports and enable grant issuance with
+The control plane issues grants to funded eligible deployments independently of daily S3 billing exports. Configure
 `DROP_OFFLINE_GRANT_RETENTION_DAYS` (1–3660) and the replica barrier. Each funded
 PUT or multipart part reserves one request, bounded egress and the new version's
 bytes for that many days. Completing a multipart upload also reserves the
@@ -346,10 +346,7 @@ policy. This setting does not delete objects or versions.
 
 Enable `DROP_AGENT_OFFLINE_GRANTS=true` for the node agent and host services.
 Place a funded app on a node whose NibRunner reports compute guard readiness,
-with S3 through host services. Enrollment takes effect on a new deployment
-generation first delivered on or after its effective export day. Redeploy an
-existing workspace normally to preserve its volume. Previously served
-generations keep their original accounting mode. Zero-credit trials continue
+with S3 through host services. During the upgrade, verify a fresh agent report and grant for each funded placement. Zero-credit trials continue
 under their existing trial policy.
 
 Within a UTC day the control plane splits available microcredits evenly between
@@ -368,7 +365,7 @@ ledger leaves its outstanding grant held pending recovery.
 
 For example, five free credits shared by apps at 1×, 1× and 3× give each 1× app 0.5 compute credits and 0.5 S3 credits. The 3× app gets 1.5 of each. This allocation is the same with all three apps on one host or each on a different host. If a node loses contact just before midnight UTC, its remaining authorization can expire within minutes. It needs a fresh grant to resume spending.
 
-For the daily projection, see [Daily S3 usage export inputs](usage-exports.md).
+Drop covers S3 usage on platform-funded days. Each hold limits the app’s spending, and the customer ledger records compute independently. The absence of a billing export does not authorize a deletion order. For the daily projection, see [Daily S3 usage export inputs](usage-exports.md).
 
 On node recovery, keep the spending ledger and its epoch together. Restoring an older copy of a ledger under its previous epoch can replay money that the node already spent. Fence a lost node, initialize its replacement with a fresh epoch, and reconcile the old commitments from available receipts and provider evidence. Replaying an unchanged desired document against the current ledger is safe.
 

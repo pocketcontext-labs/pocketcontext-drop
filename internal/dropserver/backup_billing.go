@@ -15,7 +15,7 @@ import (
 )
 
 func backupMonthlyRate(s dropapi.CreditSettings) float64 {
-	rate, _ := storageCost(usage.Counts{}, usage.Stored{CurrentBytes: usage.GB}, 1, s).Float64()
+	rate, _ := dropapi.StorageCost(usage.Counts{}, usage.Stored{CurrentBytes: usage.GB}, 1, s).Float64()
 	return rate
 }
 
@@ -66,7 +66,7 @@ func backupByteCost(bytes, from, until int64, s dropapi.CreditSettings) *big.Rat
 		t := time.Unix(from, 0).UTC()
 		boundary := time.Date(t.Year(), t.Month()+1, 1, 0, 0, 0, 0, time.UTC)
 		end := min(until, boundary.Unix())
-		daily := storageCost(usage.Counts{}, usage.Stored{CurrentBytes: bytes}, boundary.AddDate(0, 0, -1).Day(), s)
+		daily := dropapi.StorageCost(usage.Counts{}, usage.Stored{CurrentBytes: bytes}, boundary.AddDate(0, 0, -1).Day(), s)
 		cost.Add(cost, daily.Mul(daily, big.NewRat(end-from, 86400)))
 		from = end
 	}

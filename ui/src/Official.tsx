@@ -538,7 +538,7 @@ export function WorkspaceDetail({ app, reload, latest, loadError, children }: {
           {appURL(app.hostname) && <a className="button primary" href={appURL(app.hostname)} target="_blank" rel="noreferrer">Open app <OpenArrow /></a>}
         </header>
         <AppAddress hostname={app.hostname} />
-        {app.desired_state === "on-request" && !app.archived && <p className="quiet">HTTP traffic wakes this app automatically. Compute charges pause while it sleeps. Stored data can still incur S3 charges.</p>}
+        {app.desired_state === "on-request" && !app.archived && <p className="quiet">HTTP traffic wakes this app automatically. Compute charges pause while it sleeps. Stored replicas can still use the app’s S3 allowance.</p>}
       </section>
       <section className="panel official-page">
         <h2>App settings</h2>
