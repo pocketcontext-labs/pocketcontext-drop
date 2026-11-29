@@ -375,17 +375,18 @@ def run(args, root):
                 )
             print(phase + " passed", flush=True)
         atlas_id = apps[1]["id"]
-        stopped = operation(server, users[1], "app.stop", app=atlas_id)["app"]
-        assert stopped["desired_state"] == "stopped"
-        resumed = operation(server, users[1], "app.start", app=atlas_id)["app"]
-        assert resumed["desired_state"] != "stopped"
-        assert resumed["volume_id"] == apps[1]["volume_id"]
+        current = operation(server, users[1], "app.get", app=atlas_id)["app"]
+        for action in ("app.stop", "app.start"):
+            operation(server, users[1], action, expected=403, app=atlas_id)
+        after = operation(server, users[1], "app.get", app=atlas_id)["app"]
+        assert after["desired_state"] == current["desired_state"]
+        assert after["volume_id"] == apps[1]["volume_id"]
         bought = operation(server, users[1], "credits.buy", key="fixture-top-up")
         replay = operation(server, users[1], "credits.buy", key="fixture-top-up")
         assert bought["balance"] == replay["balance"] and bought["balance"] > 0
         assert operation(server, users[0], "credits.get")["state"]["balance"] == 0
         evidence["atlas-controls"] = {
-            "user_stop_start": True,
+            "manual_stop_start_denied": True,
             "purchase_replay": True,
             "other_owner_balance_unchanged": True,
         }
