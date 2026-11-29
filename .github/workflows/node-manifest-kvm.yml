@@ -1,0 +1,29 @@
+name: Node manifest helper KVM acceptance
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  inspect:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: go.mod
+          cache-dependency-path: go.sum
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: '24'
+      - name: Build the Drop helper and sandboxed agent test
+        run: |
+          npm install --global pnpm@10.33.2
+          make ui build
+          go test -c -tags "$(cat build-tags.txt)" -o bin/agent-test ./internal/agent
+      - name: Inspect two synthetic releases in the managed systemd units
+        env:
+          RUNNER_ENVIRONMENT: ${{ runner.environment }}
+        run: bash tests/node_manifest_kvm.sh

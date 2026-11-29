@@ -1,0 +1,15 @@
+[Unit]
+Description=Drop node manifest inspection socket
+
+[Socket]
+ListenStream=/run/drop-node-manifest-probe.sock
+Accept=yes
+SocketUser=root
+SocketGroup=root
+SocketMode=0600
+RemoveOnStop=yes
+# The agent runs a single job and can check readiness while it runs.
+MaxConnections=2
+
+[Install]
+WantedBy=sockets.target

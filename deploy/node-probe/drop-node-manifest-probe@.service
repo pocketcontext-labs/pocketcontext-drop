@@ -1,0 +1,14 @@
+[Unit]
+Description=Inspect a manifest in a NibRunner microVM
+
+[Service]
+ExecStart=/usr/local/bin/drop agent manifest-probe
+StandardInput=socket
+StandardOutput=socket
+StandardError=journal
+RuntimeMaxSec=90s
+PrivateTmp=yes
+PrivateNetwork=yes
+ProtectHome=yes
+InaccessiblePaths=-/etc/drop -/etc/cloudflared -/var/lib/drop -/var/lib/drop-agent -/etc/nibrunner/workload-identity -/run/credentials
+UMask=0077
