@@ -14,6 +14,7 @@ import (
 	"github.com/pocketcontext-labs/pocketcontext-core/appserver"
 	"github.com/pocketcontext-labs/pocketcontext-drop/internal/appconfig"
 	"github.com/pocketcontext-labs/pocketcontext-drop/internal/buildinfo"
+	"github.com/pocketcontext-labs/pocketcontext-drop/internal/computeguard"
 	"github.com/pocketcontext-labs/pocketcontext-drop/internal/dropserver"
 	"github.com/pocketcontext-labs/pocketcontext-drop/internal/privateingress"
 )
@@ -167,6 +168,9 @@ parsed:
 		return printHelp("")
 	}
 	command, rest := argv[0], argv[1:]
+	if command == "agent" && len(rest) > 0 && rest[0] == "compute-guard" {
+		return computeguard.Run(rest[1:])
+	}
 	// Help comes before argument parsing, so `COMMAND --help` works for every command.
 	if command == "help" {
 		if wantsHelp(rest) {

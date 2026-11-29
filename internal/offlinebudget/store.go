@@ -61,6 +61,7 @@ func (s *Store) initialize() error {
 	defer tx.Rollback()
 	_, err = tx.Exec(`CREATE TABLE IF NOT EXISTS identity (singleton INTEGER PRIMARY KEY CHECK(singleton=1),epoch TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS acknowledged(id TEXT PRIMARY KEY);
+CREATE TABLE IF NOT EXISTS compute_enrollments (app TEXT NOT NULL, deployment TEXT NOT NULL, PRIMARY KEY(app,deployment));
 CREATE TABLE IF NOT EXISTS grants (
  id TEXT PRIMARY KEY, body TEXT NOT NULL, starts INTEGER NOT NULL, ends INTEGER NOT NULL,
  compute INTEGER NOT NULL, s3 INTEGER NOT NULL, compute_spent INTEGER NOT NULL DEFAULT 0,

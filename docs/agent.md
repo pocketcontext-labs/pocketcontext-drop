@@ -219,3 +219,15 @@ in a developer upload.
 The node polls the control plane for backup and restore jobs every 15 seconds. For each job it checks the local desired deployment, then reads the running guest address from NibRunner's current report and the matching deployment's lifecycle binding from its VM directory. For an on-request app the node can wake the guest by sending a HEAD request through the local ingress.
 
 Before sending a bearer token or backup data, the node challenges the guest on its hook port with a fresh nonce. It verifies the guest’s HMAC with the locally staged lifecycle token and sends the authenticated request over that same TCP connection. A closed connection requires a new challenge. ZIP transfers are limited to 90 MiB. The node stages bytes in an immediately unlinked temporary file and verifies the control plane’s byte count and SHA-256 before restore. A restore completes only after the guest acknowledges the same job ID as applied.
+
+## Offline compute admission
+
+Enable the offline-grant ledger on the node agent before enabling a compatible NibRunner. Install `deploy/compute-guard/drop-compute-guard` as a root-owned executable. Set the following in the NibRunner systemd environment:
+
+- `NIBRUNNER_COMPUTE_GUARD` is the absolute path to that executable.
+- `DROP_AGENT_STATE_DIR` is the same durable directory used by the agent, normally `/var/lib/drop-agent`.
+- `DROP_COMPUTE_GUARD_EPOCH` is the node's pinned ledger identity. Read it from the initialized ledger with `sqlite3 -readonly /var/lib/drop-agent/offline-grants.db 'SELECT epoch FROM identity WHERE singleton=1'`. Enroll a replacement disk as a new ledger through the control plane before changing the pin.
+
+NibRunner checks the helper on startup and reports `versions.computeGuard`. Enroll new deployment generations only after that capability appears. The agent durably marks each enrolled app and deployment before rendering it, including generations awaiting funds. Existing generations keep their original behavior. Keep the helper configured on nodes that hold enrolled deployments.
+
+A cold boot or snapshot restore of an enrolled VM starts a host-only systemd watchdog before executing its jailer. The watchdog commits local compute purchases in slices of at most five seconds, at one credit per compute unit-hour, rounded up to whole microcredits per slice. It can renew up to one second before the old slice ends. Sleep, stop, and boot failure can leave that bounded prepaid tail unused. Each new VMM requires fresh spending authority. Agent, NibRunner, and control-plane restarts do not restart the per-VM watchdog. An exhausted or expired grant ends that VMM. A crashed watchdog's systemd stop handler also ends it using a pidfd and verified process start time. Legacy generations have no watchdog. The grant database and the epoch pin stay on the host.

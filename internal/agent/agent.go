@@ -448,12 +448,24 @@ func (a *Agent) reconcile(ctx context.Context) (wrote bool, err error) {
 	}
 	hostApps := map[string]dropapi.DesiredApp{}
 	localOnly := map[string]bool{}
+	var guardRep *nibReported
 	for _, app := range d.Apps {
 		id := app.AppID
 		localOnly[id] = app.LocalOnly
-		if app.Grant != nil {
-			if a.grants == nil || a.grants.Apply(d.NodeID, id, app.DeploymentID, *app.Grant) != nil {
-				return false, fmt.Errorf("refused offline grant for %s", id)
+		if app.OfflineBudgeted || app.Grant != nil {
+			if guardRep == nil {
+				guardRep, _ = readReported(a.cfg.Reported)
+			}
+			if a.grants == nil || !computeGuardReady(guardRep) || guardRep.HostID != a.hostID {
+				return false, fmt.Errorf("offline compute guard unavailable for %s", id)
+			}
+			if app.Grant != nil {
+				if err := a.grants.Apply(d.NodeID, id, app.DeploymentID, *app.Grant); err != nil {
+					return false, fmt.Errorf("refused offline grant for %s: %w", id, err)
+				}
+			}
+			if err := a.grants.EnrollCompute(id, app.DeploymentID); err != nil {
+				return false, err
 			}
 		}
 		if app.Handoff < 0 || (app.Handoff > 0 && app.DesiredState != appspec.StateStopped) {
