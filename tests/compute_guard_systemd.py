@@ -22,6 +22,9 @@ def main():
         deployment = app + "-dep-1"
         command = [*guard, "exec", app, deployment]
         subprocess.run([*command, "/usr/bin/true"], env=env, check=True, timeout=10)
+        seconds_left = 86400 - time.time() % 86400
+        if seconds_left < 15:
+            time.sleep(seconds_left + 0.1)
         starts = int(time.time()) // 86400 * 86400
         body = json.dumps(dict(app=app, deployment=deployment, epoch=epoch, computeUnits=1))
         with sqlite3.connect(Path(tmp) / "offline-grants.db") as db:
