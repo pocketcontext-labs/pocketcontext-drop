@@ -664,7 +664,20 @@ func (a *Agent) report(ctx context.Context) error {
 		return nil
 	}
 	if a.grants != nil {
-		if err := a.grants.AcknowledgeClosed(res.ClosedGrants); err != nil {
+		closed := map[string]bool{}
+		for _, r := range body.GrantReceipts {
+			if r.Closed {
+				closed[r.ID] = true
+			}
+		}
+		var accepted []string
+		for _, id := range res.ClosedGrants {
+			if closed[id] {
+				accepted = append(accepted, id)
+				delete(closed, id)
+			}
+		}
+		if err := a.grants.AcknowledgeClosed(accepted); err != nil {
 			return err
 		}
 	}

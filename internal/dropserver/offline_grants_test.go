@@ -44,7 +44,9 @@ func TestDistributedGrantDeliveryAndCumulativeReceipts(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	dropserver.SetServices(h.App, dropserver.Services{AppDomain: droptest.AppDomain, Secrets: h.Secrets, Releases: h.Releases, OfflineRetentionDays: 7})
+	barrier := &fakeBarrier{}
+	services := dropserver.Services{AppDomain: droptest.AppDomain, Secrets: h.Secrets, Releases: h.Releases, OfflineRetentionDays: 7, Replica: barrier}
+	dropserver.SetServices(h.App, services)
 	d, _ := desired(t, h, agentB)
 	if len(d.Apps) != 1 || d.Apps[0].Grant == nil {
 		t.Fatalf("missing first node grant: %+v", d.Apps)
@@ -86,6 +88,7 @@ func TestDistributedGrantDeliveryAndCumulativeReceipts(t *testing.T) {
 	exec("UPDATE drop_backup_jobs SET kind='restore' WHERE id='job'")
 	checkJobs(1)
 	receipt := map[string]any{"id": g.ID, "compute": 100, "s3": 200}
+	var reply map[string]any
 	send := func(agent, host string) int {
 		body := reportOf(host)
 		epoch := "a"
@@ -94,7 +97,8 @@ func TestDistributedGrantDeliveryAndCumulativeReceipts(t *testing.T) {
 		}
 		body["nibrunner"].(map[string]any)["versions"].(map[string]any)["offlineGrantEpoch"] = strings.Repeat(epoch, 32)
 		body["grantReceipts"] = []map[string]any{receipt}
-		status, _ := report(t, h, agent, body)
+		var status int
+		status, reply = report(t, h, agent, body)
 		return status
 	}
 	if got := send(agentA, hostA); got != 403 {
@@ -104,9 +108,41 @@ func TestDistributedGrantDeliveryAndCumulativeReceipts(t *testing.T) {
 		t.Fatal("receipt failed")
 	}
 	receipt["closed"] = true
-	if send(agentB, hostB) != 200 {
-		t.Fatal("closure failed")
+	// During a replica outage the SQL transaction can commit but the
+	// agent receives no acknowledgement. Simulate restore of the last
+	// replicated open row, then replay the same terminal receipt.
+	barrier.set(true)
+	if got := send(agentB, hostB); got != 503 || reply["closedGrants"] != nil {
+		t.Fatalf("failed sync acknowledged %d %+v", got, reply)
 	}
+	p["id"] = g.ID
+	var committed bool
+	if err := h.App.DB().NewQuery("SELECT closed FROM drop_offline_grants WHERE id={:id}").Bind(p).Row(&committed); err != nil || !committed {
+		t.Fatalf("closure not locally committed %v %v", committed, err)
+	}
+	exec("UPDATE drop_offline_grants SET closed=0 WHERE id={:id}")
+	services.Replica = nil
+	dropserver.SetServices(h.App, services)
+	if got := send(agentB, hostB); got != 503 || reply["closedGrants"] != nil {
+		t.Fatalf("absent replica acknowledged %d %+v", got, reply)
+	}
+	services.Replica = barrier
+	dropserver.SetServices(h.App, services)
+	barrier.set(false)
+	barrier.check = func() {
+		var durable bool
+		if err := h.App.DB().NewQuery("SELECT closed FROM drop_offline_grants WHERE id={:id}").Bind(p).Row(&durable); err != nil || !durable {
+			t.Errorf("barrier ran before closure committed: %v", err)
+		}
+	}
+	if send(agentB, hostB) != 200 {
+		t.Fatalf("closure failed %+v", reply)
+	}
+	ack, ok := reply["closedGrants"].([]any)
+	if !ok || len(ack) != 1 || ack[0] != g.ID {
+		t.Fatalf("missing durable ack %+v", reply)
+	}
+	barrier.check = nil
 	var consumed int64
 	if err := h.App.DB().NewQuery("SELECT -sum(delta) FROM drop_credit_ledger WHERE kind='compute' AND owner={:o}").Bind(dbx.Params{"o": owner.Id}).Row(&consumed); err != nil || consumed != 100 {
 		t.Fatalf("compute debit %d %v", consumed, err)

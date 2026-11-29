@@ -204,6 +204,12 @@ func serveReport(re *core.RequestEvent, state *agentState) error {
 		}
 	}
 	if len(closed) > 0 {
+		// Previously enrolled agents may still report after an operator
+		// disables issuance or removes the replica socket. Keep terminal
+		// receipts on the node until control's replica can confirm them.
+		if servicesOf(re.App).Replica == nil {
+			return writeError(re, replicaUnavailable())
+		}
 		if err := awaitReplica(re.Request.Context(), re.App, "grant closure"); err != nil {
 			return writeError(re, err)
 		}
