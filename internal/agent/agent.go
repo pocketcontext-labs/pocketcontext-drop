@@ -587,10 +587,29 @@ func (a *Agent) report(ctx context.Context) error {
 	if current, err := readOptional(a.cfg.Desired); err == nil {
 		addHoldings(&body, current, rep, a.now())
 	}
+	if a.grants != nil {
+		if err := a.grants.CloseExpired(); err != nil {
+			return err
+		}
+		for _, r := range body.Apps {
+			if r.Fence != nil {
+				if err := a.grants.CloseDeployment(r.AppID, r.DeploymentID); err != nil {
+					return err
+				}
+			}
+		}
+		body.GrantReceipts, err = a.grants.Receipts()
+		if err != nil {
+			return err
+		}
+	}
 	body.Tunnel = a.cfg.TunnelID
 	if body.Nibrunner != nil {
 		if body.Nibrunner.Versions == nil {
 			body.Nibrunner.Versions = map[string]any{}
+		}
+		if a.grants != nil && a.cfg.HostServices && computeGuardReady(rep) {
+			body.Nibrunner.Versions["offlineGrantEpoch"] = a.grants.Epoch()
 		}
 		body.Nibrunner.Versions[dropapi.CustomPublicIngress] = true
 		if a.cfg.PrivateIngress {
@@ -631,6 +650,11 @@ func (a *Agent) report(ctx context.Context) error {
 			a.logf("report: %v", err)
 		}
 		return nil
+	}
+	if a.grants != nil {
+		if err := a.grants.AcknowledgeClosed(res.ClosedGrants); err != nil {
+			return err
+		}
 	}
 	a.state.LastReportAt = a.now().UTC().Format(time.RFC3339)
 	if res.DesiredSeq > a.appliedSeq {

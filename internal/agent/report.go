@@ -495,3 +495,12 @@ func addHoldings(body *dropapi.Report, doc []byte, r *nibReported, now time.Time
 	}
 	sort.Slice(body.Apps, func(i, j int) bool { return body.Apps[i].AppID < body.Apps[j].AppID })
 }
+
+// computeGuardReady reads the runner's own admission capability from its host report.
+func computeGuardReady(rep *nibReported) bool {
+	if rep == nil {
+		return false
+	}
+	var v map[string]any
+	return json.Unmarshal(rep.Versions, &v) == nil && v["computeGuard"] == true
+}

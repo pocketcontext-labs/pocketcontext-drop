@@ -60,6 +60,7 @@ func (s *Store) initialize() error {
 	}
 	defer tx.Rollback()
 	_, err = tx.Exec(`CREATE TABLE IF NOT EXISTS identity (singleton INTEGER PRIMARY KEY CHECK(singleton=1),epoch TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS acknowledged(id TEXT PRIMARY KEY);
 CREATE TABLE IF NOT EXISTS grants (
  id TEXT PRIMARY KEY, body TEXT NOT NULL, starts INTEGER NOT NULL, ends INTEGER NOT NULL,
  compute INTEGER NOT NULL, s3 INTEGER NOT NULL, compute_spent INTEGER NOT NULL DEFAULT 0,
@@ -156,7 +157,7 @@ func (s *Store) CloseGrant(id string) error {
 }
 
 func (s *Store) Receipts() ([]dropapi.GrantReceipt, error) {
-	rows, err := s.db.Query("SELECT id,compute_spent,s3_spent,closed FROM grants ORDER BY starts,id")
+	rows, err := s.db.Query("SELECT id,compute_spent,s3_spent,closed FROM grants WHERE id NOT IN (SELECT id FROM acknowledged) ORDER BY closed DESC,starts,id LIMIT ?", dropapi.MaxReportApps)
 	if err != nil {
 		return nil, err
 	}
@@ -168,6 +169,55 @@ func (s *Store) Receipts() ([]dropapi.GrantReceipt, error) {
 			return nil, fmt.Errorf("read offline receipt: %w", err)
 		}
 		out = append(out, r)
+	}
+	return out, rows.Err()
+}
+
+// CloseExpired fences the authority in durable state as soon as the node
+// observes expiry, even if its wall clock is subsequently corrected backwards.
+func (s *Store) CloseExpired() error {
+	_, err := s.db.Exec("UPDATE grants SET closed=1,s3_spent=s3_spent+pending,pending=0 WHERE closed=0 AND ends<=?", s.now().Unix())
+	return err
+}
+
+func (s *Store) CloseDeployment(app, deployment string) error {
+	_, err := s.db.Exec("UPDATE grants SET closed=1,s3_spent=s3_spent+pending,pending=0 WHERE closed=0 AND json_extract(body,'$.app')=? AND json_extract(body,'$.deployment')=?", app, deployment)
+	return err
+}
+
+func (s *Store) AcknowledgeClosed(ids []string) error {
+	if len(ids) == 0 {
+		return nil
+	}
+	tx, err := s.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	for _, id := range ids {
+		if _, err := tx.Exec("INSERT OR IGNORE INTO acknowledged SELECT id FROM grants WHERE closed=1 AND id=?", id); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
+}
+
+type Deployment struct{ App, ID string }
+
+// ActiveDeployments lists only scopes that can still spend.
+func (s *Store) ActiveDeployments() ([]Deployment, error) {
+	rows, err := s.db.Query("SELECT DISTINCT json_extract(body,'$.app'),json_extract(body,'$.deployment') FROM grants WHERE closed=0")
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []Deployment
+	for rows.Next() {
+		var d Deployment
+		if err := rows.Scan(&d.App, &d.ID); err != nil {
+			return nil, err
+		}
+		out = append(out, d)
 	}
 	return out, rows.Err()
 }
