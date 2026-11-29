@@ -194,3 +194,9 @@ func attachDeploymentGrant(app core.App, bare, node, epoch string, d *dropapi.De
 	}
 	return json.Unmarshal([]byte(body), &d.Grant)
 }
+
+func offlineGeneration(app core.App, bare, deployment string) (bool, error) {
+	var managed bool
+	err := app.DB().NewQuery("SELECT EXISTS(SELECT 1 FROM drop_credit_executions WHERE app={:a} AND deployment={:d} AND offline_mode=1)").Bind(dbx.Params{"a": bare, "d": deployment}).Row(&managed)
+	return managed, err
+}

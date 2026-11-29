@@ -36,11 +36,20 @@ func enforceCredits(tx core.App, owner string, state creditAccount) error {
 		return err
 	}
 	for _, app := range apps {
+		// A legacy deployment exhausting its trial cannot revoke compute
+		// already assigned to independently enforced grant generations.
+		managed, err := offlineGeneration(tx, app.Id, deploymentID(app))
+		if err != nil {
+			return err
+		}
+		if managed {
+			continue
+		}
 		previous := app.GetString("desired_state")
 		if previous == "stopped" {
 			continue
 		}
-		_, err := tx.DB().NewQuery("INSERT OR IGNORE INTO drop_credit_holds(app,reason,previous_state) VALUES({:a},{:r},{:s})").Bind(dbx.Params{"a": app.Id, "r": "buffer", "s": previous}).Execute()
+		_, err = tx.DB().NewQuery("INSERT OR IGNORE INTO drop_credit_holds(app,reason,previous_state) VALUES({:a},{:r},{:s})").Bind(dbx.Params{"a": app.Id, "r": "buffer", "s": previous}).Execute()
 		if err != nil {
 			return err
 		}
@@ -110,15 +119,15 @@ func meterReport(tx core.App, node string, app *core.Record, r dropapi.AppReport
 		return false, nil
 	}
 	identity := dbx.Params{"a": app.Id, "n": node, "d": r.DeploymentID}
-	var managed int
-	if err := tx.DB().NewQuery("SELECT EXISTS(SELECT 1 FROM drop_credit_executions WHERE app={:a} AND deployment={:d} AND offline_mode=1)").Bind(identity).Row(&managed); err != nil {
+	managed, err := offlineGeneration(tx, app.Id, r.DeploymentID)
+	if err != nil {
 		return false, err
 	}
-	if managed != 0 {
+	if managed {
 		return false, nil
 	}
 	var exec creditExecution
-	err := tx.DB().NewQuery("SELECT started,units,legacy FROM drop_credit_executions WHERE app={:a} AND deployment={:d}").Bind(dbx.Params{"a": app.Id, "d": r.DeploymentID}).One(&exec)
+	err = tx.DB().NewQuery("SELECT started,units,legacy FROM drop_credit_executions WHERE app={:a} AND deployment={:d}").Bind(dbx.Params{"a": app.Id, "d": r.DeploymentID}).One(&exec)
 	if errors.Is(err, sql.ErrNoRows) {
 		return false, nil
 	}
