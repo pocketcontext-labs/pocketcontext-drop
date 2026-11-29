@@ -222,11 +222,16 @@ Before sending a bearer token or backup data, the node challenges the guest on i
 
 ## Offline compute admission
 
-Enable the offline-grant ledger on the node agent before enabling a compatible NibRunner. Install `deploy/compute-guard/drop-compute-guard` as a root-owned executable. Set the following in the NibRunner systemd environment:
+Provision an empty ledger once with `drop agent compute-guard init` as root.
+The command prints a random epoch and refuses to overwrite existing state.
+Record that epoch in the independent deployment checkpoint. Set
+`DROP_AGENT_OFFLINE_GRANTS=true` and the pinned `DROP_COMPUTE_GUARD_EPOCH`
+in the agent and host-services environment before enabling a compatible NibRunner.
+Both processes open the existing ledger and refuse a missing or mismatched disk. Install `deploy/compute-guard/drop-compute-guard` as a root-owned executable. Set the following in the NibRunner systemd environment:
 
 - `NIBRUNNER_COMPUTE_GUARD` is the absolute path to that executable.
 - `DROP_AGENT_STATE_DIR` is the same durable directory used by the agent, normally `/var/lib/drop-agent`.
-- `DROP_COMPUTE_GUARD_EPOCH` is the node's pinned ledger identity. Read it from the initialized ledger with `sqlite3 -readonly /var/lib/drop-agent/offline-grants.db 'SELECT epoch FROM identity WHERE singleton=1'`. Enroll a replacement disk as a new ledger through the control plane before changing the pin.
+- `DROP_COMPUTE_GUARD_EPOCH` is the node's pinned ledger identity. Use `drop agent compute-guard epoch` to inspect an interrupted initial setup. Verify the active checkpoint with `drop agent compute-guard check`. Enroll a replacement disk as a new ledger through the control plane before changing the pin.
 
 NibRunner checks the helper on startup and reports `versions.computeGuard`. Enroll new deployment generations only after that capability appears. The agent durably marks each enrolled app and deployment before rendering it, including generations awaiting funds. Existing generations keep their original behavior. Keep the helper configured on nodes that hold enrolled deployments.
 

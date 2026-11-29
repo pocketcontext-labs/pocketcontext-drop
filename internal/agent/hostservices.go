@@ -271,7 +271,7 @@ func runHostServices(ctx context.Context, c HostServicesConfig, signer *workload
 	creds := &stsSessions{signer: signer, region: region, endpoint: c.STSEndpoint, client: client, now: time.Now}
 	srv.Proxy = &hostservices.Proxy{Budget: c.budget, Upstream: hostservices.Upstream{Endpoint: c.S3Endpoint, Client: client}, Creds: creds, Usage: usage, Logf: logf}
 	if c.nodeConfig.OfflineGrants {
-		store, err := offlinebudget.Open(c.StateDir)
+		store, err := offlinebudget.OpenComputeGuard(c.StateDir, c.nodeConfig.OfflineGrantEpoch)
 		if err != nil {
 			return err
 		}

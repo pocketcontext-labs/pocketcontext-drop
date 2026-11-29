@@ -210,7 +210,7 @@ func (a *Agent) Run(ctx context.Context) error {
 		return err
 	}
 	if a.cfg.OfflineGrants {
-		a.grants, err = offlinebudget.Open(a.cfg.StateDir)
+		a.grants, err = offlinebudget.OpenComputeGuard(a.cfg.StateDir, a.cfg.OfflineGrantEpoch)
 		if err != nil {
 			return err
 		}

@@ -19,6 +19,7 @@
 package agent
 
 import (
+	"errors"
 	"fmt"
 	"net/url"
 	"os"
@@ -111,6 +112,7 @@ type Config struct {
 	TunnelID string
 	// The root-only helper runs NibRunner outside the credentialed agent sandbox.
 	OfflineGrants       bool
+	OfflineGrantEpoch   string
 	ManifestProbe       bool
 	ManifestProbeSocket string
 }
@@ -187,6 +189,12 @@ func LoadConfig(getenv func(string) string, o Overrides, needServer bool) (Confi
 	if value := getenv(EnvOfflineGrants); value != "" {
 		if c.OfflineGrants, err = strconv.ParseBool(value); err != nil {
 			return c, fmt.Errorf("%s must be true or false", EnvOfflineGrants)
+		}
+	}
+	if c.OfflineGrants {
+		c.OfflineGrantEpoch = getenv("DROP_COMPUTE_GUARD_EPOCH")
+		if !dropapi.GrantIDPattern.MatchString(c.OfflineGrantEpoch) {
+			return c, errors.New("offline grants require a pinned DROP_COMPUTE_GUARD_EPOCH")
 		}
 	}
 	c.ManifestProbe = true

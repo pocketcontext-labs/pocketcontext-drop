@@ -65,3 +65,34 @@ func TestComputePrepaymentIsStickyAndDeploymentScoped(t *testing.T) {
 		t.Fatal("missing ledger became spendable")
 	}
 }
+
+func TestExclusiveProvisionKeepsPinnedDiskIdentity(t *testing.T) {
+	dir := t.TempDir()
+	if _, err := ProvisionedEpoch(dir); err == nil {
+		t.Fatal("missing ledger read as initialized")
+	}
+	epoch, err := Provision(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Provision(dir); err == nil {
+		t.Fatal("reprovision replaced active ledger")
+	}
+	identity, err := ProvisionedEpoch(dir)
+	if err != nil || identity != epoch {
+		t.Fatalf("published identity %s %v", identity, err)
+	}
+	store, err := OpenComputeGuard(dir, epoch)
+	if err != nil {
+		t.Fatal(err)
+	}
+	store.Close()
+	replacement := t.TempDir()
+	newEpoch, err := Provision(replacement)
+	if err != nil || epoch == newEpoch {
+		t.Fatalf("replacement identity %s %v", newEpoch, err)
+	}
+	if _, err := OpenComputeGuard(replacement, epoch); err == nil {
+		t.Fatal("replacement opened under old pin")
+	}
+}

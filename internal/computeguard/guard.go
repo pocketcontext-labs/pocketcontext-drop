@@ -18,12 +18,16 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-func openStore() (*offlinebudget.Store, error) {
+func stateDir() string {
 	dir := os.Getenv("DROP_AGENT_STATE_DIR")
 	if dir == "" {
 		dir = "/var/lib/drop-agent"
 	}
-	return offlinebudget.OpenComputeGuard(dir, os.Getenv("DROP_COMPUTE_GUARD_EPOCH"))
+	return dir
+}
+
+func openStore() (*offlinebudget.Store, error) {
+	return offlinebudget.OpenComputeGuard(stateDir(), os.Getenv("DROP_COMPUTE_GUARD_EPOCH"))
 }
 
 func Run(args []string) error {
@@ -34,6 +38,20 @@ func Run(args []string) error {
 		return errors.New("missing compute guard command")
 	}
 	switch args[0] {
+	case "init", "epoch":
+		if len(args) != 1 {
+			break
+		}
+		f := offlinebudget.ProvisionedEpoch
+		if args[0] == "init" {
+			f = offlinebudget.Provision
+		}
+		epoch, err := f(stateDir())
+		if err != nil {
+			return err
+		}
+		_, err = fmt.Fprintln(os.Stdout, epoch)
+		return err
 	case "check":
 		if len(args) != 1 {
 			break
