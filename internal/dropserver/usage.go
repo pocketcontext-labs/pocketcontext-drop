@@ -221,14 +221,20 @@ func collectLogObject(ctx context.Context, app core.App, store awsx.LogReader, k
 			// A node may finish a reserved request after midnight. Its grant still
 			// covers the request even if daily export enrollment starts later.
 			for grant, counts := range summary.GrantUsage[k] {
-				var issued bool
-				err := tx.DB().NewQuery(`SELECT EXISTS(SELECT 1 FROM drop_offline_grants
-WHERE id={:grant} AND app={:app})`).
-					Bind(dbx.Params{"grant": grant, "app": id}).Row(&issued)
-				if err != nil {
+				var grantDay string
+				err := tx.DB().NewQuery("SELECT date(starts,'unixepoch') FROM drop_offline_grants WHERE id={:grant} AND app={:app}").Bind(dbx.Params{"grant": grant, "app": id}).Row(&grantDay)
+				if err != nil && !errors.Is(err, sql.ErrNoRows) {
 					return err
 				}
-				if issued {
+				if err == nil {
+					if grantDay != day {
+						// Provider timestamps cannot divide one capped request across UTC grants.
+						for _, mixedDay := range []string{grantDay, day} {
+							if err := markLegacyUsageDay(tx, id, mixedDay); err != nil {
+								return err
+							}
+						}
+					}
 					legacy.ClassA -= counts.ClassA
 					legacy.ClassB -= counts.ClassB
 					legacy.BytesOut -= counts.BytesOut

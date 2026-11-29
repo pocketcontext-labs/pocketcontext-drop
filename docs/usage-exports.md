@@ -26,3 +26,26 @@ Inspect a small active app in both real deliveries before retiring earlier meter
 ## Stockholm monitoring baseline
 
 On 29 November 2026 the workload account had five per-app S3 request-metrics configurations and no Storage Lens dashboard in Stockholm. For 1–28 November, Cost Explorer estimated USD 0 for Stockholm CloudWatch metric monitoring, with approximately 0.25 metric-months across the account. This figure includes other account activity. The small app checked in the version inventory had ten versions totaling 199,965 bytes. Its coverage in the two billing exports still needs verification. Compare complete periods again after both reports arrive, including Lens Advanced, export storage, report requests and any query charges.
+
+## Enrollment and daily signoff
+
+1. In staging, keep legacy metering on. Import a completed UTC day twice. Inspect a small active app by its `d-<app-id>` prefix in both source deliveries, compare its PUT/GET activity to known traffic, verify bucket/prefix CUR totals, and confirm that the second import reports `changed: false`. Record the manifests, checksums, delivery times, costs of monitoring, and the exact prefix tested. A missing source keeps the rollout at this step.
+2. Verify the node uses durable grants for every S3 exchange, including ambiguous writes, and proves closure after restart. Drain pending legacy reservations. Set `DROP_USAGE_EXPORT_START_DAY` to the earliest eligible UTC date. Enroll each verified app with a future first day. The enrollment retains the app's owner. Existing apps can use different enrollment dates. With an authenticated admin CLI and the reviewed arguments in `enroll.json`, run `drop op usage.enroll_daily - < enroll.json`.
+
+   ```json
+   {"app":"<bare-app-id>","first_day":"2026-12-01"}
+   ```
+
+3. After the UTC day completes, project and import both verified deliveries with `drop op usage.import_daily - < daily.json`. Confirm delivery completeness with the payer before signing off. For the applicable app and provider revisions run `drop op usage.settle_daily - < signoff.json`. Supply the bare app ID from enrollment.
+
+   ```json
+   {"app":"<bare-app-id>","day":"2026-12-01","final_lens_revision":1,"final_cur_revision":2}
+   ```
+
+4. Compare the response's cumulative customer debit, signed delta and any shortfall to the account ledger. Check all three grants have distinct IDs and inspect the still-encumbered portion after closure. In staging, replay the exact signoff, send a corrected source revision, deliver an old access log and exercise at least one retention-only day after the last request. Retire the old collection paths only after these checks pass on the intended setup. Keep historical reservation, grant and ledger records available for late data.
+
+The first customer debit uses the immutable grant's price and owner. A later signoff changes the cumulative debit by a single delta. After collateral is discharged, an upward revision can consume only the remaining terminal grant commitment and currently uncommitted balance. A shortfall is recorded for review. Funding the wallet later and replaying the same revision leaves the debit unchanged. A downward revision refunds the excess. An expired grant without its terminal node receipt continues to encumber the balance.
+
+An app's day with a late legacy access log enters manual reconciliation. Before applying a legacy debit the collector reverses any daily export debit for that day once. If a known grant request crosses midnight, both the grant's UTC day and the provider's UTC day enter review. Refunds restore collateral still within a held retention period. Prior discharges stay recorded. Unassigned AWS costs remain visible in the export and exception records.
+
+`retentionDays` is the number of future days funded when a write is admitted. AWS may continue charging for objects or old versions after that horizon. A retention-only grant covers storage within its funded window. Without funded coverage, `usage.settle_daily` returns `no_funded_grant` and records the app, day and source revisions for review. The original provider expense remains visible. An operator must arrange continuing funding or enforce an independently authorized retention policy, including noncurrent versions and incomplete multipart uploads, to bound future provider expense. Automatic object deletion is outside settlement.

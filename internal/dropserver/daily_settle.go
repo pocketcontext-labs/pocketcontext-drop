@@ -64,7 +64,20 @@ func settleDailyExports(c *Ctx, in *dropapi.UsageSettleDaily) (any, error) {
 		return nil, err
 	}
 	if len(grants) == 0 {
-		return nil, Invalid("app", "This app-day has no funded grants.")
+		owner, err := dailyExportOwner(c.App, in.App, in.Day)
+		if err != nil {
+			return nil, err
+		}
+		if owner == "" {
+			return nil, Invalid("app", "No enrollment covers this app-day.")
+		}
+		_, err = c.App.DB().NewQuery(`INSERT INTO drop_export_exceptions VALUES({:b},{:d},{:app},'no_funded_grant',{:l},{:c},NULL) ON CONFLICT(bucket,day,app,reason) DO UPDATE SET lens_revision=excluded.lens_revision,cur_revision=excluded.cur_revision`).Bind(p).Execute()
+		if err != nil {
+			return nil, err
+		}
+		out := map[string]any{"status": "no_funded_grant", "day": in.Day, "charged_microcredits": 0, "delta_microcredits": 0}
+		c.Event(Event{SubjectUser: owner, Detail: out})
+		return out, nil
 	}
 	owner := grants[0].Owner
 	settings := dropapi.CreditSettings{EuroMicrosPerCredit: grants[0].Price, MarkupPPM: grants[0].Markup, EURPerUSDPPM: grants[0].FX}
@@ -102,8 +115,9 @@ func settleDailyExports(c *Ctx, in *dropapi.UsageSettleDaily) (any, error) {
 	if savedOwner != "" && savedOwner != owner {
 		return nil, Invalid("app", "Settlement owner changed.")
 	}
+	priced := dailyCharge(costs, settings, 1<<63-1)
 	if in.LensRevision == previousLens && in.CURRevision == previousCUR {
-		return map[string]any{"charged_microcredits": previous, "delta_microcredits": 0}, nil
+		return map[string]any{"charged_microcredits": previous, "delta_microcredits": 0, "shortfall_microcredits": priced - previous}, nil
 	}
 	before, err := balanceOf(c.App, owner)
 	if err != nil {
@@ -128,10 +142,21 @@ func settleDailyExports(c *Ctx, in *dropapi.UsageSettleDaily) (any, error) {
 	if err != nil {
 		return nil, err
 	}
+	shortfall := priced - previous - delta
+	p["shortfall"] = shortfall
+	if shortfall > 0 {
+		_, err = c.App.DB().NewQuery(`INSERT INTO drop_export_exceptions VALUES({:b},{:d},{:app},'unfunded_cost',{:l},{:c},{:shortfall}) ON CONFLICT(bucket,day,app,reason) DO UPDATE SET lens_revision=excluded.lens_revision,cur_revision=excluded.cur_revision,shortfall_microcredits=excluded.shortfall_microcredits`).Bind(p).Execute()
+	} else {
+		_, err = c.App.DB().NewQuery("DELETE FROM drop_export_exceptions WHERE bucket={:b} AND day={:d} AND app={:app} AND reason='unfunded_cost'").Bind(p).Execute()
+	}
+	if err != nil {
+		return nil, err
+	}
 	// Release only after every covered UTC day still has matching signed-off revisions.
 	_, err = c.App.DB().NewQuery(`UPDATE drop_offline_grants AS g SET settled=1 WHERE g.app={:app} AND g.owner={:owner} AND g.closed=1 AND g.settled=0 AND
  (SELECT count(*) FROM drop_daily_settlements s JOIN drop_daily_exports e USING(bucket,day)
  WHERE s.bucket={:b} AND s.app=g.app AND s.owner=g.owner AND s.lens_revision=e.lens_revision AND s.cur_revision=e.cur_revision
+ AND NOT EXISTS(SELECT 1 FROM drop_export_legacy_days m WHERE m.app=s.app AND m.day=s.day)
  AND s.day >= date(g.starts,'unixepoch') AND s.day < date(g.ends+86400*json_extract(g.body,'$.retentionDays'),'unixepoch'))
  =1+json_extract(g.body,'$.retentionDays')`).Bind(p).Execute()
 	if err != nil {
@@ -140,7 +165,7 @@ func settleDailyExports(c *Ctx, in *dropapi.UsageSettleDaily) (any, error) {
 	if err = settleWalletChange(c.App, owner, before); err != nil {
 		return nil, err
 	}
-	out := map[string]any{"day": in.Day, "final_lens_revision": in.LensRevision, "final_cur_revision": in.CURRevision, "charged_microcredits": previous + delta, "delta_microcredits": delta}
+	out := map[string]any{"day": in.Day, "final_lens_revision": in.LensRevision, "final_cur_revision": in.CURRevision, "charged_microcredits": previous + delta, "delta_microcredits": delta, "shortfall_microcredits": shortfall}
 	event := Event{SubjectUser: owner, Detail: out}
 	// Deleted apps keep their accounting identity in the ledger and enrollment.
 	if _, err := c.App.FindRecordById("apps", in.App); err == nil {

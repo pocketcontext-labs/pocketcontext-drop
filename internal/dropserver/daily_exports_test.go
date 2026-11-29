@@ -2,6 +2,7 @@ package dropserver_test
 
 import (
 	"testing"
+	"time"
 
 	"ganigeorgiev.com/pocketbase/dbx"
 	"github.com/pocketcontext-labs/pocketcontext-drop/internal/droptest"
@@ -125,4 +126,67 @@ func TestDailySettlementRetainsCollateralAndRevises(t *testing.T) {
 	settle(-300)
 	settle(0)
 	check(1, 800)
+	// All remaining cash can have been committed elsewhere after signoff.
+	exec(`INSERT INTO drop_offline_grants(id,owner,app,node,deployment,epoch,starts,ends,compute_cap,s3_cap,body)
+ SELECT 'other',owner,'other','n','d','e',0,86400,balance,0,'{}' FROM drop_credit_accounts WHERE owner={:o}`)
+	d.CURRevision = 3
+	d.CUR[0].Storage = 900
+	in["final_cur_revision"] = 3
+	h.MustOp(admin, "usage.import_daily", d)
+	revised := h.MustOp(admin, "usage.settle_daily", in)
+	if num(revised["charged_microcredits"]) != 300 || num(revised["shortfall_microcredits"]) != 100600 {
+		t.Fatal(revised)
+	}
+	// A fresh deposit later does not turn an identical replay into a second debit.
+	exec("UPDATE drop_offline_grants SET closed=1 WHERE id='other'")
+	settle(0)
+	d.Day = "2026-01-03"
+	in["day"] = d.Day
+	h.MustOp(admin, "usage.import_daily", d)
+	if out := h.MustOp(admin, "usage.settle_daily", in); out["status"] != "no_funded_grant" || num(out["charged_microcredits"]) != 0 {
+		t.Fatal(out)
+	}
+
+}
+
+func TestLateLegacyUsageRefundsSignedOffExportOnce(t *testing.T) {
+	h := droptest.NewHosted(t, droptest.Options{Usage: true})
+	acct, token := h.User("late@example.test", "developer")
+	admin := h.Token(h.Owner())
+	app := newApp(t, h, token, "late")
+	if got := h.Op(token, "credits.buy", nil, "late-source"); got.Status != 200 {
+		t.Fatal(got.Raw)
+	}
+	const day = "2026-01-02"
+	t.Setenv("DROP_USAGE_EXPORT_START_DAY", day)
+	p := dbx.Params{"app": app, "o": acct.Id, "day": day}
+	for _, sql := range []string{"INSERT INTO drop_export_enrollment VALUES({:app},{:o},{:day})",
+		`INSERT INTO drop_offline_grants(id,owner,app,node,deployment,epoch,starts,ends,compute_cap,s3_cap,s3_spent,closed,body)
+ VALUES('fixture',{:o},{:app},'n','d','e',unixepoch({:day}),unixepoch({:day})+86400,0,5000,5000,1,
+ '{"retentionDays":0,"pricing":{"euro_micros_per_credit":1000,"markup_ppm":1000000,"eur_per_usd_ppm":1000000}}')`} {
+		if _, err := h.App.DB().NewQuery(sql).Bind(p).Execute(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	prefix := "d-" + app
+	d := usage.DailyExports{Bucket: "crew-replica-fixture", Day: day, LensRevision: 1, CURRevision: 1, Lens: []usage.PrefixTraffic{{Prefix: prefix}}, CUR: []usage.PrefixCost{{Prefix: prefix, Tier1: 500}}}
+	h.MustOp(admin, "usage.import_daily", d)
+	in := map[string]any{"app": app, "day": day, "final_lens_revision": 1, "final_cur_revision": 1}
+	if out := h.MustOp(admin, "usage.settle_daily", in); num(out["charged_microcredits"]) != 500 {
+		t.Fatal(out)
+	}
+	at, _ := time.Parse(time.DateOnly, day)
+	for _, object := range []string{"late1", "late2"} {
+		h.Usage.PutObject(logKey(time.Now().UTC(), object), []byte(gets(at, prefix, 1, 10)))
+		if collected := collect(t, h); collected["failed"] != 0 {
+			t.Fatal(collected)
+		}
+	}
+	if got := h.Op(admin, "usage.settle_daily", in); got.Status != 400 {
+		t.Fatal(got.Raw)
+	}
+	var count, total int
+	if err := h.App.DB().NewQuery("SELECT count(*),sum(delta) FROM drop_credit_ledger WHERE source LIKE 'daily-s3%'").Row(&count, &total); err != nil || count != 2 || total != 0 {
+		t.Fatal(err, count, total)
+	}
 }
