@@ -34,8 +34,8 @@ type PrefixCost struct {
 	Tier2   int64  `json:"tier2_nanousd"`
 }
 type DailyAllocation struct {
-	PrefixTraffic
-	PrefixCost
+	Traffic PrefixTraffic
+	Cost    PrefixCost
 	Egress  int64 `json:"egress_nanousd"`
 	HasLens bool  `json:"has_lens"`
 	HasCUR  bool  `json:"has_cur"`
@@ -55,8 +55,8 @@ func (d DailyExports) Allocate() ([]DailyAllocation, int64, error) {
 			return nil, 0, fmt.Errorf("invalid Lens traffic for %q", r.Prefix)
 		}
 		total += r.Downloaded
-		row.PrefixTraffic = r
-		row.PrefixCost.Prefix = r.Prefix
+		row.Traffic = r
+		row.Cost.Prefix = r.Prefix
 		row.HasLens = true
 		rows[r.Prefix] = row
 	}
@@ -65,8 +65,8 @@ func (d DailyExports) Allocate() ([]DailyAllocation, int64, error) {
 		if row.HasCUR || r.Prefix == "" || r.Storage < 0 || r.Tier1 < 0 || r.Tier2 < 0 {
 			return nil, 0, fmt.Errorf("invalid CUR cost for %q", r.Prefix)
 		}
-		row.PrefixCost = r
-		row.PrefixTraffic.Prefix = r.Prefix
+		row.Cost = r
+		row.Traffic.Prefix = r.Prefix
 		row.HasCUR = true
 		rows[r.Prefix] = row
 	}
@@ -74,12 +74,12 @@ func (d DailyExports) Allocate() ([]DailyAllocation, int64, error) {
 	remaining := d.EgressNanoUSD
 	for _, r := range rows {
 		if d.BucketDownloaded > 0 {
-			product := new(big.Int).Mul(big.NewInt(d.EgressNanoUSD), big.NewInt(r.Downloaded))
+			product := new(big.Int).Mul(big.NewInt(d.EgressNanoUSD), big.NewInt(r.Traffic.Downloaded))
 			r.Egress = product.Quo(product, big.NewInt(d.BucketDownloaded)).Int64()
 		}
 		remaining -= r.Egress
 		result = append(result, r)
 	}
-	sort.Slice(result, func(i, j int) bool { return result[i].PrefixTraffic.Prefix < result[j].PrefixTraffic.Prefix })
+	sort.Slice(result, func(i, j int) bool { return result[i].Traffic.Prefix < result[j].Traffic.Prefix })
 	return result, remaining, nil
 }

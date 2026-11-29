@@ -113,3 +113,15 @@ const (
 
 // UsageDailyInput imports a verified day of provider evidence.
 type UsageDailyInput = usage.DailyExports
+
+type UsageSettleDaily struct {
+	App          string `json:"app"`
+	Day          string `json:"day"`
+	LensRevision int64  `json:"final_lens_revision"`
+	CURRevision  int64  `json:"final_cur_revision"`
+}
+
+type UsageEnrollDaily struct {
+	App      string `json:"app"`
+	FirstDay string `json:"first_day"`
+}

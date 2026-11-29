@@ -64,7 +64,7 @@ func importDailyExports(c *Ctx, in *dropapi.UsageDailyInput) (any, error) {
 			return nil, err
 		}
 		for _, row := range rows {
-			_, err = c.App.DB().NewQuery(`INSERT INTO drop_daily_prefix_costs VALUES({:b},{:d},{:p},{:u},{:down},{:s},{:a},{:reqb},{:e},{:l},{:c})`).Bind(dbx.Params{"b": in.Bucket, "d": in.Day, "p": row.PrefixTraffic.Prefix, "u": row.Uploaded, "down": row.Downloaded, "s": row.Storage, "a": row.Tier1, "reqb": row.Tier2, "e": row.Egress, "l": row.HasLens, "c": row.HasCUR}).Execute()
+			_, err = c.App.DB().NewQuery(`INSERT INTO drop_daily_prefix_costs VALUES({:b},{:d},{:p},{:u},{:down},{:s},{:a},{:reqb},{:e},{:l},{:c})`).Bind(dbx.Params{"b": in.Bucket, "d": in.Day, "p": row.Traffic.Prefix, "u": row.Traffic.Uploaded, "down": row.Traffic.Downloaded, "s": row.Cost.Storage, "a": row.Cost.Tier1, "reqb": row.Cost.Tier2, "e": row.Egress, "l": row.HasLens, "c": row.HasCUR}).Execute()
 			if err != nil {
 				return nil, err
 			}

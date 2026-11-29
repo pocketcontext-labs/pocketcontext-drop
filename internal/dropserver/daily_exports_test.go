@@ -1,6 +1,7 @@
 package dropserver_test
 
 import (
+	"ganigeorgiev.com/pocketbase/dbx"
 	"github.com/pocketcontext-labs/pocketcontext-drop/internal/droptest"
 	"github.com/pocketcontext-labs/pocketcontext-drop/internal/usage"
 	"testing"
@@ -45,4 +46,78 @@ func TestDailyExportRevisions(t *testing.T) {
 	if h.Op(admin, op, d).Status < 400 {
 		t.Fatal("absent CUR")
 	}
+}
+
+func TestDailySettlementRetainsCollateralAndRevises(t *testing.T) {
+	h := droptest.NewHosted(t, droptest.Options{Usage: true})
+	account, token := h.User("retention@example.test", "developer")
+	admin := h.Token(h.Owner())
+	app := newApp(t, h, token, "retention")
+	if r := h.Op(token, "credits.buy", nil, "retention-test"); r.Status != 200 {
+		t.Fatal(r.Raw)
+	}
+	const first = "2026-01-01"
+	t.Setenv("DROP_USAGE_EXPORT_START_DAY", first)
+	exec := func(q string) {
+		t.Helper()
+		_, err := h.App.DB().NewQuery(q).Bind(dbx.Params{"app": app, "o": account.Id}).Execute()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	exec("INSERT INTO drop_export_enrollment VALUES({:app},{:o},'2026-01-01')")
+	exec(`INSERT INTO drop_offline_grants(id,owner,app,node,deployment,epoch,starts,ends,compute_cap,s3_cap,closed,body)
+ VALUES('fixture',{:o},{:app},'n','d','e',unixepoch('2026-01-01'),unixepoch('2026-01-02'),0,10000,0,
+ '{"retentionDays":1,"pricing":{"euro_micros_per_credit":1000,"markup_ppm":1000000,"eur_per_usd_ppm":1000000}}')`)
+	d := usage.DailyExports{Bucket: "crew-replica-fixture", Day: first, LensRevision: 1, CURRevision: 1, Lens: []usage.PrefixTraffic{{Prefix: "d-" + app}}, CUR: []usage.PrefixCost{{Prefix: "d-" + app, Storage: 500}}}
+	h.MustOp(admin, "usage.import_daily", d)
+	in := map[string]any{"app": app, "day": first, "final_lens_revision": 1, "final_cur_revision": 1}
+	settle := func(want int) {
+		t.Helper()
+		out := h.MustOp(admin, "usage.settle_daily", in)
+		if num(out["delta_microcredits"]) != want {
+			t.Fatal(out)
+		}
+	}
+	if h.Op(admin, "usage.settle_daily", in).Status != 400 {
+		t.Fatal("open grant accepted")
+	}
+	exec("UPDATE drop_offline_grants SET closed=1,s3_spent=5000")
+	exec("INSERT INTO drop_export_legacy_days VALUES({:app},'2026-01-01')")
+	if h.Op(admin, "usage.settle_daily", in).Status != 400 {
+		t.Fatal("mixed accounting accepted")
+	}
+	exec("DELETE FROM drop_export_legacy_days")
+	settle(500)
+	settle(0)
+	check := func(wantSettled, wantCharge int) {
+		t.Helper()
+		var settled, charged int
+		err := h.App.DB().NewQuery("SELECT settled,s3_charged FROM drop_offline_grants").Row(&settled, &charged)
+		if err != nil || settled != wantSettled || charged != wantCharge {
+			t.Fatal(err, settled, charged)
+		}
+	}
+	check(0, 500)
+	if got := num(h.MustOp(token, "credits.get", nil)["state"].(map[string]any)["reserved"]); got != 4500 {
+		t.Fatalf("held %d, want 4500", got)
+	}
+	exec("DELETE FROM apps WHERE id={:app}")
+	d.Day = "2026-01-02"
+	d.CUR[0].Storage = 600
+	d.CUR[0].Tier1 = 100000
+	h.MustOp(admin, "usage.import_daily", d)
+	in["day"] = d.Day
+	settle(600)
+	check(1, 1100)
+	d.CURRevision = 2
+	d.CUR[0].Storage = 300
+	h.MustOp(admin, "usage.import_daily", d)
+	if h.Op(admin, "usage.settle_daily", in).Status != 400 {
+		t.Fatal("obsolete revision accepted")
+	}
+	in["final_cur_revision"] = 2
+	settle(-300)
+	settle(0)
+	check(1, 800)
 }
