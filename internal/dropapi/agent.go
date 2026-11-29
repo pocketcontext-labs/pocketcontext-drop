@@ -91,6 +91,7 @@ func (d Desired) ComputeContentHash() (string, error) {
 // DesiredApp is one app of a desired document: render.App whose secrets
 // have no value field.
 type DesiredApp struct {
+	OfflineBudgeted bool `json:"offlineBudgeted,omitempty"`
 	render.App
 	Grant   *OfflineGrant   `json:"grant,omitempty"`
 	Secrets []DesiredSecret `json:"secrets"`
@@ -144,12 +145,13 @@ var ReportPhases = []string{
 // ignored. Tunnel is the ID of the node's own Cloudflare Tunnel, empty when
 // the node has none; the control plane points the node's apps at it.
 type Report struct {
-	Schema           string `json:"schema"`
-	HostID           string `json:"hostId"`
-	AgentVersion     string `json:"agentVersion"`
-	DesiredSeq       int64  `json:"desiredSeq"`
-	AcceptedRevision string `json:"acceptedRevision"`
-	Tunnel           string `json:"tunnel,omitempty"`
+	GrantReceipts    []GrantReceipt `json:"grantReceipts,omitempty"`
+	Schema           string         `json:"schema"`
+	HostID           string         `json:"hostId"`
+	AgentVersion     string         `json:"agentVersion"`
+	DesiredSeq       int64          `json:"desiredSeq"`
+	AcceptedRevision string         `json:"acceptedRevision"`
+	Tunnel           string         `json:"tunnel,omitempty"`
 	// DesiredHash is the contentHash of the desired document the agent last
 	// applied (the one at DesiredSeq), empty before its first pull. With
 	// DesiredSeq it tells the control plane whether the node applied a
@@ -276,10 +278,11 @@ type AppReport struct {
 // the one it applied; Accepted counts the app reports taken and Ignored
 // lists the appIds not placed on this node.
 type ReportResult struct {
-	DesiredSeq int64    `json:"desiredSeq"`
-	State      string   `json:"state"`
-	Accepted   int      `json:"accepted"`
-	Ignored    []string `json:"ignored"`
+	ClosedGrants []string `json:"closedGrants,omitempty"`
+	DesiredSeq   int64    `json:"desiredSeq"`
+	State        string   `json:"state"`
+	Accepted     int      `json:"accepted"`
+	Ignored      []string `json:"ignored"`
 }
 
 // LivePhases are the phases that count as a running VM when a report does
