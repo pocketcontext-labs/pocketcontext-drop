@@ -24,12 +24,16 @@ type grantPlacement struct {
 	Epoch         string `db:"epoch"`
 	Units         int    `db:"units"`
 	Blocked       bool   `db:"blocked"`
+	SupportsBlock bool   `db:"supports_block"`
 	AlreadyIssued bool   `db:"issued"`
 }
 
 // issueOwnerGrants runs inside a single write transaction. An unreturned
 // assignment stays pinned even if the placement has moved or changed tier.
 func issueOwnerGrants(tx core.App, owner string, now time.Time, retention int64) error {
+	if err := renewDueRetention(tx, owner, now); err != nil {
+		return err
+	}
 	state, err := balanceOf(tx, owner)
 	if err != nil {
 		return err
@@ -40,6 +44,7 @@ func issueOwnerGrants(tx core.App, owner string, now time.Time, retention int64)
 	var rows []grantPlacement
 	if err := tx.DB().NewQuery(`SELECT a.id app,p.node,a.nib_app_id nib,e.deployment,e.units,
 	COALESCE(json_extract(n.versions,'$.offlineGrantEpoch'),'') epoch,
+ coalesce(json_extract(n.versions,'$.centralRetention'),0) supports_block,
 	EXISTS(SELECT 1 FROM drop_offline_grants g WHERE g.app=a.id AND g.closed=0) blocked,
 	EXISTS(SELECT 1 FROM drop_offline_grants g WHERE g.app=a.id AND g.node=p.node AND g.deployment=e.deployment AND g.starts={:day}) issued
 	FROM apps a JOIN placements p ON p.app=a.id JOIN nodes n ON n.id=p.node JOIN drop_credit_executions e
@@ -72,6 +77,13 @@ func issueOwnerGrants(tx core.App, owner string, now time.Time, retention int64)
 		amount, ok := shares[r.App]
 		if !ok || r.Blocked || amount == [2]int64{} {
 			continue
+		}
+		blocked, err := retentionBlocked(tx, r.App)
+		if err != nil {
+			return err
+		}
+		if blocked && !r.SupportsBlock {
+			amount[1] = 0
 		}
 		var id [16]byte
 		if _, err := rand.Read(id[:]); err != nil {

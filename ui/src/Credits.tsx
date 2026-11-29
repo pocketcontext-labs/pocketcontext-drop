@@ -10,7 +10,7 @@ interface Ledger {
   settings: { pack: number; euro_micros_per_credit: number };
   has_more: boolean;
   entries: { id: number; kind: string; delta: number; app: string; created: number }[];
-  apps: { id: string; name: string; rate: number; compute: number; s3: number; backup_storage?: number }[];
+  apps: { id: string; name: string; rate: number; compute: number; s3: number; backup_storage?: number; retention_state?: string; retention_deadline?: number }[];
 }
 const entryLabel = (kind: string) => ({ compute: "App runtime", s3: "Storage", backup_storage: "Backup storage" }[kind] ?? kind);
 const credits = (micro: number) => (micro / 1_000_000).toLocaleString(undefined, { maximumFractionDigits: 6 });
@@ -138,6 +138,8 @@ export default function Credits({ admin, onPurchase }: { admin: boolean; onPurch
         <p>Simulated purchase. No payment is collected.</p>}
       <button className="primary" disabled={busy || (admin && !Number(delta))} onClick={() => void submit()}>{admin ? "Apply adjustment" :
         `Buy ${data.settings.pack} credits (€${(data.settings.pack * data.settings.euro_micros_per_credit / 1_000_000).toFixed(2)})`}</button>
+      {data.apps.filter(app => ["notice", "grace", "deleting", "deleted"].includes(app.retention_state ?? "")).map(app =>
+        <p role="status" key={app.id}><strong>{app.name}</strong>{" "}{app.retention_state === "deleted" ? "Replica data was deleted." : app.retention_state === "deleting" ? "Replica deletion is underway." : app.retention_deadline ? `S3 access is suspended. Add credits before ${new Date(app.retention_deadline * 1000).toLocaleString()} to keep replica data.` : "S3 access is suspended. Add credits to renew replica storage."}</p>)}
       {data.apps.length > 0 && <><h3>App usage <HelpTip topic="app usage">Credits/hour shows each app’s current compute rate. Running costs are credits used for time already spent awake. Storage costs cover S3 usage and can continue while the app is suspended.</HelpTip></h3><div className="credit-table credit-usage"><table><thead><tr><th>App</th><th>Credits/hour</th><th>Running costs (credits)</th><th>Storage costs (credits)</th><th>Backup storage (credits)</th></tr></thead><tbody>
         {data.apps.map(a => <tr key={a.id}><td>{a.name}</td><td data-label="Credits/hour">{a.rate} <small>({euro(a.rate * 1e6)}/h)</small></td><td data-label="Running costs (credits)">{credits(a.compute)} <small>({euro(a.compute)})</small></td><td data-label="Storage costs (credits)">{credits(a.s3)} <small>({euro(a.s3)})</small></td><td data-label="Backup storage (credits)">{credits(a.backup_storage ?? 0)} <small>({euro(a.backup_storage ?? 0)})</small></td></tr>)}
       </tbody></table></div></>}

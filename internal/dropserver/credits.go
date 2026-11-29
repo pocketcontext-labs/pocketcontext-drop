@@ -58,12 +58,14 @@ type creditEntry struct {
 	Created int64  `db:"created" json:"created"`
 }
 type creditApp struct {
-	ID      string `db:"id" json:"id"`
-	Name    string `db:"name" json:"name"`
-	Rate    int64  `db:"rate" json:"rate"`
-	Compute int64  `db:"compute" json:"compute"`
-	S3      int64  `db:"s3" json:"s3"`
-	Backup  int64  `db:"backup_storage" json:"backup_storage"`
+	RetentionState    string `db:"retention_state" json:"retention_state,omitempty"`
+	RetentionDeadline int64  `db:"retention_deadline" json:"retention_deadline,omitzero"`
+	ID                string `db:"id" json:"id"`
+	Name              string `db:"name" json:"name"`
+	Rate              int64  `db:"rate" json:"rate"`
+	Compute           int64  `db:"compute" json:"compute"`
+	S3                int64  `db:"s3" json:"s3"`
+	Backup            int64  `db:"backup_storage" json:"backup_storage"`
 }
 
 func creditsGet(c *Ctx, in *dropapi.CreditViewInput) (any, error) {
@@ -111,12 +113,12 @@ func creditsGet(c *Ctx, in *dropapi.CreditViewInput) (any, error) {
 		entries = entries[:limit]
 	}
 	apps := []creditApp{}
-	err = c.App.DB().NewQuery(`SELECT a.id,a.name,
+	err = c.App.DB().NewQuery(`SELECT a.id,a.name,coalesce(r.state,'') retention_state,CASE WHEN r.state='grace' THEN r.deadline ELSE 0 END retention_deadline,
  CASE WHEN m.awake=1 AND a.archived=0 AND a.desired_state<>'stopped' THEN m.units ELSE 0 END AS rate,
  COALESCE(-SUM(CASE WHEN l.kind='compute' THEN l.delta END),0) AS compute,
  COALESCE(-SUM(CASE WHEN l.kind='s3' THEN l.delta END),0) AS s3,
  COALESCE(-SUM(CASE WHEN l.kind='backup_storage' THEN l.delta END),0) AS backup_storage
- FROM apps a LEFT JOIN placements p ON p.app=a.id LEFT JOIN drop_credit_meter m ON m.app=a.id AND m.node=p.node AND m.deployment=a.nib_app_id||'-dep-'||CAST(a.deployment_seq AS INTEGER) LEFT JOIN drop_credit_ledger l ON l.app=a.id AND l.owner=a.owner
+ FROM apps a LEFT JOIN drop_retention r ON r.app=a.id AND r.owner=a.owner LEFT JOIN placements p ON p.app=a.id LEFT JOIN drop_credit_meter m ON m.app=a.id AND m.node=p.node AND m.deployment=a.nib_app_id||'-dep-'||CAST(a.deployment_seq AS INTEGER) LEFT JOIN drop_credit_ledger l ON l.app=a.id AND l.owner=a.owner
  WHERE a.owner={:o} AND ({:self} OR a.developer_private=0) GROUP BY a.id ORDER BY a.name,a.id`).Bind(dbx.Params{"o": owner, "self": owner == c.Auth.Id}).All(&apps)
 	if err != nil {
 		return nil, err
@@ -199,6 +201,11 @@ func creditChange(c *Ctx, owner, kind string, delta, cap int64) (any, error) {
 	}
 	if err := settleWalletChange(c.App, owner, state); err != nil {
 		return nil, err
+	}
+	if delta > 0 {
+		if err := renewDueRetention(c.App, owner, agentStateOf(c.App).clock().UTC()); err != nil {
+			return nil, err
+		}
 	}
 	c.Event(Event{SubjectUser: owner, Detail: map[string]any{"microcredits": delta}})
 	return balanceOf(c.App, owner)

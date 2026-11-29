@@ -86,6 +86,11 @@ func InvalidateNodeTokens(app core.App) error {
 				return err
 			}
 		}
+		// A copied backup may contain a purge order for a prefix subsequently
+		// funded and repopulated. Require a new funding check and full notice.
+		if err := waitExec(tx, "UPDATE drop_retention SET state='notice',deadline=0,completed=unixepoch() WHERE state IN ('notice','grace','deleting')", nil); err != nil {
+			return err
+		}
 		// Pause destructive jobs restored from history until the owner confirms again.
 		if err := waitExec(tx, "DELETE FROM drop_volume_deletions", nil); err != nil {
 			return err

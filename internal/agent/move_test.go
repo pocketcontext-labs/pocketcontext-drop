@@ -295,3 +295,29 @@ func TestNewDeploymentAndLocalOnly(t *testing.T) {
 	m.cycle()
 	m.wantEntries("local only")
 }
+
+func TestCentralRetentionBlockRevokesOnlyAppStorage(t *testing.T) {
+	m := newMoveEnv(t)
+	app, peer := m.crew(appA, 1), m.crew(appB, 1)
+	m.writeReported([]map[string]any{instance(appA, app.DeploymentID, "running"), instance(appB, peer.DeploymentID, "running")})
+	apply := func(blocked bool) {
+		app.S3Blocked = blocked
+		m.server.setDesired(func(d *dropapi.Desired) { d.Apps = []dropapi.DesiredApp{app, peer} })
+		m.cycle()
+	}
+	apply(false)
+	m.wantEntries("both running", app.DeploymentID, peer.DeploymentID)
+	apply(true)
+	m.wantEntries("only the suspended app loses S3", peer.DeploymentID)
+	// RenderApp deliberately excludes this proxy-only control. Neither the
+	// deployment identity nor the requested VM lifecycle changes.
+	funded := app
+	funded.S3Blocked = false
+	before, _ := json.Marshal(funded.RenderApp(nil))
+	after, _ := json.Marshal(app.RenderApp(nil))
+	if string(before) != string(after) {
+		t.Fatalf("storage suspension changed compute: %s", after)
+	}
+	apply(false)
+	m.wantEntries("same deployment restored", app.DeploymentID, peer.DeploymentID)
+}

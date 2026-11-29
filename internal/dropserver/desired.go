@@ -95,6 +95,13 @@ func buildDesired(app core.App, node *core.Record) (*dropapi.Desired, error) {
 			if err := attachDeploymentGrant(app, record.Id, node.Id, epoch, &desired); err != nil {
 				return nil, err
 			}
+			desired.S3Blocked, err = retentionBlocked(app, record.Id)
+			if err != nil {
+				return nil, err
+			}
+			if desired.S3Blocked && versions["centralRetention"] != true {
+				desired.LocalOnly, desired.HostS3, desired.ProxyOnly = true, false, false
+			}
 			apps = append(apps, desired)
 		}
 	}

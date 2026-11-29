@@ -88,6 +88,13 @@ func serveServices(a *args, hosted bool, listenAddr string, getenv func(string) 
 		}
 		s.OfflineRetentionDays = n
 	}
+	if raw := getenv("DROP_S3_RETENTION_GRACE"); raw != "" {
+		grace, err := time.ParseDuration(raw)
+		if err != nil || grace <= 0 || s.OfflineRetentionDays != 7 || s.CrewReplicaBucket == "" {
+			return s, fail(2, "DROP_S3_RETENTION_GRACE requires a positive duration, a replica bucket, and seven-day offline retention")
+		}
+		s.RetentionGrace = grace
+	}
 	s.BetaLegal = dropserver.BetaLegal{TermsURL: getenv("DROP_TERMS_URL"), PrivacyURL: getenv("DROP_PRIVACY_URL"), TermsVersion: getenv("DROP_TERMS_VERSION")}
 	assigned := map[string]bool{}
 	for _, pool := range []struct {
@@ -145,6 +152,9 @@ func serveServices(a *args, hosted bool, listenAddr string, getenv func(string) 
 	usageCfg, err := awsx.UsageConfigFromEnv(getenv, s.AWSRegion, s.CrewReplicaBucket)
 	if err != nil {
 		return s, fail(2, "%v", err)
+	}
+	if s.RetentionGrace > 0 && (!usageCfg.Enabled() || usageCfg.InventoryPrefix == "") {
+		return s, fail(2, "DROP_S3_RETENTION_GRACE requires metering and an all-versions inventory prefix")
 	}
 	stores, err := openServeStores(a, hosted, listenAddr)
 	if err != nil || stores == nil {

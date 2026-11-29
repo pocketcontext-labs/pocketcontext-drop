@@ -85,6 +85,13 @@ func storageHold(class string, bytes int64, s dropapi.CreditSettings) (int64, er
 func storageBudget(tx core.App, node string, in dropapi.StorageBudget) error {
 	id := strings.TrimPrefix(in.App, "d-")
 	if in.Action == "reserve" {
+		blocked, err := retentionBlocked(tx, id)
+		if err != nil {
+			return err
+		}
+		if blocked {
+			return Forbidden("Replica storage access is suspended.")
+		}
 		managed, err := offlineGeneration(tx, id, in.Deployment)
 		if err != nil {
 			return err

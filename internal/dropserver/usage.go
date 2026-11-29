@@ -389,6 +389,11 @@ func collectInventory(ctx context.Context, app core.App, s Services, apps map[st
 			}
 		}
 		for id, stored := range ids {
+			if s.RetentionGrace > 0 && inv.Malformed == 0 && (manifest.SourceBucket == s.CrewReplicaBucket || manifest.SourceBucket == "arn:aws:s3:::"+s.CrewReplicaBucket) {
+				if err := recordRetentionInventory(tx, s.CrewReplicaBucket, id, day, stored); err != nil {
+					return err
+				}
+			}
 			if err := setDaily(tx, id, day, stored); err != nil {
 				return err
 			}

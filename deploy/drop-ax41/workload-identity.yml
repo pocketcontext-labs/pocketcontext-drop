@@ -7,6 +7,11 @@ Parameters:
     Type: String
     Default: 'false'
     AllowedValues: ['false', 'true']
+  CentralReplicaRetention:
+    Type: String
+    Default: 'false'
+    AllowedValues: ['false', 'true']
+    Description: Let Drop decide when to delete completed replica object versions.
   NoncurrentVersionDays:
     Type: Number
     Default: 30
@@ -23,6 +28,7 @@ Parameters:
       Public egress of every NibRunner node (guests are NATed to it). Tokens and
       sessions copied out of a node are refused anywhere else. Add each new node.
 Conditions:
+  CentralRetention: !Equals [!Ref CentralReplicaRetention, 'true']
   Published: !Equals [!Ref EnableRole, 'true']
 Resources:
   # Log bucket: S3 server access logs and inventory reports. Guests have no
@@ -109,7 +115,7 @@ Resources:
         Rules:
           - Id: BoundHistory
             Status: Enabled
-            NoncurrentVersionExpiration: {NoncurrentDays: !Ref NoncurrentVersionDays}
+            NoncurrentVersionExpiration: !If [CentralRetention, !Ref 'AWS::NoValue', {NoncurrentDays: !Ref NoncurrentVersionDays}]
             ExpiredObjectDeleteMarker: true
             AbortIncompleteMultipartUpload: {DaysAfterInitiation: 1}
       LoggingConfiguration:

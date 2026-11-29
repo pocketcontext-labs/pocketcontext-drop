@@ -451,7 +451,7 @@ func (a *Agent) reconcile(ctx context.Context) (wrote bool, err error) {
 	var guardRep *nibReported
 	for _, app := range d.Apps {
 		id := app.AppID
-		localOnly[id] = app.LocalOnly
+		localOnly[id] = app.LocalOnly || app.S3Blocked
 		if app.OfflineBudgeted || app.Grant != nil {
 			if app.Grant == nil && app.DesiredState != appspec.StateStopped {
 				return false, fmt.Errorf("missing offline grant for runnable deployment %s", app.DeploymentID)
@@ -505,7 +505,7 @@ func (a *Agent) reconcile(ctx context.Context) (wrote bool, err error) {
 		apps = append(apps, app.RenderApp(values))
 		// A stopped app never gains host S3; one it already holds is kept
 		// while its VM is alive (hostPlan).
-		if app.HostS3 && app.DesiredState != appspec.StateStopped {
+		if app.HostS3 && !app.S3Blocked && app.DesiredState != appspec.StateStopped {
 			hostApps[id] = app
 		}
 		intents = append(intents, appIntent{GenericBeta: app.GenericBeta, AppID: id, DeploymentID: app.DeploymentID,
@@ -624,6 +624,7 @@ func (a *Agent) report(ctx context.Context) error {
 			body.Nibrunner.Versions = map[string]any{}
 		}
 		if a.grants != nil && a.cfg.HostServices && computeGuardReady(rep) {
+			body.Nibrunner.Versions["centralRetention"] = true
 			body.Nibrunner.Versions["offlineGrantEpoch"] = a.grants.Epoch()
 		}
 		body.Nibrunner.Versions[dropapi.CustomPublicIngress] = true

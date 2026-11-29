@@ -350,8 +350,8 @@ func awsErrorCode(err error) string {
 // hostPlan is what one applied desired document grants on host services.
 // Entries outlive the grant while their VM is alive: an app keeps S3 when
 // it is stopped, removed or redeployed until NibRunner reports that VM
-// stopped or gone, so its terminate hook can finish the final sync. Only a
-// local-only app loses it at once. Nothing else is remembered: each pass
+// stopped or gone, so its terminate hook can finish the final sync. Local-only apps and apps with a control-plane S3 block
+// lose access at once. Nothing else is remembered: each pass
 // derives host-services.json from this plan, the previous file and
 // reported.json.
 type hostPlan struct {

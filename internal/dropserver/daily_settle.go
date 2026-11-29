@@ -54,7 +54,7 @@ func settleDailyExports(c *Ctx, in *dropapi.UsageSettleDaily) (any, error) {
 		return nil, err
 	}
 	var grants []dailyGrant
-	err = c.App.DB().NewQuery(`SELECT g.id,g.owner,g.starts,g.closed,g.settled,g.s3_spent-g.s3_charged AS remaining,
+	err = c.App.DB().NewQuery(`SELECT g.id,g.owner,g.node='retention' AS storage_only,g.starts,g.closed,g.settled,g.s3_spent-g.s3_charged AS remaining,
  coalesce(a.amount,0) AS previous,json_extract(g.body,'$.pricing.euro_micros_per_credit') AS price,
  json_extract(g.body,'$.pricing.markup_ppm') AS markup,json_extract(g.body,'$.pricing.eur_per_usd_ppm') AS fx
  FROM drop_offline_grants g LEFT JOIN drop_daily_grant_charges a ON a.grant_id=g.id AND a.day={:d}
@@ -178,16 +178,17 @@ func settleDailyExports(c *Ctx, in *dropapi.UsageSettleDaily) (any, error) {
 }
 
 type dailyGrant struct {
-	ID        string `db:"id"`
-	Owner     string `db:"owner"`
-	Starts    int64  `db:"starts"`
-	Closed    bool   `db:"closed"`
-	Settled   bool   `db:"settled"`
-	Remaining int64  `db:"remaining"`
-	Previous  int64  `db:"previous"`
-	Price     int64  `db:"price"`
-	Markup    int64  `db:"markup"`
-	FX        int64  `db:"fx"`
+	ID          string `db:"id"`
+	Owner       string `db:"owner"`
+	StorageOnly bool   `db:"storage_only"`
+	Starts      int64  `db:"starts"`
+	Closed      bool   `db:"closed"`
+	Settled     bool   `db:"settled"`
+	Remaining   int64  `db:"remaining"`
+	Previous    int64  `db:"previous"`
+	Price       int64  `db:"price"`
+	Markup      int64  `db:"markup"`
+	FX          int64  `db:"fx"`
 }
 
 // A prior grant's retained collateral can cover storage only. Spend today's
@@ -216,7 +217,7 @@ func applyDailyCosts(c *Ctx, day string, start int64, costs []int64, settings dr
 		*need -= amount
 	}
 	for i, g := range grants {
-		if g.Starts == start {
+		if !g.StorageOnly && g.Starts == start {
 			consume(i, &requests)
 		}
 	}
