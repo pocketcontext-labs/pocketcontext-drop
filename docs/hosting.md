@@ -363,3 +363,7 @@ When the control plane is unreachable each node can use its current unexpired
 grant through regional STS and S3. The agent reconciles cumulative receipts on
 reconnect. A replacement node ledger has a distinct identity. Losing the old
 ledger leaves its outstanding grant held pending recovery.
+
+For example, five free credits shared by apps at 1×, 1× and 3× give each 1× app 0.5 compute credits and 0.5 S3 credits. The 3× app gets 1.5 of each. This allocation is the same with all three apps on one host or each on a different host. If a node loses contact just before midnight UTC, its remaining authorization can expire within minutes. It needs a fresh grant to resume spending.
+
+For the daily projection, see [Daily S3 usage export inputs](usage-exports.md).
