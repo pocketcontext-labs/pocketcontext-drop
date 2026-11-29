@@ -453,6 +453,9 @@ func (a *Agent) reconcile(ctx context.Context) (wrote bool, err error) {
 		id := app.AppID
 		localOnly[id] = app.LocalOnly
 		if app.OfflineBudgeted || app.Grant != nil {
+			if app.Grant == nil && app.DesiredState != appspec.StateStopped {
+				return false, fmt.Errorf("missing offline grant for runnable deployment %s", app.DeploymentID)
+			}
 			if guardRep == nil {
 				guardRep, _ = readReported(a.cfg.Reported)
 			}
