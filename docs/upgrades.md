@@ -84,3 +84,10 @@ No migration and no configuration change. Replace the control plane's executable
 2. Finish or avoid moves during the upgrade. Upgrade the control plane, then every agent together with NibRunner v2026.11.22. A 0.11 agent ignores a handoff and never reports a fence, so a move to or from it aborts after two minutes, which is safe.
 3. Check that every node reports 0.12.0, then move a test app and confirm `placement.moved`; stop a node's agent during a test move and confirm `placement.move_aborted`.
 
+
+## From 0.12.0 to 0.13.0
+
+1. Back up the hosted project before upgrading. The first control-plane start applies three migrations for probe jobs, restart reconciliation and encrypted platform credentials. Keep the matching pre-upgrade backup and binary for rollback.
+2. Upgrade the node agents first. Verify that an enabled node reports `nibrunner.versions.manifestProbe: true`. To keep using the local probe helper on a NibRunner host, explicitly set `DROP_MANIFEST_PROBE_SOCKET` on the control plane before upgrading it.
+3. Upgrade the control plane. Agents retain their current workloads during reconciliation. The desired route returns 503 until every recent enabled node reports. If a node is permanently lost, confirm its host is down before disabling the node. See [resume after failover](hosting.md#resume-after-failover).
+4. To enable the durability barrier, configure Litestream with the shipped one-second sync interval. Verify a successful timed `litestream sync -wait` against the working database and its replica, then install the service drop-in as described in [hosting](hosting.md#durability-barrier).
