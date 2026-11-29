@@ -70,6 +70,7 @@ export const OPS = [
   "usage.get",
   "usage.set_limits",
   "usage.collect",
+  "usage.import_daily",
   "platform_credential.list",
   "platform_credential.set",
   "platform_credential.delete",

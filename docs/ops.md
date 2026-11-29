@@ -77,6 +77,7 @@ Each hosted account has one role. Users deploy approved catalog releases and man
 | `usage.get` | user | `{app}` | `{app, nib_app_id, month, hourly, month_to_date, stored, limits, limits_override, estimate, estimate_note, exceeded, metered}` |
 | `usage.set_limits` | admin | `{app, requests_a?, requests_b?, bytes_out?, stored_bytes?, reset?}` | `{app, override, limits}` |
 | `usage.collect` | admin | `{}` | `{objects_listed, objects_processed, objects_failed, lines, malformed, unattributed, ignored, unknown_apps, hours_updated, inventory?, inventory_day?, inventory_apps, filters_created, filters_deleted, filters_failed, alerts, stopped, errors}` |
+| `usage.import_daily` | admin | One completed UTC day for the configured replica bucket. Independent positive `lens_revision` and `cur_revision`, `bucket_downloaded` bytes, `eligible_egress_nanousd`, and arrays `lens` (prefix, uploaded, downloaded) and `cur` (prefix, storage_nanousd, tier1_nanousd, tier2_nanousd). | Returns row count, change status and unattributed egress in USD nanodollars. |
 | `platform_credential.list` | admin | `{}` | `{credentials: [{name, stored, version?, length?, key_arn?, set_by?, updated?, in_use, pending?}], key_configured}` |
 | `platform_credential.set` | admin | `{name, smtp?: {host, port, username, password, from, tls?}, dns?: {zone_id, token}}` | `{credential}` |
 | `platform_credential.delete` | admin | `{name}` | `{deleted, in_use}` |

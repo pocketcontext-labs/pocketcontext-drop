@@ -269,3 +269,7 @@ Migration `1820002810_platform_backups.js` creates three private tables. `drop_b
 Retention marks expired rows before removing all object versions, then removes the metadata. A pending restore holds its archive until completion or timeout. A hosted control-plane restore cancels previously pending jobs and disables restored backup schedules.
 
 Migration `1820002820_backup_billing.js` initializes `drop_backup_meter` when an archive becomes ready. Each meter records the start of retention, the last billed second and the storage rate in effect at capture. `drop_backup_carry` keeps fractional microcredits per owner. A single transaction advances the meter and writes any whole-microcredit debit to `drop_credit_ledger` with kind `backup_storage`. Expiry removes the meter with the archive. The wallet and ledger retain the charge history.
+
+### Daily S3 export evidence
+
+`drop_daily_exports` records the latest independent Storage Lens and CUR revisions, their content hashes, and unattributed egress for a replica bucket and UTC day. `drop_daily_prefix_costs` records uploaded and downloaded bytes, provider storage and Tier 1/2 request costs, attributed egress, and which source included each prefix. Costs use integer USD nanodollars. A single transaction replaces the evidence for a corrected day. Missing prefix data stays distinguishable from an explicit zero.
