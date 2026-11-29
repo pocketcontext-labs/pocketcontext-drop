@@ -91,7 +91,7 @@ func (d Desired) ComputeContentHash() (string, error) {
 // DesiredApp is one app of a desired document: render.App whose secrets
 // have no value field.
 type DesiredApp struct {
-	OfflineBudgeted bool `json:"offlineBudgeted,omitempty"`
+	OfflineBudgeted bool `json:"offlineBudgeted,omitzero"`
 	render.App
 	Grant   *OfflineGrant   `json:"grant,omitempty"`
 	Secrets []DesiredSecret `json:"secrets"`
