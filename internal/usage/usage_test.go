@@ -194,3 +194,18 @@ func TestLimitsAndEstimate(t *testing.T) {
 		t.Fatalf("estimate %+v", e)
 	}
 }
+
+func TestOfflineGrantAccessLogAttribution(t *testing.T) {
+	const grant = "1234567890abcdef1234567890abcdef"
+	const record = "0000 bucket [25/Nov/2026:14:05:01 +0000] 192.0.2.1 - REQ REST.GET.OBJECT d-aaaaaaaaaaaaaaa/k \"GET /d-aaaaaaaaaaaaaaa/k HTTP/1.1\" 200 - 5 5 1 1 \"-\" \""
+	input := record + OfflineGrantMarker + grant + "\" -\n" + record + "unmarked\" -\n"
+	summary, err := ParseLog(strings.NewReader(input))
+	if err != nil {
+		t.Fatal(err)
+	}
+	hour := HourKey{"d-aaaaaaaaaaaaaaa", "2026-11-25T14:00:00Z"}
+	marked := summary.GrantUsage[hour][grant]
+	if marked.ClassB != 1 || marked.BytesOut != 5 || summary.Hours[hour].ClassB != 2 || len(summary.Budget) != 0 {
+		t.Fatalf("unexpected grant attribution: %+v", summary)
+	}
+}
