@@ -369,3 +369,5 @@ ledger leaves its outstanding grant held pending recovery.
 For example, five free credits shared by apps at 1×, 1× and 3× give each 1× app 0.5 compute credits and 0.5 S3 credits. The 3× app gets 1.5 of each. This allocation is the same with all three apps on one host or each on a different host. If a node loses contact just before midnight UTC, its remaining authorization can expire within minutes. It needs a fresh grant to resume spending.
 
 For the daily projection, see [Daily S3 usage export inputs](usage-exports.md).
+
+On node recovery, keep the spending ledger and its epoch together. Restoring an older copy of a ledger under its previous epoch can replay money that the node already spent. Fence a lost node, initialize its replacement with a fresh epoch, and reconcile the old commitments from available receipts and provider evidence. Replaying an unchanged desired document against the current ledger is safe.
