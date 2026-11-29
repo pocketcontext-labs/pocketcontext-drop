@@ -147,6 +147,26 @@ func serveServices(a *args, hosted bool, listenAddr string, getenv func(string) 
 		return s, err
 	}
 	s.Secrets, s.SSMPrefix, s.Releases = stores.Secrets, stores.SSMPrefix, stores.Blobs
+	// Platform credentials: KMS through the default credential chain (the
+	// instance role on EC2) or the directory fake. Decrypting needs no key
+	// id (each value names its key ARN); storing new values needs
+	// DROP_KMS_KEY_ID, which the fake defaults.
+	s.Keys = stores.Keys
+	s.KMSKeyID = getenv(awsx.EnvKMSKeyID)
+	if stores.Fake {
+		if s.KMSKeyID == "" {
+			s.KMSKeyID = awsx.FakeKeyID
+		}
+		// A dns credential stored on a test server keeps its records in
+		// memory instead of calling Cloudflare.
+		zone := dnsx.NewFake()
+		s.NewDNS = func(string, string) (dnsx.Provider, error) { return zone, nil }
+	}
+	if s.KMSKeyID != "" {
+		if err := awsx.ValidateKeyID(s.KMSKeyID); err != nil {
+			return s, fail(2, "%v", err)
+		}
+	}
 	if stores.Fake {
 		s.Backups, err = awsx.NewDirBlobStore(filepath.Join(a.flags["fake-aws"], "backups"))
 	} else if bucket := getenv("DROP_BACKUP_BUCKET"); bucket != "" {

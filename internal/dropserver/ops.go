@@ -55,6 +55,7 @@ type Ctx struct {
 	// answerAfterReplica holds the answer and the after-commit effects until
 	// the control-plane replica has the commit (AnswerAfterReplica).
 	answerAfterReplica bool
+	afterCommit        func(core.App) // in-memory effect of a committed change (platform credentials)
 }
 
 // Event is the events row an operation writes. Action defaults to the
@@ -311,6 +312,9 @@ func serveOp(re *core.RequestEvent, keys *sync.Map) error {
 	})
 	if err != nil {
 		return writeError(re, err)
+	}
+	if c.afterCommit != nil && !replayed {
+		c.afterCommit(re.App)
 	}
 	// After the commit, outside the transaction: a replayed answer may come
 	// from a commit the replica does not hold yet either.

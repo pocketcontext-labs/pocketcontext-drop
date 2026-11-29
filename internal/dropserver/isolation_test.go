@@ -81,6 +81,11 @@ import (
 //	             what=usage                                                   TestMCPIsolation
 //	Secrets      a value reaches only the store: never records, answers,      TestSecretSentinel, TestMCPSecretSentinel,
 //	             logs, events, reports or desired documents                   TestDesiredDocument, internal/leakscan
+//	Platform     drop_platform_credentials is a private table: records API     TestPlatformCredentialSentinel
+//	credentials  404, no realtime, SQL reader or MCP; platform_credential.*    (platform_credentials_test.go)
+//	             403 for users and developers; values only in KMS envelopes
+//	             and memory, never records, answers, events or logs; another
+//	             instance's or version's envelope never opens                TestPlatformCredentialsAtStart
 //	Browser      #/apps/<not yours> and #/admin/users as a non-admin show      TestTenantReader (tests, CI)
 //	             Not found
 

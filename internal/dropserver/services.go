@@ -54,11 +54,21 @@ type Services struct {
 	Usage       awsx.UsageStore
 	UsageConfig awsx.UsageConfig
 	// DNS is the app domain's zone (DROP_DNS_ZONE_ID, DROP_DNS_TOKEN_FILE);
-	// nil leaves app DNS to the operator (dns.go).
+	// nil leaves app DNS to the operator (dns.go). A stored dns platform
+	// credential takes precedence (platform_credentials.go).
 	DNS dnsx.Provider
 	// Replica is the durability barrier (DROP_REPLICA_SOCKET, replica_barrier.go);
 	// nil means no barrier: effects and answers follow the commit at once.
 	Replica replica.Barrier
+	// Keys is KMS, or a fake, for the envelope-encrypted platform
+	// credentials; nil means stored credentials can be neither written nor
+	// read. KMSKeyID (DROP_KMS_KEY_ID) is the key new values are encrypted
+	// under; empty refuses platform_credential.set.
+	Keys     awsx.KeyService
+	KMSKeyID string
+	// NewDNS builds the zone provider from a stored dns credential
+	// (dnsx.NewCloudflareToken when nil; tests supply a fake).
+	NewDNS func(zoneID, token string) (dnsx.Provider, error)
 }
 
 // metering reports whether the usage collector runs on this server.
@@ -87,6 +97,9 @@ func UseServices(s Services) {
 // SetServices sets the services of one app directly (tests).
 func SetServices(app core.App, s Services) {
 	app.Store().Set(servicesStoreKey, s.withDefaults())
+	if !app.Store().Has(platformStoreKey) {
+		app.Store().Set(platformStoreKey, &platformState{})
+	}
 	if !app.Store().Has(buildCacheKey) {
 		app.Store().Set(buildCacheKey, &privateBuildCache{entries: make(map[string]*inspectedBuild)})
 	}

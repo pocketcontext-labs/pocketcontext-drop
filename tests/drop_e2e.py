@@ -39,6 +39,7 @@ from e2e import (APP_DOMAIN, HOSTED_DOMAIN, build_hello, check, free_port, hoste
 HOST_ID = 'host-agent-e2e'
 NODE = 'node-agent'
 SENTINEL = 'synthetic-agent-sentinel-' + hashlib.sha256(b'drop agent e2e').hexdigest()[:16]
+DNS_SENTINEL = 'synthetic-dns-sentinel-' + hashlib.sha256(b'drop platform credential').hexdigest()[:16]
 EXIT_REFUSED = 3
 
 
@@ -202,6 +203,28 @@ def scenario(binary, root):
         user = InvitedUser(server.port, server_root)
         app = user.op('app.create', name='Agent app', slug='agent-app', http_port=80)['app']
         user.op('secret.set', app='agent-app', name='API_KEY', value=SENTINEL)
+
+        # Platform credentials: stored KMS-encrypted (the fake KMS in the
+        # --fake-aws directory) through `drop op NAME -` on stdin, so no value
+        # is on a command line. After a restart without any DROP_SMTP_*
+        # variable, sign-in email goes through the stored smtp credential.
+        smtp = {'name': 'smtp', 'smtp': {'host': '127.0.0.1', 'port': int(env['DROP_SMTP_PORT']), 'username': 'test',
+                                        'password': 'test', 'from': 'login@example.test', 'tls': 'starttls'}}
+        stored = server.owner('op', 'platform_credential.set', '-', stdin=json.dumps(smtp))
+        check(stored['credential']['in_use'] == 'database' and 'password' not in json.dumps(stored), 'the smtp platform credential is stored')
+        stored = server.owner('op', 'platform_credential.set', '-',
+                              stdin=json.dumps({'name': 'dns', 'dns': {'zone_id': 'ab' * 16, 'token': DNS_SENTINEL}}))
+        check(stored['credential']['version'] == 1 and DNS_SENTINEL not in json.dumps(stored), 'the dns platform credential is stored')
+        server.stop()
+        for name in ('DROP_SMTP_HOST', 'DROP_SMTP_PORT', 'DROP_SMTP_USERNAME', 'DROP_SMTP_PASSWORD', 'DROP_SMTP_FROM', 'DROP_SMTP_TLS'):
+            env.pop(name)
+        server.start(init=False)
+        listed = server.owner('op', 'platform_credential.list')
+        check({c['name']: c['in_use'] for c in listed['credentials']} == {'smtp': 'database', 'dns': 'database'},
+              f'the restarted server decrypts both credentials at start: {listed}')
+        (server_root / 'invitee@example.test').unlink()
+        user = InvitedUser(server.port, server_root)
+        check(True, 'sign-in email after the restart is sent through the stored smtp credential')
         hello = build_hello(server_root)
         hello_bytes = hello.read_bytes()
         hello_sha = hashlib.sha256(hello_bytes).hexdigest()
@@ -337,11 +360,11 @@ def scenario(binary, root):
               'the server output holds no secret value (not even from the report)')
         # The shared leak scan (tests/leak_scan.py) over everything but nibrunner's
         # input files, which must hold the value, and the fake secret store.
-        leak_scan.require_clean({'secret value': SENTINEL, 'node password': password},
+        leak_scan.require_clean({'secret value': SENTINEL, 'node password': password, 'dns platform credential': DNS_SENTINEL},
                                 paths=[node.state_dir, server_root, node.artifacts],
                                 texts={'agent output': logs},
                                 exclude=[server.fake_aws / 'secrets'])
-        check(True, 'the leak scan finds no secret value or node password in state.json, artifacts, the server database, log or release store, or the agent output')
+        check(True, 'the leak scan finds no secret value, platform credential or node password in state.json, artifacts, the server database, log or release store, or the agent output')
         check(list(node.work.iterdir()) == [], 'the agent never created a project in its working directory')
 
         # Restore the test-owned document after the foreign-entry refusal.

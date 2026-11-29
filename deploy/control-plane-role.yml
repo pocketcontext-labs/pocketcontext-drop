@@ -1,0 +1,159 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: >-
+  TEMPLATE ONLY, never deployed by Drop or its tests. The instance role of a
+  Drop control plane on EC2 (docs/aws.md#control-plane-instance-role): the KMS
+  key of the envelope-encrypted platform credentials, usable only with this
+  instance's encryption context, plus the S3 and SSM access the AX41 server's
+  IAM user has today (releases, app secrets written but never read, metering,
+  confirmed deletion, workspace backups and the Litestream replica of the
+  control database). AWS credentials come from the instance profile; no access
+  key is stored anywhere. Review with an account administrator before any use.
+Parameters:
+  Domain:
+    Type: String
+    Default: drop.pocketcontext.com
+    Description: The hosted origin (--domain); bound into every encryption context.
+  Deployment:
+    Type: String
+    Default: ax41
+    AllowedPattern: '[a-z0-9-]+'
+    Description: The deployment's bucket infix (pocketcontext-drop-<Deployment>-*).
+  SSMPrefix:
+    Type: String
+    Default: drop-ax41
+    AllowedPattern: '[a-z0-9-]+'
+    Description: DROP_SSM_PREFIX without its leading slash.
+Resources:
+  # DROP_KMS_KEY_ID: the stack's alias. Only GenerateDataKey and Decrypt are
+  # used (no Encrypt); both require Drop's exact encryption context.
+  PlatformCredentialKey:
+    Type: AWS::KMS::Key
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      Description: !Sub 'Drop ${Deployment} platform credentials (envelope encryption)'
+      EnableKeyRotation: true
+      KeySpec: SYMMETRIC_DEFAULT
+      KeyUsage: ENCRYPT_DECRYPT
+      KeyPolicy:
+        Version: '2012-10-17'
+        Statement:
+          - Sid: AccountAdministration
+            Effect: Allow
+            Principal: {AWS: !Sub 'arn:${AWS::Partition}:iam::${AWS::AccountId}:root'}
+            Action: ['kms:Create*', 'kms:Describe*', 'kms:Enable*', 'kms:List*', 'kms:Put*', 'kms:Update*', 'kms:Revoke*', 'kms:Disable*', 'kms:Get*', 'kms:Delete*', 'kms:TagResource', 'kms:UntagResource', 'kms:ScheduleKeyDeletion', 'kms:CancelKeyDeletion', 'kms:RotateKeyOnDemand']
+            Resource: '*'
+          - Sid: ControlPlaneEnvelopes
+            Effect: Allow
+            Principal: {AWS: !GetAtt ControlPlaneRole.Arn}
+            Action: [kms:GenerateDataKey, kms:Decrypt]
+            Resource: '*'
+            Condition:
+              StringEquals:
+                'kms:EncryptionContext:drop:purpose': platform-credential
+                'kms:EncryptionContext:drop:domain': !Ref Domain
+              ForAllValues:StringEquals:
+                'kms:EncryptionContextKeys': ['drop:purpose', 'drop:credential', 'drop:domain']
+  PlatformCredentialKeyAlias:
+    Type: AWS::KMS::Alias
+    Properties:
+      AliasName: !Sub 'alias/drop-${Deployment}-platform-credentials'
+      TargetKeyId: !Ref PlatformCredentialKey
+  ControlPlaneRole:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: !Sub 'drop-${Deployment}-control-plane'
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal: {Service: ec2.amazonaws.com}
+            Action: sts:AssumeRole
+      Policies:
+        - PolicyName: DropControlPlane
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              # The same grant as the key policy, so either side can be audited alone.
+              - Sid: PlatformCredentialEnvelopes
+                Effect: Allow
+                Action: [kms:GenerateDataKey, kms:Decrypt]
+                Resource: !Sub 'arn:${AWS::Partition}:kms:${AWS::Region}:${AWS::AccountId}:key/*'
+                Condition:
+                  StringEquals:
+                    'kms:EncryptionContext:drop:purpose': platform-credential
+                    'kms:EncryptionContext:drop:domain': !Ref Domain
+                  ForAllValues:StringEquals:
+                    'kms:EncryptionContextKeys': ['drop:purpose', 'drop:credential', 'drop:domain']
+              - Sid: ReleaseObjects
+                Effect: Allow
+                Action: [s3:PutObject, s3:GetObject]
+                Resource: !Sub 'arn:${AWS::Partition}:s3:::pocketcontext-drop-${Deployment}-releases-${AWS::AccountId}/releases/*'
+              - Sid: ReleaseListing
+                Effect: Allow
+                Action: s3:ListBucket
+                Resource: !Sub 'arn:${AWS::Partition}:s3:::pocketcontext-drop-${Deployment}-releases-${AWS::AccountId}'
+              # Written, never read: the server holds a write-only secret store.
+              - Sid: AppSecretsWriteOnly
+                Effect: Allow
+                Action: [ssm:PutParameter, ssm:DeleteParameter]
+                Resource: !Sub 'arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter/${SSMPrefix}/apps/*'
+              - Sid: ListVersionsForConfirmedDeletion
+                Effect: Allow
+                Action: s3:ListBucketVersions
+                Resource:
+                  - !Sub 'arn:${AWS::Partition}:s3:::pocketcontext-drop-${Deployment}-replicas-${AWS::AccountId}'
+                  - !Sub 'arn:${AWS::Partition}:s3:::pocketcontext-drop-${Deployment}-releases-${AWS::AccountId}'
+                Condition:
+                  StringLike:
+                    s3:prefix: ['d-???????????????/', 'releases/*']
+              - Sid: RemoveConfirmedAppData
+                Effect: Allow
+                Action: [s3:DeleteObjectVersion, s3:DeleteObject]
+                Resource:
+                  - !Sub 'arn:${AWS::Partition}:s3:::pocketcontext-drop-${Deployment}-replicas-${AWS::AccountId}/d-???????????????/*'
+                  - !Sub 'arn:${AWS::Partition}:s3:::pocketcontext-drop-${Deployment}-releases-${AWS::AccountId}/releases/*'
+              - Sid: ReadUsageLogs
+                Effect: Allow
+                Action: [s3:ListBucket, s3:GetObject]
+                Resource:
+                  - !Sub 'arn:${AWS::Partition}:s3:::pocketcontext-drop-${Deployment}-logs-${AWS::AccountId}'
+                  - !Sub 'arn:${AWS::Partition}:s3:::pocketcontext-drop-${Deployment}-logs-${AWS::AccountId}/*'
+              - Sid: PerAppRequestMetrics
+                Effect: Allow
+                Action: [s3:PutMetricsConfiguration, s3:GetMetricsConfiguration, s3:ListBucketMetricsConfigurations]
+                Resource: !Sub 'arn:${AWS::Partition}:s3:::pocketcontext-drop-${Deployment}-replicas-${AWS::AccountId}'
+              - Sid: ReadRequestMetrics
+                Effect: Allow
+                Action: [cloudwatch:GetMetricData, cloudwatch:GetMetricStatistics]
+                Resource: '*'
+              - Sid: WorkspaceBackupListing
+                Effect: Allow
+                Action: s3:ListBucketVersions
+                Resource: !Sub 'arn:${AWS::Partition}:s3:::pocketcontext-drop-backups-${Deployment}-${AWS::AccountId}'
+                Condition:
+                  StringLike:
+                    s3:prefix: ['backups/???????????????/???????????????']
+              - Sid: WorkspaceBackups
+                Effect: Allow
+                Action: [s3:GetObject, s3:PutObject, s3:DeleteObjectVersion, s3:DeleteObject]
+                Resource: !Sub 'arn:${AWS::Partition}:s3:::pocketcontext-drop-backups-${Deployment}-${AWS::AccountId}/backups/???????????????/???????????????'
+              # Litestream on the same instance (restore on a new machine, then replicate).
+              - Sid: ControlDatabaseReplicaBucket
+                Effect: Allow
+                Action: [s3:ListBucket, s3:GetBucketLocation]
+                Resource: !Sub 'arn:${AWS::Partition}:s3:::pocketcontext-drop-control-${Deployment}-${AWS::AccountId}'
+              - Sid: ControlDatabaseReplica
+                Effect: Allow
+                Action: [s3:GetObject, s3:PutObject, s3:DeleteObject, s3:AbortMultipartUpload]
+                Resource: !Sub 'arn:${AWS::Partition}:s3:::pocketcontext-drop-control-${Deployment}-${AWS::AccountId}/control/*'
+  ControlPlaneInstanceProfile:
+    Type: AWS::IAM::InstanceProfile
+    Properties:
+      InstanceProfileName: !Sub 'drop-${Deployment}-control-plane'
+      Roles: [!Ref ControlPlaneRole]
+Outputs:
+  KmsKeyId: {Value: !Ref PlatformCredentialKeyAlias, Description: 'DROP_KMS_KEY_ID (alias/NAME)'}
+  KmsKeyArn: {Value: !GetAtt PlatformCredentialKey.Arn}
+  InstanceProfile: {Value: !Ref ControlPlaneInstanceProfile}
+  Role: {Value: !GetAtt ControlPlaneRole.Arn}

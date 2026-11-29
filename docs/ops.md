@@ -28,15 +28,16 @@ Content-Type: application/json
 | 413 | `invalid_request` (body too large) |
 | 500 | `internal` (details only in the server log, never the input) |
 | 502 | `secret_store_failed` (the secret store refused or timed out; nothing changed) |
+| 502 | `credential_store_failed` (KMS did not encrypt a platform credential; nothing changed) |
 | 502 | `usage_collect_failed` (the log bucket could not be listed; nothing was counted twice) |
-| 503 | `usage_unavailable` (this server does not meter usage), `secrets_unavailable`, `releases_unavailable` (this server has no secret or release store: the local development server without `--fake-aws`) |
+| 503 | `usage_unavailable` (this server does not meter usage), `secrets_unavailable`, `releases_unavailable`, `credentials_unavailable` (no KMS or no `DROP_KMS_KEY_ID`) (this server has no secret or release store: the local development server without `--fake-aws`) |
 | 503 | `replica_unavailable` (the [durability barrier](hosting.md#durability-barrier) could not confirm that the control-plane replica holds the commit; the change is saved, nothing outside Drop happened; retry) |
 
 The upload route has its own answers ([Releases](#releases)).
 
 ### Idempotency keys
 
-A key is 1-128 letters, digits, `.`, `_`, `:` or `-`, and belongs to the calling account. The first successful call stores the key with a hash of the operation and its input, and the result. A retry with the same key and input within 24 hours replays that result without acting again (no second change, no second event). The same key with another operation or input answers 409 `idempotency_conflict`. A failed call stores nothing, so the key stays usable. An operation whose result is shown only once (`release.upload_link`, whose URL carries a credential, and `node.create` and `node.rotate_secret`, which return a node's password) stores no result: its replay answers 409 `idempotency_result_unavailable`. Read operations ignore keys, and so does `secret.set` (`Spec.SecretInput`): not even a hash of a secret value is stored, and setting a secret again is safe (a new version). Keys live in the private `op_keys` collection (hashes only; every rule closed) and are pruned hourly.
+A key is 1-128 letters, digits, `.`, `_`, `:` or `-`, and belongs to the calling account. The first successful call stores the key with a hash of the operation and its input, and the result. A retry with the same key and input within 24 hours replays that result without acting again (no second change, no second event). The same key with another operation or input answers 409 `idempotency_conflict`. A failed call stores nothing, so the key stays usable. An operation whose result is shown only once (`release.upload_link`, whose URL carries a credential, and `node.create` and `node.rotate_secret`, which return a node's password) stores no result: its replay answers 409 `idempotency_result_unavailable`. Read operations ignore keys, and so do `secret.set` and `platform_credential.set` (`Spec.SecretInput`): not even a hash of a secret value is stored, and setting a secret again is safe (a new version). Keys live in the private `op_keys` collection (hashes only; every rule closed) and are pruned hourly.
 
 ## Roles
 
@@ -76,6 +77,9 @@ Each hosted account has one role. Users deploy approved catalog releases and man
 | `usage.get` | user | `{app}` | `{app, nib_app_id, month, hourly, month_to_date, stored, limits, limits_override, estimate, estimate_note, exceeded, metered}` |
 | `usage.set_limits` | admin | `{app, requests_a?, requests_b?, bytes_out?, stored_bytes?, reset?}` | `{app, override, limits}` |
 | `usage.collect` | admin | `{}` | `{objects_listed, objects_processed, objects_failed, lines, malformed, unattributed, ignored, unknown_apps, hours_updated, inventory?, inventory_day?, inventory_apps, filters_created, filters_deleted, filters_failed, alerts, stopped, errors}` |
+| `platform_credential.list` | admin | `{}` | `{credentials: [{name, stored, version?, length?, key_arn?, set_by?, updated?, in_use, pending?}], key_configured}` |
+| `platform_credential.set` | admin | `{name, smtp?: {host, port, username, password, from, tls?}, dns?: {zone_id, token}}` | `{credential}` |
+| `platform_credential.delete` | admin | `{name}` | `{deleted, in_use}` |
 
 - **Lists**: `limit` 1-500 (default 100), `offset` 0-10000; `has_more` says more follow.
 - **An account** (`user`): `id`, `email`, `role`, `developer`, `app_quota`, `suspended`, `owner`, `signed_in` (false until its first sign-in; core prunes such accounts after 15 minutes), `invited_by`, `created`.
@@ -157,6 +161,16 @@ Nodes are the hosts that run apps; each runs one agent that signs in as its node
 ### Desired sequence
 
 Every mutating operation, and an upload link with `activate`, rebuilds each node's desired document in its transaction and bumps the node's `desired_seq` where the content changed (`internal/dropserver/seq.go`): app settings and the desired state, archive and restore, secrets, the current release, placements (the source when a move starts; both nodes when it commits, from the source's report; the source when it aborts, from the report or the timeout loop) and, from the agent's reports, a new allocatable. A rename, an upload without `activate` or an invite changes no document and bumps nothing. The agent subscribes to its own `nodes` record and pulls when `desired_seq` goes up.
+
+## Platform credentials
+
+The control plane's own credentials for outside services, stored envelope-encrypted with AWS KMS ([Hosting](hosting.md#platform-credentials), [Data model](data-model.md#platform-credentials)): `smtp` (the sign-in email account) and `dns` (the Cloudflare zone and API token of per-app DNS). Admins only; users and developers get 403. Not offered through MCP (a value would pass through an assistant's conversation) and not a `drop_read` value.
+
+- **`platform_credential.set`** takes `name` and exactly the object of that name. `smtp`: `host`, `port` 1-65535, `username` (1-1024) and `password` (1-4096) without control characters, `from` a plain address, `tls` `tls` (default) or `starttls`. `dns`: `zone_id` (32 lower-case hex) and `token` (1-1024 printable characters without spaces). It asks KMS for a new data key under `DROP_KMS_KEY_ID` (15-second timeout, inside the transaction), seals the value, stores the next version and, after the commit, uses it at once: the mailer's settings change in memory and the DNS sync runs with the new zone. Idempotency keys are ignored. A KMS failure answers 502 `credential_store_failed` with nothing changed and logs `Drop platform credential store failed` with the name and the AWS error code only; a server without KMS or `DROP_KMS_KEY_ID` answers 503 `credentials_unavailable`. On the server host, pass the input on stdin so no value reaches a command line or shell history: `drop --db DB op platform_credential.set - < smtp.json`.
+- **`platform_credential.list`** returns every known name with its metadata, never a value: `stored`, `version`, `length` (of the sealed JSON), `key_arn`, `set_by`, `updated`, `in_use` (`database`, `environment` or `none`) and `pending` (stored but not decrypted yet; the server retries every minute and meanwhile uses the environment). `key_configured` says whether `set` can work.
+- **`platform_credential.delete`** removes a stored credential (404 when none) and returns what the server falls back to (`environment` or `none`).
+- Events: `platform_credential.set` `{name, version, length, key_arn, fields}` (field names only) and `platform_credential.delete` `{name, version}`, with no app; only admins see them.
+- `TestPlatformCredentialSentinel` sets random values through every path (success, refusals, a failing KMS whose error echoes the value) and runs the leak scan over the database, operation answers, events, record routes and logs.
 
 ## Usage
 

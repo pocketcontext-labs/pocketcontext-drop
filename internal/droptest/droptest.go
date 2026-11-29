@@ -91,6 +91,8 @@ type Hosted struct {
 	// Releases is the in-memory release store (nil with Options.Releases or
 	// NoReleases).
 	Releases *awsx.MemBlobStore
+	// Keys is the in-memory fake KMS of the platform credentials.
+	Keys *awsx.MemKeyService
 	// Usage is the in-memory usage store with Options.Usage.
 	Usage  *awsx.MemUsageStore
 	mail   chan Mail
@@ -117,7 +119,7 @@ func NewHosted(t *testing.T, opts Options) *Hosted {
 	app := core.NewBaseApp(core.BaseAppConfig{DataDir: t.TempDir()})
 	hooks := dropserver.Hooks()
 	// As the server does: before maintenance and the JS hooks, then Register.
-	if err := hooks.PreRegister(app, nil, appserver.ServeOptions{Hosted: true, HostedConfig: HostedConfig()}); err != nil {
+	if err := hooks.PreRegister(app, nil, appserver.ServeOptions{Hosted: true, HTTPSDomain: Domain, HostedConfig: HostedConfig()}); err != nil {
 		t.Fatal(err)
 	}
 	jsvm.MustRegister(app, appconfig.Runtime.HooksConfig(root, ""))
@@ -154,6 +156,8 @@ func NewHosted(t *testing.T, opts Options) *Hosted {
 		services.Releases = h.Releases
 	}
 	services.Backups = awsx.NewMemBlobStore()
+	h.Keys = awsx.NewMemKeyService()
+	services.Keys, services.KMSKeyID = h.Keys, awsx.FakeKeyID
 	services.ReleaseMaxBytes = opts.ReleaseMaxBytes
 	services.ProbeSocket = opts.ProbeSocket
 	if opts.Usage {

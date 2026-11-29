@@ -25,6 +25,7 @@ import (
 //	DIR/blobs/<key>                  one file per blob, e.g. blobs/releases/<sha256>
 //	DIR/secrets/<sha256(name)>/name  the parameter name, for people reading the tree
 //	DIR/secrets/<sha256(name)>/<n>   the value of version n (n = 1, 2, ...)
+//	DIR/kms/key                      the fake KMS master key (32 bytes)
 //
 // Every access goes through os.Root, so even a symlink planted inside DIR
 // cannot lead outside it, and keys are validated before use (no ".", ".."
@@ -92,10 +93,15 @@ func OpenFakeDir(dir string) (*Stores, error) {
 	if err != nil {
 		return nil, err
 	}
+	keys, err := NewDirKeyService(filepath.Join(abs, "kms"))
+	if err != nil {
+		return nil, err
+	}
 	return &Stores{
 		Blobs:       blobs,
 		Secrets:     secrets,
 		Usage:       usage,
+		Keys:        keys,
 		SSMPrefix:   DefaultSSMPrefix,
 		Fake:        true,
 		Description: "fake AWS in directory " + abs + " (testing only)",

@@ -6,6 +6,7 @@ import (
 	"regexp"
 
 	awsconfig "github.com/aws/aws-sdk-go-v2/config"
+	"github.com/aws/aws-sdk-go-v2/service/kms"
 	"github.com/aws/aws-sdk-go-v2/service/s3"
 	"github.com/aws/aws-sdk-go-v2/service/ssm"
 )
@@ -61,13 +62,16 @@ type Stores struct {
 	// (DIR/usage); for AWS, serve opens it with OpenUsageAWS when metering
 	// is configured.
 	Usage UsageStore
+	// Keys is KMS (or its fake) for the control plane's envelope-encrypted
+	// platform credentials (kms.go).
+	Keys KeyService
 	// Fake is true for the in-memory and directory fakes; callers log it.
 	Fake bool
 	// Description names the backend for logs, without credentials.
 	Description string
 }
 
-// OpenAWS builds S3 and SSM clients on the SDK's default credential chain
+// OpenAWS builds S3, SSM and KMS clients on the SDK's default credential chain
 // (environment, shared config, then the EC2 instance profile through
 // IMDSv2). It makes no network call; the first request does.
 func OpenAWS(ctx context.Context, cfg Config) (*Stores, error) {
@@ -81,6 +85,7 @@ func OpenAWS(ctx context.Context, cfg Config) (*Stores, error) {
 	return &Stores{
 		Blobs:       NewS3BlobStore(s3.NewFromConfig(awsCfg), cfg.Bucket),
 		Secrets:     NewSSMSecretStore(ssm.NewFromConfig(awsCfg)),
+		Keys:        NewKMSKeyService(kms.NewFromConfig(awsCfg)),
 		SSMPrefix:   cfg.SSMPrefix,
 		Description: fmt.Sprintf("AWS (region %s, bucket %s, SSM prefix %s)", cfg.Region, cfg.Bucket, cfg.SSMPrefix),
 	}, nil
@@ -91,6 +96,7 @@ func NewMemoryStores() *Stores {
 	return &Stores{
 		Blobs:       NewMemBlobStore(),
 		Secrets:     NewMemSecretStore(),
+		Keys:        NewMemKeyService(),
 		SSMPrefix:   DefaultSSMPrefix,
 		Fake:        true,
 		Description: "in-memory fake AWS",

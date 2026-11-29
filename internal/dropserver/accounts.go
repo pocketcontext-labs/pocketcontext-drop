@@ -30,6 +30,9 @@ const accountsStoreKey = "dropAccounts"
 type accountsMode struct {
 	hosted bool
 	owner  string
+	// domain is the hosted origin (--domain), which binds the platform
+	// credentials' encryption context to this instance.
+	domain string
 }
 
 // rt is the runtime, for Runtime.IsOwner (UseRuntime).
@@ -68,7 +71,7 @@ func lowerASCII(s string) string {
 // (Hooks.PreRegister). Core creates the owner before it records who the owner
 // is, so the users create hook cannot ask Runtime.IsOwner yet.
 func rememberAccounts(app core.App, opts appserver.ServeOptions) {
-	mode := accountsMode{hosted: opts.Hosted}
+	mode := accountsMode{hosted: opts.Hosted, domain: opts.HTTPSDomain}
 	if opts.Hosted && opts.HostedConfig != nil {
 		mode.owner = lowerASCII(strings.TrimSpace(opts.HostedConfig.OwnerEmail))
 	}

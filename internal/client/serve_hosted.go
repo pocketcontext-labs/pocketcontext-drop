@@ -1,8 +1,11 @@
 package client
 
 import (
-	"github.com/pocketcontext-labs/pocketcontext-core/appserver"
+	"net/mail"
 	"os"
+	"strings"
+
+	"github.com/pocketcontext-labs/pocketcontext-core/appserver"
 )
 
 // hostedFlags are the serve options that exist only with --hosted.
@@ -64,6 +67,7 @@ func hostedServeOptions(a *args) (*appserver.ServeOptions, error) {
 		}
 		opts.HostedProxy = proxy
 	}
+	opts.HostedConfig = hostedConfigWithoutSMTP(os.Getenv)
 	if upstream := os.Getenv("DROP_HOSTED_VITE_URL"); upstream != "" {
 		if err := appserver.ValidateDevHTTPAddress(opts.HostedHTTPAddress); err != nil {
 			return nil, fail(2, "DROP_HOSTED_VITE_URL requires a loopback hosted HTTP listener: %v", err)
@@ -82,4 +86,30 @@ func ensureLocalTCP(p *appserver.Project, opts appserver.StartOptions) error {
 		return err
 	}
 	return appserver.EnableTCP(p)
+}
+
+// smtpVariables are core's hosted SMTP settings (DROP_SMTP_*).
+var smtpVariables = []string{"DROP_SMTP_HOST", "DROP_SMTP_PORT", "DROP_SMTP_USERNAME", "DROP_SMTP_PASSWORD", "DROP_SMTP_FROM", "DROP_SMTP_TLS"}
+
+// hostedConfigWithoutSMTP returns nil when any DROP_SMTP_* variable is set
+// or DROP_OWNER_EMAIL is not a plain address: core then reads and checks the
+// owner and SMTP settings from the environment exactly as before (and
+// refuses what it refuses). With no SMTP variable set, the SMTP account
+// comes from the stored smtp platform credential (dropserver,
+// platform_credentials.go), which the server applies in memory after core's
+// hosted setup; until one is stored the server sends no email (never through
+// a local sendmail). Core would refuse a start without SMTP, so Drop hands
+// it the owner settings with SMTP off.
+func hostedConfigWithoutSMTP(getenv func(string) string) *appserver.HostedConfig {
+	for _, name := range smtpVariables {
+		if getenv(name) != "" {
+			return nil
+		}
+	}
+	owner := getenv("DROP_OWNER_EMAIL")
+	parsed, err := mail.ParseAddress(owner)
+	if err != nil || parsed.Address != owner || parsed.Name != "" || strings.ContainsAny(owner, "\r\n") {
+		return nil
+	}
+	return &appserver.HostedConfig{OwnerEmail: owner, OwnerID: getenv("DROP_OWNER_ID")}
 }

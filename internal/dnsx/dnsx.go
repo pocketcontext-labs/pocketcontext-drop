@@ -64,11 +64,37 @@ func NewCloudflare(zoneID, tokenFile string) (*Cloudflare, error) {
 	if err != nil {
 		return nil, fmt.Errorf("could not read the Cloudflare API token file")
 	}
-	token := strings.TrimSpace(string(raw))
-	if token == "" || strings.ContainsAny(token, " \t\r\n") {
+	cf, err := NewCloudflareToken(zoneID, strings.TrimSpace(string(raw)))
+	if err != nil {
 		return nil, fmt.Errorf("the Cloudflare API token file must hold one token")
 	}
+	return cf, nil
+}
+
+// NewCloudflareToken uses an API token held in memory (a platform credential
+// the control plane decrypted). Errors never contain the token.
+func NewCloudflareToken(zoneID, token string) (*Cloudflare, error) {
+	if !zoneIDPattern.MatchString(zoneID) {
+		return nil, fmt.Errorf("the Cloudflare zone ID is 32 lower-case hex characters")
+	}
+	if !ValidToken(token) {
+		return nil, fmt.Errorf("a Cloudflare API token is one printable word of at most 1024 characters")
+	}
 	return &Cloudflare{ZoneID: zoneID, token: token, Client: &http.Client{Timeout: 30 * time.Second}}, nil
+}
+
+// ValidToken reports whether token can be a Cloudflare API token: 1-1024
+// printable ASCII characters without spaces.
+func ValidToken(token string) bool {
+	if token == "" || len(token) > 1024 {
+		return false
+	}
+	for i := 0; i < len(token); i++ {
+		if token[i] <= ' ' || token[i] > '~' {
+			return false
+		}
+	}
+	return true
 }
 
 type cfRecord struct {

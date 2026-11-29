@@ -4,6 +4,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/pocketcontext-labs/pocketcontext-drop/internal/awsx"
 )
 
 func TestServeFakeAWSNeedsLoopback(t *testing.T) {
@@ -107,5 +109,54 @@ func TestReplicaBarrierConfiguration(t *testing.T) {
 		if _, err := serveServices(&args{}, false, "127.0.0.1:0", func(k string) string { return bad[k] }); err == nil {
 			t.Fatalf("accepted %v", bad)
 		}
+	}
+}
+
+// TestServePlatformCredentialKeys: --fake-aws hands the server a fake KMS
+// with a default key id and an offline DNS zone; DROP_KMS_KEY_ID is checked;
+// plain serve has no KMS.
+func TestServePlatformCredentialKeys(t *testing.T) {
+	a, _ := parseArgs([]string{"--fake-aws", t.TempDir()}, []string{"fake-aws"}, nil)
+	env := map[string]string{}
+	read := func(k string) string { return env[k] }
+	s, err := serveServices(a, false, "127.0.0.1:0", read)
+	if err != nil || s.Keys == nil || s.KMSKeyID != awsx.FakeKeyID || s.NewDNS == nil {
+		t.Fatalf("%+v %v", s, err)
+	}
+	if zone, err := s.NewDNS(strings.Repeat("ab", 16), "token"); err != nil || zone == nil {
+		t.Fatalf("fake dns: %v", err)
+	}
+	env[awsx.EnvKMSKeyID] = "alias/drop-control"
+	if s, err := serveServices(a, false, "127.0.0.1:0", read); err != nil || s.KMSKeyID != "alias/drop-control" {
+		t.Fatalf("%+v %v", s, err)
+	}
+	env[awsx.EnvKMSKeyID] = "not a key"
+	if _, err := serveServices(a, false, "127.0.0.1:0", read); err == nil {
+		t.Fatal("a malformed DROP_KMS_KEY_ID was accepted")
+	}
+	none, _ := parseArgs(nil, []string{"fake-aws"}, nil)
+	if s, err := serveServices(none, false, "127.0.0.1:0", func(string) string { return "" }); err != nil || s.Keys != nil {
+		t.Fatalf("plain serve has no KMS: %+v %v", s, err)
+	}
+}
+
+// TestHostedConfigWithoutSMTP: core reads the environment as before when any
+// DROP_SMTP_* is set; with none, Drop starts with SMTP off for the stored
+// smtp credential.
+func TestHostedConfigWithoutSMTP(t *testing.T) {
+	env := map[string]string{"DROP_OWNER_EMAIL": "owner@example.test", "DROP_OWNER_ID": "abc"}
+	read := func(k string) string { return env[k] }
+	c := hostedConfigWithoutSMTP(read)
+	if c == nil || c.OwnerEmail != "owner@example.test" || c.OwnerID != "abc" || c.SMTP.Enabled || c.From != "" {
+		t.Fatalf("%+v", c)
+	}
+	env["DROP_SMTP_TLS"] = "tls"
+	if hostedConfigWithoutSMTP(read) != nil {
+		t.Fatal("an SMTP variable did not leave the configuration to core")
+	}
+	delete(env, "DROP_SMTP_TLS")
+	env["DROP_OWNER_EMAIL"] = "Owner <owner@example.test>"
+	if hostedConfigWithoutSMTP(read) != nil {
+		t.Fatal("a malformed owner address was not left to core's refusal")
 	}
 }

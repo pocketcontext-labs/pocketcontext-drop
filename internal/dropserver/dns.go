@@ -129,19 +129,20 @@ func syncDNS(ctx context.Context, app core.App, zone dnsx.Provider) error {
 	return firstErr
 }
 
+// runDNSSync keeps the zone in step. The zone is looked up on every pass,
+// because a dns platform credential can be set or removed while serving
+// (currentDNS); without one, and without DROP_DNS_*, a pass does nothing.
 func runDNSSync(ctx context.Context, app core.App) {
-	zone := servicesOf(app).DNS
-	if zone == nil {
-		return
-	}
 	nudge := make(chan struct{}, 1)
 	app.Store().Set(dnsNudgeKey, nudge)
 	defer app.Store().Remove(dnsNudgeKey)
 	ticker := time.NewTicker(dnsInterval)
 	defer ticker.Stop()
 	for {
-		if err := syncDNS(ctx, app, zone); err != nil && ctx.Err() == nil {
-			app.Logger().Error("Drop app DNS sync failed", "error", err.Error())
+		if zone := currentDNS(app); zone != nil {
+			if err := syncDNS(ctx, app, zone); err != nil && ctx.Err() == nil {
+				app.Logger().Error("Drop app DNS sync failed", "error", err.Error())
+			}
 		}
 		select {
 		case <-ctx.Done():

@@ -1,16 +1,17 @@
 # AWS
 
-Drop keeps two things in AWS: release executables in one S3 bucket and app secrets in SSM Parameter Store. Everything else (accounts, apps, release and secret metadata, nodes) is in Drop's database. The code is `internal/awsx`; nothing else in the repository talks to AWS.
+Drop keeps release executables in one S3 bucket and app secrets in SSM Parameter Store, and uses one KMS key for the envelope encryption of the control plane's platform credentials. Everything else (accounts, apps, release and secret metadata, nodes, the encrypted platform credentials) is in Drop's database. The code is `internal/awsx`; nothing else in the repository talks to AWS.
 
 ## Credentials
 
-Drop never reads, stores or accepts access keys in its own configuration. The clients use the AWS SDK for Go v2 default credential chain: environment variables, then the shared config files, then the EC2 instance profile through IMDSv2. On walter-aws that is the instance profile of the role `drop-walter-aws`. Building the clients makes no network call; the first request does.
+Drop never reads, stores or accepts access keys in its own configuration. The clients use the AWS SDK for Go v2 default credential chain: environment variables, then the shared config files, then the EC2 instance profile through IMDSv2. On walter-aws that is the instance profile of the role `drop-walter-aws`; on an EC2 control plane it is the instance role below, so no access key file (AX41's `/etc/drop/control-aws.env`) is needed there. No code path requires static keys, and Drop never stores AWS keys in its database. Building the clients makes no network call; the first request does.
 
 | Variable | Meaning |
 | --- | --- |
 | `DROP_AWS_REGION` | Region of the bucket and parameters, for example `eu-north-1` (required). |
 | `DROP_S3_BUCKET` | The release bucket (required). |
 | `DROP_SSM_PREFIX` | Parameter prefix, default `/drop`. The IAM policy below assumes `/drop`. |
+| `DROP_KMS_KEY_ID` | Optional: the KMS key (key ARN, alias ARN or `alias/NAME`) for new platform credentials. Decrypting needs no key id: each stored value names its key ARN. |
 
 ## Releases in S3
 
@@ -28,6 +29,14 @@ Drop never reads, stores or accepts access keys in its own configuration. The cl
 - The agent only reads one exact version: `GetParameter` of `name:version` with decryption. SSM keeps the last 100 versions of a parameter.
 - Errors and logs name parameters, never values.
 
+## Platform credentials in KMS
+
+The control plane's SMTP account and Cloudflare DNS token can be stored in its database ([Hosting](hosting.md#platform-credentials)), envelope-encrypted (`internal/awsx/kms.go`): KMS `GenerateDataKey` (`AES_256`, under `DROP_KMS_KEY_ID`) returns a data key and its wrapped copy; the value is sealed in process with AES-256-GCM (random 12-byte nonce); the plaintext data key is cleared. The database keeps the ciphertext, the wrapped key, the key ARN KMS answered with and the encryption context `{"drop:purpose": "platform-credential", "drop:credential": NAME, "drop:domain": HOST}`. Opening calls `Decrypt` with that key ARN and context and refuses an answer for another key. Encrypt is never called. Errors and logs carry the credential's name and the AWS error code only.
+
+## Control-plane instance role
+
+`deploy/control-plane-role.yml` is a CloudFormation template (never deployed by Drop or its tests) for a control plane on EC2: the KMS key and its alias (`DROP_KMS_KEY_ID`), an instance role and its instance profile. The role may call `kms:GenerateDataKey` and `kms:Decrypt` only with `drop:purpose` = `platform-credential`, `drop:domain` = the instance's domain and no other context keys (in both the key policy and the role policy), plus what the AX41 server user has today: release objects (put, get, list), app secrets write-only (`ssm:PutParameter`, `ssm:DeleteParameter`; no `GetParameter`), confirmed deletion of app replicas and releases, the usage logs and per-app request metrics, workspace backups and the control database's Litestream replica. Whoever can read the Litestream replica or a backup sees only ciphertext unless they may also decrypt with this key for this domain.
+
 ## IAM
 
 `deploy/walter-aws/iam-policy.json` is the policy of the one v0 role, with `BUCKET` and `ACCOUNT` to fill in. The role trusts `ec2.amazonaws.com` and is attached to walter-aws as an instance profile.
@@ -44,8 +53,8 @@ Before attaching the instance profile, require IMDSv2 with hop limit 1 and block
 
 Tests and local runs never touch AWS:
 
-- `awsx.NewMemoryStores()` gives in-memory stores for unit tests.
-- `--fake-aws DIR` (`awsx.OpenFakeDir`) gives stores in plain files, so a server and an agent on one machine share them in the end-to-end test. It is refused unless the server listens on a loopback address (`awsx.CheckFakeAllowed`), or for the agent, unless its server URL is on loopback (`awsx.CheckFakeAllowedURL`), and its use is logged.
+- `awsx.NewMemoryStores()` gives in-memory stores for unit tests, and `awsx.NewMemKeyService()` an in-memory fake KMS (which can be made to fail).
+- `--fake-aws DIR` (`awsx.OpenFakeDir`) gives stores in plain files, so a server and an agent on one machine share them in the end-to-end test. It is refused unless the server listens on a loopback address (`awsx.CheckFakeAllowed`), or for the agent, unless its server URL is on loopback (`awsx.CheckFakeAllowedURL`), and its use is logged. Its fake KMS wraps data keys with `DIR/kms/key` and the encryption context as authenticated data, so it refuses another context like KMS; `DROP_KMS_KEY_ID` defaults to `alias/drop-local`, and a stored `dns` credential keeps its records in memory instead of calling Cloudflare.
 
 The directory layout:
 
@@ -53,6 +62,7 @@ The directory layout:
 DIR/blobs/releases/<sha256>          a release, 0600
 DIR/secrets/<sha256 of name>/name    the parameter name, for people reading the tree
 DIR/secrets/<sha256 of name>/<n>     version n of the value, 0600
+DIR/kms/key                          the fake KMS master key (32 random bytes, 0600, created once)
 ```
 
 Directories are 0700. Keys are validated (no `.`, `..` or empty segments) and every access goes through `os.Root`, so a symlink inside `DIR` cannot lead outside it. Writes go to a temporary file that is hard-linked into place, so a blob or a secret version is either complete or absent, and two processes never both create the same one.

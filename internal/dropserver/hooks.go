@@ -35,6 +35,7 @@ func Hooks() appserver.Hooks {
 			server.RegisterDatabase(app, filepath.Join(ctx.AppDir, "server.json"), ctx.LivePath)
 			bindAccounts(app)
 			bindBetaTerms(app)
+			bindPlatformMail(app)
 			app.OnServe().BindFunc(func(e *core.ServeEvent) error {
 				registerLegalHeaders(e)
 				registerWaitlist(e)
@@ -47,6 +48,8 @@ func Hooks() appserver.Hooks {
 			return nil
 		},
 		// After core has checked or created the owner.
+		// Platform credentials replace core's environment SMTP settings
+		// in memory when stored (platform_credentials.go).
 		OnServeStart: func(e *core.ServeEvent, _ *appserver.Project) error {
 			// Probe jobs of a previous process have no waiting request.
 			keys, err := clearProbeJobs(e.App)
@@ -54,7 +57,11 @@ func Hooks() appserver.Hooks {
 				return err
 			}
 			go purgeProbeObjects(e.App, keys)
-			return ensureOwnerAdmin(e.App)
+			if err := ensureOwnerAdmin(e.App); err != nil {
+				return err
+			}
+			startPlatformCredentials(e.App)
+			return nil
 		},
 		Background: func(ctx context.Context, app core.App) {
 			var workers sync.WaitGroup
@@ -65,6 +72,7 @@ func Hooks() appserver.Hooks {
 			workers.Go(func() { runWaitlistMail(ctx, app) })
 			workers.Go(func() { runUsageCollector(ctx, app) })
 			workers.Go(func() { runDNSSync(ctx, app) })
+			workers.Go(func() { runPlatformCredentialRetry(ctx, app) })
 			workers.Go(func() { runMoveTimeouts(ctx, app) })
 			runOpKeyPruning(ctx, app)
 			workers.Wait()
