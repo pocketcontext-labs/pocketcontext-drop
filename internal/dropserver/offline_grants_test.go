@@ -6,6 +6,7 @@ import (
 	"github.com/pocketcontext-labs/pocketcontext-drop/internal/droptest"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestDistributedGrantDeliveryAndCumulativeReceipts(t *testing.T) {
@@ -62,6 +63,11 @@ func TestDistributedGrantDeliveryAndCumulativeReceipts(t *testing.T) {
 	receipt := map[string]any{"id": g.ID, "compute": 100, "s3": 200}
 	send := func(agent, host string) int {
 		body := reportOf(host)
+		epoch := "a"
+		if agent == agentB {
+			epoch = "b"
+		}
+		body["nibrunner"].(map[string]any)["versions"].(map[string]any)["offlineGrantEpoch"] = strings.Repeat(epoch, 32)
 		body["grantReceipts"] = []map[string]any{receipt}
 		status, _ := report(t, h, agent, body)
 		return status
@@ -79,5 +85,19 @@ func TestDistributedGrantDeliveryAndCumulativeReceipts(t *testing.T) {
 	var consumed int64
 	if err := h.App.DB().NewQuery("SELECT -sum(delta) FROM drop_credit_ledger WHERE kind='compute' AND owner={:o}").Bind(dbx.Params{"o": owner.Id}).Row(&consumed); err != nil || consumed != 100 {
 		t.Fatalf("compute debit %d %v", consumed, err)
+	}
+	// Only the four-unit node has closed yesterday's authority. The other
+	// two one-unit apps keep their share in the denominator while offline.
+	tomorrow := time.Unix(g.Ends+60, 0).UTC()
+	dropserver.SetAgentClock(h.App, func() time.Time { return tomorrow })
+	rolled, _ := desired(t, h, agentB)
+	if len(rolled.Apps) != 1 || rolled.Apps[0].Grant == nil {
+		t.Fatal("missing new day grant")
+	}
+	next := rolled.Apps[0].Grant
+	// With the two other grants held and 100 compute already paid, even
+	// releasing all closed S3 collateral would leave under four million.
+	if next.Starts != g.Ends || next.Compute+next.S3 > 2666667 || next.Compute+next.S3 == 0 {
+		t.Fatalf("first reporter took peers' rollover funding: %+v", next)
 	}
 }

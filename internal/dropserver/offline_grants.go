@@ -23,6 +23,7 @@ type grantPlacement struct {
 	Deployment    string `db:"deployment"`
 	Epoch         string `db:"epoch"`
 	Units         int    `db:"units"`
+	Blocked       bool   `db:"blocked"`
 	AlreadyIssued bool   `db:"issued"`
 }
 
@@ -39,8 +40,8 @@ func issueOwnerGrants(tx core.App, owner string, now time.Time, retention int64)
 	var rows []grantPlacement
 	if err := tx.DB().NewQuery(`SELECT a.id app,p.node,a.nib_app_id nib,e.deployment,e.units,
 	COALESCE(json_extract(n.versions,'$.offlineGrantEpoch'),'') epoch,
-	EXISTS(SELECT 1 FROM drop_offline_grants g WHERE g.app=a.id AND
-	(g.closed=0 OR (g.node=p.node AND g.deployment=e.deployment AND g.starts={:day}))) issued
+	EXISTS(SELECT 1 FROM drop_offline_grants g WHERE g.app=a.id AND g.closed=0) blocked,
+	EXISTS(SELECT 1 FROM drop_offline_grants g WHERE g.app=a.id AND g.node=p.node AND g.deployment=e.deployment AND g.starts={:day}) issued
 	FROM apps a JOIN placements p ON p.app=a.id JOIN nodes n ON n.id=p.node JOIN drop_credit_executions e
 	ON e.app=a.id AND e.deployment=a.nib_app_id||'-dep-'||CAST(a.deployment_seq AS INTEGER)
 	WHERE a.owner={:owner} AND a.archived=0 AND a.current_release!='' AND a.desired_state!='stopped'
@@ -69,7 +70,7 @@ func issueOwnerGrants(tx core.App, owner string, now time.Time, retention int64)
 	start := now.UTC().Truncate(24 * time.Hour).Unix()
 	for _, r := range rows {
 		amount, ok := shares[r.App]
-		if !ok {
+		if !ok || r.Blocked || amount == [2]int64{} {
 			continue
 		}
 		var id [16]byte
