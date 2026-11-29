@@ -91,6 +91,11 @@ func serveDesired(re *core.RequestEvent, state *agentState) error {
 		re.Response.Header().Set("Retry-After", "5")
 		return writeError(re, resumeUnavailable())
 	}
+	if err := re.App.RunInTransaction(func(tx core.App) error {
+		return prepareGrantDelivery(tx, node.Id, state.clock().UTC(), servicesOf(re.App).OfflineRetentionDays)
+	}); err != nil {
+		return writeError(re, err)
+	}
 	d, err := buildDesired(re.App, node)
 	if err == nil && d.ContentHash != node.GetString("desired_hash") {
 		err = re.App.RunInTransaction(func(tx core.App) error {

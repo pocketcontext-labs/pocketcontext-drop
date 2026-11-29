@@ -333,3 +333,30 @@ What the nodes cannot tell is lost with the transactions and must be repeated by
 ## Slow operations
 
 An operation that takes longer than 500 ms writes `Drop slow operation` with its name (`op`) and duration (`ms`) to the server log, PocketBase's log database (`auxiliary.db` in the project's private cache). It never records the input or the caller.
+
+### Offline deployment grants
+
+An operator can enroll an app for daily S3 exports and enable grant issuance with
+`DROP_OFFLINE_GRANT_RETENTION_DAYS` (1–3660) and the replica barrier. Each funded
+PUT or multipart part reserves one request, bounded egress and the new version's
+bytes for that many days. Choose the retention horizon for the account's storage
+policy. This setting does not delete objects or versions.
+
+Enable `DROP_AGENT_OFFLINE_GRANTS=true` for the node agent and host services.
+Place a funded app on a node whose NibRunner reports compute guard readiness,
+with S3 through host services. Enrollment takes effect on a new deployment
+generation first delivered on or after its effective export day. Redeploy an
+existing workspace normally to preserve its volume. Previously served
+generations keep their original accounting mode. Zero-credit trials continue
+under their existing trial policy.
+
+Within a UTC day the control plane splits available microcredits evenly between
+compute and S3 (an odd microcredit goes to S3). Within each pool it weights the
+eligible apps by their 1×–8× execution units across the account's nodes. Only
+uncommitted funds enter a new allocation. A published grant remains bound to
+its node ledger and deployment even after a resize or move. Once the old node
+reports its grant closed, a replacement generation can use available funds.
+When the control plane is unreachable each node can use its current unexpired
+grant through regional STS and S3. The agent reconciles cumulative receipts on
+reconnect. A replacement node ledger has a distinct identity. Losing the old
+ledger leaves its outstanding grant held pending recovery.

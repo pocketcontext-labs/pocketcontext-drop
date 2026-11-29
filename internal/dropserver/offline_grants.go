@@ -1,0 +1,195 @@
+package dropserver
+
+import (
+	"crypto/rand"
+	"database/sql"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"time"
+
+	"ganigeorgiev.com/pocketbase/dbx"
+	"ganigeorgiev.com/pocketbase/pocketbase/core"
+	"github.com/pocketcontext-labs/pocketcontext-drop/internal/dropapi"
+)
+
+const grantEpochCapability = "offlineGrantEpoch"
+
+type grantPlacement struct {
+	App           string `db:"app"`
+	Node          string `db:"node"`
+	Nib           string `db:"nib"`
+	Deployment    string `db:"deployment"`
+	Epoch         string `db:"epoch"`
+	Units         int    `db:"units"`
+	AlreadyIssued bool   `db:"issued"`
+}
+
+// issueOwnerGrants runs inside a single write transaction. An unreturned
+// assignment stays pinned even if the placement has moved or changed tier.
+func issueOwnerGrants(tx core.App, owner string, now time.Time, retention int64) error {
+	state, err := balanceOf(tx, owner)
+	if err != nil {
+		return err
+	}
+	if state.Pending != 0 || state.Balance == 0 {
+		return nil
+	}
+	var rows []grantPlacement
+	if err := tx.DB().NewQuery(`SELECT a.id app,p.node,a.nib_app_id nib,e.deployment,e.units,
+	COALESCE(json_extract(n.versions,'$.offlineGrantEpoch'),'') epoch,
+	EXISTS(SELECT 1 FROM drop_offline_grants g WHERE g.app=a.id AND
+	(g.closed=0 OR (g.node=p.node AND g.deployment=e.deployment AND g.starts={:day}))) issued
+	FROM apps a JOIN placements p ON p.app=a.id JOIN nodes n ON n.id=p.node JOIN drop_credit_executions e
+	ON e.app=a.id AND e.deployment=a.nib_app_id||'-dep-'||CAST(a.deployment_seq AS INTEGER)
+	WHERE a.owner={:owner} AND a.archived=0 AND a.current_release!='' AND a.desired_state!='stopped'
+	AND e.offline_mode=1 AND n.state!='disabled' AND p.moving_to=''
+	ORDER BY a.id`).Bind(dbx.Params{"owner": owner, "day": now.UTC().Truncate(24 * time.Hour).Unix()}).All(&rows); err != nil {
+		return err
+	}
+	weights := map[string]int{}
+	for _, r := range rows {
+		if r.AlreadyIssued {
+			continue
+		}
+		if !dropapi.GrantIDPattern.MatchString(r.Epoch) {
+			return nil
+		}
+		weights[r.App] = r.Units
+	}
+	shares := allocateOfflineGrants(max(0, state.Balance-state.Reserved), weights)
+	if len(shares) == 0 {
+		return nil
+	}
+	pricing, err := creditSettings(tx)
+	if err != nil {
+		return err
+	}
+	start := now.UTC().Truncate(24 * time.Hour).Unix()
+	for _, r := range rows {
+		amount, ok := shares[r.App]
+		if !ok {
+			continue
+		}
+		var id [16]byte
+		if _, err := rand.Read(id[:]); err != nil {
+			return err
+		}
+		g := dropapi.OfflineGrant{ID: hex.EncodeToString(id[:]), Node: r.Node, Epoch: r.Epoch, App: r.Nib, Deployment: r.Deployment, Starts: start, Ends: start + 86400, Compute: amount[0], S3: amount[1], ComputeUnits: int64(r.Units), RetentionDays: retention, Pricing: pricing}
+		if err := g.Validate(r.Node, r.Epoch, r.Nib, r.Deployment); err != nil {
+			return err
+		}
+		body, err := json.Marshal(g)
+		if err != nil {
+			return err
+		}
+		if _, err := tx.DB().Insert("drop_offline_grants", dbx.Params{"id": g.ID, "owner": owner, "app": r.App, "node": r.Node, "deployment": r.Deployment, "epoch": r.Epoch, "starts": g.Starts, "ends": g.Ends, "compute_cap": g.Compute, "s3_cap": g.S3, "body": string(body)}).Execute(); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func reconcileGrantReceipts(tx core.App, node string, rs []dropapi.GrantReceipt) error {
+	if len(rs) > dropapi.MaxReportApps {
+		return Invalid("grantReceipts", "Too many grant receipts.")
+	}
+	for _, r := range rs {
+		var row struct {
+			Owner      string `db:"owner"`
+			App        string `db:"app"`
+			Compute    int64  `db:"compute_spent"`
+			S3         int64  `db:"s3_spent"`
+			ComputeCap int64  `db:"compute_cap"`
+			S3Cap      int64  `db:"s3_cap"`
+			Closed     bool   `db:"closed"`
+		}
+		params := dbx.Params{"id": r.ID, "node": node}
+		err := tx.DB().NewQuery("SELECT owner,app,compute_spent,s3_spent,compute_cap,s3_cap,closed FROM drop_offline_grants WHERE id={:id} AND node={:node}").Bind(params).One(&row)
+		if errors.Is(err, sql.ErrNoRows) {
+			return Forbidden("Unknown deployment grant.")
+		}
+		if err != nil {
+			return err
+		}
+		if r.Compute < 0 || r.S3 < 0 || r.Compute > row.ComputeCap || r.S3 > row.S3Cap || row.Closed && (r.Compute > row.Compute || r.S3 > row.S3) || r.Closed && (r.Compute < row.Compute || r.S3 < row.S3) {
+			return Invalid("grantReceipts", "Invalid cumulative grant receipt.")
+		}
+		if row.Closed || !r.Closed && r.Compute <= row.Compute && r.S3 <= row.S3 {
+			continue
+		}
+		if r.Compute > row.Compute {
+			if err := appendCredit(tx, row.Owner, row.App, "compute", fmt.Sprintf("grant:%s:%d", r.ID, r.Compute), row.Compute-r.Compute); err != nil {
+				return err
+			}
+		}
+		params["compute"], params["s3"], params["closed"] = max(row.Compute, r.Compute), max(row.S3, r.S3), r.Closed
+		if _, err := tx.DB().NewQuery("UPDATE drop_offline_grants SET compute_spent={:compute},s3_spent={:s3},closed={:closed} WHERE id={:id} AND node={:node}").Bind(params).Execute(); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// prepareGrantDelivery commits the billing mode before a node first sees a
+// generation. A redeploy obtains a new generation and preserves the volume.
+func prepareGrantDelivery(tx core.App, node string, now time.Time, retention int64) error {
+	p := dbx.Params{"node": node, "day": now.Format(time.DateOnly)}
+	// Inspect the whole owner's roster before allocating any one node's share.
+	var owners []string
+	if err := tx.DB().NewQuery(`SELECT DISTINCT a.owner FROM apps a JOIN placements p ON p.app=a.id WHERE p.node={:node}`).Bind(p).Column(&owners); err != nil {
+		return err
+	}
+	for _, owner := range owners {
+		p["owner"] = owner
+		if retention > 0 {
+			if _, err := tx.DB().NewQuery(`UPDATE drop_credit_executions AS e SET offline_mode=1
+			WHERE offline_mode=-1 AND EXISTS(SELECT 1 FROM apps a JOIN placements p ON p.app=a.id JOIN nodes n ON n.id=p.node
+			JOIN drop_export_enrollment x ON x.app=a.id AND x.owner=a.owner AND x.first_day<={:day}
+			JOIN drop_credit_accounts c ON c.owner=a.owner
+			WHERE a.owner={:owner} AND c.balance>0 AND e.units BETWEEN 1 AND 8 AND a.id=e.app AND e.deployment=a.nib_app_id||'-dep-'||CAST(a.deployment_seq AS INTEGER)
+			AND length(json_extract(n.versions,'$.offlineGrantEpoch'))=32 AND n.state!='disabled' AND p.moving_to='' AND a.archived=0 AND a.desired_state!='stopped')`).Bind(p).Execute(); err != nil {
+				return err
+			}
+			if err := issueOwnerGrants(tx, owner, now, retention); err != nil {
+				return err
+			}
+		}
+		if _, err := tx.DB().NewQuery(`UPDATE drop_credit_executions AS e SET offline_mode=0 WHERE offline_mode=-1 AND EXISTS(
+			SELECT 1 FROM apps a JOIN placements p ON p.app=a.id WHERE a.owner={:owner} AND a.id=e.app AND p.node={:node}
+			AND e.deployment=a.nib_app_id||'-dep-'||CAST(a.deployment_seq AS INTEGER))`).Bind(p).Execute(); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func attachDeploymentGrant(app core.App, bare, node, epoch string, d *dropapi.DesiredApp) error {
+	var mode int
+	params := dbx.Params{"a": bare, "d": d.DeploymentID, "n": node, "e": epoch}
+	err := app.DB().NewQuery("SELECT offline_mode FROM drop_credit_executions WHERE app={:a} AND deployment={:d}").Bind(params).Row(&mode)
+	if errors.Is(err, sql.ErrNoRows) || err == nil && mode != 1 {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if !dropapi.GrantIDPattern.MatchString(epoch) {
+		d.DesiredState = "stopped"
+		d.DeferUntilRequest = false
+		return nil
+	}
+	d.OfflineBudgeted = true
+	var body string
+	err = app.DB().NewQuery("SELECT body FROM drop_offline_grants WHERE app={:a} AND node={:n} AND deployment={:d} AND epoch={:e} AND closed=0").Bind(params).Row(&body)
+	if errors.Is(err, sql.ErrNoRows) {
+		d.DesiredState = "stopped"
+		d.DeferUntilRequest = false
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	return json.Unmarshal([]byte(body), &d.Grant)
+}

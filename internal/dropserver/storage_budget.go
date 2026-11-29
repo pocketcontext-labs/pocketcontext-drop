@@ -84,6 +84,15 @@ func storageHold(class string, bytes int64, s dropapi.CreditSettings) (int64, er
 
 func storageBudget(tx core.App, node string, in dropapi.StorageBudget) error {
 	id := strings.TrimPrefix(in.App, "d-")
+	if in.Action == "reserve" {
+		var managed int
+		if err := tx.DB().NewQuery("SELECT EXISTS(SELECT 1 FROM drop_credit_executions WHERE app={:a} AND deployment={:d} AND offline_mode=1)").Bind(dbx.Params{"a": id, "d": in.Deployment}).Row(&managed); err != nil {
+			return err
+		}
+		if managed != 0 {
+			return Forbidden("This deployment uses its node grant.")
+		}
+	}
 	var r reservation
 	err := tx.DB().NewQuery("SELECT app,node,deployment,class,byte_limit,held,state,markup,exchange,price,created<unixepoch()-604800 AS expired FROM drop_storage_reservations WHERE token={:token}").Bind(dbx.Params{"token": in.Token}).One(&r)
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {

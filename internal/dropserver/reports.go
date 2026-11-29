@@ -152,7 +152,7 @@ func serveReport(re *core.RequestEvent, state *agentState) error {
 		}
 		return err
 	}
-	if memory != nil || writeNode || outcome.changes > 0 || len(report.Deleted) > 0 || len(probeAnswers) > 0 || resumed.changed {
+	if len(report.GrantReceipts) > 0 || memory != nil || writeNode || outcome.changes > 0 || len(report.Deleted) > 0 || len(probeAnswers) > 0 || resumed.changed {
 		err = re.App.RunInTransaction(func(tx core.App) error {
 			if resumed.changed {
 				fresh, err := tx.FindRecordById(dropapi.NodeCollection, node.Id)
@@ -162,6 +162,9 @@ func serveReport(re *core.RequestEvent, state *agentState) error {
 				if resumed, err = reconcileReport(tx, state, fresh, &report, now, true); err != nil {
 					return err
 				}
+			}
+			if err := reconcileGrantReceipts(tx, node.Id, report.GrantReceipts); err != nil {
+				return err
 			}
 			if err := applyReport(tx); err != nil {
 				return err
@@ -194,7 +197,18 @@ func serveReport(re *core.RequestEvent, state *agentState) error {
 	if err != nil {
 		return writeError(re, err)
 	}
-	return re.JSON(http.StatusOK, dropapi.ReportResult{
+	var closed []string
+	for _, r := range report.GrantReceipts {
+		if r.Closed {
+			closed = append(closed, r.ID)
+		}
+	}
+	if len(closed) > 0 {
+		if err := awaitReplica(re.Request.Context(), re.App, "grant closure"); err != nil {
+			return writeError(re, err)
+		}
+	}
+	return re.JSON(http.StatusOK, dropapi.ReportResult{ClosedGrants: closed,
 		DesiredSeq: int64(current.GetInt("desired_seq")), State: current.GetString("state"),
 		Accepted: outcome.accepted, Ignored: outcome.ignored,
 	})

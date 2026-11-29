@@ -91,6 +91,10 @@ func buildDesired(app core.App, node *core.Record) (*dropapi.Desired, error) {
 				// node reports it down.
 				desired.DesiredState, desired.DeferUntilRequest = appspec.StateStopped, false
 			}
+			epoch, _ := versions[grantEpochCapability].(string)
+			if err := attachDeploymentGrant(app, record.Id, node.Id, epoch, &desired); err != nil {
+				return nil, err
+			}
 			apps = append(apps, desired)
 		}
 	}

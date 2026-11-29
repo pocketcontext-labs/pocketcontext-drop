@@ -81,6 +81,13 @@ func replicaBarrier(getenv func(string) string) (*replica.Socket, error) {
 // (DROP_APP_DOMAIN, optional).
 func serveServices(a *args, hosted bool, listenAddr string, getenv func(string) string) (dropserver.Services, error) {
 	s := dropserver.Services{CrewReplicaBucket: getenv("DROP_CREW_REPLICA_BUCKET"), AWSRegion: getenv(awsx.EnvRegion)}
+	if raw := getenv("DROP_OFFLINE_GRANT_RETENTION_DAYS"); raw != "" {
+		n, err := strconv.ParseInt(raw, 10, 64)
+		if err != nil || n < 1 || n > 3660 || getenv(EnvReplicaSocket) == "" {
+			return s, fail(2, "DROP_OFFLINE_GRANT_RETENTION_DAYS requires 1..3660 days and DROP_REPLICA_SOCKET")
+		}
+		s.OfflineRetentionDays = n
+	}
 	s.BetaLegal = dropserver.BetaLegal{TermsURL: getenv("DROP_TERMS_URL"), PrivacyURL: getenv("DROP_PRIVACY_URL"), TermsVersion: getenv("DROP_TERMS_VERSION")}
 	assigned := map[string]bool{}
 	for _, pool := range []struct {

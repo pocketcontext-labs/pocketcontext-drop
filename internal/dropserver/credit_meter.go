@@ -110,6 +110,13 @@ func meterReport(tx core.App, node string, app *core.Record, r dropapi.AppReport
 		return false, nil
 	}
 	identity := dbx.Params{"a": app.Id, "n": node, "d": r.DeploymentID}
+	var managed int
+	if err := tx.DB().NewQuery("SELECT EXISTS(SELECT 1 FROM drop_credit_executions WHERE app={:a} AND deployment={:d} AND offline_mode=1)").Bind(identity).Row(&managed); err != nil {
+		return false, err
+	}
+	if managed != 0 {
+		return false, nil
+	}
 	var exec creditExecution
 	err := tx.DB().NewQuery("SELECT started,units,legacy FROM drop_credit_executions WHERE app={:a} AND deployment={:d}").Bind(dbx.Params{"a": app.Id, "d": r.DeploymentID}).One(&exec)
 	if errors.Is(err, sql.ErrNoRows) {
