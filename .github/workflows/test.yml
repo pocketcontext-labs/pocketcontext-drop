@@ -55,6 +55,8 @@ jobs:
         run: |
           CGO_ENABLED=1 go build -trimpath -tags "$(cat build-tags.txt)" -o bin/drop ./cmd/drop
           echo "EXE=bin/drop" >> "$GITHUB_ENV"
+      - name: Verify systemd kills an exhausted funded process
+        run: sudo --preserve-env=GITHUB_ACTIONS,RUNNER_ENVIRONMENT python3 tests/compute_guard_systemd.py "$EXE"
       # Any other system builds only cmd/drop/main_other.go, which refuses to run.
       - name: Other systems are refused
         run: |
