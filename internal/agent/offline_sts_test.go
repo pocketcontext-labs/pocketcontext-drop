@@ -2,6 +2,7 @@ package agent
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -75,8 +76,8 @@ func TestOfflineGrantDownloadsAfterSTSSessionExpiry(t *testing.T) {
 		Upstream: hostservices.Upstream{Endpoint: s3.URL, Client: s3.Client()},
 		Creds:    &stsSessions{signer: signer, region: "eu-north-1", endpoint: sts.URL, client: sts.Client(), now: now},
 		Budget: func(context.Context, dropapi.StorageBudget) error {
-			t.Fatal("grant-funded request contacted the control plane")
-			return nil
+			t.Error("grant-funded request contacted the control plane")
+			return errors.New("control plane is offline")
 		},
 	}
 	for i, elapsed := range []time.Duration{0, time.Hour + time.Second} {
@@ -88,4 +89,27 @@ func TestOfflineGrantDownloadsAfterSTSSessionExpiry(t *testing.T) {
 			t.Fatalf("download %d: %d %q, STS exchanges %d", i+1, w.Code, w.Body.String(), generation.Load())
 		}
 	}
+	// Both downloads start with the same ledger and the refreshed session.
+	startDownloads := make(chan struct{})
+	results := make(chan *httptest.ResponseRecorder, 2)
+	for range 2 {
+		go func() {
+			<-startDownloads
+			w := httptest.NewRecorder()
+			req := httptest.NewRequest("GET", "/"+hsBucket+"/"+hsApp+"/file", nil)
+			proxy.ServeApp(w, req, hostservices.App{AppID: hsApp, DeploymentID: hsDep, Bucket: hsBucket, Region: "eu-north-1", GrantID: grant.ID})
+			results <- w
+		}()
+	}
+	close(startDownloads)
+	for range 2 {
+		w := <-results
+		if w.Code != http.StatusOK || w.Body.String() != content {
+			t.Errorf("concurrent offline download: %d %q", w.Code, w.Body.String())
+		}
+	}
+	if generation.Load() != 2 {
+		t.Fatalf("unexpected STS exchanges: %d", generation.Load())
+	}
+
 }
