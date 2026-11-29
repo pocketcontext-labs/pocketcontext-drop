@@ -7,6 +7,7 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"strconv"
 	"time"
 
 	"github.com/pocketcontext-labs/pocketcontext-drop/internal/dropapi"
@@ -88,8 +89,23 @@ func (p *Proxy) reserveExchange(out *http.Request, app App, op Op, limit int64) 
 		var size int64
 		if write {
 			size = out.ContentLength
+			if out.Header.Get("Content-Encoding") == "aws-chunked" {
+				var err error
+				size, err = strconv.ParseInt(out.Header.Get("X-Amz-Decoded-Content-Length"), 10, 64)
+				if err != nil || size < 0 {
+					return nil, errors.New("invalid decoded object size")
+				}
+			}
 		}
 		out.Header.Set("User-Agent", usage.OfflineGrantMarker+app.GrantID)
+		if op == OpCompleteUpload {
+			var err error
+			size, err = strconv.ParseInt(out.Header.Get(multipartSizeHeader), 10, 64)
+			if err != nil || size < 0 {
+				return nil, errors.New("missing completed object size")
+			}
+			write = true
+		}
 		return p.LocalBudget.ReserveExchange(app.GrantID, app.AppID, app.DeploymentID, op.Class(), limit, size, write)
 	}
 	if p.Budget == nil {

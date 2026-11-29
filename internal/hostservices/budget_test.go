@@ -6,8 +6,11 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"sync/atomic"
 	"testing"
+
+	"github.com/aws/aws-sdk-go-v2/aws"
 
 	"github.com/pocketcontext-labs/pocketcontext-drop/internal/dropapi"
 )
@@ -141,4 +144,59 @@ func TestBudgetTransportUsesFreshHTTP1ConnectionOnHTTP2Origin(t *testing.T) {
 	if <-peers == <-peers {
 		t.Fatal("S3 connection reused across grants")
 	}
+}
+
+type captureMultipartBudget struct {
+	size   int64
+	lists  int
+	refuse bool
+}
+
+func (c *captureMultipartBudget) ReserveExchange(id, app, deployment, class string, ceiling, stored int64, writesVersion bool) (func(int64) error, error) {
+	if class == "list" {
+		c.lists++
+	}
+	if writesVersion {
+		c.size = stored
+		if c.refuse {
+			return nil, errors.New("too large")
+		}
+	}
+	return func(int64) error { return nil }, nil
+}
+
+func TestFundedMultipartCommitBindsFinalVersion(t *testing.T) {
+	var posted atomic.Int64
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == "GET" {
+			io.WriteString(w, "<ListPartsResult><Part><PartNumber>1</PartNumber><Size>5000</Size></Part><Part><PartNumber>2</PartNumber><Size>701</Size></Part></ListPartsResult>")
+			return
+		}
+		if r.Header.Get(multipartSizeHeader) != "701" || !strings.Contains(r.Header.Get("Authorization"), "x-amz-mp-object-size") {
+			t.Errorf("completion size must be signed: %v", r.Header)
+		}
+		posted.Add(1)
+	}))
+	defer srv.Close()
+	usage, _ := OpenUsage("")
+	budget := &captureMultipartBudget{}
+	p := &Proxy{LocalBudget: budget, Usage: usage, Creds: multipartFixtureCreds{}, Upstream: Upstream{Endpoint: srv.URL, Client: srv.Client()}}
+	for _, deny := range []bool{false, true} {
+		budget.refuse = deny
+		r := httptest.NewRequest("POST", "http://guest/bucket/"+testApp+"/file?uploadId=active", strings.NewReader("<CompleteMultipartUpload><Part><PartNumber>2</PartNumber><ETag>something</ETag></Part></CompleteMultipartUpload>"))
+		w := httptest.NewRecorder()
+		p.ServeApp(w, r, App{GrantID: "fixture", AppID: testApp, DeploymentID: testDep, Bucket: "bucket", Region: "eu-north-1"})
+		if (!deny && w.Code != 200) || (deny && w.Code != 503) {
+			t.Fatalf("completion %v: %d %s", deny, w.Code, w.Body.String())
+		}
+	}
+	if budget.size != 701 || budget.lists != 2 || posted.Load() != 1 {
+		t.Fatalf("budget %+v posted=%d", budget, posted.Load())
+	}
+}
+
+type multipartFixtureCreds struct{}
+
+func (multipartFixtureCreds) Credentials(context.Context, string) (aws.Credentials, error) {
+	return aws.Credentials{AccessKeyID: "fixture", SecretAccessKey: "fixture"}, nil
 }

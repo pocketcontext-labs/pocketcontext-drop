@@ -339,7 +339,9 @@ An operation that takes longer than 500 ms writes `Drop slow operation` with its
 An operator can enroll an app for daily S3 exports and enable grant issuance with
 `DROP_OFFLINE_GRANT_RETENTION_DAYS` (1–3660) and the replica barrier. Each funded
 PUT or multipart part reserves one request, bounded egress and the new version's
-bytes for that many days. Choose the retention horizon for the account's storage
+bytes for that many days. Completing a multipart upload also reserves the
+final version. The proxy signs its exact size, using the client's declared
+size or S3's authenticated part sizes. Choose the retention horizon for the account's storage
 policy. This setting does not delete objects or versions.
 
 Enable `DROP_AGENT_OFFLINE_GRANTS=true` for the node agent and host services.

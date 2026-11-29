@@ -143,6 +143,7 @@ func (p *Proxy) ServeApp(w http.ResponseWriter, r *http.Request, app App) {
 	in := &countingReader{r: pl.body}
 	pl.body = in
 	var deleted []string
+	var completeParts []byte
 	switch req.op {
 	case OpPutObject, OpUploadPart:
 		req.size = pl.decoded
@@ -165,6 +166,7 @@ func (p *Proxy) ServeApp(w http.ResponseWriter, r *http.Request, app App) {
 			fail(refuse(http.StatusBadRequest, "MalformedXML", "the part list is too large"))
 			return
 		}
+		completeParts = raw
 		pl.body = bytes.NewReader(raw)
 		pl.length = int64(len(raw))
 	case OpGetObject:
@@ -178,6 +180,14 @@ func (p *Proxy) ServeApp(w http.ResponseWriter, r *http.Request, app App) {
 		p.logf("host services: %s: credentials: %v", app.AppID, err)
 		fail(refuse(http.StatusServiceUnavailable, "ServiceUnavailable", "Credentials are temporarily unavailable."))
 		return
+	}
+	if app.GrantID != "" && req.op == OpCompleteUpload {
+		size, err := p.completedSize(r, app, req, completeParts, creds)
+		if err != nil {
+			fail(refuse(503, "StorageBudgetUnavailable", "Could not reserve the completed object."))
+			return
+		}
+		req.completedSize = &size
 	}
 	// Bound ordinary XML/error replies; listings may contain 1,000 long keys.
 	limit := int64(64 << 10)

@@ -71,12 +71,13 @@ func (o Op) Class() string {
 
 // s3Request is one parsed, allowed guest request.
 type s3Request struct {
-	op     Op
-	key    string // object key (empty for bucket operations)
-	query  [][2]string
-	size   int64 // payload bytes for PutObject and UploadPart
-	upload string
-	part   int
+	completedSize *int64
+	op            Op
+	key           string // object key (empty for bucket operations)
+	query         [][2]string
+	size          int64 // payload bytes for PutObject and UploadPart
+	upload        string
+	part          int
 }
 
 // s3Error is an S3-style refusal.
@@ -510,6 +511,9 @@ func (u *Upstream) build(ctx context.Context, in *http.Request, req *s3Request, 
 		if forwardHeader(name) {
 			out.Header[name] = append([]string(nil), values...)
 		}
+	}
+	if req.completedSize != nil {
+		out.Header.Set(multipartSizeHeader, strconv.FormatInt(*req.completedSize, 10))
 	}
 	if p.chunked {
 		out.Header.Set("Content-Encoding", "aws-chunked")
