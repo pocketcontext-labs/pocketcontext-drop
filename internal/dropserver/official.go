@@ -337,7 +337,7 @@ func installOfficial(c *Ctx, a *core.Record, r officialRelease) (any, error) {
 		}
 		status := raw.(dropapi.Status)
 		if status.ReportedDeploymentID == status.DeploymentID && failurePhases[status.Phase] {
-			if err := bumpDeployment(a); err != nil {
+			if err := bumpDeployment(c.App, a); err != nil {
 				return nil, err
 			}
 		}
@@ -394,7 +394,7 @@ func appResize(c *Ctx, in *dropapi.AppResize) (any, error) {
 		if err := betaPlacement(c, a); err != nil {
 			return nil, err
 		}
-		if err := bumpDeployment(a); err != nil {
+		if err := bumpDeployment(c.App, a); err != nil {
 			return nil, err
 		}
 		if err := c.App.Save(a); err != nil {

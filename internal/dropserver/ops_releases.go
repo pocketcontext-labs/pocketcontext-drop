@@ -78,7 +78,7 @@ func setCurrentRelease(tx core.App, app, release *core.Record) (bool, error) {
 		}
 	}
 	app.Set("current_release", release.Id)
-	if err := bumpDeployment(app); err != nil {
+	if err := bumpDeployment(tx, app); err != nil {
 		return false, err
 	}
 	return true, nil

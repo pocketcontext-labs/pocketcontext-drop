@@ -33,6 +33,9 @@ type agentState struct {
 	routes          map[string]*rate.Limiter
 	signIn          *clientLimiter
 	storageRequests *clientLimiter
+	// resume is the barrier and evidence of the reconciliation with the
+	// nodes after a start (resume.go).
+	resume resumeState
 }
 
 // beat is one node's last report: when it arrived, when the node's fields

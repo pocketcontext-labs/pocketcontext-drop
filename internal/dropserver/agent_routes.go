@@ -28,6 +28,7 @@ const nodeAuthBodyLimit = 16 << 10
 
 func registerAgentRoutes(e *core.ServeEvent) {
 	state := agentStateOf(e.App)
+	state.resumeStart(e.App) // before any report changes a heartbeat (resume.go)
 	e.Router.BindFunc(func(re *core.RequestEvent) error {
 		p := re.Request.URL.Path
 		if re.Request.Method == http.MethodPost && (p == dropapi.NodeAuthRoute || p == dropapi.NodeRefreshRoute) {
@@ -85,6 +86,10 @@ func serveDesired(re *core.RequestEvent, state *agentState) error {
 	node, err := agentNode(re, state)
 	if err != nil {
 		return writeError(re, err)
+	}
+	if !state.resumeOpen(re.App) {
+		re.Response.Header().Set("Retry-After", "5")
+		return writeError(re, resumeUnavailable())
 	}
 	d, err := buildDesired(re.App, node)
 	if err == nil && d.ContentHash != node.GetString("desired_hash") {

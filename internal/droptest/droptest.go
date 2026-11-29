@@ -15,6 +15,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"os"
 	"path/filepath"
 	"regexp"
 	"runtime"
@@ -23,6 +24,7 @@ import (
 	"testing"
 	"time"
 
+	"ganigeorgiev.com/pocketbase/dbx"
 	"ganigeorgiev.com/pocketbase/pocketbase/core"
 	"ganigeorgiev.com/pocketbase/pocketbase/plugins/jsvm"
 	"ganigeorgiev.com/pocketbase/pocketbase/tools/hook"
@@ -70,6 +72,10 @@ type Options struct {
 	// Usage turns usage metering on with an in-memory store (Hosted.Usage)
 	// and UsageConfig.
 	Usage bool
+
+	// Database starts the server from a copy of this database file (a
+	// Snapshot of another test server), as a restore from the replica does.
+	Database string
 }
 
 // UsageConfig is the synthetic metering configuration of Options.Usage.
@@ -116,7 +122,17 @@ func Root(t testing.TB) string {
 func NewHosted(t *testing.T, opts Options) *Hosted {
 	t.Helper()
 	root := Root(t)
-	app := core.NewBaseApp(core.BaseAppConfig{DataDir: t.TempDir()})
+	dataDir := t.TempDir()
+	if opts.Database != "" {
+		raw, err := os.ReadFile(opts.Database)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dataDir, "data.db"), raw, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	app := core.NewBaseApp(core.BaseAppConfig{DataDir: dataDir})
 	hooks := dropserver.Hooks()
 	// As the server does: before maintenance and the JS hooks, then Register.
 	if err := hooks.PreRegister(app, nil, appserver.ServeOptions{Hosted: true, HTTPSDomain: Domain, HostedConfig: HostedConfig()}); err != nil {
@@ -192,6 +208,15 @@ func NewHosted(t *testing.T, opts Options) *Hosted {
 	router = server.Router()
 	h.Server = server
 	return h
+}
+
+// Snapshot writes a consistent copy of the server's database to path
+// (VACUUM INTO), for Options.Database.
+func (h *Hosted) Snapshot(path string) {
+	h.T.Helper()
+	if _, err := h.App.DB().NewQuery("VACUUM INTO {:path}").Bind(dbx.Params{"path": path}).Execute(); err != nil {
+		h.T.Fatal(err)
+	}
 }
 
 // HostedConfig is a synthetic hosted configuration; nothing is ever sent.

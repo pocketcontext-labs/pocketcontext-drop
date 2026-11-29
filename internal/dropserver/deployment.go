@@ -28,7 +28,9 @@ import (
 // (the volume, not the instance; fixed once placed), archive and restore (the
 // instance leaves or returns unchanged). The node's desired_seq (M7) is a
 // separate counter: it goes up on every change that alters a node's rendered
-// document, including these.
+// document, including these. A number a node reports above the app's own
+// (lost with a restored database) raises the app's floor, and the next number
+// goes above it (resume.go), so a deploymentId never names two contents.
 
 // instanceFields are the apps fields rendered into nibrunner's instance.
 // start_state stands for running versus on-request (the activation block).
@@ -79,13 +81,18 @@ func normalizedValue(v any) []byte {
 }
 
 // bumpDeployment gives an app the next deployment number (saved with the
-// record by the caller).
-func bumpDeployment(app *core.Record) error {
-	seq := app.GetInt("deployment_seq")
+// record by the caller). The number goes above both the stored one and the
+// app's deployment floor: the highest number a node reported holding that
+// the database did not know (drop_deployment_floors, resume.go). After a
+// restore from the replica a node may run a deployment the restored
+// database lost; its number is never issued again for other content.
+func bumpDeployment(tx core.App, app *core.Record) error {
+	seq := max(app.GetInt("deployment_seq"), deploymentFloor(tx, app.Id))
 	if seq >= appspec.MaxDeploymentSeq {
 		return Conflict(dropapi.CodeDeploymentLimit, "This app has used every deployment number. Create a new app.")
 	}
 	app.Set("deployment_seq", seq+1)
+	agentStateOf(tx).resumeBumped(app.Id)
 	return nil
 }
 

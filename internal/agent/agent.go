@@ -151,6 +151,7 @@ type Agent struct {
 	deleted         []string
 	intents         []appIntent
 	appliedSeq      int64
+	appliedHash     string
 	writtenRevision string
 	pullSoon        bool
 	// host is what the last applied desired document grants on host
@@ -217,7 +218,7 @@ func (a *Agent) Run(ctx context.Context) error {
 		a.state = State{Schema: StateSchema, Artifacts: map[string]ArtifactInfo{}}
 	}
 	a.state.Node, a.state.HostID = a.cfg.Node, a.hostID
-	a.appliedSeq = a.state.LastSeq
+	a.appliedSeq, a.appliedHash = a.state.LastSeq, a.state.LastDesiredHash
 	a.writtenRevision = docField(local.Desired, "revision")
 	a.stager = &Stager{Dir: a.cfg.Artifacts, Blobs: a.stores.Blobs, Cache: a.state.Artifacts}
 	a.logf("starting for node %s on host %s (server %s, desired.json %s, %d apps)", a.cfg.Node, a.hostID, a.cfg.Server, a.cfg.Desired, len(local.AppIDs))
@@ -330,6 +331,11 @@ func (a *Agent) cycle(ctx context.Context) error {
 		a.state.LastError = err.Error()
 		a.logf("pull: %v; desired.json left unchanged", err)
 		a.saveState()
+		if codeOf(err) == "desired_unavailable" {
+			// A restarted control plane serves documents once every recent
+			// node has reported what it runs (docs/agent-api.md).
+			return a.report(ctx)
+		}
 		return nil
 	}
 	return a.report(ctx)
@@ -537,11 +543,11 @@ func (a *Agent) reconcile(ctx context.Context) (wrote bool, err error) {
 		a.writtenRevision = docField(current, "revision")
 	}
 	a.deleted = d.Deleted
-	a.appliedSeq = d.DesiredSeq
+	a.appliedSeq, a.appliedHash = d.DesiredSeq, d.ContentHash
 	a.intents = intents
 	a.host = &plan
 	a.state.NodeID = a.client.NodeID()
-	a.state.LastSeq = d.DesiredSeq
+	a.state.LastSeq, a.state.LastDesiredHash = d.DesiredSeq, d.ContentHash
 	a.state.LastRevision = a.writtenRevision
 	a.state.LastContentHash = out.ContentHash
 	a.state.LastError = ""
@@ -563,6 +569,10 @@ func (a *Agent) report(ctx context.Context) error {
 	}
 	body := buildReport(a.hostID, a.version, a.appliedSeq, a.intents, rep, a.writtenRevision, a.now())
 	a.fence(body.Apps, rep)
+	body.DesiredHash = a.appliedHash
+	if current, err := readOptional(a.cfg.Desired); err == nil {
+		addHoldings(&body, current, rep, a.now())
+	}
 	body.Tunnel = a.cfg.TunnelID
 	if body.Nibrunner != nil {
 		if body.Nibrunner.Versions == nil {

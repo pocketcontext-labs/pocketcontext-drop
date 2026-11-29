@@ -322,7 +322,7 @@ func betaDeploy(c *Ctx, in *dropapi.ReleaseDeployInput) (any, error) {
 		}
 		status := raw.(dropapi.Status)
 		if status.ReportedDeploymentID == status.DeploymentID && failurePhases[status.Phase] {
-			if err := bumpDeployment(a); err != nil {
+			if err := bumpDeployment(c.App, a); err != nil {
 				return nil, err
 			}
 			bumped = true

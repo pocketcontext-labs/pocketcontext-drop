@@ -76,6 +76,8 @@ On the source node of a move the desired entry carries `desiredState: stopped` a
    4. render with the node's limits (`DROP_AGENT_ALLOWED_HOST_SUFFIX`, `DROP_SSM_PREFIX`, nibrunner's reported allocatable) and the current file as the previous document;
    5. if the content hash differs from the current file's, copy the current file to `desired.json.drop-prev` and write the new one atomically (temporary file, fsync, rename, fsync the directory, mode 0600). A file that changed while rendering is not overwritten. An unchanged content (only `desiredSeq` moved) is not rewritten;
    6. update `state.json` and send a report.
+
+   A 503 `desired_unavailable` leaves `desired.json` alone and sends a report at once: a restarted control plane serves documents only after every recent node has reported what it holds ([resume after failover](hosting.md#resume-after-failover)).
 5. **Report** (`POST /api/drop/agent/report`) after each reconcile, after each finished manifest probe and every `DROP_AGENT_REPORT_INTERVAL` (30 s).
 6. **Manifest probes** run one at a time beside the loop: each pull hands the document's `probes` to the probe worker, which forgets the answers of jobs that left (below).
 
@@ -104,6 +106,8 @@ Phase of each app the agent was given (`deploymentId` is the one nibrunner runs,
 | `unhealthy` | `unhealthy` |
 | `stopping`, `stopped` | `stopped` |
 | `failed` | `failed` |
+
+**What the node holds** (for the control plane's reconciliation after a restart, read from `desired.json` and `reported.json` at every report, `addHoldings` in `internal/agent/report.go`): `desiredHash` is the server's `contentHash` of the document at `desiredSeq` (kept in `state.json` as `lastDesiredHash`); each app carries `heldDeploymentId` (its instance's `deploymentId` in `desired.json`) and `live`, which is false only when `desired.json` asks for the app stopped (or does not name it) and a fresh `reported.json` lists no instance of it that is not stopped. Every other instance of `desired.json` (the stopped tombstones, and before the first successful pull since start every instance) is added as a `tombstone: true` entry with its phase from NibRunner (`unknown` when the report is stale), `deploymentId`, `heldDeploymentId` and `live`, the ones that may still run first, within the 256 apps of a report.
 
 Report shape (`drop.report/v1`, `internal/dropapi/agent.go`):
 
@@ -136,6 +140,7 @@ Report shape (`drop.report/v1`, `internal/dropapi/agent.go`):
   "lastSeq": 7,
   "lastRevision": "drop-7-0123456789ab",
   "lastContentHash": "<64 hex>",
+  "lastDesiredHash": "<64 hex>",
   "lastPullAt": "2026-11-20T10:00:00Z",
   "lastWriteAt": "2026-11-20T09:58:00Z",
   "lastReportAt": "2026-11-20T10:00:00Z",

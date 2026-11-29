@@ -143,15 +143,21 @@ var ReportPhases = []string{
 // ignored. Tunnel is the ID of the node's own Cloudflare Tunnel, empty when
 // the node has none; the control plane points the node's apps at it.
 type Report struct {
-	Schema           string      `json:"schema"`
-	HostID           string      `json:"hostId"`
-	AgentVersion     string      `json:"agentVersion"`
-	DesiredSeq       int64       `json:"desiredSeq"`
-	AcceptedRevision string      `json:"acceptedRevision"`
-	Tunnel           string      `json:"tunnel,omitempty"`
-	Nibrunner        *HostReport `json:"nibrunner"`
-	Deleted          []string    `json:"deleted,omitempty"`
-	Apps             []AppReport `json:"apps"`
+	Schema           string `json:"schema"`
+	HostID           string `json:"hostId"`
+	AgentVersion     string `json:"agentVersion"`
+	DesiredSeq       int64  `json:"desiredSeq"`
+	AcceptedRevision string `json:"acceptedRevision"`
+	Tunnel           string `json:"tunnel,omitempty"`
+	// DesiredHash is the contentHash of the desired document the agent last
+	// applied (the one at DesiredSeq), empty before its first pull. With
+	// DesiredSeq it tells the control plane whether the node applied a
+	// document the server's database does not know, for example after the
+	// database was restored from its replica (docs/hosting.md#resume-after-failover).
+	DesiredHash string      `json:"desiredHash,omitempty"`
+	Nibrunner   *HostReport `json:"nibrunner"`
+	Deleted     []string    `json:"deleted,omitempty"`
+	Apps        []AppReport `json:"apps"`
 	// Probes answer the finished ProbeJobs of the applied desired document
 	// (probes.go).
 	Probes []ProbeResult `json:"probes,omitempty"`
@@ -236,7 +242,21 @@ type AppReport struct {
 	AwakeCounter *AwakeCounter      `json:"awakeCounter,omitempty"`
 	LastHook     *HookResult        `json:"lastHook,omitempty"`
 	// Fence is set once a Handoff app's VM is down and its S3 access is cut.
-	Fence        *Fence `json:"fence,omitempty"`
+	Fence *Fence `json:"fence,omitempty"`
+	// HeldDeploymentID is the deploymentId of the app's instance in the
+	// desired.json the agent last wrote, empty when it has none.
+	HeldDeploymentID string `json:"heldDeploymentId,omitempty"`
+	// Live is false only when the node is sure no VM of the app runs or
+	// will run: its desired.json asks for the app stopped (or does not name
+	// it) and a fresh NibRunner report shows no running instance. Nil (older
+	// agents) is read from the phase.
+	Live *bool `json:"live,omitempty"`
+	// Tombstone marks an entry that only states what the node still holds:
+	// an app its last applied desired document no longer gives it (a stopped
+	// tombstone in desired.json) or, before the agent's first successful
+	// pull, an app of desired.json. The control plane never stores them as
+	// the app's report.
+	Tombstone    bool   `json:"tombstone,omitempty"`
 	AppID        string `json:"appId"`
 	DeploymentID string `json:"deploymentId"`
 	Phase        string `json:"phase"`
@@ -259,6 +279,18 @@ type ReportResult struct {
 	State      string   `json:"state"`
 	Accepted   int      `json:"accepted"`
 	Ignored    []string `json:"ignored"`
+}
+
+// LivePhases are the phases that count as a running VM when a report does
+// not say Live (older agents).
+var LivePhases = []string{"deploying", "starting", "running", "sleeping", "unhealthy", "unknown"}
+
+// IsLive reports whether the node may run a VM of the app.
+func (a AppReport) IsLive() bool {
+	if a.Live != nil {
+		return *a.Live
+	}
+	return slices.Contains(LivePhases, a.Phase)
 }
 
 // AgentVersionPattern bounds the agent version string.

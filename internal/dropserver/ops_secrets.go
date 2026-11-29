@@ -195,7 +195,7 @@ func secretSet(c *Ctx, in *dropapi.SecretSetInput) (any, error) {
 	if err := c.App.Save(record); err != nil {
 		return nil, err
 	}
-	if err := bumpDeployment(app); err != nil {
+	if err := bumpDeployment(c.App, app); err != nil {
 		return nil, err
 	}
 	if err := c.App.Save(app); err != nil {
@@ -229,7 +229,7 @@ func secretDelete(c *Ctx, in *dropapi.SecretDeleteInput) (any, error) {
 	if err := c.App.Delete(record); err != nil {
 		return nil, err
 	}
-	if err := bumpDeployment(app); err != nil {
+	if err := bumpDeployment(c.App, app); err != nil {
 		return nil, err
 	}
 	if err := c.App.Save(app); err != nil {

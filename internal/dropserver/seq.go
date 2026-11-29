@@ -23,6 +23,11 @@ import (
 // and placements, including both the old and the new node when an app moves.
 // The bump commits with the change or not at all. Nodes are few; rebuilding
 // each one's document is a handful of queries.
+//
+// After a start the counter also goes up once for every node when the resume
+// barrier opens, and above any seq a node reports it applied that the
+// database does not know (resume.go): one desiredSeq never means two
+// contents to an agent, also after a restore from the replica.
 
 // syncDesiredSeqs bumps the desired_seq of every node whose desired document
 // changed, or only of the nodes in ids when given.

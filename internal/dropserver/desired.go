@@ -46,6 +46,10 @@ func buildDesired(app core.App, node *core.Record) (*dropapi.Desired, error) {
 	if err != nil {
 		return nil, err
 	}
+	held, err := heldElsewhere(app, node.Id)
+	if err != nil {
+		return nil, err
+	}
 	versions := jsonMap(node, "versions")
 	deferSupported := versions["deferUntilRequest"] == true
 	apps := []dropapi.DesiredApp{}
@@ -80,6 +84,12 @@ func buildDesired(app core.App, node *core.Record) (*dropapi.Desired, error) {
 				// commits.
 				desired.DesiredState, desired.DeferUntilRequest = appspec.StateStopped, false
 				desired.Handoff = int64(p.GetInt("move_seq"))
+			}
+			if held[desired.AppID] {
+				// Another node reports it may still run the app (resume.go):
+				// never a second writer, so it stays stopped here until that
+				// node reports it down.
+				desired.DesiredState, desired.DeferUntilRequest = appspec.StateStopped, false
 			}
 			apps = append(apps, desired)
 		}

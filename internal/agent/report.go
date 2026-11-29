@@ -386,3 +386,112 @@ func confirmedVolumeRemovals(ids []string, r *nibReported, host, revision string
 	}
 	return done
 }
+
+// heldInstance is one instance of desired.json, read loosely.
+type heldInstance struct {
+	AppID        string `json:"appId"`
+	DeploymentID string `json:"deploymentId"`
+	DesiredState string `json:"desiredState"`
+}
+
+func heldInstances(doc []byte) map[string]heldInstance {
+	var loose struct {
+		Instances []heldInstance `json:"instances"`
+	}
+	out := map[string]heldInstance{}
+	if json.Unmarshal(doc, &loose) != nil {
+		return out
+	}
+	for _, i := range loose.Instances {
+		if appspec.AppIDPattern.MatchString(i.AppID) {
+			out[i.AppID] = i
+		}
+	}
+	return out
+}
+
+// liveOf is false only when the node is sure no VM of the app runs or will
+// run: desired.json asks for it stopped (or does not name it) and a fresh
+// NibRunner report lists no instance of it that is not stopped.
+func liveOf(desiredState string, inst nibInstance, seen, fresh bool) bool {
+	if desiredState != "" && desiredState != appspec.StateStopped {
+		return true
+	}
+	if !fresh {
+		return true
+	}
+	return seen && inst.State != "stopped"
+}
+
+// addHoldings completes a report with what the node holds, so a restarted
+// control plane can reconcile with it (docs/agent-api.md "Resume"): each
+// app's heldDeploymentId and live, and a tombstone entry for every other
+// app of desired.json (before the first successful pull since start, every
+// app of desired.json), the ones that may still run first.
+func addHoldings(body *dropapi.Report, doc []byte, r *nibReported, now time.Time) {
+	if r != nil && r.HostID != body.HostID {
+		r = nil
+	}
+	fresh := false
+	byApp := map[string]nibInstance{}
+	if r != nil {
+		if at, err := time.Parse(time.RFC3339Nano, r.ReportedAt); err == nil && now.Sub(at) <= StaleReport {
+			fresh = true
+		}
+		for _, inst := range r.Instances {
+			byApp[inst.AppID] = inst
+		}
+	}
+	held := heldInstances(doc)
+	named := map[string]bool{}
+	for i := range body.Apps {
+		app := &body.Apps[i]
+		named[app.AppID] = true
+		h := held[app.AppID]
+		if appDeploymentOK(app.AppID, h.DeploymentID) {
+			app.HeldDeploymentID = h.DeploymentID
+		}
+		inst, seen := byApp[app.AppID]
+		live := liveOf(h.DesiredState, inst, seen, fresh)
+		app.Live = &live
+	}
+	ids := make([]string, 0, len(held))
+	for id := range held {
+		if !named[id] {
+			ids = append(ids, id)
+		}
+	}
+	sort.SliceStable(ids, func(i, j int) bool { return ids[i] < ids[j] })
+	// Live tombstones first: when the report is full, the ones that may
+	// still run matter most.
+	liveOfID := map[string]bool{}
+	for _, id := range ids {
+		h := held[id]
+		inst, seen := byApp[id]
+		liveOfID[id] = liveOf(h.DesiredState, inst, seen, fresh)
+	}
+	sort.SliceStable(ids, func(i, j int) bool { return liveOfID[ids[i]] && !liveOfID[ids[j]] })
+	for _, id := range ids {
+		h := held[id]
+		inst, seen := byApp[id]
+		if len(body.Apps) >= dropapi.MaxReportApps {
+			break
+		}
+		live := liveOfID[id]
+		entry := dropapi.AppReport{AppID: id, Phase: "unknown", Live: &live, Tombstone: true}
+		if appDeploymentOK(id, h.DeploymentID) {
+			entry.HeldDeploymentID = h.DeploymentID
+		}
+		if fresh {
+			entry.Phase = "stopped"
+			if seen {
+				entry.Phase = nibPhase(inst.State)
+				if appDeploymentOK(id, inst.DeploymentID) {
+					entry.DeploymentID = inst.DeploymentID
+				}
+			}
+		}
+		body.Apps = append(body.Apps, entry)
+	}
+	sort.Slice(body.Apps, func(i, j int) bool { return body.Apps[i].AppID < body.Apps[j].AppID })
+}

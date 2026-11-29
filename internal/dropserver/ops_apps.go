@@ -709,7 +709,7 @@ func appSet(c *Ctx, in *dropapi.AppSetInput) (any, error) {
 	}
 	bumped := instanceConfigChanged(app)
 	if bumped {
-		if err := bumpDeployment(app); err != nil {
+		if err := bumpDeployment(c.App, app); err != nil {
 			return nil, err
 		}
 	}

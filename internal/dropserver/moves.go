@@ -172,9 +172,14 @@ func abortExpiredMoves(app core.App, now time.Time) (int, error) {
 func runMoveTimeouts(ctx context.Context, app core.App) {
 	ticker := time.NewTicker(moveTick)
 	defer ticker.Stop()
+	state := agentStateOf(app)
 	for {
-		if _, err := abortExpiredMoves(app, agentStateOf(app).clock()); err != nil && ctx.Err() == nil {
-			app.Logger().Error("Drop move timeout check failed", "error", err.Error())
+		// While the resume barrier is closed a node may still prove that a
+		// restored move committed (resume.go): no move times out yet.
+		if state.resumeOpen(app) {
+			if _, err := abortExpiredMoves(app, state.clock()); err != nil && ctx.Err() == nil {
+				app.Logger().Error("Drop move timeout check failed", "error", err.Error())
+			}
 		}
 		select {
 		case <-ctx.Done():

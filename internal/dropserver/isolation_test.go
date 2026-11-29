@@ -51,6 +51,14 @@ import (
 //	             commits; placement.moved and placement.move_aborted follow
 //	             the events rules; fences from another node, with another     TestFencedMoveCommits (moves_test.go)
 //	             seq or after the deadline never commit a move
+//	             resume: no desired document before every recent node        TestResumeAdoptsALostMoveCommit,
+//	             reported; placement.adopted follows the events rules and     TestResumeBarrierAndDesiredSeq (resume_test.go)
+//	             node.desired_seq_resumed (no app) is admins only
+//	             holdings and deployment floors (drop_node_holdings,          TestHoldingsKeepTheSecondWriterStopped (resume_test.go)
+//	             drop_deployment_floors: plain tables, no records API, no SQL
+//	             columns) only from a node the app's history names (or
+//	             ahead of the database while the barrier is closed); tombstone
+//	             entries are never stored as reports
 //	             per-address node sign-in limiter, per-node route limiter     TestNodeSignInRateLimit, TestAgentRouteRateLimit (hardening_test.go)
 //	             a restore invalidates node tokens                            TestHostedRestoreInvalidatesNodeTokens (hardening_test.go)
 //	             host services usage (node_reports.host_usage*): N2's usage   TestHostUsageReports (host_usage_test.go)

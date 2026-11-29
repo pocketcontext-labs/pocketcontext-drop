@@ -173,6 +173,11 @@ func TestServerDownOrErrorNeverWrites(t *testing.T) {
 			if !bytes.Equal(e.readDesired(), before) || readFileOr(e.cfg.BackupPath()) != nil {
 				t.Fatal("desired.json must stay untouched when the server answers an error")
 			}
+			if tc.code == "desired_unavailable" {
+				// A restarted server waits for the node's report (its resume
+				// barrier): each refused pull sends one at once.
+				eventually(t, "a report per refused pull", func() bool { _, p, r, _ := e.server.counts(); return r >= 3 && r >= p-1 })
+			}
 		})
 	}
 	t.Run("unreachable", func(t *testing.T) {
@@ -539,8 +544,12 @@ func TestTombstonesAndServerRejectedApps(t *testing.T) {
 	}
 	eventually(t, "the report", func() bool { r := e.server.lastReport(t); return r.DesiredSeq == 3 })
 	r := e.server.lastReport(t)
-	if len(r.Apps) != 1 || r.Apps[0].AppID != appB || r.Apps[0].Phase != "failed" || r.Apps[0].Message == "" {
+	if len(r.Apps) != 2 || r.Apps[1].AppID != appB || r.Apps[1].Phase != "failed" || r.Apps[1].Message == "" || r.Apps[1].Tombstone {
 		t.Fatalf("the server-refused app is reported failed: %+v", r.Apps)
+	}
+	// A's tombstone is stated as held (its deployment, whether it may run).
+	if a := r.Apps[0]; a.AppID != appA || !a.Tombstone || a.HeldDeploymentID != appA+"-dep-1" || a.Live == nil {
+		t.Fatalf("the tombstone is reported as held: %+v", a)
 	}
 }
 

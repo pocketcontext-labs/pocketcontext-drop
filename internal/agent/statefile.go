@@ -27,6 +27,9 @@ type State struct {
 	LastSeq         int64  `json:"lastSeq"`
 	LastRevision    string `json:"lastRevision"`
 	LastContentHash string `json:"lastContentHash"`
+	// LastDesiredHash is the server's contentHash of the document at
+	// LastSeq, sent as the report's desiredHash.
+	LastDesiredHash string `json:"lastDesiredHash,omitempty"`
 	// Times in RFC 3339 (UTC); empty until the first one.
 	LastPullAt   string `json:"lastPullAt"`
 	LastWriteAt  string `json:"lastWriteAt"`

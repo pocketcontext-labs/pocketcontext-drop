@@ -107,7 +107,7 @@ func applyDiskReceipt(app core.App, a, p *core.Record, r *dropapi.ResizeObservat
 		a.Set("beta_digest", a.GetString("official_target"))
 		a.Set("vcpu", (req.Target+3)/4)
 		a.Set("memory_mib", req.Target*256)
-		if err := bumpDeployment(a); err != nil {
+		if err := bumpDeployment(app, a); err != nil {
 			return false, err
 		}
 	}

@@ -74,7 +74,7 @@ func resumeCreditHolds(tx core.App, owner string, storageChanged bool) error {
 		// A managed app crossing the funding boundary gets its revision below in
 		// changeStorageMode. Restoring the hold must not consume a second revision.
 		if !storageChanged || app.GetString("crew_enrollment") == "" || app.GetString("current_release") == "" || app.GetBool("archived") {
-			if err := bumpDeployment(app); err != nil {
+			if err := bumpDeployment(tx, app); err != nil {
 				return err
 			}
 			if hold.Previous == "on-request" {

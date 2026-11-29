@@ -77,6 +77,12 @@ func serveReport(re *core.RequestEvent, state *agentState) error {
 	ingest := func(app core.App, apply bool) (reportOutcome, error) {
 		return ingestApps(app, node.Id, report.Apps, now, sampleAt, apply)
 	}
+	// The nodes are the second source of truth (resume.go): checked first,
+	// applied first in the transaction, so ingest sees adopted placements.
+	resumed, err := reconcileReport(re.App, state, node, &report, now, false)
+	if err != nil {
+		return writeError(re, err)
+	}
 	outcome, err := ingest(re.App, false)
 	if err != nil {
 		return writeError(re, err)
@@ -146,10 +152,22 @@ func serveReport(re *core.RequestEvent, state *agentState) error {
 		}
 		return err
 	}
-	if memory != nil || writeNode || outcome.changes > 0 || len(report.Deleted) > 0 || len(probeAnswers) > 0 {
+	if memory != nil || writeNode || outcome.changes > 0 || len(report.Deleted) > 0 || len(probeAnswers) > 0 || resumed.changed {
 		err = re.App.RunInTransaction(func(tx core.App) error {
+			if resumed.changed {
+				fresh, err := tx.FindRecordById(dropapi.NodeCollection, node.Id)
+				if err != nil {
+					return err
+				}
+				if resumed, err = reconcileReport(tx, state, fresh, &report, now, true); err != nil {
+					return err
+				}
+			}
 			if err := applyReport(tx); err != nil {
 				return err
+			}
+			if resumed.syncAll {
+				return syncDesiredSeqs(tx)
 			}
 			// A fence that committed or aborted a move changes the desired
 			// documents of both its nodes; synced last, after any save of
@@ -162,7 +180,7 @@ func serveReport(re *core.RequestEvent, state *agentState) error {
 		if err != nil {
 			return writeError(re, err)
 		}
-		if outcome.moved {
+		if outcome.moved || resumed.moved {
 			nudgeDNS(re.App) // the app's record follows the committed move now
 		}
 		probeHubOf(re.App).notify(probesDone)
@@ -170,6 +188,8 @@ func serveReport(re *core.RequestEvent, state *agentState) error {
 			state.persisted(node.Id, fingerprint, now)
 		}
 	}
+	state.resumeReported(node.Id, resumed.live)
+	state.maybeOpenResume(re.App)
 	current, err := re.App.FindRecordById(dropapi.NodeCollection, node.Id)
 	if err != nil {
 		return writeError(re, err)
@@ -231,6 +251,9 @@ func checkReport(r *dropapi.Report) error {
 	if !shortText(r.AcceptedRevision, 128) {
 		return reportInvalid("acceptedRevision", "acceptedRevision is at most 128 characters.")
 	}
+	if r.DesiredHash != "" && !appspec.SHA256Pattern.MatchString(r.DesiredHash) {
+		return reportInvalid("desiredHash", "desiredHash is a desired document's contentHash (64 lower-case hex).")
+	}
 	if r.Tunnel != "" && !dropapi.TunnelIDPattern.MatchString(r.Tunnel) {
 		return reportInvalid("tunnel", "tunnel is a lower-case Cloudflare Tunnel ID.")
 	}
@@ -269,6 +292,12 @@ func checkReport(r *dropapi.Report) error {
 		seen[a.AppID] = true
 		if a.DeploymentID != "" && !appspec.DeploymentIDOK(a.AppID, a.DeploymentID) {
 			return reportInvalid(field+".deploymentId", "deploymentId must be <appId>-dep-<n> or empty.")
+		}
+		if a.HeldDeploymentID != "" && !appspec.DeploymentIDOK(a.AppID, a.HeldDeploymentID) {
+			return reportInvalid(field+".heldDeploymentId", "heldDeploymentId must be <appId>-dep-<n> or empty.")
+		}
+		if a.Tombstone && (a.Fence != nil || a.LocalResize != nil || a.Usage != nil || a.FirstRun != nil || a.LogTail != "" || a.AwakeCounter != nil || a.VolumeUsage != nil) {
+			return reportInvalid(field+".tombstone", "A tombstone entry only states what the node holds.")
 		}
 		if !slices.Contains(dropapi.ReportPhases, a.Phase) {
 			return reportInvalid(field+".phase", "phase must be one of "+strings.Join(dropapi.ReportPhases, ", ")+".")
@@ -409,6 +438,9 @@ func ingestApps(app core.App, nodeID string, reports []dropapi.AppReport, now ti
 	}
 	var fences []fence
 	for _, r := range reports {
+		if r.Tombstone {
+			continue // only for the resume reconciliation (resume.go)
+		}
 		appRecord := placed[r.AppID]
 		if appRecord == nil {
 			out.ignored = append(out.ignored, r.AppID)
