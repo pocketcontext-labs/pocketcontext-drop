@@ -41,7 +41,9 @@ func balanceOf(app core.App, owner string) (creditAccount, error) {
 	err := app.DB().NewQuery(`SELECT balance,paid,trial_seconds,funded_at,
 	COALESCE((SELECT SUM(seconds) FROM drop_credit_pending_compute WHERE owner={:o}),0) AS pending,
 	COALESCE((SELECT at FROM drop_credit_resets WHERE owner={:o}),0) AS reset_at,
-	COALESCE((SELECT SUM(held) FROM drop_storage_reservations WHERE owner={:o} AND held>0),0) AS reserved FROM drop_credit_accounts WHERE owner={:o}`).Bind(dbx.Params{"o": owner}).One(&a)
+	COALESCE((SELECT SUM(held) FROM drop_storage_reservations WHERE owner={:o} AND held>0),0)
+	+ COALESCE((SELECT SUM((CASE WHEN closed=0 THEN compute_cap-compute_spent ELSE 0 END)
+	+ (CASE WHEN settled=0 THEN s3_cap ELSE 0 END)) FROM drop_offline_grants WHERE owner={:o} AND settled=0),0) AS reserved FROM drop_credit_accounts WHERE owner={:o}`).Bind(dbx.Params{"o": owner}).One(&a)
 	return a, err
 }
 
