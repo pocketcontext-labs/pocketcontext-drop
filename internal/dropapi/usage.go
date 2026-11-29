@@ -110,3 +110,6 @@ type UsageCollectResult struct {
 const (
 	CodeUsageUnavailable = "usage_unavailable"
 )
+
+// UsageDailyInput imports a verified day of provider evidence.
+type UsageDailyInput = usage.DailyExports

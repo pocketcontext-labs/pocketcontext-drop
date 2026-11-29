@@ -186,6 +186,7 @@ var specs = []Spec{
 		Summary: "An app's S3 usage from the replica bucket's logs: the last 24 hours by hour, the month to date against its soft and hard limits, the latest stored bytes and an estimated cost (an estimate, not a bill)."},
 	{Name: "usage.set_limits", Role: RoleAdmin, Input: &UsageSetLimitsInput{},
 		Summary: "Override an app's monthly soft usage limits (requests_a, requests_b, bytes_out, stored_bytes; hard limits are ten times these); reset:true returns to the server defaults."},
+	{Name: "usage.import_daily", Role: RoleAdmin, Input: &UsageDailyInput{}, Summary: "Import the complete verified daily Storage Lens and CUR projection for the configured replica bucket."},
 	{Name: "usage.collect", Role: RoleAdmin, Standalone: true, Input: &UsageCollectInput{},
 		Summary: "Run the usage collector once: read new S3 access logs and the latest inventory, update usage, check limits."},
 	{Name: "platform_credential.list", Role: RoleAdmin, Read: true, Input: &MeInput{},
