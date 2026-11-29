@@ -47,6 +47,8 @@ func TestDistributedGrantDeliveryAndCumulativeReceipts(t *testing.T) {
 	barrier := &fakeBarrier{}
 	services := dropserver.Services{AppDomain: droptest.AppDomain, Secrets: h.Secrets, Releases: h.Releases, OfflineRetentionDays: 7, Replica: barrier}
 	dropserver.SetServices(h.App, services)
+	yesterday := time.Now().UTC().AddDate(0, 0, -1)
+	dropserver.SetAgentClock(h.App, func() time.Time { return yesterday })
 	d, _ := desired(t, h, agentB)
 	if len(d.Apps) != 1 || d.Apps[0].Grant == nil {
 		t.Fatalf("missing first node grant: %+v", d.Apps)
@@ -161,4 +163,32 @@ func TestDistributedGrantDeliveryAndCumulativeReceipts(t *testing.T) {
 	if next.Starts != g.Ends || next.Compute+next.S3 > 2666667 || next.Compute+next.S3 == 0 {
 		t.Fatalf("first reporter took peers' rollover funding: %+v", next)
 	}
+	// Even a valid move fence cannot transfer the source's open budget.
+	dropserver.SetAgentClock(h.App, time.Now)
+	bare := strings.TrimPrefix(g.App, "d-")
+	h.MustOp(admin, "placement.set", map[string]any{"app": bare, "node": a})
+	finishMove(t, h, agentB, hostB, bare)
+	waiting, _ := desired(t, h, agentA)
+	findMoved := func(d dropapi.Desired) *dropapi.DesiredApp {
+		for _, app := range d.Apps {
+			if app.AppID == g.App {
+				return &app
+			}
+		}
+		return nil
+	}
+	moved := findMoved(waiting)
+	if moved == nil || moved.DesiredState != "stopped" || moved.Grant != nil {
+		t.Fatalf("target received spending authority before source closure: %+v", moved)
+	}
+	receipt = map[string]any{"id": next.ID, "compute": 0, "s3": 0, "closed": true}
+	if send(agentB, hostB) != 200 {
+		t.Fatal("source could not close its grant after the fence")
+	}
+	resumed, _ := desired(t, h, agentA)
+	moved = findMoved(resumed)
+	if moved == nil || moved.Grant == nil || moved.Grant.ID == next.ID || moved.Grant.Node != a {
+		t.Fatalf("target did not receive independent spending authority: %+v", moved)
+	}
+
 }
