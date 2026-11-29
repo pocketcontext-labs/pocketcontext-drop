@@ -2,10 +2,13 @@
 package usage
 
 import (
+	"bytes"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"math/big"
 	"sort"
+	"strings"
 	"time"
 )
 
@@ -51,7 +54,7 @@ func (d DailyExports) Allocate() ([]DailyAllocation, int64, error) {
 	var total int64
 	for _, r := range d.Lens {
 		row := rows[r.Prefix]
-		if row.HasLens || r.Prefix == "" || r.Uploaded < 0 || r.Downloaded < 0 || r.Downloaded > d.BucketDownloaded-total {
+		if row.HasLens || !validExportPrefix(r.Prefix) || r.Uploaded < 0 || r.Downloaded < 0 || r.Downloaded > d.BucketDownloaded-total {
 			return nil, 0, fmt.Errorf("invalid Lens traffic for %q", r.Prefix)
 		}
 		total += r.Downloaded
@@ -62,7 +65,7 @@ func (d DailyExports) Allocate() ([]DailyAllocation, int64, error) {
 	}
 	for _, r := range d.CUR {
 		row := rows[r.Prefix]
-		if row.HasCUR || r.Prefix == "" || r.Storage < 0 || r.Tier1 < 0 || r.Tier2 < 0 {
+		if row.HasCUR || !validExportPrefix(r.Prefix) || r.Storage < 0 || r.Tier1 < 0 || r.Tier2 < 0 {
 			return nil, 0, fmt.Errorf("invalid CUR cost for %q", r.Prefix)
 		}
 		row.Cost = r
@@ -82,4 +85,30 @@ func (d DailyExports) Allocate() ([]DailyAllocation, int64, error) {
 	}
 	sort.Slice(result, func(i, j int) bool { return result[i].Traffic.Prefix < result[j].Traffic.Prefix })
 	return result, remaining, nil
+}
+
+// Export evidence must distinguish omitted or null measurements from an
+// explicit zero. Negative sentinels are rejected by Allocate.
+func (d *DailyExports) UnmarshalJSON(data []byte) error {
+	type wire DailyExports
+	*d = DailyExports{BucketDownloaded: -1, EgressNanoUSD: -1}
+	return decodeExportFields(data, (*wire)(d))
+}
+func (p *PrefixTraffic) UnmarshalJSON(data []byte) error {
+	type wire PrefixTraffic
+	*p = PrefixTraffic{Uploaded: -1, Downloaded: -1}
+	return decodeExportFields(data, (*wire)(p))
+}
+func (p *PrefixCost) UnmarshalJSON(data []byte) error {
+	type wire PrefixCost
+	*p = PrefixCost{Storage: -1, Tier1: -1, Tier2: -1}
+	return decodeExportFields(data, (*wire)(p))
+}
+func decodeExportFields(data []byte, out any) error {
+	decoder := json.NewDecoder(bytes.NewReader(data))
+	decoder.DisallowUnknownFields()
+	return decoder.Decode(out)
+}
+func validExportPrefix(prefix string) bool {
+	return prefix != "" && len(prefix) <= 1024 && !strings.ContainsAny(prefix, "/\x00")
 }

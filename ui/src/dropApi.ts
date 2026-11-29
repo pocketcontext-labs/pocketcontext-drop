@@ -69,6 +69,8 @@ export const OPS = [
   "placement.clear",
   "usage.get",
   "usage.set_limits",
+  "usage.enroll_daily",
+  "usage.settle_daily",
   "usage.import_daily",
   "usage.collect",
   "platform_credential.list",

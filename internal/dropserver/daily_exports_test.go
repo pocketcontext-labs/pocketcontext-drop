@@ -1,10 +1,11 @@
 package dropserver_test
 
 import (
+	"testing"
+
 	"ganigeorgiev.com/pocketbase/dbx"
 	"github.com/pocketcontext-labs/pocketcontext-drop/internal/droptest"
 	"github.com/pocketcontext-labs/pocketcontext-drop/internal/usage"
-	"testing"
 )
 
 func TestDailyExportRevisions(t *testing.T) {
@@ -18,6 +19,10 @@ func TestDailyExportRevisions(t *testing.T) {
 	wantError(t, h.Op(user, op, d), 403, "forbidden")
 	if h.MustOp(admin, op, d)["changed"] != true {
 		t.Fatal("first import")
+	}
+	partial := map[string]any{"day": d.Day, "bucket": d.Bucket, "lens_revision": 2, "cur_revision": 2, "bucket_downloaded": 0, "eligible_egress_nanousd": 0, "lens": []any{map[string]any{"prefix": "first", "uploaded": 0}}, "cur": []any{}}
+	if h.Op(admin, op, partial).Status != 400 {
+		t.Fatal("missing downloaded metric accepted as zero")
 	}
 	d.Lens[0], d.Lens[1] = d.Lens[1], d.Lens[0]
 	if h.MustOp(admin, op, d)["changed"] != false {
