@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/pocketcontext-labs/pocketcontext-drop/internal/dropapi"
+	"github.com/pocketcontext-labs/pocketcontext-drop/internal/usage"
 )
 
 type Budget func(context.Context, dropapi.StorageBudget) error
@@ -88,7 +89,7 @@ func (p *Proxy) reserveExchange(out *http.Request, app App, op Op, limit int64) 
 		if write {
 			size = out.ContentLength
 		}
-		out.Header.Set("User-Agent", "drop-grant-s3")
+		out.Header.Set("User-Agent", usage.OfflineGrantMarker+app.GrantID)
 		return p.LocalBudget.ReserveExchange(app.GrantID, app.AppID, app.DeploymentID, op.Class(), limit, size, write)
 	}
 	if p.Budget == nil {

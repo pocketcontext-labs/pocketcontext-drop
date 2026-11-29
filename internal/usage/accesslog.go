@@ -28,7 +28,10 @@ import (
 )
 
 // Line is one parsed access-log record: the fields Drop uses.
+const OfflineGrantMarker = "drop-grant-s3/"
+
 type Line struct {
+	Grant       string // deployment grant named by the node proxy
 	Reservation string // node-generated request correlation token; raw user agents are discarded
 	Time        time.Time
 	Operation   string // REST.GET.OBJECT, BATCH.DELETE.OBJECT, S3.EXPIRE.OBJECT, ...
@@ -158,13 +161,15 @@ func ParseLine(line string) (Line, error) {
 	if err != nil {
 		return Line{}, err
 	}
-	var token string
-	if suffix, ok := strings.CutPrefix(f[16], "drop-s3/"); ok && len(suffix) == 32 {
-		if _, err := hex.DecodeString(suffix); err == nil {
-			token = suffix
+	tokenID := func(prefix string) string {
+		if suffix, ok := strings.CutPrefix(f[16], prefix); ok && len(suffix) == 32 {
+			if _, err := hex.DecodeString(suffix); err == nil {
+				return suffix
+			}
 		}
+		return ""
 	}
-	return Line{Reservation: token, Time: t.UTC(), Operation: op, Key: dash(f[7]), RequestURI: dash(f[8]), Status: status, BytesSent: sent, ObjectSize: size}, nil
+	return Line{Grant: tokenID(OfflineGrantMarker), Reservation: tokenID("drop-s3/"), Time: t.UTC(), Operation: op, Key: dash(f[7]), RequestURI: dash(f[8]), Status: status, BytesSent: sent, ObjectSize: size}, nil
 }
 
 // Class is how S3 bills a request.
@@ -292,6 +297,7 @@ type BudgetUsage struct {
 	Counts Counts
 }
 type Summary struct {
+	GrantUsage   map[HourKey]map[string]Counts
 	Budget       map[HourKey][]BudgetUsage
 	Lines        int // records read, malformed ones included
 	Malformed    int // lines that are not access-log records, skipped
@@ -321,6 +327,17 @@ func (s *Summary) Record(l Line) {
 	var one Counts
 	defer func() {
 		c.Add(one)
+		if l.Grant != "" {
+			if s.GrantUsage == nil {
+				s.GrantUsage = make(map[HourKey]map[string]Counts)
+			}
+			if s.GrantUsage[k] == nil {
+				s.GrantUsage[k] = make(map[string]Counts)
+			}
+			counts := s.GrantUsage[k][l.Grant]
+			counts.Add(one)
+			s.GrantUsage[k][l.Grant] = counts
+		}
 		if l.Reservation != "" {
 			if s.Budget == nil {
 				s.Budget = make(map[HourKey][]BudgetUsage)

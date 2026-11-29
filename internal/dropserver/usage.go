@@ -213,6 +213,32 @@ func collectLogObject(ctx context.Context, app core.App, store awsx.LogReader, k
 				return err
 			}
 			legacy := *c
+			day := k.Hour[:len(time.DateOnly)]
+			owner, err := dailyExportOwner(tx, id, day)
+			if err != nil {
+				return err
+			}
+			// A node may finish a reserved request after midnight. Its grant still
+			// covers the request even if daily export enrollment starts later.
+			for grant, counts := range summary.GrantUsage[k] {
+				var issued bool
+				err := tx.DB().NewQuery(`SELECT EXISTS(SELECT 1 FROM drop_offline_grants
+WHERE id={:grant} AND app={:app})`).
+					Bind(dbx.Params{"grant": grant, "app": id}).Row(&issued)
+				if err != nil {
+					return err
+				}
+				if issued {
+					legacy.ClassA -= counts.ClassA
+					legacy.ClassB -= counts.ClassB
+					legacy.BytesOut -= counts.BytesOut
+				}
+			}
+			if owner != "" && (legacy.ClassA > 0 || legacy.ClassB > 0 || legacy.BytesOut > 0) {
+				if err := markLegacyUsageDay(tx, id, day); err != nil {
+					return err
+				}
+			}
 			for _, observation := range summary.Budget[k] {
 				handled, err := reconcileStorageBudget(tx, id, observation)
 				if err != nil {
@@ -224,8 +250,10 @@ func collectLogObject(ctx context.Context, app core.App, store awsx.LogReader, k
 					legacy.BytesOut -= observation.Counts.BytesOut
 				}
 			}
-			if err := chargeS3(tx, id, "access:"+key+":"+k.Hour, legacy, usage.Stored{}, 1); err != nil {
-				return err
+			if legacy.ClassA > 0 || legacy.ClassB > 0 || legacy.BytesOut > 0 {
+				if err := chargeS3(tx, id, "access:"+key+":"+k.Hour, legacy, usage.Stored{}, 1); err != nil {
+					return err
+				}
 			}
 			hours++
 		}
@@ -358,8 +386,14 @@ func collectInventory(ctx context.Context, app core.App, s Services, apps map[st
 			if err := setDaily(tx, id, day, stored); err != nil {
 				return err
 			}
-			if err := chargeInventory(tx, id, day, stored); err != nil {
+			owner, err := dailyExportOwner(tx, id, day)
+			if err != nil {
 				return err
+			}
+			if owner == "" {
+				if err := chargeInventory(tx, id, day, stored); err != nil {
+					return err
+				}
 			}
 			written++
 		}
