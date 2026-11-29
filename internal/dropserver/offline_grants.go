@@ -149,7 +149,7 @@ func prepareGrantDelivery(tx core.App, node string, now time.Time, retention int
 			WHERE offline_mode=-1 AND EXISTS(SELECT 1 FROM apps a JOIN placements p ON p.app=a.id JOIN nodes n ON n.id=p.node
 			JOIN drop_export_enrollment x ON x.app=a.id AND x.owner=a.owner AND x.first_day<={:day}
 			JOIN drop_credit_accounts c ON c.owner=a.owner
-			WHERE a.owner={:owner} AND c.balance>0 AND e.units BETWEEN 1 AND 8 AND a.id=e.app AND e.deployment=a.nib_app_id||'-dep-'||CAST(a.deployment_seq AS INTEGER)
+			WHERE a.owner={:owner} AND c.balance>0 AND e.units BETWEEN 1 AND 16 AND a.id=e.app AND e.deployment=a.nib_app_id||'-dep-'||CAST(a.deployment_seq AS INTEGER)
 			AND length(json_extract(n.versions,'$.offlineGrantEpoch'))=32 AND n.state!='disabled' AND p.moving_to='' AND a.archived=0 AND a.desired_state!='stopped')`).Bind(p).Execute(); err != nil {
 				return err
 			}

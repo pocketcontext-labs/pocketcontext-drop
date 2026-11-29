@@ -33,7 +33,11 @@ func TestAllocateOfflineGrantsAcrossAccount(t *testing.T) {
 			t.Fatalf("available %d, totals %v", available, totals)
 		}
 	}
-	for _, invalid := range []map[string]int{nil, {"a": 0}, {"a": 9}, {"": 1}} {
+	// Historical deployments can carry up to sixteen billing units.
+	if grants := allocateOfflineGrants(36, map[string]int{"standard": 2, "historical": 16}); grants["historical"] != [2]int64{16, 16} {
+		t.Fatalf("historical execution weight: %v", grants)
+	}
+	for _, invalid := range []map[string]int{nil, {"a": 0}, {"a": 17}, {"": 1}} {
 		if got := allocateOfflineGrants(10, invalid); got != nil {
 			t.Fatalf("invalid roster %v yielded %v", invalid, got)
 		}

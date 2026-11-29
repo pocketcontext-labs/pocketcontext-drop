@@ -14,7 +14,7 @@ func allocateOfflineGrants(available int64, placements map[string]int) map[strin
 	}
 	var total int64
 	for app, multiplier := range placements {
-		if app == "" || multiplier < 1 || multiplier > 8 {
+		if app == "" || multiplier < 1 || multiplier > 16 {
 			return nil
 		}
 		total += int64(multiplier)

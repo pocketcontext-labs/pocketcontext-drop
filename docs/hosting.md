@@ -354,7 +354,7 @@ under their existing trial policy.
 
 Within a UTC day the control plane splits available microcredits evenly between
 compute and S3 (an odd microcredit goes to S3). Within each pool it weights the
-eligible apps by their 1×–8× execution units across the account's nodes. Only
+eligible apps by their recorded execution units across the account's nodes. Only
 uncommitted funds enter a new allocation. At rollover, apps waiting for
 another node to close yesterday's grant still count in the weight denominator.
 Their shares stay available for later issuance. A node reporting first cannot
