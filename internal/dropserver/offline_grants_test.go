@@ -1,7 +1,9 @@
 package dropserver_test
 
 import (
+	"encoding/json"
 	"ganigeorgiev.com/pocketbase/dbx"
+	"github.com/pocketcontext-labs/pocketcontext-drop/internal/dropapi"
 	"github.com/pocketcontext-labs/pocketcontext-drop/internal/dropserver"
 	"github.com/pocketcontext-labs/pocketcontext-drop/internal/droptest"
 	"strings"
@@ -60,6 +62,29 @@ func TestDistributedGrantDeliveryAndCumulativeReceipts(t *testing.T) {
 			t.Fatalf("wrong peer grant %+v", app.Grant)
 		}
 	}
+	// The committed wallet still permits restoring an existing backup. A
+	// queued creation must wait for funds outside the node's grant.
+	p := dbx.Params{"o": owner.Id, "a": strings.TrimPrefix(g.App, "d-"), "n": b, "d": g.Deployment}
+	exec := func(q string) {
+		t.Helper()
+		if _, err := h.App.DB().NewQuery(q).Bind(p).Execute(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	exec("INSERT INTO drop_backup_policies VALUES({:a},unixepoch())")
+	exec("INSERT INTO drop_backups(id,owner,app,source_app,name,release_sha,multiplier,state,created) VALUES('archive',{:o},{:a},{:a},'fixture','sha',1,'pending',unixepoch())")
+	exec("INSERT INTO drop_backup_jobs(id,backup_id,kind,target,node,instance_id,state,created) VALUES('job','archive','create',{:a},{:n},{:d},'pending',unixepoch())")
+	checkJobs := func(want int) {
+		t.Helper()
+		resp := h.Request("GET", dropapi.AgentBackupJobsRoute, agentB, "")
+		var jobs dropapi.BackupJobsResult
+		if resp.Code != 200 || json.Unmarshal(resp.Body.Bytes(), &jobs) != nil || len(jobs.Jobs) != want {
+			t.Fatalf("backup jobs %d: %s", resp.Code, resp.Body.String())
+		}
+	}
+	checkJobs(0)
+	exec("UPDATE drop_backup_jobs SET kind='restore' WHERE id='job'")
+	checkJobs(1)
 	receipt := map[string]any{"id": g.ID, "compute": 100, "s3": 200}
 	send := func(agent, host string) int {
 		body := reportOf(host)
