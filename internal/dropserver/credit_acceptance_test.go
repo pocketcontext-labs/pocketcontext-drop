@@ -255,7 +255,7 @@ func TestExistingManagedCrewEntersTrial(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if _, err := db.NewQuery("DELETE FROM _migrations WHERE file='1820002400_credits.js'").Execute(); err != nil {
+	if _, err := db.NewQuery("DELETE FROM _migrations WHERE file IN ('1820002400_credits.js','1820002911_grant_generations.js')").Execute(); err != nil {
 		t.Fatal(err)
 	}
 	for range 2 {
