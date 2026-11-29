@@ -111,6 +111,12 @@ With `DROP_USAGE_LOG_BUCKET` and `DROP_USAGE_LOG_PREFIX` set, `drop serve` runs 
 
 The server reads only the log bucket (`s3:ListBucket`, `s3:GetObject`) and changes only the replica bucket's metrics configurations (`s3:PutMetricsConfiguration`, which also authorizes their deletion, `s3:GetMetricsConfiguration`, `s3:ListBucketMetricsConfigurations`); it never reads replica objects. It stores counts only: no requester, address or request id from a log reaches the database or the server log. In a test, `--fake-aws DIR` reads logs from `DIR/usage/logs/<key>` and keeps filters in `DIR/usage/metrics/` (still with the variables above).
 
+#### Retiring per-app request metrics
+
+Before retiring the filters, match an active small app’s first-level prefix and UTC day in both the Storage Lens Advanced expanded-prefix activity export and the payer’s CUR split-allocation export. Verify uploaded and downloaded bytes in Lens and storage and Tier 1/2 request costs in CUR. An S3 inventory entry alone cannot establish either export’s coverage. Enable activity metrics and expanded-prefix export for the replica bucket and configure Billing and Cost Management publishing at prefix depth 1. The payer must enable Amazon S3 split allocation and include split data and resource IDs in CUR. Compare the resulting figures and monitoring costs over complete billing days. [AWS prefix reporting setup](https://docs.aws.amazon.com/AmazonS3/latest/userguide/storage-lens-cost-and-usage-reports.html)
+
+Once both reports are verified, set `DROP_USAGE_REQUEST_METRICS=off` on the control plane and restart it. This stops both operations and the periodic collector from managing per-app request metrics. Existing S3 configurations continue to emit metrics until removed. List the replica bucket's metrics configurations, match both ID and prefix against the managed apps, then remove those configurations. A rollback to the default `on` restores reconciliation. Access log and version inventory collection continue independently.
+
 ### drop-ax41
 
 The stack `drop-ax41-workloads` (`deploy/drop-ax41/workload-identity.yml`) delivers the replica bucket's partitioned access logs and a daily all-versions CSV inventory to the log bucket, and `access-drop-ax41` (`access.yml`) gives the server's IAM user the metering policy. Add to the server's environment (`/etc/drop/server.env`, beside `DROP_CREW_REPLICA_BUCKET=pocketcontext-drop-ax41-replicas-224391044680`):

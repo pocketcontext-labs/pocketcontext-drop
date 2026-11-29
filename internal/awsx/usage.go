@@ -22,6 +22,7 @@ import (
 
 // Environment variables of the usage collector (internal/client/serve_aws.go).
 const (
+	EnvUsageRequestMetrics  = "DROP_USAGE_REQUEST_METRICS"
 	EnvUsageLogBucket       = "DROP_USAGE_LOG_BUCKET"
 	EnvUsageLogPrefix       = "DROP_USAGE_LOG_PREFIX"
 	EnvUsageInventoryPrefix = "DROP_USAGE_INVENTORY_PREFIX"
@@ -95,11 +96,12 @@ func ValidateLogKey(key string) error {
 // LogPrefix enable it; InventoryPrefix is optional; ReplicaBucket is the
 // bucket whose metrics filters it manages (DROP_CREW_REPLICA_BUCKET).
 type UsageConfig struct {
-	Region          string
-	LogBucket       string
-	LogPrefix       string // ends with "/": the access-log partition root, before YYYY/MM/DD/
-	InventoryPrefix string // ends with "/": <prefix>/<source bucket>/<configuration id>/
-	ReplicaBucket   string
+	DisableRequestMetrics bool
+	Region                string
+	LogBucket             string
+	LogPrefix             string // ends with "/": the access-log partition root, before YYYY/MM/DD/
+	InventoryPrefix       string // ends with "/": <prefix>/<source bucket>/<configuration id>/
+	ReplicaBucket         string
 }
 
 // Enabled reports whether the collector is configured.
@@ -113,6 +115,13 @@ func UsageConfigFromEnv(getenv func(string) string, region, replicaBucket string
 		InventoryPrefix: getenv(EnvUsageInventoryPrefix), ReplicaBucket: replicaBucket}
 	if !c.Enabled() {
 		return UsageConfig{}, nil
+	}
+	switch getenv(EnvUsageRequestMetrics) {
+	case "", "on":
+	case "off":
+		c.DisableRequestMetrics = true
+	default:
+		return UsageConfig{}, fmt.Errorf("%s must be on or off", EnvUsageRequestMetrics)
 	}
 	return c, c.Validate()
 }

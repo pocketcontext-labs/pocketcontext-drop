@@ -76,7 +76,9 @@ func (s Services) metering() bool { return s.Usage != nil && s.UsageConfig.Enabl
 
 // metricsFilters reports whether the server manages per-app request-metrics
 // filters: only with metering on and a replica bucket.
-func (s Services) metricsFilters() bool { return s.metering() && s.UsageConfig.ReplicaBucket != "" }
+func (s Services) metricsFilters() bool {
+	return s.metering() && s.UsageConfig.ReplicaBucket != "" && !s.UsageConfig.DisableRequestMetrics
+}
 
 const servicesStoreKey = "dropServices"
 

@@ -183,6 +183,16 @@ func TestUsageConfigFromEnv(t *testing.T) {
 	if err != nil || !c.Enabled() || c.ReplicaBucket != "replicas-example" {
 		t.Fatalf("%+v %v", c, err)
 	}
+	env[EnvUsageRequestMetrics] = "off"
+	c, err = UsageConfigFromEnv(get, "eu-north-1", "replicas-example")
+	if err != nil || !c.Enabled() || !c.DisableRequestMetrics || c.InventoryPrefix == "" {
+		t.Fatalf("expected metering without request metrics: %+v %v", c, err)
+	}
+	env[EnvUsageRequestMetrics] = "invalid"
+	if _, err := UsageConfigFromEnv(get, "eu-north-1", "replicas-example"); err == nil {
+		t.Fatal("unknown request metrics setting accepted")
+	}
+	delete(env, EnvUsageRequestMetrics)
 	env[EnvUsageInventoryPrefix] = "inventory"
 	if _, err := UsageConfigFromEnv(get, "eu-north-1", ""); err == nil {
 		t.Fatal("an inventory prefix without / accepted")
