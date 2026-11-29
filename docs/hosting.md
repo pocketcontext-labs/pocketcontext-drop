@@ -168,7 +168,11 @@ Before enabling new Beta account activation, publish the owner-approved Terms of
 
 The manually dispatched **Drop Beta KVM acceptance** workflow runs on a disposable GitHub-hosted Linux runner. It feeds the published Crew v0.45.4-drop.5 executable into the released NibRunner v2026.11.19 inspector through Drop's admission helper, restarts the temporary Drop server, and checks that the cached manifest works with the inspector removed. Desktop and mobile Chromium clients activate separate invited accounts through a loopback SMTP mailbox, upload the released binary and resume a deployment when no node has capacity. The final check revokes the digest and verifies that a warm cache still denies it. The run uses fake AWS storage and synthetic credentials.
 
-### Replicating the control-plane database on AX41
+### Production control plane on EC2
+
+Since 29 November 2026 the production control plane runs on a single ARM64 EC2 instance in Stockholm. The deployment repository owns its systemd units, CloudFormation stacks and recovery scripts. Its operator runbook describes the active replica prefix, the single-writer fence, the verified cold restore and rollback. The EC2 instance profile supplies AWS credentials. SMTP and DNS are stored as domain-bound KMS envelopes. Nodes inspect manifests through their dedicated local helpers. AX41 continues serving its assigned apps and retains its fenced control-plane copy. [EC2 deployment runbook](https://github.com/pocketcontext-labs/drop-ec2/blob/main/guest/README.md)
+
+### Previous AX41 control-plane replica configuration
 
 The optional host service in `deploy/drop-ax41/drop-control-litestream.service` runs Litestream 0.5.18 as the Drop service user. It follows PocketContext Core's private working database while Drop serves. The project database is periodically replaced by atomic snapshot and is unsuitable as the replication source.
 
