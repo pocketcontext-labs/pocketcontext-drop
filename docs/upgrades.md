@@ -92,3 +92,7 @@ No migration and no configuration change. Replace the control plane's executable
 3. Wait for the existing agents to report. During startup the desired route returns 503 while agents retain their current workloads. A 0.12.0 agent reports on its own timer even when a desired pull returns 503. If a node is permanently lost, confirm its host is down before disabling the node. See [resume after failover](hosting.md#resume-after-failover).
 4. Upgrade agents one at a time and verify each report. Once a node advertises `nibrunner.versions.manifestProbe: true`, remove the temporary socket setting, restart the control plane, wait for reconciliation and verify an uncached inspection succeeds on a node. Wait for fresh reports from every upgraded agent before rehearsing failover or relying on recovery from a replica.
 5. To enable the durability barrier, configure Litestream with the shipped one-second sync interval. Verify a successful timed `litestream sync -wait` against the working database and its replica, then install the service drop-in as described in [hosting](hosting.md#durability-barrier).
+
+## From 0.13.0 to 0.13.1
+
+Deploy the node helper socket and 0.13.1 agents one node at a time, with the working control-plane fallback active during the upgrade. Confirm fresh reports with manifest inspection capability, then verify an uncached distributed inspection before moving the control plane to a host without KVM. See the [0.13.1 release notes](releases/0.13.1.md) for the socket paths and fallback.
