@@ -36,14 +36,17 @@ type creditAccount struct {
 	Trial    int64 `db:"trial_seconds" json:"trial_seconds"`
 }
 
+// creditReservedSQL is correlated to the account in the outer query.
+const creditReservedSQL = `COALESCE((SELECT SUM(held) FROM drop_storage_reservations WHERE owner=drop_credit_accounts.owner AND held>0),0)
+	+ COALESCE((SELECT SUM((CASE WHEN closed=0 THEN compute_cap-compute_spent ELSE 0 END)
+	+ (CASE WHEN settled=0 THEN (CASE WHEN closed=1 THEN s3_spent ELSE s3_cap END)-s3_charged ELSE 0 END)) FROM drop_offline_grants WHERE owner=drop_credit_accounts.owner AND settled=0),0)`
+
 func balanceOf(app core.App, owner string) (creditAccount, error) {
 	var a creditAccount
 	err := app.DB().NewQuery(`SELECT balance,paid,trial_seconds,funded_at,
 	COALESCE((SELECT SUM(seconds) FROM drop_credit_pending_compute WHERE owner={:o}),0) AS pending,
 	COALESCE((SELECT at FROM drop_credit_resets WHERE owner={:o}),0) AS reset_at,
-	COALESCE((SELECT SUM(held) FROM drop_storage_reservations WHERE owner={:o} AND held>0),0)
-	+ COALESCE((SELECT SUM((CASE WHEN closed=0 THEN compute_cap-compute_spent ELSE 0 END)
-	+ (CASE WHEN settled=0 THEN (CASE WHEN closed=1 THEN s3_spent ELSE s3_cap END)-s3_charged ELSE 0 END)) FROM drop_offline_grants WHERE owner={:o} AND settled=0),0) AS reserved FROM drop_credit_accounts WHERE owner={:o}`).Bind(dbx.Params{"o": owner}).One(&a)
+	` + creditReservedSQL + ` AS reserved FROM drop_credit_accounts WHERE owner={:o}`).Bind(dbx.Params{"o": owner}).One(&a)
 	return a, err
 }
 

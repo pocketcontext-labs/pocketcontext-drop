@@ -24,8 +24,8 @@ const authorizedBackupJobs = `SELECT j.id,j.kind,a.nib_app_id AS app_id,b.source
 	WHERE j.node={:node} AND j.state='pending' AND NOT a.deleting AND NOT a.archived AND NOT u.suspended
 	AND a.desired_state!='stopped' AND j.instance_id=a.nib_app_id||'-dep-'||CAST(a.deployment_seq AS INTEGER)
 	AND NOT EXISTS(SELECT 1 FROM drop_credit_holds h WHERE h.app=a.id)
-	AND (j.kind='restore' OR EXISTS(SELECT 1 FROM drop_backup_policies policy JOIN drop_credit_accounts credit ON credit.owner=a.owner
-		WHERE policy.app=a.id AND credit.balance>COALESCE((SELECT SUM(held) FROM drop_storage_reservations WHERE owner=a.owner AND held>0),0)))`
+	AND (j.kind='restore' OR EXISTS(SELECT 1 FROM drop_backup_policies policy JOIN drop_credit_accounts ON drop_credit_accounts.owner=a.owner
+		WHERE policy.app=a.id AND drop_credit_accounts.balance>(` + creditReservedSQL + `)))`
 
 func registerBackupRoutes(e *core.ServeEvent) {
 	e.Router.GET(dropapi.AgentBackupJobsRoute, func(re *core.RequestEvent) error {
