@@ -18,6 +18,7 @@ import (
 
 	"github.com/pocketcontext-labs/pocketcontext-drop/internal/awsx"
 	"github.com/pocketcontext-labs/pocketcontext-drop/internal/dropapi"
+	"github.com/pocketcontext-labs/pocketcontext-drop/internal/manifestprobe"
 	"github.com/pocketcontext-labs/pocketcontext-drop/internal/privateblob"
 	"github.com/pocketcontext-labs/pocketcontext-drop/internal/render"
 )
@@ -35,7 +36,7 @@ import (
 //
 // A server whose operator sets DROP_MANIFEST_PROBE_SOCKET (Services.
 // ProbeSocket) on a NibRunner host instead streams the bytes to the local
-// socket worker, `drop agent manifest-probe` (probe_upload.go probeSocket).
+// socket worker, `drop agent manifest-probe` (manifestprobe.Inspect).
 
 // probeWait bounds one probe on a node, from the job's record to its
 // answer: below the edge proxy's 100-second origin timeout.
@@ -71,7 +72,7 @@ func probePending(err error, message string) error {
 func probeFile(ctx context.Context, app core.App, file *os.File, size int64, digest string) (string, json.RawMessage, error) {
 	services := servicesOf(app)
 	if services.ProbeSocket != "" {
-		return probeSocket(ctx, services.ProbeSocket, file, size, digest)
+		return manifestprobe.Inspect(ctx, services.ProbeSocket, file, size, digest)
 	}
 	outcome, manifest, err := probeOnNode(ctx, app, services, file, size, digest)
 	if err != nil {

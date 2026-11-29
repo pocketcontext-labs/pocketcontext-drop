@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
-	"os/exec"
 	"path/filepath"
 	"sort"
 	"strings"
@@ -15,6 +14,7 @@ import (
 	"github.com/pocketcontext-labs/pocketcontext-drop/internal/appspec"
 	"github.com/pocketcontext-labs/pocketcontext-drop/internal/awsx"
 	"github.com/pocketcontext-labs/pocketcontext-drop/internal/dropapi"
+	"github.com/pocketcontext-labs/pocketcontext-drop/internal/manifestprobe"
 	"github.com/pocketcontext-labs/pocketcontext-drop/internal/render"
 )
 
@@ -160,9 +160,10 @@ type Agent struct {
 	// probes holds the manifest probe jobs and answers (probes.go);
 	// runProbe is nil when this node runs none (and does not advertise
 	// dropapi.ManifestProbeCapability). reportNow asks for a report.
-	probes    *probeWorker
-	runProbe  probeRunner
-	reportNow chan struct{}
+	probes     *probeWorker
+	runProbe   probeRunner
+	probeReady func(context.Context) bool
+	reportNow  chan struct{}
 }
 
 // New prepares an agent. version must match dropapi.AgentVersionPattern.
@@ -177,9 +178,8 @@ func New(cfg Config, secret, version string, stores Stores, logf func(string, ..
 		probes: newProbeWorker(), reportNow: make(chan struct{}, 1),
 	}
 	if cfg.ManifestProbe {
-		if _, err := exec.LookPath("nibrunnerd"); err == nil {
-			a.runProbe = nibrunnerProbe
-		}
+		a.probeReady = func(ctx context.Context) bool { return manifestprobe.Ready(ctx, cfg.ManifestProbeSocket) }
+		a.runProbe = a.inspectWithHelper
 	}
 	return a
 }
@@ -582,7 +582,7 @@ func (a *Agent) report(ctx context.Context) error {
 		if a.cfg.PrivateIngress {
 			body.Nibrunner.Versions["privateIngress"] = true
 		}
-		if a.runProbe != nil {
+		if a.probeReady != nil && a.probeReady(ctx) {
 			body.Nibrunner.Versions[dropapi.ManifestProbeCapability] = true
 		}
 	}

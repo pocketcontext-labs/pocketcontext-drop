@@ -16,14 +16,29 @@ import (
 	"github.com/pocketcontext-labs/pocketcontext-drop/internal/dropapi"
 )
 
-// ManifestProbe serves one systemd-accepted socket (the optional local
-// alternative to node probes, DROP_MANIFEST_PROBE_SOCKET on the server). The caller provides only
-// the digest, byte count and contents. Paths and the command are host-owned.
+// ManifestProbe serves one systemd-accepted socket on a node or a co-located
+// control plane. The caller supplies a readiness query or a digest, byte count
+// and contents. Paths and the command are host-owned.
 func ManifestProbe(input io.Reader, output io.Writer) error {
 	reader := bufio.NewReaderSize(input, 128)
 	line, err := reader.ReadSlice('\n')
 	if err != nil {
 		return errors.New("invalid probe header")
+	}
+	if string(line) == "ready\n" {
+		if _, err := exec.LookPath("nibrunnerd"); err != nil {
+			return errors.New("NibRunner unavailable")
+		}
+		kvm, err := os.OpenFile("/dev/kvm", os.O_RDWR, 0)
+		if err != nil {
+			return errors.New("KVM unavailable")
+		}
+		defer kvm.Close()
+		if _, err := os.Stat("/etc/nibrunner/config.toml"); err != nil {
+			return errors.New("NibRunner configuration unavailable")
+		}
+		_, err = io.WriteString(output, "ready\n")
+		return err
 	}
 	digest, length, ok := strings.Cut(strings.TrimSuffix(string(line), "\n"), " ")
 	size, err := strconv.ParseInt(length, 10, 64)

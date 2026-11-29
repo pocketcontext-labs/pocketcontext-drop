@@ -2,6 +2,7 @@ package agent
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
@@ -11,6 +12,7 @@ import (
 	"time"
 
 	"github.com/pocketcontext-labs/pocketcontext-drop/internal/dropapi"
+	"github.com/pocketcontext-labs/pocketcontext-drop/internal/manifestprobe"
 	"github.com/pocketcontext-labs/pocketcontext-drop/internal/render"
 )
 
@@ -180,6 +182,20 @@ func (a *Agent) runProbeJob(ctx context.Context, job dropapi.ProbeJob) dropapi.P
 		return dropapi.ProbeResult{ID: job.ID, Outcome: outcome}
 	}
 	return fail("invalid NibRunner response")
+}
+
+// inspectWithHelper streams verified bytes across the agent sandbox boundary.
+func (a *Agent) inspectWithHelper(ctx context.Context, path, digest string) (string, json.RawMessage, error) {
+	file, err := os.Open(path)
+	if err != nil {
+		return "", nil, err
+	}
+	defer file.Close()
+	info, err := file.Stat()
+	if err != nil {
+		return "", nil, err
+	}
+	return manifestprobe.Inspect(ctx, a.cfg.ManifestProbeSocket, file, info.Size(), digest)
 }
 
 // stageProbe writes the job's verified plaintext to a private file under

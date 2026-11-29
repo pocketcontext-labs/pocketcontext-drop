@@ -161,7 +161,7 @@ An agent can include `nibrunner.guestMemory` in its node report. `used_mib` is t
 
 ## Manifest probes
 
-The control plane never executes an uploaded executable and needs no KVM: it hands each `--drop-manifest` inspection (beta probe uploads, catalog candidates, developer builds and private releases) to one node. A node advertises the capability with `nibrunner.versions.manifestProbe: true` in its report (Drop agent 0.13.0 or later with `nibrunnerd` on its PATH and `DROP_AGENT_MANIFEST_PROBE` not `false`). The server picks the active node with the fewest jobs among those that advertise it and reported within two minutes, records the job (table `drop_probe_jobs`) and bumps that node's `desiredSeq`. Only such nodes receive jobs: older agents decode the desired document strictly and would refuse the field.
+The control plane never executes an uploaded executable and needs no KVM: it hands each `--drop-manifest` inspection (beta probe uploads, catalog candidates, developer builds and private releases) to one node. A node advertises the capability with `nibrunner.versions.manifestProbe: true` in its report (agent probes enabled and the node helper ready; 0.13.0 used only a PATH check). The server picks the active node with the fewest jobs among those that advertise it and reported within two minutes, records the job (table `drop_probe_jobs`) and bumps that node's `desiredSeq`. Only such nodes receive jobs: older agents decode the desired document strictly and would refuse the field.
 
 The job arrives in the optional desired array `probes` (at most 4, sorted by `id`):
 

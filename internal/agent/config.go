@@ -51,7 +51,9 @@ const (
 	// the control plane can point the node's apps at it.
 	EnvTunnelID = "DROP_AGENT_TUNNEL_ID"
 	// EnvManifestProbe turns the node's manifest probes off (false).
-	EnvManifestProbe = "DROP_AGENT_MANIFEST_PROBE"
+	EnvManifestProbe           = "DROP_AGENT_MANIFEST_PROBE"
+	EnvManifestProbeSocket     = "DROP_AGENT_MANIFEST_PROBE_SOCKET"
+	DefaultManifestProbeSocket = "/run/drop-node-manifest-probe.sock"
 	// EnvCredentialsDirectory is set by systemd for LoadCredential=.
 	EnvCredentialsDirectory = "CREDENTIALS_DIRECTORY"
 	// EnvStateDirectory is set by systemd for StateDirectory=.
@@ -106,10 +108,9 @@ type Config struct {
 	PrivateIngress bool
 	// TunnelID is the node's own Cloudflare Tunnel (DROP_AGENT_TUNNEL_ID).
 	TunnelID string
-	// ManifestProbe runs the control plane's manifest probes with
-	// nibrunnerd (DROP_AGENT_MANIFEST_PROBE, default true; advertised only
-	// when nibrunnerd is on the PATH).
-	ManifestProbe bool
+	// The root-only helper runs NibRunner outside the credentialed agent sandbox.
+	ManifestProbe       bool
+	ManifestProbeSocket string
 }
 
 // StatePath is the full path of state.json.
@@ -173,6 +174,13 @@ func LoadConfig(getenv func(string) string, o Overrides, needServer bool) (Confi
 		if c.PrivateIngress, err = strconv.ParseBool(value); err != nil {
 			return c, fmt.Errorf("DROP_AGENT_PRIVATE_INGRESS must be true or false")
 		}
+	}
+	c.ManifestProbeSocket = getenv(EnvManifestProbeSocket)
+	if c.ManifestProbeSocket == "" {
+		c.ManifestProbeSocket = DefaultManifestProbeSocket
+	}
+	if !filepath.IsAbs(c.ManifestProbeSocket) {
+		return c, fmt.Errorf("%s must be an absolute path", EnvManifestProbeSocket)
 	}
 	c.ManifestProbe = true
 	if value := getenv(EnvManifestProbe); value != "" {

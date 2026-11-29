@@ -413,7 +413,10 @@ func (e *env) start() (*Agent, chan error) {
 		e.t.Fatal(err)
 	}
 	a := New(e.cfg, secret, "0.0.0-test", Stores{Blobs: e.stores.Blobs, Secrets: e.stores.Secrets}, e.logf)
-	a.runProbe = e.probe
+	if e.probe != nil {
+		a.runProbe = e.probe
+		a.probeReady = func(context.Context) bool { return true }
+	}
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
 	finished := make(chan struct{})
