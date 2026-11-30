@@ -20,6 +20,7 @@ import (
 	"regexp"
 	"runtime"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -117,12 +118,75 @@ func Root(t testing.TB) string {
 	return filepath.Join(filepath.Dir(file), "..", "..")
 }
 
+var (
+	templateOnce sync.Once
+	templateDB   []byte
+	templateErr  error
+)
+
+func hostedTemplateDB(root string) ([]byte, error) {
+	templateOnce.Do(func() {
+		dir, err := os.MkdirTemp("", "droptest-template-*")
+		if err != nil {
+			templateErr = err
+			return
+		}
+		defer os.RemoveAll(dir)
+		dataDir := filepath.Join(dir, "data")
+		cacheDir := filepath.Join(dir, "cache")
+		if err := os.MkdirAll(dataDir, 0o700); err != nil {
+			templateErr = err
+			return
+		}
+		if err := os.MkdirAll(cacheDir, 0o700); err != nil {
+			templateErr = err
+			return
+		}
+		app := core.NewBaseApp(core.BaseAppConfig{DataDir: dataDir})
+		hooks := dropserver.Hooks()
+		if err := hooks.PreRegister(app, nil, appserver.ServeOptions{Hosted: true, HTTPSDomain: Domain, HostedConfig: HostedConfig()}); err != nil {
+			templateErr = err
+			return
+		}
+		jsvm.MustRegister(app, appconfig.Runtime.HooksConfig(root, ""))
+		if err := hooks.Register(app, appserver.RegisterContext{AppDir: root, LivePath: filepath.Join(app.DataDir(), "data.db")}); err != nil {
+			templateErr = err
+			return
+		}
+		if err := app.Bootstrap(); err != nil {
+			templateErr = err
+			return
+		}
+		defer func() {
+			_ = app.OnTerminate().Trigger(&core.TerminateEvent{App: app})
+			_ = app.ResetBootstrapState()
+		}()
+		if err := app.RunAllMigrations(); err != nil {
+			templateErr = err
+			return
+		}
+		dropserver.SetServices(app, dropserver.Services{AppDomain: AppDomain, CrewReplicaBucket: "crew-replica-fixture", AWSRegion: "eu-north-1"})
+		if _, err := appconfig.Runtime.NewTestServer(app, appserver.TestServerOptions{Domain: Domain, Hosted: true, Cache: cacheDir, HostedConfig: HostedConfig()}); err != nil {
+			templateErr = err
+			return
+		}
+		snap := filepath.Join(dir, "template.db")
+		if _, err := app.DB().NewQuery("VACUUM INTO {:path}").Bind(dbx.Params{"path": snap}).Execute(); err != nil {
+			templateErr = err
+			return
+		}
+		templateDB, templateErr = os.ReadFile(snap)
+	})
+	return templateDB, templateErr
+}
+
 // NewHosted starts a hosted Multi test server whose database holds only the
 // owner, created by core as hosted startup does for an empty database.
 func NewHosted(t *testing.T, opts Options) *Hosted {
 	t.Helper()
 	root := Root(t)
 	dataDir := t.TempDir()
+	fromTemplate := false
 	if opts.Database != "" {
 		raw, err := os.ReadFile(opts.Database)
 		if err != nil {
@@ -131,6 +195,15 @@ func NewHosted(t *testing.T, opts Options) *Hosted {
 		if err := os.WriteFile(filepath.Join(dataDir, "data.db"), raw, 0o600); err != nil {
 			t.Fatal(err)
 		}
+	} else {
+		raw, err := hostedTemplateDB(root)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dataDir, "data.db"), raw, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		fromTemplate = true
 	}
 	app := core.NewBaseApp(core.BaseAppConfig{DataDir: dataDir})
 	hooks := dropserver.Hooks()
@@ -150,8 +223,20 @@ func NewHosted(t *testing.T, opts Options) *Hosted {
 		_ = app.OnTerminate().Trigger(&core.TerminateEvent{App: app})
 		_ = app.ResetBootstrapState()
 	})
-	if err := app.RunAllMigrations(); err != nil {
-		t.Fatal(err)
+	if !fromTemplate {
+		if err := app.RunAllMigrations(); err != nil {
+			t.Fatal(err)
+		}
+	} else {
+		if owner, err := app.FindAuthRecordByEmail("users", OwnerEmail); err == nil {
+			owner.RefreshTokenKey()
+			if err := app.Save(owner); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if _, err := app.DB().NewQuery("UPDATE drop_private_keys SET seed=randomblob(32)").Execute(); err != nil {
+			t.Fatal(err)
+		}
 	}
 	h := &Hosted{T: t, App: app, mail: make(chan Mail, 64)}
 	services := dropserver.Services{BetaLegal: opts.BetaLegal, BetaNodes: opts.BetaNodes, BetaOwnerNodes: opts.BetaOwnerNodes, AppDomain: AppDomain, CrewReplicaBucket: "crew-replica-fixture", AWSRegion: "eu-north-1"}
