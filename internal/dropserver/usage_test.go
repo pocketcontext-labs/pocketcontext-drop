@@ -271,8 +271,8 @@ func TestUsageMetricsFilters(t *testing.T) {
 	const alice = "alice@example.test"
 	h.Invite(alice, "developer")
 	a := h.SignIn(alice).Token
-	plain := appOf(t, h.MustOp(a, "app.create", map[string]any{"name": "Plain", "slug": "plain-app"}))
-	crew := appOf(t, h.MustOp(a, "app.create", map[string]any{"name": "Crew", "slug": "crew-app", "kind": "crew"}))
+	plain := appOf(t, h.MustOp(a, "developer.create", map[string]any{"name": "Plain", "slug": "dev-plain-app"}))
+	crew := appOf(t, h.MustOp(a, "developer.create", map[string]any{"name": "Crew", "slug": "dev-crew-app", "kind": "crew"}))
 	id, nib := crew["id"].(string), crew["nib_app_id"].(string)
 	if f := h.Usage.Filters(); len(f) != 1 || f[nib] != nib+"/" {
 		t.Fatalf("filters %v", f)
@@ -313,13 +313,13 @@ func TestUsageMetricsFilters(t *testing.T) {
 // TestReplicaSyncIntervalSetting: Crew apps default to 10s, the owner changes
 // it (a new deployment), the desired document carries it.
 func TestReplicaSyncIntervalSetting(t *testing.T) {
-	h := droptest.NewHosted(t, droptest.Options{})
+	h := droptest.NewHosted(t, droptest.Options{ProbeSocket: droptest.StartFakeProbe(t)})
 	const alice = "alice@example.test"
 	h.Invite(alice, "developer")
 	a := h.SignIn(alice).Token
 	_, b := h.User("b@example.test", "developer")
-	crew := appOf(t, h.MustOp(a, "app.create", map[string]any{"name": "Crew", "slug": "crew-app", "kind": "crew"}))
-	plain := appOf(t, h.MustOp(a, "app.create", map[string]any{"name": "Plain", "slug": "plain-app"}))
+	crew := appOf(t, h.MustOp(a, "developer.create", map[string]any{"name": "Crew", "slug": "dev-crew-app", "kind": "crew"}))
+	plain := appOf(t, h.MustOp(a, "developer.create", map[string]any{"name": "Plain", "slug": "dev-plain-app"}))
 	if crew["replica_sync_interval"] != "10s" || plain["replica_sync_interval"] != nil {
 		t.Fatalf("defaults %v / %v", crew["replica_sync_interval"], plain["replica_sync_interval"])
 	}
@@ -333,12 +333,13 @@ func TestReplicaSyncIntervalSetting(t *testing.T) {
 	if r["deployment_bumped"] != true || appOf(t, r)["replica_sync_interval"] != "120s" {
 		t.Fatalf("set %v", r)
 	}
-	n1, _, token := h.Node("node-one", hostA)
-	path := uploadLink(t, h, a, id, map[string]any{"activate": true})
-	if up := upload(t, h, path, droptest.ELF(4096, 1)); up.Status != 200 {
+	_, _, token := readyBetaNode(t, h, "node-one", hostA)
+	path := uploadLink(t, h, a, id, nil)
+	up := upload(t, h, path, droptest.ELF(4096, 1))
+	if up.Status != 200 {
 		t.Fatal(up.Raw)
 	}
-	h.MustOp(h.Token(h.Owner()), "placement.set", map[string]any{"app": id, "node": n1})
+	h.MustOp(a, "developer.deploy", map[string]any{"app": id, "release": up.Result.Release.ID})
 	d, _ := desired(t, h, token)
 	if len(d.Apps) != 1 || d.Apps[0].ReplicaSyncSeconds != 120 {
 		t.Fatalf("desired %+v", d.Apps)

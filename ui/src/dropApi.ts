@@ -44,7 +44,6 @@ export const OPS = [
   "invite.revoke",
   "app.list",
   "app.get",
-  "app.create",
   "app.set",
   "app.start",
   "app.stop",
@@ -56,8 +55,6 @@ export const OPS = [
   "secret.set",
   "secret.delete",
   "release.list",
-  "release.upload_link",
-  "release.deploy",
   "status",
   "node.list",
   "node.create",
@@ -182,7 +179,7 @@ export interface Secret {
   updated_by: string;
   updated: string;
 }
-/** The settings app.create and app.set take (app.set: env as {set, unset}). */
+/** The settings app.set takes (env as {set, unset}). */
 export interface AppSettings {
   desired_state?: DesiredState;
   idle_timeout_ms?: number;
@@ -415,11 +412,6 @@ interface AppDetail {
 async function getApp(app: string, inventory = false): Promise<AppDetail> {
   return op("app.get", inventory ? { app, deletion_inventory: true } : { app });
 }
-async function createApp(
-  input: { name: string; slug: string; kind?: AppKind; env?: Record<string, string> } & AppSettings,
-): Promise<App> {
-  return (await op<{ app: App }>("app.create", input)).app;
-}
 async function setApp(
   app: string,
   change: AppSettings & {
@@ -452,18 +444,6 @@ async function listReleases(
   app: string,
 ): Promise<{ releases: Release[]; current_release: string; has_more: boolean }> {
   return op("release.list", { app, limit: 100 });
-}
-async function createUploadLink(
-  app: string,
-  input: { note?: string; activate?: boolean },
-): Promise<UploadLink> {
-  return op("release.upload_link", { app, ...input });
-}
-async function deployRelease(
-  app: string,
-  release: string,
-): Promise<{ app: App; release: Release; deployment_bumped: boolean; deployment_id: string }> {
-  return op("release.deploy", { app, release });
 }
 /**
  * PUT a file to an upload link's path, reporting progress. Resolves with the
@@ -629,14 +609,11 @@ export const dropApi = {
   listDeletions: (app = "", offset = 0) =>
     op<{deletions: DeletionReceipt[]; has_more: boolean}>("app.deletions", { app, offset, limit: 25 }),
   deleteApp: (app: string, slug: string) => op("app.delete", { app, confirm_slug: slug }),
-  createApp,
   setApp,
   appAction,
   setSecret,
   deleteSecret,
   listReleases,
-  createUploadLink,
-  deployRelease,
   uploadRelease,
   appStatus,
   listNodes,

@@ -167,10 +167,7 @@ func usableLink(app core.App, hash string, now time.Time) (*core.Record, error) 
 }
 
 func canUploadRelease(tx core.App, app, account *core.Record) bool {
-	if app.GetBool("developer_private") {
-		return isDeveloper(account)
-	}
-	return !accountsOf(tx).hosted || isDeveloper(account)
+	return isDeveloper(account)
 }
 
 func (u *uploader) serve(re *core.RequestEvent) error {

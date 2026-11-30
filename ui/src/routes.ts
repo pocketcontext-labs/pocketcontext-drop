@@ -1,4 +1,4 @@
-// Hash routes of the reader (as in Crew): `#/apps` (the default), `#/apps/new`,
+// Hash routes of the reader (as in Crew): `#/apps` (the default), `#/catalog`,
 // `#/apps/<id>` with its tabs `#/apps/<id>/settings`, `#/apps/<id>/env` and
 // `#/apps/<id>/releases` and `#/apps/<id>/usage`,
 // `#/connect`, `#/admin/users` and `#/admin/nodes` (admins only; anyone else
@@ -12,7 +12,6 @@ export type View =
   | "catalog"
   | "apps"
   | "custom-new"
-  | "app-new"
   | "app"
   | "backups"
   | "credits"
@@ -24,7 +23,6 @@ export type View =
 export const viewHashes: Record<Exclude<View, "app">, string> = {
   catalog: "#/catalog",
   apps: "#/apps",
-  "app-new": "#/apps/new",
   "custom-new": "#/custom/new",
   backups: "#/backups",
   credits: "#/credits",
@@ -61,9 +59,8 @@ export function viewFromHash(hash: string): View {
   if (hash === viewHashes["admin-waitlist"]) return "admin-waitlist";
   if (/^#\/admin\/users(?:\?.*)?$/.test(hash)) return "admin-users";
   if (/^#\/admin\/nodes(?:\?.*)?$/.test(hash)) return "admin-nodes";
-  if (hash === viewHashes.catalog) return "catalog";
+  if (hash === viewHashes.catalog || hash === "#/apps/new") return "catalog";
   if (hash === viewHashes["custom-new"] || hash === "#/private/new") return "custom-new";
-  if (hash === viewHashes["app-new"]) return "app-new";
   if (appRouteFromHash(hash)) return "app";
   return "apps";
 }
@@ -187,8 +184,7 @@ function isStoredReturn(hash: string): boolean {
     hash === viewHashes.connect ||
     hash === viewHashes["admin-waitlist"] ||
     hash === viewHashes["admin-users"] ||
-    hash === viewHashes["admin-nodes"] ||
-    hash === viewHashes["app-new"]
+    hash === viewHashes["admin-nodes"]
   )
     return true;
   const app = appRouteFromHash(hash);

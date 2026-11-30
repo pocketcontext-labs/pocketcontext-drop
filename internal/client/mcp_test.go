@@ -53,8 +53,8 @@ func TestMCPAPIRouteLabels(t *testing.T) {
 	}
 }
 
-var serveValues = []string{"ui-dev", "port", "domain", "hosted-http-address", "hosted-proxy-header", "hosted-proxy-networks"}
-var serveBools = []string{"take-over", "tcp-only", "headless", "mcp", "hosted", "hosted-init", "hosted-restore"}
+var serveValues = []string{"domain", "hosted-http-address", "hosted-proxy-header", "hosted-proxy-networks"}
+var serveBools = []string{"take-over", "headless", "mcp", "hosted", "hosted-init", "hosted-restore"}
 
 func TestHostedServeOptions(t *testing.T) {
 	hosted := []string{"--hosted", "--headless", "--mcp", "--domain", "drop.example.test"}
@@ -63,18 +63,16 @@ func TestHostedServeOptions(t *testing.T) {
 		argv []string
 		want string
 	}{
+		{nil, "serve requires --hosted"},
 		{[]string{"--mcp"}, "--mcp requires --hosted"},
 		{[]string{"--headless"}, "--headless requires --hosted"},
 		{[]string{"--domain", "drop.example.test"}, "--domain requires --hosted"},
 		{[]string{"--hosted-init"}, "--hosted-init requires --hosted"},
 		{[]string{"--hosted-http-address", "127.0.0.1:8100"}, "requires --hosted"},
 		{[]string{"--hosted-proxy-header", "CF-Connecting-IP"}, "requires --hosted"},
-		{[]string{"--port", "9443"}, "unknown option"},
 		{[]string{"--hosted", "--headless", "--domain", "drop.example.test"}, "--hosted requires"},
 		{[]string{"--hosted", "--mcp", "--domain", "drop.example.test"}, "--hosted requires"},
 		{[]string{"--hosted", "--headless", "--mcp"}, "--hosted requires"},
-		{with("--tcp-only"), "cannot be combined"},
-		{with("--ui-dev", "http://127.0.0.1:5173"), "cannot be combined"},
 		{with("--hosted-init", "--hosted-restore"), "excludes"},
 		{[]string{"--hosted", "--headless", "--mcp", "--domain", "https://drop.example.test"}, "domain"},
 		{with("--hosted-http-address", "localhost:8100"), "literal IP"},
@@ -94,11 +92,12 @@ func TestHostedServeOptions(t *testing.T) {
 			t.Errorf("%v: %v, want %q", c.argv, err, c.want)
 		}
 	}
-	a, _ := parseArgs(nil, serveValues, serveBools)
-	if opts, err := hostedServeOptions(a); err != nil || opts != nil {
-		t.Errorf("plain serve: %v %v", opts, err)
+	for _, unknown := range [][]string{{"--port", "9443"}, {"--tcp-only"}, {"--ui-dev", "http://127.0.0.1:5173"}} {
+		if _, err := parseArgs(unknown, serveValues, serveBools); err == nil || !strings.Contains(err.Error(), "unknown option") {
+			t.Errorf("%v: want unknown option, got %v", unknown, err)
+		}
 	}
-	a, _ = parseArgs(with("--hosted-init", "--hosted-http-address", "127.0.0.1:8100", "--hosted-proxy-header", "CF-Connecting-IP", "--hosted-proxy-networks", "127.0.0.0/8, 10.0.0.0/8"), serveValues, serveBools)
+	a, _ := parseArgs(with("--hosted-init", "--hosted-http-address", "127.0.0.1:8100", "--hosted-proxy-header", "CF-Connecting-IP", "--hosted-proxy-networks", "127.0.0.0/8, 10.0.0.0/8"), serveValues, serveBools)
 	opts, err := hostedServeOptions(a)
 	if err != nil {
 		t.Fatal(err)

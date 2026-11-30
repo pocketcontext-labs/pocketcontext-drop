@@ -31,7 +31,6 @@ export default function Releases({
   const [file, setFile] = useState<File | null>(null);
   const [problem, setProblem] = useState("");
   const [note, setNote] = useState("");
-  const [activate, setActivate] = useState(true);
   const [progress, setProgress] = useState<{ loaded: number; total: number } | null>(null);
   const [dragging, setDragging] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -79,9 +78,7 @@ export default function Releases({
     setStatus("");
     setProgress({ loaded: 0, total: file.size });
     try {
-      const link = app.developer_private
-        ? await op<UploadLink>("developer.upload_link", { app: app.id, note: note.trim() })
-        : await dropApi.createUploadLink(app.id, { note: note.trim(), activate });
+      const link = await op<UploadLink>("developer.upload_link", { app: app.id, note: note.trim() });
       if (file.size > link.max_bytes) {
         setError(`The app file size limit is ${mib(link.max_bytes)}.`);
         return;
@@ -110,9 +107,10 @@ export default function Releases({
     setError("");
     setStatus("");
     try {
-      const result = app.developer_private
-        ? await op<{deployment_bumped: boolean; deployment_id: string}>("developer.deploy", { app: app.id, release: release.id })
-        : await dropApi.deployRelease(app.id, release.id);
+      const result = await op<{ deployment_bumped: boolean; deployment_id: string }>(
+        "developer.deploy",
+        { app: app.id, release: release.id },
+      );
       setStatus(
         result.deployment_bumped
           ? `Deployed ${release.sha256.slice(0, 12)}: new deployment ${result.deployment_id}.`
@@ -186,10 +184,6 @@ export default function Releases({
             />
           </label>
         </div>
-        {!app.developer_private && <label className="check">
-          <input type="checkbox" checked={activate} onChange={(event) => setActivate(event.target.checked)} />
-          Deploy it when the upload completes
-        </label>}
       </fieldset>
       <div className="row">
         <button

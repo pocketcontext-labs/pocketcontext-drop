@@ -146,11 +146,11 @@ func TestAgentRouteRateLimit(t *testing.T) {
 // for accounts; the node's password still signs in, so the agent recovers by
 // itself.
 func TestHostedRestoreInvalidatesNodeTokens(t *testing.T) {
-	h := droptest.NewHosted(t, droptest.Options{})
+	h := droptest.NewHosted(t, droptest.Options{ProbeSocket: droptest.StartFakeProbe(t)})
 	_, p1, t1 := h.Node("node-one", hostA)
 	_, _, t2 := h.Node("node-two", hostB)
 	_, owner := h.User("app-owner@example.test", "developer")
-	app := newApp(t, h, owner, "restore-app")
+	app := newDevApp(t, h, owner, "dev-restore-app")
 	link := uploadLink(t, h, owner, app, nil)
 	hook := dropserver.Hooks().OnHostedRestore
 	if hook == nil {
@@ -197,7 +197,7 @@ func TestPlacementChecksNodeTotal(t *testing.T) {
 		t.Fatalf("report %v", out)
 	}
 	mk := func(slug string, vcpu, memory int) string {
-		return appOf(t, h.MustOp(a, "app.create", map[string]any{"name": slug, "slug": slug, "vcpu": vcpu, "memory_mib": memory}))["id"].(string)
+		return newAppWith(t, h, a, slug, map[string]any{"vcpu": vcpu, "memory_mib": memory})
 	}
 	one, two, three := mk("app-one", 2, 512), mk("app-two", 1, 512), mk("app-three", 1, 512)
 	h.MustOp(owner, "placement.set", map[string]any{"app": one, "node": n1})
@@ -255,7 +255,7 @@ func TestSecretLeakScan(t *testing.T) {
 	previous := log.Writer()
 	log.SetOutput(&std)
 	defer log.SetOutput(previous)
-	h := droptest.NewHosted(t, droptest.Options{})
+	h := droptest.NewHosted(t, droptest.Options{ProbeSocket: droptest.StartFakeProbe(t)})
 	handler, ok := h.App.Logger().Handler().(*logger.BatchHandler)
 	if !ok {
 		t.Fatalf("logger handler %T", h.App.Logger().Handler())
@@ -275,24 +275,24 @@ func TestSecretLeakScan(t *testing.T) {
 		}
 		return r
 	}
-	app := appOf(t, keep("app.create", h.Op(a, "app.create", map[string]any{"name": "Leak", "slug": "leak-app"})).Result)["id"].(string)
+	app := appOf(t, keep("developer.create", h.Op(a, "developer.create", map[string]any{"name": "Leak", "slug": "dev-leak-app"})).Result)["id"].(string)
 	keep("secret.set", h.Op(a, "secret.set", map[string]any{"app": app, "name": "API_TOKEN", "value": secret}, "retry-1"))
 	keep("secret.set replay", h.Op(a, "secret.set", map[string]any{"app": app, "name": "API_TOKEN", "value": secret}, "retry-1"))
 	// The link answer shows the token once; it is not scanned.
-	link := h.MustOp(a, "release.upload_link", map[string]any{"app": app, "activate": true})
+	link := h.MustOp(a, "developer.upload_link", map[string]any{"app": app})
 	path, _ := link["path"].(string)
 	uploadToken := path[strings.LastIndex(path, "/")+1:]
 	if len(uploadToken) != 32 {
 		t.Fatalf("link %v", link)
 	}
-	if u := upload(t, h, path, droptest.ELF(4096, 5)); u.Status != 200 {
+	u := upload(t, h, path, droptest.ELF(4096, 5))
+	if u.Status != 200 {
 		t.Fatal(u.Raw)
-	} else {
-		answers = append(answers, leakscan.Text("upload", u.Raw))
 	}
+	answers = append(answers, leakscan.Text("upload", u.Raw))
 	// node.create shows the password once; it is not scanned.
-	n1, password, nodeToken := h.Node("node-one", hostA)
-	keep("placement.set", h.Op(owner, "placement.set", map[string]any{"app": app, "node": n1}))
+	_, password, nodeToken := readyBetaNode(t, h, "node-one", hostA)
+	keep("developer.deploy", h.Op(a, "developer.deploy", map[string]any{"app": app, "release": u.Result.Release.ID}))
 	d, raw := desired(t, h, nodeToken)
 	answers = append(answers, leakscan.Text("desired", raw))
 	dep := d.Apps[0].DeploymentID
@@ -349,11 +349,11 @@ func (r *firstRead) Read(p []byte) (int, error) {
 }
 
 func TestAuthorizationAtCommit(t *testing.T) {
-	h := droptest.NewHosted(t, droptest.Options{})
+	h := droptest.NewHosted(t, droptest.Options{ProbeSocket: droptest.StartFakeProbe(t)})
 	owner := h.Token(h.Owner())
 	user, auth := h.User("tenant@example.test", "developer")
-	app := newApp(t, h, auth, "commit-test")
-	path := uploadLink(t, h, auth, app, map[string]any{"activate": true})
+	app := newDevApp(t, h, auth, "dev-commit-test")
+	path := uploadLink(t, h, auth, app, nil)
 	deputy, deputyToken := h.User("deputy@example.test", "admin")
 	for _, tc := range []struct {
 		method, path, content string
@@ -406,9 +406,9 @@ func TestDesiredFailsOnMissingCurrentRelease(t *testing.T) {
 // migration. A routine upgrade keeps outstanding upload links; a deliberate
 // restore invalidates them and drops stale external deletion requests.
 func TestCleanupMigrationAndRestore(t *testing.T) {
-	h := droptest.NewHosted(t, droptest.Options{})
+	h := droptest.NewHosted(t, droptest.Options{ProbeSocket: droptest.StartFakeProbe(t)})
 	_, owner := h.User("app-owner@example.test", "developer")
-	app := newApp(t, h, owner, "upgrade-app")
+	app := newDevApp(t, h, owner, "dev-upgrade-app")
 	bytes := droptest.ELF(4096, 2)
 	if u := upload(t, h, uploadLink(t, h, owner, app, nil), bytes); u.Status != 200 {
 		t.Fatal(u.Raw)

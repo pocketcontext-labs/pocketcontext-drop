@@ -6,12 +6,15 @@
 package droptest
 
 import (
+	"bufio"
 	"bytes"
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/binary"
 	"encoding/json"
 	"fmt"
+	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -664,4 +667,42 @@ func (h *Hosted) Node(name, hostID string) (id, password, token string) {
 		h.T.Fatalf("node %s: sign-in %d", name, status)
 	}
 	return id, password, token
+}
+
+// StartFakeProbe starts a local Unix manifest-probe helper that reports every
+// uploaded ELF as a generic executable (no manifest) until t finishes.
+func StartFakeProbe(t testing.TB) string {
+	t.Helper()
+	socket := filepath.Join(t.TempDir(), "probe.sock")
+	ln, err := net.Listen("unix", socket)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = ln.Close() })
+	go func() {
+		for {
+			c, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			func() {
+				defer c.Close()
+				r := bufio.NewReader(c)
+				line, err := r.ReadString('\n')
+				if err != nil {
+					return
+				}
+				var digest string
+				var size int64
+				if _, err := fmt.Sscan(line, &digest, &size); err != nil {
+					return
+				}
+				if _, err := io.CopyN(io.Discard, r, size); err != nil {
+					return
+				}
+				_, _ = io.WriteString(c, `{"outcome":"invalid"}`)
+			}()
+		}
+	}()
+	return socket
 }

@@ -28,8 +28,6 @@ import (
 
 func init() {
 	register("release.list", releaseList)
-	register("release.upload_link", releaseUploadLink)
-	register("release.deploy", releaseDeploy)
 	register("developer.upload_link", releaseUploadLink)
 	register("developer.deploy", releaseDeploy)
 }

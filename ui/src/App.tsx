@@ -1,12 +1,10 @@
 import { closeOnBackdropClick } from "./dialog";
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
-import { ACCOUNT_EMAIL, api, pb, type SignInOptions } from "./api";
+import { api, pb, type SignInOptions } from "./api";
 import UserDirectory from "./UserDirectory";
 import {CreateWorkspace,OfficialCatalog,OfficialReleases} from "./Official";
 import AdminNodes from "./AdminNodes";
-import AdminUsers from "./AdminUsers";
 import Waitlist, {isWaitlistLeave, waitlistHash} from "./Waitlist";
-import AppNew from "./AppNew";
 import AppPage from "./AppPage";
 import Apps from "./Apps";
 import AccountMenu from "./AccountMenu";
@@ -29,7 +27,6 @@ import {
   viewHashes,
   type View,
 } from "./routes";
-import SignIn from "./SignIn";
 
 function NavIcon({ path }: { path: string }) {
   return <svg className="nav-icon" aria-hidden="true" viewBox="0 0 24 24"
@@ -52,13 +49,9 @@ function identity() {
     ? pb.authStore.record.id
     : "";
 }
-/**
- * Hosted accounts all share one name, so the reader shows the email. The
- * local account's reserved address is never shown.
- */
 function accountEmail() {
   const email = pb.authStore.record?.email;
-  return typeof email === "string" && email !== ACCOUNT_EMAIL ? email : "";
+  return typeof email === "string" ? email : "";
 }
 const currentSigninHash = () =>
   isSigninHash(location.hash) ? location.hash : "";
@@ -74,7 +67,7 @@ function Status({ children }: { children: React.ReactNode }) {
   );
 }
 
-/** Email sign-in on the hosted origin; the project's password locally. */
+/** Email sign-in on Drop. */
 function SignInGate({
   hash,
   options,
@@ -82,16 +75,13 @@ function SignInGate({
   options: SignInOptions;
   hash: string;
 }) {
-  if (options.mode === "email") {
-    return (
-      <Login
-        documents={options.legal}
-        initialEmail={inviteEmailFromHash(hash)}
-        betaEnrollment={!!inviteEmailFromHash(hash)}
-      />
-    );
-  }
-  return <SignIn />;
+  return (
+    <Login
+      documents={options.legal}
+      initialEmail={inviteEmailFromHash(hash)}
+      betaEnrollment={!!inviteEmailFromHash(hash)}
+    />
+  );
 }
 
 function NotFound({admin = false}: {admin?: boolean}) {
@@ -126,7 +116,7 @@ function Workspace({
     dropApi.me().then(
       (value) => {
         if (!active) return;
-        if (fromSignIn && value.hosted && value.admin) location.hash = viewHashes["admin-users"];
+        if (fromSignIn && value.admin) location.hash = viewHashes["admin-users"];
         setMe(value);
       },
       () => {
@@ -138,66 +128,70 @@ function Workspace({
     };
   }, [fromSignIn]);
   useEffect(() => {
-    if (!me?.hosted) return;
+    if (!me) return;
     let active = true;
     const update = () => { void dropApi.me().then(next => { if (active) setMe(next); }).catch(() => {}); };
     const timer = window.setInterval(update, 30_000);
     window.addEventListener("drop-credits-changed", update);
     return () => { active = false; window.clearInterval(timer); window.removeEventListener("drop-credits-changed", update); };
-  }, [me?.hosted, me?.admin]);
+  }, [me?.id, me?.admin]);
   if (!me) return <Status>{meFailed ? <p role="alert">Could not load your account. Reload the page to retry.</p> : <p role="status">Loading account…</p>}</Status>;
-  const hostedAdmin = me.admin && me.hosted === true;
   const defaultPage = ["", "#/", "#/login", "#/account"].includes(hash) || hash.startsWith("#/invite?");
-  const administration = view === "admin-waitlist" || view === "admin-users" || view === "admin-nodes";
   let page;
-  const developer = me.hosted === true && me.role === "developer";
+  const developer = me.role === "developer";
   const app = view === "app" ? appRouteFromHash(hash) : null;
-  if (hostedAdmin && view === "admin-releases") page = <OfficialReleases />;
-  else if (hostedAdmin && (defaultPage || view === "admin-waitlist" || view === "admin-users"))
-    page = <UserDirectory me={me} waiting={view === "admin-waitlist"} />;
-  else if (view === "admin-releases") page = <NotFound />;
-  else if (view === "custom-new") page = developer ? <CreateWorkspace privateBuild /> : <NotFound admin={hostedAdmin} />;
-  else if (view === "backups") page = me.hosted && !hostedAdmin ? <Backups key={hash} initialApp={new URLSearchParams(hash.split("?")[1]).get("app") || ""} /> : <NotFound />;
-  else if (view === "credits") page = <Credits admin={me.admin} />;
-  else if (hostedAdmin && !administration) page = <NotFound admin />;
-  else if (administration) {
-    if (!me.admin || view === "admin-waitlist") page = <NotFound />;
-    else page = view === "admin-users" ? <AdminUsers me={me} /> : <AdminNodes />;
-  } else if (view === "connect") page = <Connect />;
-  else if (me.hosted && (view === "catalog" || view === "app-new"))
+  if (me.admin) {
+    if (view === "admin-releases") page = <OfficialReleases />;
+    else if (defaultPage || view === "admin-waitlist" || view === "admin-users")
+      page = <UserDirectory me={me} waiting={view === "admin-waitlist"} />;
+    else if (view === "admin-nodes") page = <AdminNodes />;
+    else if (view === "credits") page = <Credits admin />;
+    else page = <NotFound admin />;
+  } else if (view === "admin-releases" || view === "admin-waitlist" || view === "admin-users" || view === "admin-nodes") {
+    page = <NotFound />;
+  } else if (view === "custom-new") {
+    page = developer ? <CreateWorkspace privateBuild /> : <NotFound />;
+  } else if (view === "backups") {
+    page = <Backups key={hash} initialApp={new URLSearchParams(hash.split("?")[1]).get("app") || ""} />;
+  } else if (view === "credits") {
+    page = <Credits admin={false} />;
+  } else if (view === "connect") {
+    page = <Connect />;
+  } else if (view === "catalog") {
     page = <OfficialCatalog releaseSelection />;
-  else if (view === "catalog") page = <NotFound />;
-  else if (view === "app-new") page = <AppNew />;
-  else if (app) page = <AppPage key={app.id} id={app.id} tab={app.tab} canDeployBinary={!me.hosted || developer} />;
-  else page = <Apps developer={developer} beta={me.hosted === true} />;
+  } else if (app) {
+    page = <AppPage key={app.id} id={app.id} tab={app.tab} canDeployBinary={developer} />;
+  } else {
+    page = <Apps developer={developer} />;
+  }
   return (
     <div className="app">
       <header className="navbar-surface"><div className="topbar">
         <Brand />
         <nav className="nav" aria-label="Pages">
-          {!hostedAdmin && <a
+          {!me.admin && <a
             href={viewHashes.apps}
             aria-current={
-              view === "apps" || view === "app" || (view === "app-new" || view === "custom-new")
+              view === "apps" || view === "app" || view === "custom-new"
                 ? "page"
                 : undefined
             }
           >
             <NavIcon path="M3 10l9-7 9 7v10h-6v-7H9v7H3z" />Apps
           </a>}
-          {me.hosted && !hostedAdmin && (
+          {!me.admin && (
             <a href={viewHashes.catalog} aria-current={view === "catalog" ? "page" : undefined}><NavIcon path="M3 3h7v7H3z M14 3h7v7h-7z M3 14h7v7H3z M14 14h7v7h-7z" />Catalog</a>
           )}
-          {me?.admin && (
+          {me.admin && (
             <a
               href={viewHashes["admin-users"]}
-              aria-current={view === "admin-users" || (hostedAdmin && (defaultPage || view === "admin-waitlist")) ? "page" : undefined}
+              aria-current={view === "admin-users" || defaultPage || view === "admin-waitlist" ? "page" : undefined}
             >
               <NavIcon path="M16 21v-2a6 6 0 0 0-12 0v2 M14 7a4 4 0 1 1-8 0 4 4 0 0 1 8 0 M18 5a4 4 0 0 1 0 7 M18 15a5 5 0 0 1 3 5" />Users
             </a>
           )}
-          {hostedAdmin&&<a href={viewHashes["admin-releases"]} aria-current={view==="admin-releases"?"page":undefined}><NavIcon path="M3 7l9-4 9 4-9 4z M3 7v10l9 4 9-4V7 M12 11v10" />Releases</a>}
-          {me?.admin && (
+          {me.admin && <a href={viewHashes["admin-releases"]} aria-current={view === "admin-releases" ? "page" : undefined}><NavIcon path="M3 7l9-4 9 4-9 4z M3 7v10l9 4 9-4V7 M12 11v10" />Releases</a>}
+          {me.admin && (
             <a
               href={viewHashes["admin-nodes"]}
               aria-current={view === "admin-nodes" ? "page" : undefined}
@@ -206,8 +200,8 @@ function Workspace({
             </a>
           )}
           <a href={viewHashes.credits} aria-current={view === "credits" ? "page" : undefined}><NavIcon path="M3 5h18v14H3z M3 10h18 M6 15h4" />Credits</a>
-          {!mobile && me.hosted && !hostedAdmin && <a href={viewHashes.backups} aria-current={view === "backups" ? "page" : undefined}>Backups</a>}
-          {!mobile && !hostedAdmin && <a
+          {!mobile && !me.admin && <a href={viewHashes.backups} aria-current={view === "backups" ? "page" : undefined}>Backups</a>}
+          {!mobile && !me.admin && <a
             href={viewHashes.connect}
             aria-current={view === "connect" ? "page" : undefined}
           >
@@ -230,8 +224,8 @@ function Workspace({
               <h2 id="more-title" tabIndex={-1}>More</h2>
               <button type="button" className="primary" onClick={() => moreSheet.current?.close()}>Done</button>
             </div>
-            {!hostedAdmin && me.hosted && <a href={viewHashes.backups} onClick={() => moreSheet.current?.close()}>Backups</a>}
-            {!hostedAdmin && <a href={viewHashes.connect} aria-current={view === "connect" ? "page" : undefined} onClick={() => moreSheet.current?.close()}>Connect an assistant</a>}
+            {!me.admin && <a href={viewHashes.backups} onClick={() => moreSheet.current?.close()}>Backups</a>}
+            {!me.admin && <a href={viewHashes.connect} aria-current={view === "connect" ? "page" : undefined} onClick={() => moreSheet.current?.close()}>Connect an assistant</a>}
             <button className="secondary" type="button" onClick={() => api.logout()}>Sign out</button>
             {email && <p>{email}</p>}
           </dialog>
@@ -356,7 +350,7 @@ export default function App() {
       </Status>
     );
   }
-  if (options.mode === "email" && (hash === waitlistHash || isWaitlistLeave(hash)))
+  if (hash === waitlistHash || isWaitlistLeave(hash))
     return <Waitlist key={hash} hash={hash} />;
   if (returning)
     return (

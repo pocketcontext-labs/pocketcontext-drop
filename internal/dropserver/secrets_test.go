@@ -97,11 +97,11 @@ func TestSecretSentinel(t *testing.T) {
 		answers = append(answers, r.Raw)
 		return r
 	}
-	if r := call(token, "app.create", map[string]any{"name": "Sentinel", "slug": "sentinel"}); r.Status != 200 {
+	if r := call(token, "developer.create", map[string]any{"name": "Sentinel", "slug": "dev-sentinel"}); r.Status != 200 {
 		t.Fatal(r.Raw)
 	}
 	set := func(auth, name, value string, key ...string) droptest.OpResult {
-		return call(auth, "secret.set", map[string]any{"app": "sentinel", "name": name, "value": value}, key...)
+		return call(auth, "secret.set", map[string]any{"app": "dev-sentinel", "name": name, "value": value}, key...)
 	}
 	for _, r := range []droptest.OpResult{
 		set(token, "API_KEY", sentinel, "retry-1"),
@@ -121,14 +121,14 @@ func TestSecretSentinel(t *testing.T) {
 		set(otherToken, "API_KEY", sentinel),
 		set(owner, "API_KEY", sentinel),
 		set("", "API_KEY", sentinel),
-		call(token, "secret.set", map[string]any{"app": "sentinel", "name": "API_KEY", "value": sentinel, "extra": true}),
+		call(token, "secret.set", map[string]any{"app": "dev-sentinel", "name": "API_KEY", "value": sentinel, "extra": true}),
 	} {
 		if r.Status == 200 {
 			t.Fatalf("accepted: %s", r.Raw)
 		}
 	}
 	// Through MCP (M6 marks the request in-process): set_via mcp.
-	body := fmt.Sprintf(`{"op":"secret.set","input":{"app":"sentinel","name":"FROM_MCP","value":%q}}`, sentinel)
+	body := fmt.Sprintf(`{"op":"secret.set","input":{"app":"dev-sentinel","name":"FROM_MCP","value":%q}}`, sentinel)
 	r := httptest.NewRequest("POST", "https://"+droptest.Domain+dropapi.Route, strings.NewReader(body))
 	r.Host, r.TLS, r.RemoteAddr = droptest.Domain, nil, "198.51.100.200:40000"
 	r.Header.Set("Content-Type", "application/json")
@@ -148,7 +148,7 @@ func TestSecretSentinel(t *testing.T) {
 	dropserver.SetServices(h.App, dropserver.Services{Secrets: h.Secrets})
 	// Every read an account has.
 	for _, op := range []string{"secret.list", "app.get"} {
-		call(token, op, map[string]any{"app": "sentinel"})
+		call(token, op, map[string]any{"app": "dev-sentinel"})
 	}
 	call(token, "app.list", nil)
 	call(owner, "app.list", map[string]any{"all": true})
@@ -159,7 +159,7 @@ func TestSecretSentinel(t *testing.T) {
 	}
 
 	// The control: the store holds the values.
-	nib := h.MustOp(token, "app.get", map[string]any{"app": "sentinel"})["app"].(map[string]any)["nib_app_id"].(string)
+	nib := h.MustOp(token, "app.get", map[string]any{"app": "dev-sentinel"})["app"].(map[string]any)["nib_app_id"].(string)
 	if v, err := h.Secrets.Get(context.Background(), "/drop/apps/"+nib[2:]+"/API_KEY", 1); err != nil || v != sentinel {
 		t.Fatalf("the store does not hold the value: %v", err)
 	}

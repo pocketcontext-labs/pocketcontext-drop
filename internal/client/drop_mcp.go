@@ -247,28 +247,23 @@ func writeSchema(names []string) map[string]any {
 	}
 }
 
-// Official catalog users see the guided operations for official apps. Developer
-// accounts additionally manage their custom apps.
-type mcpProfile struct {
-	role     dropapi.Role
-	official bool
-}
-
-func (p mcpProfile) writeNames() []string {
-	if !p.official {
-		return dropapi.MCPWriteNames(p.role)
+// mcpWriteNames lists the drop_write operations offered to a hosted role.
+// Official catalog users see the guided operations for official apps; developer
+// accounts additionally manage their custom apps; admins see admin operations.
+func mcpWriteNames(role dropapi.Role) []string {
+	if role == dropapi.RoleAdmin {
+		return dropapi.MCPWriteNames(dropapi.RoleAdmin)
 	}
 	names := []string{"catalog.install", "app.resize", "app.upgrade"}
 	for _, spec := range dropapi.Specs() {
-		if p.role == dropapi.RoleDeveloper && (strings.HasPrefix(spec.Name, "developer.") || spec.PrivateOwnerWrite()) && spec.MCP && spec.Allows(p.role) && !slices.Contains(names, spec.Name) {
+		if role == dropapi.RoleDeveloper && (strings.HasPrefix(spec.Name, "developer.") || spec.PrivateOwnerWrite()) && spec.MCP && spec.Allows(role) && !slices.Contains(names, spec.Name) {
 			names = append(names, spec.Name)
 		}
 	}
 	return names
 }
 
-func makeDropMCPServer(api http.Handler, p mcpProfile) *mcp.Server {
-	role := p.role
+func makeDropMCPServer(api http.Handler, role dropapi.Role) *mcp.Server {
 	server := mcp.NewServer(&mcp.Implementation{Name: appconfig.Identity.DisplayName, Version: buildinfo.Version}, &mcp.ServerOptions{
 		Instructions: dropInstructions(role), Capabilities: &mcp.ServerCapabilities{Tools: &mcp.ToolCapabilities{}},
 	})
@@ -278,9 +273,9 @@ func makeDropMCPServer(api http.Handler, p mcpProfile) *mcp.Server {
 		Name: "drop_read", Title: "Read Drop", Description: dropReadDescription(role), InputSchema: readSchema(role),
 		Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true, DestructiveHint: &notDestructive, IdempotentHint: true, OpenWorldHint: &closed},
 	}, false, runDropRead)
-	names := p.writeNames()
+	names := mcpWriteNames(role)
 	description := dropWriteDescription(names)
-	if p.official {
+	if role != dropapi.RoleAdmin {
 		description = "Official apps suspend automatically and wake on HTTP requests. Read the catalog before creating or upgrading one. " + description
 	}
 	addDropTool(server, api, &mcp.Tool{

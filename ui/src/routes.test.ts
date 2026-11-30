@@ -22,7 +22,8 @@ describe("routes", () => {
     expect(viewFromHash("#/admin/nodes")).toBe("admin-nodes");
     expect(viewFromHash("#/admin/other")).toBe("apps");
     expect(viewFromHash("")).toBe("apps");
-    expect(viewFromHash("#/apps/new")).toBe("app-new");
+    expect(viewFromHash("#/catalog")).toBe("catalog");
+    expect(viewFromHash("#/apps/new")).toBe("catalog");
     expect(viewFromHash("#/apps/app000000000001")).toBe("app");
     expect(viewFromHash("#/apps/app000000000001/env")).toBe("app");
     expect(viewFromHash("#/apps/not-an-id")).toBe("apps");

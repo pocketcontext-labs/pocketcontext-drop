@@ -12,7 +12,6 @@ import (
 	"github.com/pocketcontext-labs/pocketcontext-core/appserver"
 
 	"github.com/pocketcontext-labs/pocketcontext-drop/internal/dropapi"
-	"github.com/pocketcontext-labs/pocketcontext-drop/internal/droppolicy"
 )
 
 // Accounts. Drop is invite-only (decision 3): core creates the owner
@@ -53,7 +52,7 @@ func isDeveloper(account *core.Record) bool {
 }
 
 func hostedAdmin(app core.App, record *core.Record) bool {
-	return accountsOf(app).hosted && (isOwner(app, record) || record.GetString("role") == string(dropapi.RoleAdmin))
+	return isOwner(app, record) || record.GetString("role") == string(dropapi.RoleAdmin)
 }
 
 // lowerASCII lower-cases ASCII letters only, as core and SQLite's LOWER do.
@@ -84,13 +83,10 @@ func accountsOf(app core.App) accountsMode {
 }
 
 // adminAddress reports whether an address is made an admin at creation: the
-// hosted owner, or locally the local account.
+// hosted owner.
 func adminAddress(app core.App, email string) bool {
 	mode := accountsOf(app)
-	if mode.hosted {
-		return mode.owner != "" && email == mode.owner
-	}
-	return email == lowerASCII(droppolicy.Identity.LocalAccountEmail)
+	return mode.owner != "" && email == mode.owner
 }
 
 // openInvite returns the open, unexpired invite of a canonical address, or nil.
@@ -194,14 +190,10 @@ func reopenInvites(app core.App, user *core.Record) error {
 	return nil
 }
 
-// ensureOwnerAdmin makes sure the owner (or locally the local account) has
-// role admin, whatever an earlier release or a repair left behind.
+// ensureOwnerAdmin makes sure the owner has role admin, whatever an earlier
+// release or a repair left behind.
 func ensureOwnerAdmin(app core.App) error {
-	mode := accountsOf(app)
-	email := mode.owner
-	if !mode.hosted {
-		email = lowerASCII(droppolicy.Identity.LocalAccountEmail)
-	}
+	email := accountsOf(app).owner
 	if email == "" {
 		return nil
 	}

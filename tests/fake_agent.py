@@ -202,12 +202,12 @@ class FakeAgent:
             need(APP_ID.match(r['appId']) and r['code'] and r['message'] and r['appId'] not in ids, f'rejected entry {r}')
         for a in d['apps']:
             extra = set(a) - APP_KEYS
-            need(extra <= {'crewOwnerEmail', 'signInEmailEnabled', 'managedCrew', 'crewFreshEnrollment', 'crewReplicaBucket', 'awsRegion', 'hookPort', 'replicaSyncSeconds'} and set(a) >= APP_KEYS - {'idleTimeoutMs'}, f'app keys {sorted(a)}')
+            need(extra <= {'crewOwnerEmail', 'signInEmailEnabled', 'managedCrew', 'crewFreshEnrollment', 'crewReplicaBucket', 'awsRegion', 'hookPort', 'replicaSyncSeconds', 'privateRoute', 'localOnly', 'proxyOnly', 'offlineBudgeted', 'grant', 's3Blocked', 'limits'} and set(a) >= APP_KEYS - {'idleTimeoutMs'}, f'app keys {sorted(a)}')
             if 'hookPort' in a:
                 need(type(a['hookPort']) is int and 1 <= a['hookPort'] <= 65535 and a['hookPort'] != a['httpPort'], 'private hooks port')
             if 'replicaSyncSeconds' in a:
                 need(type(a['replicaSyncSeconds']) is int and 1 <= a['replicaSyncSeconds'] <= 300 and a.get('managedCrew') is True, 'Crew replica sync interval')
-            if extra - {'hookPort', 'replicaSyncSeconds'}:
+            if extra - {'hookPort', 'replicaSyncSeconds', 'privateRoute', 'localOnly', 'proxyOnly', 'offlineBudgeted', 'grant', 's3Blocked', 'limits'}:
                 need(isinstance(a.get('crewOwnerEmail'), str) and '@' in a['crewOwnerEmail'], 'Crew owner email')
                 need('signInEmailEnabled' not in a or a['signInEmailEnabled'] is True, 'enabled Crew binding')
             if a.get('managedCrew'):
@@ -219,7 +219,10 @@ class FakeAgent:
             need(a['volume'] == {'volumeId': app_id + '-vol', 'sizeBytes': a['volume']['sizeBytes']}
                  and a['volume']['sizeBytes'] % (1 << 20) == 0, 'volume')
             rel = a['release']
-            need(SHA256.match(rel['sha256']) and rel['s3Key'] == 'releases/' + rel['sha256'] and rel['sizeBytes'] > 0, 'release')
+            if rel.get('privateKey'):
+                need(SHA256.match(rel['sha256']) and rel['s3Key'].startswith('releases/') and SHA256.match(rel['s3Key'][len('releases/'):]) and rel['sizeBytes'] > 0, 'private release')
+            else:
+                need(SHA256.match(rel['sha256']) and rel['s3Key'] == 'releases/' + rel['sha256'] and rel['sizeBytes'] > 0, 'release')
             need(re.match(r'^[a-z][a-z0-9-]{0,31}$', a['executableName']), 'executableName')
             need(type(a['httpPort']) is int and 1 <= a['httpPort'] <= 65535, 'httpPort')
             need(isinstance(a['args'], list) and isinstance(a['env'], dict), 'args and env')
@@ -239,8 +242,11 @@ class FakeAgent:
             need((directory / 'name').read_text(encoding='utf-8').strip() == s['parameter'], 'secret parameter in the store')
             values[s['name']] = (directory / str(s['version'])).read_text(encoding='utf-8')
         blob = (self.fake_aws / 'blobs' / app['release']['s3Key']).read_bytes()
-        need(len(blob) == app['release']['sizeBytes'] and hashlib.sha256(blob).hexdigest() == app['release']['sha256'],
-             'the release in the store matches size and sha256')
+        if app['release'].get('privateKey'):
+            need(len(blob) > app['release']['sizeBytes'], 'the encrypted release in the store is non-empty')
+        else:
+            need(len(blob) == app['release']['sizeBytes'] and hashlib.sha256(blob).hexdigest() == app['release']['sha256'],
+                 'the release in the store matches size and sha256')
         return values
 
     # Report -----------------------------------------------------------------
@@ -256,7 +262,7 @@ class FakeAgent:
                 'state': 'ready', 'message': '', 'reportedAt': '2026-11-20T10:00:00Z',
                 'capacity': {'vcpuCount': 4, 'memoryMib': 8192, 'cacheBytes': 1 << 30},
                 'allocatable': {'vcpuCount': 4, 'memoryMib': 8192, 'cacheBytes': 1 << 30},
-                'versions': {'agent': 'fake', 'firecracker': 'fake', 'guestImage': 'fake', 'zerofs': 'fake'},
+                'versions': {'agent': 'fake', 'firecracker': 'fake', 'guestImage': 'fake', 'zerofs': 'fake', 'customPublicIngress': True},
             },
             'apps': apps,
         }

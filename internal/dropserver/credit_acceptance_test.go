@@ -232,11 +232,8 @@ func TestExistingManagedCrewEntersTrial(t *testing.T) {
 	h := droptest.NewHosted(t, droptest.Options{})
 	h.Invite("legacy-crew@example.test", "developer")
 	token := h.SignIn("legacy-crew@example.test").Token
-	app := appOf(t, h.MustOp(token, "app.create", map[string]any{"name": "Existing Crew", "slug": "existing-crew", "kind": "crew"}))
-	id := app["id"].(string)
-	if r := upload(t, h, uploadLink(t, h, token, id, map[string]any{"activate": true}), droptest.ELF(4096, 1)); r.Status != 200 {
-		t.Fatal(r.Raw)
-	}
+	id := newCrewApp(t, h, token, "existing-crew")
+	seedRelease(t, h, token, id, droptest.ELF(4096, 1), true)
 	node, _, agent := h.Node("legacy-node", hostA)
 	h.MustOp(h.Token(h.Owner()), "placement.set", map[string]any{"app": id, "node": node})
 	before := appRecord(t, h, id)
@@ -333,7 +330,6 @@ func TestExistingManagedCrewEntersTrial(t *testing.T) {
 	if !h.Op(token, "credits.buy", nil, "legacy-pack").Replayed || appRecord(t, h, id).GetInt("deployment_seq") != staged.GetInt("deployment_seq") {
 		t.Fatal("replayed purchase changed the staged deployment")
 	}
-	h.MustOp(token, "release.deploy", map[string]any{"app": id, "release": before.GetString("current_release")})
 	checkStorage(true)
 }
 

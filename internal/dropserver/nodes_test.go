@@ -22,15 +22,12 @@ import (
 
 const hostA, hostB = "host-a-0001", "host-b-0002"
 
-// deployedApp creates an app owned by token's account with a deployed
-// release and returns its id.
+// deployedApp creates a non-private app fixture owned by token's account with
+// a deployed release and returns its id.
 func deployedApp(t *testing.T, h *droptest.Hosted, token, slug string, seed byte) string {
 	t.Helper()
 	app := newApp(t, h, token, slug)
-	path := uploadLink(t, h, token, app, map[string]any{"activate": true})
-	if a := upload(t, h, path, droptest.ELF(4096, seed)); a.Status != http.StatusOK || !a.Result.Deployed {
-		t.Fatalf("upload: %s", a.Raw)
-	}
+	seedRelease(t, h, token, app, droptest.ELF(4096, seed), true)
 	return app
 }
 
@@ -185,13 +182,14 @@ func TestNodeCreateSignInAndSecrets(t *testing.T) {
 }
 
 func TestDesiredSeqBumps(t *testing.T) {
-	h := droptest.NewHosted(t, droptest.Options{})
+	h := droptest.NewHosted(t, droptest.Options{ProbeSocket: droptest.StartFakeProbe(t)})
 	owner := h.Token(h.Owner())
 	_, tokenA := h.User("a@example.test", "developer")
-	n1, _, t1 := h.Node("node-one", hostA)
+	n1, _, t1 := readyBetaNode(t, h, "node-one", hostA)
 	n2, _, _ := h.Node("node-two", hostB)
 	app := deployedApp(t, h, tokenA, "app-one", 1)
 	bare := newApp(t, h, tokenA, "no-release")
+	devApp := newDevApp(t, h, tokenA, "dev-seq-app")
 
 	s1, s2 := seqOf(t, h, n1), seqOf(t, h, n2)
 	step := func(name string, run func(), bump1, bump2 bool) {
@@ -217,21 +215,25 @@ func TestDesiredSeqBumps(t *testing.T) {
 	step("secret set again", op(tokenA, "secret.set", map[string]any{"app": app, "name": "API_TOKEN", "value": "synthetic-2"}), true, false)
 	step("secret delete", op(tokenA, "secret.delete", map[string]any{"app": app, "name": "API_TOKEN"}), true, false)
 	step("unrelated invite", op(owner, "invite.create", map[string]any{"email": "z@example.test"}), false, false)
-	step("upload without activate", func() {
-		path := uploadLink(t, h, tokenA, app, nil)
-		if a := upload(t, h, path, droptest.ELF(4096, 9)); a.Status != 200 {
+	var firstDevRel, secondDevRel string
+	step("upload without deploy", func() {
+		path := uploadLink(t, h, tokenA, devApp, nil)
+		a := upload(t, h, path, droptest.ELF(4096, 9))
+		if a.Status != 200 {
 			t.Fatal(a.Raw)
 		}
+		firstDevRel = a.Result.Release.ID
 	}, false, false)
-	releases := h.MustOp(tokenA, "release.list", map[string]any{"app": app})["releases"].([]any)
-	newest := releases[0].(map[string]any)["id"].(string)
-	step("release.deploy", op(tokenA, "release.deploy", map[string]any{"app": app, "release": newest}), true, false)
-	step("upload with activate", func() {
-		path := uploadLink(t, h, tokenA, app, map[string]any{"activate": true})
-		if a := upload(t, h, path, droptest.ELF(4096, 10)); a.Status != 200 || !a.Result.Deployed {
+	step("developer.deploy first", op(tokenA, "developer.deploy", map[string]any{"app": devApp, "release": firstDevRel}), true, false)
+	step("upload second release", func() {
+		path := uploadLink(t, h, tokenA, devApp, nil)
+		a := upload(t, h, path, droptest.ELF(4096, 10))
+		if a.Status != 200 {
 			t.Fatal(a.Raw)
 		}
-	}, true, false)
+		secondDevRel = a.Result.Release.ID
+	}, false, false)
+	step("developer.deploy second", op(tokenA, "developer.deploy", map[string]any{"app": devApp, "release": secondDevRel}), true, false)
 	step("move to node two: the source stops with a handoff", op(owner, "placement.set", map[string]any{"app": app, "node": n2}), true, false)
 	step("the source's fence commits the move", func() { finishMove(t, h, t1, hostA, app) }, true, true)
 	step("an app without a release moves at once", op(owner, "placement.set", map[string]any{"app": bare, "node": n2}), false, false)
@@ -307,7 +309,7 @@ func TestDesiredDocument(t *testing.T) {
 // newAppPlaced creates an app needing two vCPUs (for the allocatable check).
 func newAppPlaced(t *testing.T, h *droptest.Hosted, token string) string {
 	t.Helper()
-	return appOf(t, h.MustOp(token, "app.create", map[string]any{"name": "Big", "slug": "big-app", "vcpu": 2}))["id"].(string)
+	return newAppWith(t, h, token, "big-app", map[string]any{"name": "Big", "vcpu": 2})
 }
 
 func TestDiskLockedAfterFirstPlacement(t *testing.T) {
@@ -458,8 +460,7 @@ func TestStatusPhases(t *testing.T) {
 		t.Fatalf("%v", s)
 	}
 	wantError(t, h.Op(tokenB, "status", map[string]any{"app": app}), 404, dropapi.CodeNotFound)
-	path := uploadLink(t, h, tokenA, app, map[string]any{"activate": true})
-	upload(t, h, path, droptest.ELF(4096, 3))
+	seedRelease(t, h, tokenA, app, droptest.ELF(4096, 3), true)
 	if s := phase(tokenA); s["phase"] != "unplaced" || s["placed"] != false {
 		t.Fatalf("%v", s)
 	}

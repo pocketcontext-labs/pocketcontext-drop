@@ -34,7 +34,7 @@ func (l BetaLegal) ready() bool {
 // Publish only the complete, approved settings used by the activation hook.
 func registerLegalHeaders(e *core.ServeEvent) {
 	e.Router.BindFunc(func(re *core.RequestEvent) error {
-		if re.Request.Method == http.MethodGet && re.Request.URL.Path == "/api/bundle/auth-mode" && accountsOf(re.App).hosted {
+		if re.Request.Method == http.MethodGet && re.Request.URL.Path == "/api/bundle/auth-mode" {
 			h := re.Response.Header()
 			h.Set("Cache-Control", "no-store")
 			if legal := servicesOf(re.App).BetaLegal; legal.ready() {
@@ -58,7 +58,7 @@ func betaEnabled(app core.App) (bool, error) {
 }
 
 func markBetaEnrollment(app core.App, r *core.Record) error {
-	if !accountsOf(app).hosted || adminAddress(app, lowerASCII(r.Email())) || r.GetString("beta_terms_version") != "" {
+	if adminAddress(app, lowerASCII(r.Email())) || r.GetString("beta_terms_version") != "" {
 		return nil
 	}
 	enabled, err := betaEnabled(app)

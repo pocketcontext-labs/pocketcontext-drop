@@ -94,9 +94,7 @@ def third_party_notices(target):
         if module and not module.get("Main"):
             require("Replace" not in module, "Release dependencies must not use local module replacements")
             modules[module["Path"]] = module
-    sections = ["Drop third-party license and copyright notices\n",
-                "\n--- PocketContext server (vendored in internal/pocketcontext) ---\n\n"
-                + (ROOT / "internal/pocketcontext/LICENSE").read_text(encoding="utf-8")]
+    sections = ["Drop third-party license and copyright notices\n"]
     for name, module in sorted(modules.items()):
         directory = Path(module["Dir"])
         files = legal_files(directory)

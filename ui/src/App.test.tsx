@@ -21,20 +21,19 @@ afterEach(() => {
   localStorage.clear();
 });
 
-it("shows the password sign-in locally until a users session exists, then the reader, and signs out", async () => {
-  vi.spyOn(api, "loginMode").mockResolvedValue({ mode: "password" });
+it("shows email sign-in until a users session exists, then the reader, and signs out", async () => {
   vi.spyOn(dropApi, "listApps").mockResolvedValue(noApps);
   vi.spyOn(api, "watchApps").mockResolvedValue(() => {});
   const refresh = vi.spyOn(api, "refreshSession").mockResolvedValue();
   render(<App />);
-  expect(await screen.findByRole("heading", { name: "Sign in" })).toBeInTheDocument();
+  expect(await screen.findByRole("heading", { name: "Log in to Drop" })).toBeInTheDocument();
   act(() => pb.authStore.save(token, user));
   expect(await screen.findByRole("heading", { name: "Your apps" })).toBeInTheDocument();
   fireEvent.click(screen.getByRole("button", { name: "Account menu" }));
   expect(screen.getByText("owner@example.test")).toBeInTheDocument();
   expect(refresh).toHaveBeenCalled();
   fireEvent.click(screen.getByRole("button", { name: "Sign out" }));
-  expect(await screen.findByRole("heading", { name: "Sign in" })).toBeInTheDocument();
+  expect(await screen.findByRole("heading", { name: "Log in to Drop" })).toBeInTheDocument();
   expect(pb.authStore.token).toBe("");
 });
 
@@ -111,20 +110,22 @@ it("opens the Connect page from its hash", async () => {
   history.replaceState(null, "", "/#/connect");
   pb.authStore.save(token, user);
   vi.spyOn(api, "refreshSession").mockResolvedValue();
-  vi.spyOn(api, "connection").mockResolvedValue({ kind: "local" });
+  vi.spyOn(api, "connection").mockResolvedValue({ kind: "mcp", url: "https://drop.example.test/mcp" });
+  vi.spyOn(api, "connectedApps").mockResolvedValue([]);
   render(<App />);
   expect(await screen.findByRole("heading", { name: "Connect an assistant" })).toBeInTheDocument();
-  expect(await screen.findByText(/hosted Drop only/)).toBeInTheDocument();
+  expect(await screen.findByText("https://drop.example.test/mcp")).toBeInTheDocument();
+  expect(await screen.findByText("No apps connected yet.")).toBeInTheDocument();
 });
 
 it("does not treat another collection's token as a reader session", async () => {
-  vi.spyOn(api, "loginMode").mockResolvedValue({ mode: "password" });
   render(<App />);
   act(() => pb.authStore.save(token, { ...user, collectionName: "_superusers" }));
-  expect(await screen.findByRole("heading", { name: "Sign in" })).toBeInTheDocument();
+  expect(await screen.findByRole("heading", { name: "Log in to Drop" })).toBeInTheDocument();
 });
 
-it("shows admins the Users page and everyone else Not found there", async () => {
+it("shows admins the Users directory and everyone else Not found there", async () => {
+  const apiModule = await import("./dropApi");
   history.replaceState(null, "", "/#/admin/users");
   pb.authStore.save(token, user);
   vi.spyOn(api, "refreshSession").mockResolvedValue();
@@ -133,10 +134,7 @@ it("shows admins the Users page and everyone else Not found there", async () => 
   expect(screen.queryByRole("link", { name: "Users" })).not.toBeInTheDocument();
   cleanup();
   vi.spyOn(dropApi, "me").mockResolvedValue({ ...member, role: "admin", admin: true, owner: true });
-  vi.spyOn(dropApi, "listUsers").mockResolvedValue([
-    { id: user.id, email: user.email, role: "admin", app_quota: 3, suspended: false, owner: true, signed_in: true, invited_by: "", created: "2026-11-19 10:00:00.000Z" },
-  ]);
-  vi.spyOn(dropApi, "listInvites").mockResolvedValue([]);
+  vi.spyOn(apiModule, "op").mockResolvedValue({ users: [], total: 0 });
   const create = vi.spyOn(dropApi, "createInvite").mockResolvedValue({
     invite: { id: "inv000000000001", email: "friend@example.test", role: "user", app_quota: 3, state: "open", invited_by: user.id, expires_at: "2026-11-26 10:00:00.000Z", used_at: "", used_by: "", revoked_at: "", created: "2026-11-19 10:00:00.000Z" },
     sign_in_url: "https://drop.example.test/#/invite?email=friend%40example.test",
@@ -144,11 +142,9 @@ it("shows admins the Users page and everyone else Not found there", async () => 
   render(<App />);
   expect(await screen.findByRole("heading", { name: "Users" })).toBeInTheDocument();
   expect(screen.getByRole("link", { name: "Users" })).toBeInTheDocument();
-  expect(await screen.findByText("No invites yet.")).toBeInTheDocument();
-  // The owner's own role and suspension cannot be changed.
-  expect(screen.getByRole("button", { name: "Suspend" })).toBeDisabled();
+  fireEvent.click(screen.getByRole("button", { name: "Invite someone" }));
   fireEvent.change(screen.getByLabelText("Email"), { target: { value: "friend@example.test" } });
-  fireEvent.click(screen.getByRole("button", { name: "Invite" }));
+  fireEvent.click(screen.getByRole("button", { name: "Create invitation" }));
   expect(await screen.findByText("https://drop.example.test/#/invite?email=friend%40example.test")).toBeInTheDocument();
   expect(create).toHaveBeenCalledWith({ email: "friend@example.test", role: "user" });
 });

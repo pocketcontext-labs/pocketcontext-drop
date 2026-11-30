@@ -15,21 +15,19 @@ import (
 	"github.com/pocketcontext-labs/pocketcontext-drop/internal/dropapi"
 )
 
-// Drop's operations (POST /api/drop/op): accounts and invites for admins, and
-// the generic `op` command. They run against a local project, a hosted server
-// on this machine (through its private socket, as the owner) or, with --url, a
-// forwarded server.
+// Drop's operations (POST /api/drop/op): accounts, invites, apps, nodes,
+// placements, usage and the generic `op` command. They run against a hosted
+// server on this machine through its private socket, as the owner.
 
-// opCommands are the commands that call operations.
-var opCommands = map[string]bool{"invite": true, "user": true, "op": true, "app": true, "secret": true, "release": true, "node": true, "place": true, "usage": true}
-
-// newOpsClient signs in to the project's server as its owner: through the
-// private socket when a hosted server runs (hosted mode has no loopback TCP
-// port), otherwise like every other local command.
+// newOpsClient signs in to the project's hosted server as its owner through
+// the private socket.
 func newOpsClient(p *appserver.Project) (*Client, error) {
 	info, err := appserver.Health(p)
 	if err != nil || !info.Hosted {
-		return New(p)
+		if err != nil {
+			return nil, fail(1, "no hosted Drop server is running for %s: %v", p.DB, err)
+		}
+		return nil, fail(1, "the Drop server for %s is not running in hosted mode", p.DB)
 	}
 	httpClient, err := appserver.LocalHTTPClient(p, 30*time.Second)
 	if err != nil {
@@ -261,9 +259,6 @@ func runApp(c *Client, sub string, a *args) (any, error) {
 	if a.bools["finish-enrollment"] && sub != "set" {
 		return nil, fail(2, "--finish-enrollment is only for app set")
 	}
-	if a.has("kind") && sub != "create" {
-		return nil, fail(2, "--kind is only for app create")
-	}
 	if a.has("sign-in-email") && sub != "set" {
 		return nil, fail(2, "--sign-in-email is only for app set")
 	}
@@ -290,37 +285,10 @@ func runApp(c *Client, sub string, a *args) (any, error) {
 			return nil, err
 		}
 		return c.Op("app.get", dropapi.AppGetInput{App: a.pos[1]}, "")
-	case "create":
-		usage := "app create NAME|- --slug SLUG [--kind ordinary|crew] " + appSettingsUsage
-		if err := a.need(2, usage); err != nil {
-			return nil, err
-		}
-		if !a.has("slug") || a.has("name") {
-			return nil, fail(2, "usage: drop %s", usage)
-		}
-		if err := settingsOK(); err != nil {
-			return nil, err
-		}
-		name, err := readArg(a.pos[1], "the name")
-		if err != nil {
-			return nil, err
-		}
-		fields, err := appSettings(a)
-		if err != nil {
-			return nil, err
-		}
-		if a.has("kind") {
-			fields["kind"] = a.flags["kind"]
-		}
-		fields["name"], fields["slug"] = strings.TrimSpace(string(name)), a.flags["slug"]
-		return typedOp[dropapi.AppCreateInput](c, "app.create", fields)
 	case "set":
 		usage := "app set APP [--name NAME] [--sign-in-email enabled|disabled] [--finish-enrollment] [--replica-sync-interval 10s] " + appSettingsUsage
 		if err := a.need(2, usage); err != nil {
 			return nil, err
-		}
-		if a.has("slug") {
-			return nil, fail(2, "an app's slug cannot change")
 		}
 		if err := settingsOK(); err != nil {
 			return nil, err
@@ -382,7 +350,7 @@ func runApp(c *Client, sub string, a *args) (any, error) {
 		}
 		return c.Op("status", dropapi.StatusInput{App: a.pos[1]}, "")
 	}
-	return nil, fail(2, "usage: drop app list|show|status|create|set|env|start|stop|archive|restore ...")
+	return nil, fail(2, "usage: drop app list|show|status|set|env|start|stop|archive|restore ...")
 }
 
 // maxSecretInput bounds what `secret set` reads from standard input.

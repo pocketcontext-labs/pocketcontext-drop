@@ -8,15 +8,14 @@ import (
 	"github.com/pocketcontext-labs/pocketcontext-core/appserver"
 )
 
-// hostedFlags are the serve options that exist only with --hosted.
+// hostedFlags are the serve options that require --hosted.
 var hostedFlags = []string{"domain", "hosted-http-address", "hosted-proxy-header", "hosted-proxy-networks"}
 var hostedBools = []string{"hosted-init", "hosted-restore", "mcp", "headless"}
 
 // hostedServeOptions validates the serve options and returns the hosted
-// options core needs, or nil for plain local serving. Drop serves people only
-// in hosted mode (several accounts, email sign-in, remote MCP) behind a
-// TLS-terminating proxy; plain `serve` is the local single-account server for
-// developing the reader, on loopback only. Native public HTTPS is not offered.
+// options core needs. Drop serves people only in hosted mode (several
+// accounts, email sign-in, remote MCP) behind a TLS-terminating proxy.
+// Native public HTTPS and plain local single-account serving are not offered.
 // This is the one file that names core's hosted proxy options.
 func hostedServeOptions(a *args) (*appserver.ServeOptions, error) {
 	if !a.bools["hosted"] {
@@ -30,16 +29,10 @@ func hostedServeOptions(a *args) (*appserver.ServeOptions, error) {
 				return nil, fail(2, "--%s requires --hosted", name)
 			}
 		}
-		if a.has("port") {
-			return nil, fail(2, "unknown option --port")
-		}
-		return nil, nil
+		return nil, fail(2, "serve requires --hosted --headless --domain HOST --mcp")
 	}
 	if !a.bools["headless"] || !a.has("domain") || !a.bools["mcp"] {
 		return nil, fail(2, "--hosted requires --headless --domain HOST --mcp")
-	}
-	if a.has("ui-dev") || a.bools["tcp-only"] || a.has("port") {
-		return nil, fail(2, "--hosted cannot be combined with --ui-dev, --tcp-only or --port")
 	}
 	if a.bools["hosted-init"] && a.bools["hosted-restore"] {
 		return nil, fail(2, "--hosted-restore excludes --hosted-init")
@@ -76,16 +69,6 @@ func hostedServeOptions(a *args) (*appserver.ServeOptions, error) {
 		opts.UIDev = upstream
 	}
 	return opts, nil
-}
-
-// ensureLocalTCP starts the server if needed and makes sure its loopback port is
-// open. A running hosted service starts with only its private socket, and the
-// local client and reader use the loopback port.
-func ensureLocalTCP(p *appserver.Project, opts appserver.StartOptions) error {
-	if err := appserver.EnsureRunning(p, opts); err != nil {
-		return err
-	}
-	return appserver.EnableTCP(p)
 }
 
 // smtpVariables are core's hosted SMTP settings (DROP_SMTP_*).

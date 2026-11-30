@@ -42,23 +42,20 @@ type mcpCaller struct {
 }
 
 func newMCPHandler(api http.Handler) http.Handler {
-	servers := make(map[mcpProfile]*mcp.Server)
+	servers := make(map[dropapi.Role]*mcp.Server)
 	for _, role := range []dropapi.Role{dropapi.RoleUser, dropapi.RoleDeveloper, dropapi.RoleAdmin} {
-		for _, official := range []bool{false, true} {
-			profile := mcpProfile{role: role, official: official}
-			servers[profile] = makeDropMCPServer(api, profile)
-		}
+		servers[role] = makeDropMCPServer(api, role)
 	}
 	handler := mcp.NewStreamableHTTPHandler(func(r *http.Request) *mcp.Server {
 		caller, _ := r.Context().Value(mcpRequestContextKey{}).(*mcpCaller)
 		me := mcpAccount(api, caller)
-		profile := mcpProfile{role: dropapi.RoleUser, official: me.OfficialCatalog}
 		if me.Admin {
-			profile = mcpProfile{role: dropapi.RoleAdmin}
-		} else if me.Role == dropapi.RoleDeveloper {
-			profile.role = dropapi.RoleDeveloper
+			return servers[dropapi.RoleAdmin]
 		}
-		return servers[profile]
+		if me.Role == dropapi.RoleDeveloper {
+			return servers[dropapi.RoleDeveloper]
+		}
+		return servers[dropapi.RoleUser]
 	}, &mcp.StreamableHTTPOptions{
 		Stateless: true, JSONResponse: true, MaxRequestBodyBytes: mcpInputLimit, PropagateRequestCancellation: true,
 		// The wrapper below requires the stronger exact-origin boundary and OAuth.

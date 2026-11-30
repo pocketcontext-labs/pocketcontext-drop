@@ -23,9 +23,7 @@ func TestConfirmedAppDeletion(t *testing.T) {
 		app, token string
 		body       []byte
 	}{{app, owner, unique}, {app, owner, common}, {shared, other, common}} {
-		if r := upload(t, h, uploadLink(t, h, f.token, f.app, nil), f.body); r.Status != 200 {
-			t.Fatal(r.Raw)
-		}
+		seedRelease(t, h, f.token, f.app, f.body, false)
 	}
 	for _, id := range []string{app, shared} {
 		if _, err := h.Releases.PutIfAbsent(t.Context(), "d-"+id+"/file", bytes.NewReader(common), int64(len(common)), sha(common)); err != nil {

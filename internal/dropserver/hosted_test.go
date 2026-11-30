@@ -101,11 +101,11 @@ func TestAppRecordsAreReadOnly(t *testing.T) {
 	h := droptest.NewHosted(t, droptest.Options{})
 	owner, ownerToken := h.User("app-owner@example.test", "developer")
 	other, _ := h.User("other@example.test", "developer")
-	created := h.MustOp(ownerToken, "app.create", map[string]any{"name": "Owner app", "slug": "owner-app"})["app"].(map[string]any)
+	created := h.MustOp(ownerToken, "developer.create", map[string]any{"name": "Owner app", "slug": "dev-owner-app"})["app"].(map[string]any)
 	if created["owner"] != owner.Id {
-		t.Fatalf("app.create chose owner %v", created["owner"])
+		t.Fatalf("developer.create chose owner %v", created["owner"])
 	}
-	if r := h.Op(ownerToken, "app.create", map[string]any{"name": "Theirs", "slug": "their-app", "owner": other.Id}); r.Status != 400 {
+	if r := h.Op(ownerToken, "developer.create", map[string]any{"name": "Theirs", "slug": "dev-their-app", "owner": other.Id}); r.Status != 400 {
 		t.Fatalf("an owner field was accepted: %d %s", r.Status, r.Raw)
 	}
 	router := func(method, path, body string) int {

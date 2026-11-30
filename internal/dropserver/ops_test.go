@@ -210,7 +210,10 @@ func TestHostedRoleBoundaries(t *testing.T) {
 	admin := h.Token(h.Owner())
 	member, user := h.User("member@example.test", "user")
 	for _, token := range []string{admin, user} {
-		for _, op := range []string{"app.create", "release.upload_link", "release.deploy", "developer.create", "developer.upload_link", "developer.deploy"} {
+		for _, op := range []string{"app.create", "release.upload_link", "release.deploy"} {
+			wantError(t, h.Op(token, op, nil), 400, "unknown_op")
+		}
+		for _, op := range []string{"developer.create", "developer.upload_link", "developer.deploy"} {
 			wantError(t, h.Op(token, op, nil), 403, "forbidden")
 		}
 	}
@@ -232,9 +235,9 @@ func TestHostedRoleBoundaries(t *testing.T) {
 	}
 }
 func TestAccountWithWorkspacesCannotBecomeAdmin(t *testing.T) {
-	h := droptest.NewHosted(t, droptest.Options{})
+	h := droptest.NewHosted(t, droptest.Options{ProbeSocket: droptest.StartFakeProbe(t)})
 	account, dev := h.User("builder@example.test", "developer")
-	id := newApp(t, h, dev, "existing-app")
+	id := newDevApp(t, h, dev, "dev-existing-app")
 	link := uploadLink(t, h, dev, id, nil)
 	admin := h.Token(h.Owner())
 	wantError(t, h.Op(admin, "user.set", map[string]any{"user": account.Id, "role": "admin"}), 403, "forbidden")

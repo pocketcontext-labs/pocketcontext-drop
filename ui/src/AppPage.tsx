@@ -8,7 +8,6 @@ import {
   type FormEvent,
 } from "react";
 import { api, NAME_LIMIT, validName } from "./api";
-import { NumberInput, type NumberField } from "./AppNew";
 import { formatDate, stateLabels } from "./Apps";
 import {
   dropApi,
@@ -33,6 +32,53 @@ const tabs: { tab: AppTab; label: string }[] = [
   { tab: "env", label: "Env & secrets" },
   { tab: "usage", label: "Usage" },
 ];
+
+/** Number fields of an app with their bounds (internal/appspec). */
+const limits = {
+  idle_timeout_ms: { min: 60000, max: 86400000, label: "Idle timeout (ms)" },
+  vcpu: { min: 1, max: 2, label: "vCPU" },
+  memory_mib: { min: 128, max: 4096, label: "Memory (MiB)" },
+  disk_mib: { min: 256, max: 16384, label: "Disk (MiB)" },
+  hook_port: { min: 0, max: 65535, label: "Hooks port" },
+  http_port: { min: 1, max: 65535, label: "HTTP port" },
+} as const;
+type NumberField = keyof typeof limits;
+
+function NumberInput({
+  field,
+  value,
+  onChange,
+  disabled,
+}: {
+  field: NumberField;
+  value: number;
+  onChange: (value: number) => void;
+  disabled?: boolean;
+}) {
+  const { min, max, label } = limits[field];
+  return (
+    <label>
+      {label}
+      <input
+        type="number"
+        name={field}
+        min={min}
+        max={max}
+        step={1}
+        required
+        disabled={disabled}
+        value={Number.isNaN(value) ? "" : value}
+        onChange={(event) => onChange(event.target.valueAsNumber)}
+      />
+      {field === "hook_port" && <small>0 disables lifecycle hooks.</small>}
+      {field === "http_port" && value > 0 && value < 1024 && (
+        <small>
+          Ports below 1024 require a guest image that permits binding them.
+        </small>
+      )}
+    </label>
+  );
+}
 
 /** An environment or secret name (internal/appspec). */
 const ENV_NAME = /^[A-Z][A-Z0-9_]{0,63}$/;

@@ -40,7 +40,7 @@ func dispatchCommands(t *testing.T) map[string]bool {
 		}
 		return false
 	})
-	if len(keys) < 20 {
+	if len(keys) < 12 {
 		t.Fatalf("found only %d commands in the spec map of commands.go", len(keys))
 	}
 	return keys
@@ -71,7 +71,6 @@ func TestDataHelpDocumentsShapes(t *testing.T) {
 	for command, wants := range map[string][]string{
 		"app":    {`"apps"`, `"quota"`, `"app"`, `"secrets"`, `"deployment_bumped"`, "80", "quota_exceeded", "exit 4"},
 		"secret": {`"secret"`, `"secrets"`, "standard input", "never", "secrets_unavailable"},
-		"search": {`"generation"`, `"apps"`, `"nextOffset"`, "exit 4"},
 		"invite": {`"invite"`, `"sign_in_url"`, `"invites"`, "Drop emails admin invitations", "exit 4"},
 		"user":   {`"users"`, "app_quota", "suspended"},
 		"op":     {"--idempotency-key", "exit 4", "docs/ops.md"},

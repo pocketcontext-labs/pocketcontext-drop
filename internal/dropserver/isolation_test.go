@@ -3,13 +3,15 @@ package dropserver_test
 import (
 	"bufio"
 	"encoding/json"
-	"ganigeorgiev.com/pocketbase/pocketbase/core"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"sync"
 	"testing"
 	"time"
+
+	"ganigeorgiev.com/pocketbase/dbx"
+	"ganigeorgiev.com/pocketbase/pocketbase/core"
 
 	"github.com/pocketcontext-labs/pocketcontext-drop/internal/dropapi"
 	"github.com/pocketcontext-labs/pocketcontext-drop/internal/dropserver"
@@ -156,8 +158,8 @@ func TestUserAndInviteIsolation(t *testing.T) {
 	wantError(t, h.Op(aToken, "invite.revoke", map[string]any{"invite": invite}), 403, "forbidden")
 
 	// Events: an account sees those of its own apps, admins all of them.
-	if n := listCount(t, h, "/api/collections/events/records", aToken); n != 2 {
-		t.Errorf("A lists %d events, want the two of its app", n)
+	if n := listCount(t, h, "/api/collections/events/records", aToken); n != 1 {
+		t.Errorf("A lists %d events, want the one of its app", n)
 	}
 	if n := listCount(t, h, "/api/collections/events/records", bToken); n != 0 {
 		t.Errorf("B lists %d events", n)
@@ -188,14 +190,14 @@ func TestUserAndInviteIsolation(t *testing.T) {
 	}
 }
 
-// createApp creates an app owned by an account through app.create.
+// createApp creates a non-private app fixture owned by an account.
 func createApp(t *testing.T, h *droptest.Hosted, owner, slug string) string {
 	t.Helper()
 	user, err := h.App.FindRecordById("users", owner)
 	if err != nil {
 		t.Fatal(err)
 	}
-	return h.MustOp(h.Token(user), "app.create", map[string]any{"name": slug, "slug": slug})["app"].(map[string]any)["id"].(string)
+	return newApp(t, h, h.Token(user), slug)
 }
 
 // TestAppAndSecretIsolation (plan section 9): users A and B and the owner O,
@@ -207,9 +209,10 @@ func TestAppAndSecretIsolation(t *testing.T) {
 	_, a := h.User("a@example.test", "developer")
 	_, b := h.User("b@example.test", "developer")
 	owner := h.Token(h.Owner())
-	appA := appOf(t, h.MustOp(a, "app.create", map[string]any{"name": "A", "slug": "app-of-a"}))["id"].(string)
-	h.MustOp(b, "app.create", map[string]any{"name": "B", "slug": "app-of-b"})
+	appA := newAppWith(t, h, a, "app-of-a", map[string]any{"name": "A"})
+	appB := newAppWith(t, h, b, "app-of-b", map[string]any{"name": "B"})
 	h.MustOp(a, "secret.set", map[string]any{"app": appA, "name": "TOKEN", "value": "synthetic"})
+	h.MustOp(b, "app.set", map[string]any{"app": appB, "name": "B"})
 
 	// Records API: own apps only; admins all; anonymous none; secret names are
 	// not a public route.
@@ -519,7 +522,7 @@ func TestIsolationMatrix(t *testing.T) {
 	// Operations on B's app: 404 for A, by id and by slug, for every app op.
 	for _, ref := range []string{appB, "app-of-b"} {
 		for op, input := range map[string]map[string]any{
-			"release.list": {}, "release.upload_link": {}, "release.deploy": {"release": releaseB}, "status": {},
+			"release.list": {}, "developer.upload_link": {}, "developer.deploy": {"release": releaseB}, "status": {},
 			"event.list": {}, "app.get": {}, "secret.list": {}, "usage.get": {},
 		} {
 			input["app"] = ref
@@ -527,7 +530,7 @@ func TestIsolationMatrix(t *testing.T) {
 		}
 	}
 	// A deploys B's release on A's own app: the release is not found.
-	wantError(t, h.Op(a, "release.deploy", map[string]any{"app": appA, "release": releaseB}), 404, "not_found")
+	wantError(t, h.Op(a, "developer.deploy", map[string]any{"app": appA, "release": releaseB}), 404, "not_found")
 	// Node and placement operations are admin only.
 	for op, input := range map[string]map[string]any{
 		"node.list": nil, "node.create": {"name": "mine", "host_id": "h-1"}, "node.rotate_secret": {"node": n1},
@@ -712,10 +715,7 @@ func TestRealtimeIsolation(t *testing.T) {
 	clientA.subscribe(t, base, a, append([]string{"apps/" + appB, "users/" + userB.Id}, everything...)...)
 	h.MustOp(b, "app.set", map[string]any{"app": appB, "name": "B renamed"})
 	h.MustOp(b, "secret.set", map[string]any{"app": appB, "name": "TOKEN", "value": "synthetic-b"})
-	path := uploadLink(t, h, b, appB, map[string]any{"activate": true})
-	if u := upload(t, h, path, droptest.ELF(4096, 7)); u.Status != 200 {
-		t.Fatal(u.Raw)
-	}
+	seedRelease(t, h, b, appB, droptest.ELF(4096, 7), true)
 	h.MustOp(owner, "placement.set", map[string]any{"app": appB, "node": n2})
 	nibB := appRecord(t, h, appB).GetString("nib_app_id")
 	depB := nibB + "-dep-" + appRecord(t, h, appB).GetString("deployment_seq")
@@ -770,25 +770,25 @@ func TestCrewSignInProvisioning(t *testing.T) {
 	_, _, nodeB := h.Node("node-two", hostB)
 	create := func(token, slug string) map[string]any {
 		t.Helper()
-		return appOf(t, h.MustOp(token, "app.create", map[string]any{"slug": slug, "name": slug, "kind": "crew"}))
+		return appOf(t, h.MustOp(token, "developer.create", map[string]any{"slug": slug, "name": slug, "kind": "crew"}))
 	}
 	place := func(token, app, node string) {
 		t.Helper()
-		path := uploadLink(t, h, token, app, map[string]any{"activate": true})
-		if a := upload(t, h, path, droptest.ELF(4096, 1)); a.Status != http.StatusOK {
-			t.Fatal(a.Raw)
+		if _, err := h.App.DB().NewQuery("UPDATE apps SET developer_private=0 WHERE id={:id}").Bind(dbx.Params{"id": app}).Execute(); err != nil {
+			t.Fatal(err)
 		}
+		seedRelease(t, h, token, app, droptest.ELF(4096, 1), true)
 		h.MustOp(admin, "placement.set", map[string]any{"app": app, "node": node})
 	}
 	// The hosted owner hasn't signed in yet. An existing account alone is insufficient.
-	wantError(t, h.Op(admin, "app.create", map[string]any{"name": "Pending", "slug": "pending", "kind": "crew"}), 403, "forbidden")
+	wantError(t, h.Op(admin, "developer.create", map[string]any{"name": "Pending", "slug": "pending", "kind": "crew"}), 403, "forbidden")
 	const alice = "alice+crew@example.test"
 	const bob = "bob@example.test"
 	h.Invite(alice, "developer")
 	h.Invite(bob, "developer")
 	a := h.SignIn(alice)
 	b := h.SignIn(bob)
-	ordinary := appOf(t, h.MustOp(a.Token, "app.create", map[string]any{"name": "Ordinary", "slug": "plain-app"}))
+	ordinary := appOf(t, h.MustOp(a.Token, "developer.create", map[string]any{"name": "Ordinary", "slug": "plain-app"}))
 	if ordinary["kind"] != "ordinary" || ordinary["sign_in_email_enabled"] != false || ordinary["crew_owner_email"] != nil {
 		t.Fatal("ordinary app received mail configuration")
 	}
@@ -816,7 +816,7 @@ func TestCrewSignInProvisioning(t *testing.T) {
 		wantError(t, h.Op(a.Token, "app.set", map[string]any{"app": idA, "env": map[string]any{"set": map[string]string{name: "dummy"}}}), 400, "invalid_input")
 	}
 	for _, field := range []string{"crew_owner_email", "recipient", "owner_email"} {
-		wantError(t, h.Op(a.Token, "app.create", map[string]any{"slug": "other", "name": "Other", "kind": "crew", field: bob}), 400, "invalid_input")
+		wantError(t, h.Op(a.Token, "developer.create", map[string]any{"slug": "other", "name": "Other", "kind": "crew", field: bob}), 400, "invalid_input")
 		wantError(t, h.Op(a.Token, "app.set", map[string]any{"app": idA, field: bob}), 400, "invalid_input")
 	}
 	wantError(t, h.Op(a.Token, "app.set", map[string]any{"app": idA, "kind": "ordinary"}), 400, "invalid_input")

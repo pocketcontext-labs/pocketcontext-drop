@@ -42,9 +42,7 @@ describe("requests", () => {
 });
 
 describe("connection", () => {
-  beforeEach(() => vi.spyOn(api, "loginMode").mockResolvedValue({ mode: "email" }));
   it("reads the email sign-in mode without reading X-Drop-Catalog", async () => {
-    vi.restoreAllMocks();
     vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(
       new Response(JSON.stringify({ mode: "email" }), {
         status: 200,
@@ -53,16 +51,14 @@ describe("connection", () => {
     );
     expect(await api.loginMode()).toEqual({ mode: "email" });
   });
+  it("refuses non-email sign-in modes", async () => {
+    vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(json({ mode: "password" }));
+    await expect(api.loginMode()).rejects.toThrow(/sign-in options/i);
+  });
   it("reads the MCP endpoint from the protected resource document", async () => {
     const resource = `https://${location.host}/mcp`;
     vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(json({ resource }));
     expect(await connection()).toEqual({ kind: "mcp", url: resource });
-  });
-  it("is local on the password-only local server, without asking for MCP", async () => {
-    vi.spyOn(api, "loginMode").mockResolvedValue({ mode: "password" });
-    const fetch = vi.spyOn(globalThis, "fetch");
-    expect(await connection()).toEqual({ kind: "local" });
-    expect(fetch).not.toHaveBeenCalled();
   });
   it("refuses a hosted origin without MCP", async () => {
     vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(new Response("", { status: 404 }));

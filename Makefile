@@ -4,16 +4,13 @@ VERSION ?= $(shell git describe --always --dirty 2>/dev/null || echo dev)
 LDFLAGS := -s -w -X github.com/pocketcontext-labs/pocketcontext-drop/internal/buildinfo.Version=$(VERSION)
 GOBUILD := go build -trimpath -tags $(TAGS) -ldflags "$(LDFLAGS)"
 
-.PHONY: ui dev build test names identity e2e
+.PHONY: ui build test names identity e2e
 ui:
 	cd ui && pnpm install --frozen-lockfile && pnpm build
-dev:
-	node scripts/dev.mjs --db "$(DB)"
 build:
 	CGO_ENABLED=1 $(GOBUILD) -o bin/drop ./cmd/drop
 test:
 	CGO_ENABLED=1 go test -tags $(TAGS) ./...
-	node --test tests/dev_launcher.test.mjs
 	python3 -B -m unittest discover -s tests -p 'test_*.py'
 # The repository and the binary must not contain the retired product name.
 names: build

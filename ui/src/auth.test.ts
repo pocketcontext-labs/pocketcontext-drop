@@ -10,16 +10,16 @@ function deferred<T>() {
   const promise = new Promise<T>(done => { resolve = done; });
   return { promise, resolve };
 }
-function pendingPassword() {
+function pendingEmailLogin() {
   const pending = deferred<RecordAuthResponse>();
-  // Actual SDK clients and isolated stores; delay only the password boundary.
-  const password = vi.spyOn(servicePrototype, "authWithPassword").mockImplementation(function (this: { client: PocketBase }) {
+  // Actual SDK clients and isolated stores; delay only the OTP boundary.
+  const otp = vi.spyOn(servicePrototype, "authWithOTP").mockImplementation(function (this: { client: PocketBase }) {
     return pending.promise.then(result => {
       this.client.authStore.save(result.token, result.record);
       return result;
     });
   });
-  return { ...pending, password };
+  return { ...pending, otp };
 }
 beforeEach(async () => {
   vi.resetModules();
@@ -33,8 +33,8 @@ afterEach(() => {
 });
 describe("sign-in completion fences", () => {
   it.each(["cancel", "logout"])("cannot persist a delayed SDK result after %s", async action => {
-    const pending = pendingPassword();
-    const attempt = api.loginPassword("synthetic-password");
+    const pending = pendingEmailLogin();
+    const attempt = api.loginEmail("otp000000000001", "12345678");
     const rejected = expect(attempt).rejects.toThrow(/cancel/i);
     if (action === "logout") api.logout();
     else api.cancelLogin();
@@ -45,8 +45,8 @@ describe("sign-in completion fences", () => {
     expect(localStorage.getItem(key)).toBeNull();
   });
   it("does not replace an account that signed in while the attempt was pending", async () => {
-    const pending = pendingPassword();
-    const attempt = api.loginPassword("synthetic-password");
+    const pending = pendingEmailLogin();
+    const attempt = api.loginEmail("otp000000000001", "12345678");
     const other = { ...record, id: "user00000000002" };
     api.pb.authStore.save("other-token", other);
     pending.resolve({ token, record });
@@ -55,8 +55,8 @@ describe("sign-in completion fences", () => {
     expect(api.pb.authStore.token).toBe("other-token");
   });
   it.each([null, key])("cancels an anonymous pending attempt on another tab’s logout (%s)", async storageKey => {
-    const pending = pendingPassword();
-    const attempt = api.loginPassword("synthetic-password");
+    const pending = pendingEmailLogin();
+    const attempt = api.loginEmail("otp000000000001", "12345678");
     const rejected = expect(attempt).rejects.toThrow(/cancel/i);
     window.dispatchEvent(new StorageEvent("storage", { key: storageKey, storageArea: localStorage }));
     await rejected;
@@ -72,7 +72,7 @@ describe("SDK browser auth storage", () => {
     vi.resetModules(); api = await import("./api");
     expect(api.pb.authStore.token).toBe("");
   });
-  it("uses the named LocalAuthStore that the single-use sign-in page writes", async () => {
+  it("uses the named LocalAuthStore across reloads", async () => {
     localStorage.setItem(key, JSON.stringify({ token, record }));
     vi.resetModules(); api = await import("./api");
     expect(api.pb.authStore).toBeInstanceOf(LocalAuthStore);
@@ -100,59 +100,52 @@ describe("SDK browser auth storage", () => {
   });
 });
 
-describe("password and competing attempts", () => {
-  it("persists password login to the project's account without opening a popup", async () => {
-    const password = vi.spyOn(servicePrototype, "authWithPassword").mockResolvedValue({ token, record });
-    await api.loginPassword("synthetic-password");
-    expect(password).toHaveBeenCalledWith(api.ACCOUNT_EMAIL, "synthetic-password");
+describe("email sign-in and competing attempts", () => {
+  it("persists email link login without opening a popup", async () => {
+    const otp = vi.spyOn(servicePrototype, "authWithOTP").mockResolvedValue({ token, record });
+    await api.loginEmail("otp000000000001", "12345678", "v1");
+    expect(otp).toHaveBeenCalledWith("otp000000000001", "12345678", { headers: { "X-Drop-Accept-Terms": "v1" } });
     expect(window.open).not.toHaveBeenCalled();
     expect(api.pb.authStore.token).toBe(token);
     expect(JSON.parse(localStorage.getItem(key)!)).toMatchObject({ token, record });
   });
   it("keeps the newer identity after a superseded attempt completes", async () => {
-    const first = pendingPassword();
-    const attempt = api.loginPassword("synthetic-password");
+    const first = pendingEmailLogin();
+    const attempt = api.loginEmail("otp000000000001", "12345678");
     const rejected = expect(attempt).rejects.toThrow(/cancel/i);
     const other = { ...record, id: "user00000000002" };
-    first.password.mockResolvedValueOnce({ token, record: other });
-    await api.loginPassword("synthetic-password"); await rejected;
+    first.otp.mockResolvedValueOnce({ token, record: other });
+    await api.loginEmail("otp000000000002", "87654321"); await rejected;
     first.resolve({ token, record }); await first.promise; await Promise.resolve();
     expect(api.pb.authStore.record?.id).toBe(other.id);
   });
   it("reports a failed sign-in without storing a session", async () => {
-    vi.spyOn(servicePrototype, "authWithPassword").mockRejectedValue(new Error("Failed to authenticate."));
-    await expect(api.loginPassword("wrong")).rejects.toThrow("Failed to authenticate.");
+    vi.spyOn(servicePrototype, "authWithOTP").mockRejectedValue(new Error("Failed to authenticate."));
+    await expect(api.loginEmail("otp000000000001", "wrong")).rejects.toThrow("Failed to authenticate.");
     expect(api.pb.authStore.token).toBe("");
   });
 });
 
-describe("one-time sign-in codes", () => {
-  it("redeems a code on the isolated client and saves its session", async () => {
+describe("email sign-in codes", () => {
+  it("redeems a 6-digit code on the isolated client and saves its session", async () => {
     const send = vi.spyOn(PocketBase.prototype, "send").mockResolvedValue({ token, record });
-    await api.loginCode("  0123456789abcdef0123  ");
-    expect(send).toHaveBeenCalledWith("/api/bundle/redeem", { method: "POST", body: { code: "0123456789abcdef0123" } });
+    await api.loginEmailCode("otp000000000001", "123456", "v1");
+    expect(send).toHaveBeenCalledWith("/api/collections/users/auth-with-otp-code", {
+      method: "POST",
+      body: { otpId: "otp000000000001", code: "123456" },
+      headers: { "X-Drop-Accept-Terms": "v1" },
+    });
     expect(api.pb.authStore.token).toBe(token);
     expect(JSON.parse(localStorage.getItem(key)!)).toMatchObject({ token, record });
   });
-  it("accepts a pasted sign-in link and uses only its fragment", async () => {
-    const send = vi.spyOn(PocketBase.prototype, "send").mockResolvedValue({ token, record });
-    await api.loginCode("http://127.0.0.1:8100/bundle/login#abcdef0123456789");
-    expect(send.mock.calls[0][1]?.body).toEqual({ code: "abcdef0123456789" });
-  });
-  it("refuses malformed codes before any request", async () => {
-    const send = vi.spyOn(PocketBase.prototype, "send");
-    await expect(api.loginCode("not a code")).rejects.toThrow(/exactly/);
-    await expect(api.loginCode("short")).rejects.toThrow(/exactly/);
-    expect(send).not.toHaveBeenCalled();
-  });
   it("does not store a session for a used or expired code", async () => {
     vi.spyOn(PocketBase.prototype, "send").mockRejectedValue(Object.assign(new Error("This sign-in code is used or expired."), { status: 401 }));
-    await expect(api.loginCode("0123456789abcdef")).rejects.toThrow(/used or expired/);
+    await expect(api.loginEmailCode("otp000000000001", "123456")).rejects.toThrow(/used or expired/);
     expect(api.pb.authStore.token).toBe("");
   });
   it("rejects an identity from another collection", async () => {
     vi.spyOn(PocketBase.prototype, "send").mockResolvedValue({ token, record: { ...record, collectionName: "_superusers" } });
-    await expect(api.loginCode("0123456789abcdef")).rejects.toThrow(/identity/);
+    await expect(api.loginEmailCode("otp000000000001", "123456")).rejects.toThrow(/identity/);
     expect(api.pb.authStore.token).toBe("");
   });
 });

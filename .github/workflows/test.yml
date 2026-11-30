@@ -40,8 +40,6 @@ jobs:
           grep -Eq '^[[:space:]]*github.com/pocketcontext-labs/pocketcontext-core v[0-9]+\.[0-9]+\.[0-9]+$' go.mod
           go mod download github.com/pocketcontext-labs/pocketcontext-core
           diff build-tags.txt "$(go list -m -f '{{.Dir}}' github.com/pocketcontext-labs/pocketcontext-core)/build-tags.txt"
-      - name: Development launcher tests
-        run: node --test tests/dev_launcher.test.mjs
       - name: Unit tests
         run: CGO_ENABLED=1 go test -tags "$(cat build-tags.txt)" ./...
       - name: Python unit tests (release script, leak scan)
@@ -65,12 +63,10 @@ jobs:
             test "$(GOOS=$os go list -f '{{join .GoFiles " "}}' ./cmd/drop)" = main_other.go
             ! GOOS=$os go list -deps ./cmd/drop | grep -q pocketcontext-drop/internal
           done
-      - name: Development reader browser regression
+      - name: Hosted browser regression
         run: |
           pnpm --dir ui exec playwright install --with-deps chromium
           pnpm --dir ui test:beta-browser
-          node tests/ui_dev_browser.mjs --binary "$EXE"
-          node tests/reader_ui_browser.mjs --binary "$EXE"
           DROP_TEST_BROWSER=1 go test -tags "$(cat build-tags.txt)" -run "^(TestTenantReader|TestOfficialBrowser)$" -count=1 ./tests ./internal/dropserver
       - name: Name check of the repository and binary
         run: python3 tests/name_check.py --binary "$EXE"

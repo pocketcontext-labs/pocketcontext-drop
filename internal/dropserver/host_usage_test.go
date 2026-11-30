@@ -126,14 +126,10 @@ func TestHostLimitsInDesired(t *testing.T) {
 	const alice = "alice@example.test"
 	h.Invite(alice, "developer")
 	a := h.SignIn(alice).Token
-	crew := appOf(t, h.MustOp(a, "app.create", map[string]any{"name": "Crew", "slug": "crew-app", "kind": "crew"}))
+	id := newCrewApp(t, h, a, "crew-app")
 	plain := deployedApp(t, h, a, "plain-app", 2)
-	id := crew["id"].(string)
 	n1, _, token := h.Node("node-one", hostA)
-	path := uploadLink(t, h, a, id, map[string]any{"activate": true})
-	if up := upload(t, h, path, droptest.ELF(4096, 1)); up.Status != 200 {
-		t.Fatal(up.Raw)
-	}
+	seedRelease(t, h, a, id, droptest.ELF(4096, 1), true)
 	h.MustOp(owner, "placement.set", map[string]any{"app": id, "node": n1})
 	h.MustOp(owner, "placement.set", map[string]any{"app": plain, "node": n1})
 	d, _ := desired(t, h, token)
@@ -144,7 +140,7 @@ func TestHostLimitsInDesired(t *testing.T) {
 		}
 		return out
 	}
-	nib := crew["nib_app_id"].(string)
+	nib := appRecord(t, h, id).GetString("nib_app_id")
 	got := limitsOf(d)
 	if l := got[nib]; l == nil || l.StoredBytesQuota != 10<<30 || l.MonthlyBytesOut != 20<<30 || l.RPS != 0 || l.MaxObjectBytes != 0 {
 		t.Fatalf("crew limits %+v", l)

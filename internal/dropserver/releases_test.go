@@ -15,15 +15,146 @@ import (
 	"testing"
 	"time"
 
+	"ganigeorgiev.com/pocketbase/dbx"
+	"ganigeorgiev.com/pocketbase/pocketbase/core"
+
+	"github.com/pocketcontext-labs/pocketcontext-drop/internal/appspec"
 	"github.com/pocketcontext-labs/pocketcontext-drop/internal/awsx"
 	"github.com/pocketcontext-labs/pocketcontext-drop/internal/dropapi"
+	"github.com/pocketcontext-labs/pocketcontext-drop/internal/dropserver"
 	"github.com/pocketcontext-labs/pocketcontext-drop/internal/droptest"
 )
 
-// newApp creates an app with an account's token and returns its id.
+// newAppWith creates a non-private platform app fixture (developer_private=false)
+// owned by token's account and returns its id.
+func newAppWith(t *testing.T, h *droptest.Hosted, token, slug string, fields map[string]any) string {
+	t.Helper()
+	me := h.MustOp(token, "me", nil)
+	col, err := h.App.FindCachedCollectionByNameOrId("apps")
+	if err != nil {
+		t.Fatal(err)
+	}
+	app := core.NewRecord(col)
+	app.Id = core.GenerateDefaultRandomId()
+	nib := appspec.AppID(app.Id)
+	app.Set("owner", me["id"].(string))
+	app.Set("name", slug)
+	app.Set("slug", slug)
+	app.Set("nib_app_id", nib)
+	app.Set("volume_id", appspec.VolumeID(nib))
+	app.Set("hostname", slug+"."+droptest.AppDomain)
+	app.Set("desired_state", appspec.StateOnRequest)
+	app.Set("start_state", appspec.StateOnRequest)
+	app.Set("idle_timeout_ms", appspec.DefaultIdleMs)
+	app.Set("vcpu", appspec.DefaultVCPU)
+	app.Set("memory_mib", appspec.DefaultMemoryMiB)
+	app.Set("disk_mib", appspec.DefaultDiskMiB)
+	app.Set("http_port", appspec.DefaultPort)
+	app.Set("hook_port", 0)
+	app.Set("executable_name", appspec.DefaultExecutable)
+	app.Set("args", []string{})
+	app.Set("env", map[string]string{})
+	app.Set("health_kind", appspec.HealthTCP)
+	app.Set("health_path", "")
+	app.Set("deployment_seq", 1)
+	for k, v := range fields {
+		app.Set(k, v)
+	}
+	if err := h.App.Save(app); err != nil {
+		t.Fatal(err)
+	}
+	return app.Id
+}
+
+// newApp creates a non-private app fixture owned by token's account and returns its id.
 func newApp(t *testing.T, h *droptest.Hosted, token, slug string) string {
 	t.Helper()
-	return appOf(t, h.MustOp(token, "app.create", map[string]any{"name": slug, "slug": slug}))["id"].(string)
+	return newAppWith(t, h, token, slug, nil)
+}
+
+// newCrewApp creates a non-private managed Crew app fixture owned by token's account.
+func newCrewApp(t *testing.T, h *droptest.Hosted, token, slug string) string {
+	t.Helper()
+	me := h.MustOp(token, "me", nil)
+	return newAppWith(t, h, token, slug, map[string]any{
+		"executable_name":       "crew",
+		"hook_port":             8081,
+		"crew_owner_email":      me["email"].(string),
+		"sign_in_email_enabled": true,
+		"crew_enrollment":       "fresh",
+		"replica_sync_seconds":  appspec.DefaultReplicaSyncSeconds,
+	})
+}
+
+// seedRelease stores body in h.Releases, records a release row for appID, and
+// optionally makes it the current release and bumps desired_seq on placed nodes.
+func seedRelease(t *testing.T, h *droptest.Hosted, token, appID string, body []byte, activate bool) string {
+	t.Helper()
+	me := h.MustOp(token, "me", nil)
+	digest := sha(body)
+	key := "releases/" + digest
+	if h.Releases != nil {
+		if _, err := h.Releases.PutIfAbsent(t.Context(), key, bytes.NewReader(body), int64(len(body)), digest); err != nil {
+			t.Fatal(err)
+		}
+	}
+	rel, err := h.App.FindFirstRecordByFilter("releases", "app = {:app} && sha256 = {:sha}", dbx.Params{"app": appID, "sha": digest})
+	if err != nil {
+		col, err := h.App.FindCachedCollectionByNameOrId("releases")
+		if err != nil {
+			t.Fatal(err)
+		}
+		rel = core.NewRecord(col)
+		rel.Set("app", appID)
+		rel.Set("sha256", digest)
+		rel.Set("size_bytes", len(body))
+		rel.Set("s3_key", key)
+		rel.Set("created_by", me["id"].(string))
+		if err := h.App.Save(rel); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if activate {
+		app, err := h.App.FindRecordById("apps", appID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if app.GetString("current_release") != rel.Id {
+			app.Set("current_release", rel.Id)
+			if err := dropserver.BumpDeploymentForTest(h.App, app); err != nil {
+				t.Fatal(err)
+			}
+			if err := h.App.Save(app); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := h.App.DB().NewQuery(`UPDATE nodes SET desired_seq = desired_seq + 1
+				WHERE id IN (SELECT node FROM placements WHERE app = {:a} UNION SELECT moving_to FROM placements WHERE app = {:a} AND moving_to != '')`).
+				Bind(dbx.Params{"a": appID}).Execute(); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	return rel.Id
+}
+
+// newDevApp creates a private developer custom app through developer.create.
+func newDevApp(t *testing.T, h *droptest.Hosted, token, slug string) string {
+	t.Helper()
+	return appOf(t, h.MustOp(token, "developer.create", map[string]any{"name": slug, "slug": slug}))["id"].(string)
+}
+
+// readyBetaNode creates a node in the beta pool that supports custom public ingress
+// and reports ready so developer.deploy can place custom apps on it.
+func readyBetaNode(t *testing.T, h *droptest.Hosted, name, hostID string) (id, password, token string) {
+	t.Helper()
+	id, password, token = h.Node(name, hostID)
+	h.MustOp(h.Token(h.Owner()), "node.set_pool", map[string]any{"node": id, "pool": "beta"})
+	ready := reportOf(hostID)
+	ready["nibrunner"].(map[string]any)["versions"].(map[string]any)[dropapi.CustomPublicIngress] = true
+	if code, body := report(t, h, token, ready); code != 200 {
+		t.Fatalf("readyBetaNode report %d %v", code, body)
+	}
+	return id, password, token
 }
 
 func sha(b []byte) string {
@@ -31,7 +162,7 @@ func sha(b []byte) string {
 	return hex.EncodeToString(sum[:])
 }
 
-// uploadLink asks for an upload link and returns its path, checking the
+// uploadLink asks for a developer upload link and returns its path, checking the
 // shape of the answer.
 func uploadLink(t *testing.T, h *droptest.Hosted, token, app string, extra map[string]any) string {
 	t.Helper()
@@ -39,7 +170,7 @@ func uploadLink(t *testing.T, h *droptest.Hosted, token, app string, extra map[s
 	for k, v := range extra {
 		input[k] = v
 	}
-	link := h.MustOp(token, "release.upload_link", input)
+	link := h.MustOp(token, "developer.upload_link", input)
 	path, _ := link["path"].(string)
 	if !strings.HasPrefix(path, dropapi.UploadRoutePrefix) || !dropapi.UploadTokenPattern.MatchString(strings.TrimPrefix(path, dropapi.UploadRoutePrefix)) {
 		t.Fatalf("link path %q", path)
@@ -83,47 +214,51 @@ func wantUploadError(t *testing.T, a uploadAnswer, status int, code string) {
 	}
 }
 
-// TestReleaseUploadAndDeploy: a link takes one upload, the bytes land at
-// releases/<sha256> in the store, a second upload of the same bytes reuses
-// the release, activate and release.deploy set the current release and bump
-// the deployment, and neither the token nor the URL is kept anywhere.
+// TestReleaseUploadAndDeploy: a link takes one upload, encrypted bytes land in
+// the store, a second upload of the same bytes reuses the release,
+// developer.deploy places the app, sets the current release and bumps the
+// deployment, and neither the token nor the URL is kept anywhere.
 func TestReleaseUploadAndDeploy(t *testing.T) {
-	h := droptest.NewHosted(t, droptest.Options{})
+	h := droptest.NewHosted(t, droptest.Options{ProbeSocket: droptest.StartFakeProbe(t)})
+	readyBetaNode(t, h, "dev-node", hostA)
 	user, token := h.User("user@example.test", "developer")
-	app := newApp(t, h, token, "hello")
-	empty := h.MustOp(token, "release.list", map[string]any{"app": "hello"})
+	app := newDevApp(t, h, token, "dev-hello")
+	empty := h.MustOp(token, "release.list", map[string]any{"app": "dev-hello"})
 	if len(empty["releases"].([]any)) != 0 || empty["current_release"] != "" {
 		t.Fatalf("new app releases %v", empty)
 	}
 
-	if link := h.MustOp(token, "release.upload_link", map[string]any{"app": "hello"}); num(link["max_bytes"]) != dropapi.MaxReleaseBytes {
+	if link := h.MustOp(token, "developer.upload_link", map[string]any{"app": "dev-hello"}); num(link["max_bytes"]) != dropapi.MaxReleaseBytes {
 		t.Fatalf("max_bytes %v", link["max_bytes"])
 	}
-	path := uploadLink(t, h, token, "hello", map[string]any{"note": "  first build  "})
+	wantError(t, h.Op(token, "developer.upload_link", map[string]any{"app": "dev-hello", "activate": true}), 400, dropapi.CodeInvalidInput)
+	path := uploadLink(t, h, token, "dev-hello", map[string]any{"note": "  first build  "})
 	first := droptest.ELF(4096, 1)
 	a := upload(t, h, path, first)
 	if a.Status != 200 || !a.Result.Created || a.Result.Deployed || a.Result.Release.SHA256 != sha(first) ||
-		a.Result.Release.S3Key != "releases/"+sha(first) || a.Result.Release.SizeBytes != 4096 || a.Result.Release.Note != "first build" ||
+		a.Result.Release.S3Key == "releases/"+sha(first) || !strings.HasPrefix(a.Result.Release.S3Key, "releases/") ||
+		a.Result.Release.SizeBytes != 4096 || a.Result.Release.Note != "first build" ||
 		a.Result.Release.App != app || a.Result.Release.CreatedBy != user.Id || a.Result.Release.Current || a.Result.DeploymentID != "d-"+app+"-dep-1" {
 		t.Fatalf("first upload %d %s", a.Status, a.Raw)
 	}
-	info, err := h.Releases.Head(context.Background(), "releases/"+sha(first))
-	if err != nil || info.Size != 4096 || info.SHA256 != sha(first) {
-		t.Fatalf("store head %+v %v", info, err)
+	if _, err := h.Releases.Head(context.Background(), a.Result.Release.S3Key); err != nil {
+		t.Fatalf("encrypted object missing: %v", err)
+	}
+	if _, err := h.Releases.Head(context.Background(), "releases/"+sha(first)); err == nil {
+		t.Fatal("plaintext object should not be stored for private developer release")
 	}
 	wantUploadError(t, upload(t, h, path, first), 404, dropapi.CodeUploadLinkInvalid)
 
 	// The same bytes again: the app's release is reused, the link still used.
-	again := upload(t, h, uploadLink(t, h, token, "hello", nil), first)
+	again := upload(t, h, uploadLink(t, h, token, "dev-hello", nil), first)
 	if again.Status != 200 || again.Result.Created || again.Result.Release.ID != a.Result.Release.ID {
 		t.Fatalf("second upload %s", again.Raw)
 	}
-	// Another app of the same account with the same bytes gets its own row,
-	// sharing the stored object.
-	other := newApp(t, h, token, "hello-two")
-	shared := upload(t, h, uploadLink(t, h, token, "hello-two", nil), first)
-	if shared.Status != 200 || !shared.Result.Created || shared.Result.Release.App != other || shared.Result.Release.S3Key != a.Result.Release.S3Key {
-		t.Fatalf("shared upload %s", shared.Raw)
+	// Another app of the same account with the same bytes gets its own row and its own encrypted object.
+	other := newDevApp(t, h, token, "dev-hello-two")
+	shared := upload(t, h, uploadLink(t, h, token, "dev-hello-two", nil), first)
+	if shared.Status != 200 || !shared.Result.Created || shared.Result.Release.App != other || shared.Result.Release.S3Key == a.Result.Release.S3Key {
+		t.Fatalf("other app upload %s", shared.Raw)
 	}
 
 	for _, e := range events(t, h, "release.upload") {
@@ -131,40 +266,43 @@ func TestReleaseUploadAndDeploy(t *testing.T) {
 			t.Fatal("upload audit contains global object status")
 		}
 	}
-	// activate deploys the new release.
+	// Upload a second release and deploy it with developer.deploy.
 	second := droptest.ELF(8192, 2)
-	activated := upload(t, h, uploadLink(t, h, token, "hello", map[string]any{"activate": true}), second)
-	if activated.Status != 200 || !activated.Result.Created || !activated.Result.Deployed || !activated.Result.Release.Current ||
-		activated.Result.DeploymentID != "d-"+app+"-dep-2" {
-		t.Fatalf("activated upload %s", activated.Raw)
+	secondUpload := upload(t, h, uploadLink(t, h, token, "dev-hello", nil), second)
+	if secondUpload.Status != 200 || !secondUpload.Result.Created || secondUpload.Result.Deployed {
+		t.Fatalf("second upload %s", secondUpload.Raw)
 	}
-	got := appOf(t, h.MustOp(token, "app.get", map[string]any{"app": "hello"}))
-	if got["current_release"] != activated.Result.Release.ID || num(got["deployment_seq"]) != 2 {
-		t.Fatalf("app after activate %v", got)
+	deployed := h.MustOp(token, "developer.deploy", map[string]any{"app": "dev-hello", "release": secondUpload.Result.Release.ID})
+	if deployed["deployment_bumped"] != true || deployed["deployment_id"] != "d-"+app+"-dep-2" || appOf(t, deployed)["current_release"] != secondUpload.Result.Release.ID {
+		t.Fatalf("deploy second %v", deployed)
 	}
-	list := h.MustOp(token, "release.list", map[string]any{"app": "hello"})
+	got := appOf(t, h.MustOp(token, "app.get", map[string]any{"app": "dev-hello"}))
+	if got["current_release"] != secondUpload.Result.Release.ID || num(got["deployment_seq"]) != 2 {
+		t.Fatalf("app after deploy %v", got)
+	}
+	list := h.MustOp(token, "release.list", map[string]any{"app": "dev-hello"})
 	releases := list["releases"].([]any)
-	if len(releases) != 2 || list["current_release"] != activated.Result.Release.ID ||
-		releases[0].(map[string]any)["id"] != activated.Result.Release.ID || releases[0].(map[string]any)["current"] != true ||
+	if len(releases) != 2 || list["current_release"] != secondUpload.Result.Release.ID ||
+		releases[0].(map[string]any)["id"] != secondUpload.Result.Release.ID || releases[0].(map[string]any)["current"] != true ||
 		releases[1].(map[string]any)["current"] != false {
 		t.Fatalf("release list %v", list)
 	}
 
-	// release.deploy back to the first release bumps; deploying it again does not.
-	back := h.MustOp(token, "release.deploy", map[string]any{"app": "hello", "release": a.Result.Release.ID})
+	// developer.deploy back to the first release bumps; deploying it again does not.
+	back := h.MustOp(token, "developer.deploy", map[string]any{"app": "dev-hello", "release": a.Result.Release.ID})
 	if back["deployment_bumped"] != true || back["deployment_id"] != "d-"+app+"-dep-3" || appOf(t, back)["current_release"] != a.Result.Release.ID {
 		t.Fatalf("deploy %v", back)
 	}
-	same := h.MustOp(token, "release.deploy", map[string]any{"app": "hello", "release": a.Result.Release.ID})
+	same := h.MustOp(token, "developer.deploy", map[string]any{"app": "dev-hello", "release": a.Result.Release.ID})
 	if same["deployment_bumped"] != false || same["deployment_id"] != "d-"+app+"-dep-3" {
 		t.Fatalf("deploy again %v", same)
 	}
 	// A release of another app, or no release, is a 404.
-	wantError(t, h.Op(token, "release.deploy", map[string]any{"app": "hello", "release": shared.Result.Release.ID}), 404, dropapi.CodeNotFound)
-	wantError(t, h.Op(token, "release.deploy", map[string]any{"app": "hello", "release": "nope"}), 404, dropapi.CodeNotFound)
+	wantError(t, h.Op(token, "developer.deploy", map[string]any{"app": "dev-hello", "release": shared.Result.Release.ID}), 404, dropapi.CodeNotFound)
+	wantError(t, h.Op(token, "developer.deploy", map[string]any{"app": "dev-hello", "release": "nope"}), 404, dropapi.CodeNotFound)
 
 	// Events: links (without the token), uploads (by the link's account) and deploys.
-	if e := events(t, h, "release.upload_link"); len(e) != 5 || e[0].GetString("actor") != user.Id || e[0].GetString("app") != app {
+	if e := events(t, h, "developer.upload_link"); len(e) != 5 || e[0].GetString("actor") != user.Id || e[0].GetString("app") != app {
 		t.Fatalf("link events %v", e)
 	}
 	uploads := events(t, h, "release.upload")
@@ -172,10 +310,10 @@ func TestReleaseUploadAndDeploy(t *testing.T) {
 		t.Fatalf("upload events %v", uploads)
 	}
 	var detail map[string]any
-	if err := uploads[3].UnmarshalJSONField("detail", &detail); err != nil || detail["deployed"] != true || detail["sha256"] != sha(second) {
+	if err := uploads[3].UnmarshalJSONField("detail", &detail); err != nil || detail["sha256"] != sha(second) {
 		t.Fatalf("upload event detail %v %v", detail, err)
 	}
-	if e := events(t, h, "release.deploy"); len(e) != 2 {
+	if e := events(t, h, "developer.deploy"); len(e) != 3 {
 		t.Fatalf("deploy events %v", e)
 	}
 	secretPart := strings.TrimPrefix(path, dropapi.UploadRoutePrefix)
@@ -183,23 +321,23 @@ func TestReleaseUploadAndDeploy(t *testing.T) {
 		t.Fatal("an upload token is stored")
 	}
 	// Replaying a link request never returns the token again.
-	h.MustOp(token, "release.upload_link", map[string]any{"app": "hello"})
-	r := h.Op(token, "release.upload_link", map[string]any{"app": "hello"}, "link-1")
+	h.MustOp(token, "developer.upload_link", map[string]any{"app": "dev-hello"})
+	r := h.Op(token, "developer.upload_link", map[string]any{"app": "dev-hello"}, "link-1")
 	if r.Status != 200 {
 		t.Fatalf("keyed link %s", r.Raw)
 	}
-	wantError(t, h.Op(token, "release.upload_link", map[string]any{"app": "hello"}, "link-1"), 409, dropapi.CodeIdempotencyNoResult)
+	wantError(t, h.Op(token, "developer.upload_link", map[string]any{"app": "dev-hello"}, "link-1"), 409, dropapi.CodeIdempotencyNoResult)
 }
 
 // TestUploadRefusals: what is not a linux/amd64 executable, too large, empty
 // or sent to a bad, expired or used link is refused, and a refused body
 // leaves the link usable.
 func TestUploadRefusals(t *testing.T) {
-	h := droptest.NewHosted(t, droptest.Options{ReleaseMaxBytes: 1 << 20})
+	h := droptest.NewHosted(t, droptest.Options{ReleaseMaxBytes: 1 << 20, ProbeSocket: droptest.StartFakeProbe(t)})
 	_, token := h.User("user@example.test", "developer")
-	newApp(t, h, token, "hello")
-	path := uploadLink(t, h, token, "hello", nil)
-	if link := h.MustOp(token, "release.upload_link", map[string]any{"app": "hello"}); num(link["max_bytes"]) != 1<<20 {
+	newDevApp(t, h, token, "dev-hello")
+	path := uploadLink(t, h, token, "dev-hello", nil)
+	if link := h.MustOp(token, "developer.upload_link", map[string]any{"app": "dev-hello"}); num(link["max_bytes"]) != 1<<20 {
 		t.Fatalf("max_bytes %v", link["max_bytes"])
 	}
 	arm := droptest.ELF(4096, 3)
@@ -246,27 +384,27 @@ func TestUploadRefusals(t *testing.T) {
 	wantUploadError(t, upload(t, h, dropapi.UploadRoutePrefix+strings.Repeat("a", 32), droptest.ELF(100, 1)), 404, dropapi.CodeUploadLinkInvalid)
 
 	// An expired link.
-	expired := uploadLink(t, h, token, "hello", nil)
+	expired := uploadLink(t, h, token, "dev-hello", nil)
 	setLinkField(t, h, expired, "expires_at", time.Now().Add(-time.Second).UTC())
 	wantUploadError(t, upload(t, h, expired, droptest.ELF(100, 10)), 404, dropapi.CodeUploadLinkInvalid)
 
 	// A link of an archived app, or of an account suspended since.
-	archived := uploadLink(t, h, token, "hello", nil)
-	h.MustOp(token, "app.archive", map[string]any{"app": "hello"})
+	archived := uploadLink(t, h, token, "dev-hello", nil)
+	h.MustOp(token, "app.archive", map[string]any{"app": "dev-hello"})
 	wantUploadError(t, upload(t, h, archived, droptest.ELF(100, 11)), 409, dropapi.CodeAppArchived)
-	wantError(t, h.Op(token, "release.upload_link", map[string]any{"app": "hello"}), 409, dropapi.CodeAppArchived)
-	h.MustOp(token, "app.restore", map[string]any{"app": "hello"})
+	wantError(t, h.Op(token, "developer.upload_link", map[string]any{"app": "dev-hello"}), 409, dropapi.CodeAppArchived)
+	h.MustOp(token, "app.restore", map[string]any{"app": "dev-hello"})
 	suspendedUser, suspendedToken := h.User("later@example.test", "developer")
-	newApp(t, h, suspendedToken, "later")
-	suspendedLink := uploadLink(t, h, suspendedToken, "later", nil)
+	newDevApp(t, h, suspendedToken, "dev-later")
+	suspendedLink := uploadLink(t, h, suspendedToken, "dev-later", nil)
 	h.MustOp(h.Token(h.Owner()), "user.set", map[string]any{"user": suspendedUser.Id, "suspended": true})
 	wantUploadError(t, upload(t, h, suspendedLink, droptest.ELF(100, 12)), 404, dropapi.CodeUploadLinkInvalid)
 
 	// Input checks of the operations.
-	wantError(t, h.Op(token, "release.upload_link", map[string]any{"app": "hello", "note": strings.Repeat("n", 501)}), 400, dropapi.CodeInvalidInput)
-	wantError(t, h.Op(token, "release.upload_link", map[string]any{"app": "hello", "note": "two\nlines"}), 400, dropapi.CodeInvalidInput)
-	wantError(t, h.Op(token, "release.upload_link", map[string]any{"app": "hello", "file": "x"}), 400, dropapi.CodeInvalidInput)
-	wantError(t, h.Op(token, "release.list", map[string]any{"app": "hello", "limit": 501}), 400, dropapi.CodeInvalidInput)
+	wantError(t, h.Op(token, "developer.upload_link", map[string]any{"app": "dev-hello", "note": strings.Repeat("n", 501)}), 400, dropapi.CodeInvalidInput)
+	wantError(t, h.Op(token, "developer.upload_link", map[string]any{"app": "dev-hello", "note": "two\nlines"}), 400, dropapi.CodeInvalidInput)
+	wantError(t, h.Op(token, "developer.upload_link", map[string]any{"app": "dev-hello", "file": "x"}), 400, dropapi.CodeInvalidInput)
+	wantError(t, h.Op(token, "release.list", map[string]any{"app": "dev-hello", "limit": 501}), 400, dropapi.CodeInvalidInput)
 }
 
 func setLinkField(t *testing.T, h *droptest.Hosted, path, field string, value any) {
@@ -285,24 +423,24 @@ func setLinkField(t *testing.T, h *droptest.Hosted, path, field string, value an
 // TestUploadAbovePocketBaseBodyLimit: the upload route lifts PocketBase's
 // global 32 MB body limit up to the 90 MiB release cap.
 func TestUploadAbovePocketBaseBodyLimit(t *testing.T) {
-	h := droptest.NewHosted(t, droptest.Options{})
+	h := droptest.NewHosted(t, droptest.Options{ProbeSocket: droptest.StartFakeProbe(t)})
 	_, token := h.User("user@example.test", "developer")
-	newApp(t, h, token, "hello")
+	newDevApp(t, h, token, "dev-hello")
 	body := droptest.ELF(40<<20, 1)
-	if a := upload(t, h, uploadLink(t, h, token, "hello", nil), body); a.Status != 200 || a.Result.Release.SizeBytes != 40<<20 {
+	if a := upload(t, h, uploadLink(t, h, token, "dev-hello", nil), body); a.Status != 200 || a.Result.Release.SizeBytes != 40<<20 {
 		t.Fatalf("40 MiB upload: %d %.300s", a.Status, a.Raw)
 	}
 }
 
 // TestReleaseIsolation: another account's app is a 404 for every release
-// operation; admins list any app's releases but change only their own.
+// operation; admins cannot view or modify private developer releases.
 func TestReleaseIsolation(t *testing.T) {
-	h := droptest.NewHosted(t, droptest.Options{})
+	h := droptest.NewHosted(t, droptest.Options{ProbeSocket: droptest.StartFakeProbe(t)})
 	_, alice := h.User("alice@example.test", "developer")
 	_, bob := h.User("bob@example.test", "developer")
 	admin := h.Token(h.Owner())
-	newApp(t, h, alice, "alice-app")
-	a := upload(t, h, uploadLink(t, h, alice, "alice-app", nil), droptest.ELF(1000, 1))
+	newDevApp(t, h, alice, "dev-alice-app")
+	a := upload(t, h, uploadLink(t, h, alice, "dev-alice-app", nil), droptest.ELF(1000, 1))
 	if a.Status != 200 {
 		t.Fatal(a.Raw)
 	}
@@ -310,20 +448,18 @@ func TestReleaseIsolation(t *testing.T) {
 		op    string
 		input map[string]any
 	}{
-		{"release.list", map[string]any{"app": "alice-app"}},
-		{"release.upload_link", map[string]any{"app": "alice-app"}},
-		{"release.deploy", map[string]any{"app": "alice-app", "release": a.Result.Release.ID}},
+		{"release.list", map[string]any{"app": "dev-alice-app"}},
+		{"developer.upload_link", map[string]any{"app": "dev-alice-app"}},
+		{"developer.deploy", map[string]any{"app": "dev-alice-app", "release": a.Result.Release.ID}},
 	} {
 		wantError(t, h.Op(bob, c.op, c.input), 404, dropapi.CodeNotFound)
 	}
-	if list := h.MustOp(admin, "release.list", map[string]any{"app": "alice-app"}); len(list["releases"].([]any)) != 1 {
-		t.Fatalf("admin list %v", list)
-	}
-	wantError(t, h.Op(admin, "release.upload_link", map[string]any{"app": "alice-app"}), 403, dropapi.CodeForbidden)
-	wantError(t, h.Op(admin, "release.deploy", map[string]any{"app": "alice-app", "release": a.Result.Release.ID}), 403, dropapi.CodeForbidden)
+	wantError(t, h.Op(admin, "release.list", map[string]any{"app": "dev-alice-app"}), 404, dropapi.CodeNotFound)
+	wantError(t, h.Op(admin, "developer.upload_link", map[string]any{"app": "dev-alice-app"}), 403, dropapi.CodeForbidden)
+	wantError(t, h.Op(admin, "developer.deploy", map[string]any{"app": "dev-alice-app", "release": a.Result.Release.ID}), 403, dropapi.CodeForbidden)
 	// Bob cannot deploy Alice's release on his own app either.
-	newApp(t, h, bob, "bob-app")
-	wantError(t, h.Op(bob, "release.deploy", map[string]any{"app": "bob-app", "release": a.Result.Release.ID}), 404, dropapi.CodeNotFound)
+	newDevApp(t, h, bob, "dev-bob-app")
+	wantError(t, h.Op(bob, "developer.deploy", map[string]any{"app": "dev-bob-app", "release": a.Result.Release.ID}), 404, dropapi.CodeNotFound)
 	// Release records are not public: the operations are the way in.
 	if w := h.Request("GET", "/api/collections/releases/records", alice, ""); w.Code != 404 {
 		t.Fatalf("releases records: %d", w.Code)
@@ -333,10 +469,10 @@ func TestReleaseIsolation(t *testing.T) {
 // TestUploadIsSingleUseUnderConcurrency: parallel uploads to one link give
 // exactly one release.
 func TestUploadIsSingleUseUnderConcurrency(t *testing.T) {
-	h := droptest.NewHosted(t, droptest.Options{})
+	h := droptest.NewHosted(t, droptest.Options{ProbeSocket: droptest.StartFakeProbe(t)})
 	_, token := h.User("user@example.test", "developer")
-	newApp(t, h, token, "hello")
-	path := uploadLink(t, h, token, "hello", nil)
+	newDevApp(t, h, token, "dev-hello")
+	path := uploadLink(t, h, token, "dev-hello", nil)
 	var wg sync.WaitGroup
 	codes := make([]int, 4)
 	for i := range codes {
@@ -398,10 +534,10 @@ func (failingBlobs) Head(context.Context, string) (awsx.BlobInfo, error) {
 // TestReleaseStoreFailures: a failing store answers 502 and keeps the link;
 // a server without a store refuses links with 503.
 func TestReleaseStoreFailures(t *testing.T) {
-	h := droptest.NewHosted(t, droptest.Options{Releases: failingBlobs{}})
+	h := droptest.NewHosted(t, droptest.Options{Releases: failingBlobs{}, ProbeSocket: droptest.StartFakeProbe(t)})
 	_, token := h.User("user@example.test", "developer")
-	newApp(t, h, token, "hello")
-	path := uploadLink(t, h, token, "hello", nil)
+	newDevApp(t, h, token, "dev-hello")
+	path := uploadLink(t, h, token, "dev-hello", nil)
 	wantUploadError(t, upload(t, h, path, droptest.ELF(100, 1)), 502, dropapi.CodeReleaseStoreFailed)
 	if n, _ := h.App.CountRecords("releases"); n != 0 {
 		t.Fatal("a release was recorded")
@@ -410,9 +546,9 @@ func TestReleaseStoreFailures(t *testing.T) {
 
 	none := droptest.NewHosted(t, droptest.Options{NoReleases: true})
 	_, token = none.User("user@example.test", "developer")
-	newApp(t, none, token, "hello")
-	wantError(t, none.Op(token, "release.upload_link", map[string]any{"app": "hello"}), 503, dropapi.CodeReleasesUnavailable)
-	if list := none.MustOp(token, "release.list", map[string]any{"app": "hello"}); len(list["releases"].([]any)) != 0 {
+	newDevApp(t, none, token, "dev-hello")
+	wantError(t, none.Op(token, "developer.upload_link", map[string]any{"app": "dev-hello"}), 503, dropapi.CodeReleasesUnavailable)
+	if list := none.MustOp(token, "release.list", map[string]any{"app": "dev-hello"}); len(list["releases"].([]any)) != 0 {
 		t.Fatalf("list %v", list)
 	}
 }

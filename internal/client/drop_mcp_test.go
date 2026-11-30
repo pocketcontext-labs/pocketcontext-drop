@@ -130,7 +130,7 @@ func wantToolError(t *testing.T, a toolAnswer, status int, code string) {
 }
 
 func hostedMCP(t *testing.T) *droptest.Hosted {
-	return droptest.NewHosted(t, droptest.Options{MCPHandler: newMCPHandler})
+	return droptest.NewHosted(t, droptest.Options{MCPHandler: newMCPHandler, ProbeSocket: droptest.StartFakeProbe(t)})
 }
 
 func registeredOnly(names []string) []string {
@@ -173,8 +173,7 @@ func TestMCPToolsByRole(t *testing.T) {
 		if got := read.InputSchema.Properties["what"].Enum; !slices.Equal(got, whats) {
 			t.Errorf("%s what enum %v, want %v", name, got, whats)
 		}
-		profile := mcpProfile{role: role, official: role != dropapi.RoleAdmin}
-		wantOps := profile.writeNames()
+		wantOps := mcpWriteNames(role)
 		if got := write.InputSchema.Properties["op"].Enum; !slices.Equal(got, wantOps) {
 			t.Errorf("%s op enum %v, want %v", name, got, wantOps)
 		}
@@ -185,7 +184,7 @@ func TestMCPToolsByRole(t *testing.T) {
 			t.Errorf("%s drop_write hints %+v", name, write.Annotations)
 		}
 		wantWriteDesc := dropWriteDescription(wantOps)
-		if profile.official {
+		if role != dropapi.RoleAdmin {
 			wantWriteDesc = "Official apps suspend automatically and wake on HTTP requests. Read the catalog before creating or upgrading one. " + wantWriteDesc
 		}
 		if write.Description != wantWriteDesc || read.Description != dropReadDescription(role) {
@@ -330,15 +329,15 @@ func TestMCPReadsAndWrites(t *testing.T) {
 	if me["email"] != "user@example.test" || me["admin"] != false {
 		t.Fatalf("me %v", me)
 	}
-	created := mustTool(t, h, bearer, "drop_write", map[string]any{"op": "app.create", "input": map[string]any{"name": "Hello", "slug": "hello-app"}, "idempotency_key": "create-1"})
-	if created["op"] != "app.create" || dig(created, "result", "app", "slug") != "hello-app" {
-		t.Fatalf("app.create %v", created)
+	created := mustTool(t, h, bearer, "drop_write", map[string]any{"op": "developer.create", "input": map[string]any{"name": "Hello", "slug": "dev-hello-app"}, "idempotency_key": "create-1"})
+	if created["op"] != "developer.create" || dig(created, "result", "app", "slug") != "dev-hello-app" {
+		t.Fatalf("developer.create %v", created)
 	}
-	replay := mustTool(t, h, bearer, "drop_write", map[string]any{"op": "app.create", "input": map[string]any{"name": "Hello", "slug": "hello-app"}, "idempotency_key": "create-1"})
+	replay := mustTool(t, h, bearer, "drop_write", map[string]any{"op": "developer.create", "input": map[string]any{"name": "Hello", "slug": "dev-hello-app"}, "idempotency_key": "create-1"})
 	if replay["replayed"] != true {
 		t.Errorf("replay %v", replay)
 	}
-	set := mustTool(t, h, bearer, "drop_write", map[string]any{"op": "app.set", "input": map[string]any{"app": "hello-app", "env": map[string]any{"set": map[string]any{"LOG_LEVEL": "debug"}}}})
+	set := mustTool(t, h, bearer, "drop_write", map[string]any{"op": "app.set", "input": map[string]any{"app": "dev-hello-app", "env": map[string]any{"set": map[string]any{"LOG_LEVEL": "debug"}}}})
 	if dig(set, "result", "deployment_bumped") != true {
 		t.Errorf("app.set %v", set)
 	}
@@ -346,22 +345,22 @@ func TestMCPReadsAndWrites(t *testing.T) {
 	if list, _ := apps["apps"].([]any); len(list) != 1 {
 		t.Fatalf("apps %v", apps)
 	}
-	app := mustTool(t, h, bearer, "drop_read", map[string]any{"what": "app", "app": "hello-app"})
+	app := mustTool(t, h, bearer, "drop_read", map[string]any{"what": "app", "app": "dev-hello-app"})
 	if dig(app, "app", "env", "LOG_LEVEL") != "debug" {
 		t.Errorf("app %v", app)
 	}
-	events := mustTool(t, h, bearer, "drop_read", map[string]any{"what": "events", "app": "hello-app"})
+	events := mustTool(t, h, bearer, "drop_read", map[string]any{"what": "events", "app": "dev-hello-app"})
 	if list, _ := events["events"].([]any); len(list) != 2 || dig(list[0], "action") != "app.set" || dig(list[0], "actor_email") != "user@example.test" {
 		t.Errorf("events %v", events)
 	}
-	mustTool(t, h, bearer, "drop_write", map[string]any{"op": "app.stop", "input": map[string]any{"app": "hello-app"}})
+	mustTool(t, h, bearer, "drop_write", map[string]any{"op": "app.stop", "input": map[string]any{"app": "dev-hello-app"}})
 
 	// Argument checks answer without reaching the server.
 	for args, code := range map[string]string{
-		`{"what":"apps","app":"hello-app"}`: "invalid_arguments", // app.list takes no app
-		`{"what":"secrets"}`:                "invalid_arguments", // secret.list needs app
-		`{"what":"nope"}`:                   "invalid_arguments",
-		`{"what":"me","extra":1}`:           "invalid_arguments",
+		`{"what":"apps","app":"dev-hello-app"}`: "invalid_arguments", // app.list takes no app
+		`{"what":"secrets"}`:                    "invalid_arguments", // secret.list needs app
+		`{"what":"nope"}`:                       "invalid_arguments",
+		`{"what":"me","extra":1}`:               "invalid_arguments",
 	} {
 		var a map[string]any
 		_ = json.Unmarshal([]byte(args), &a)
@@ -369,21 +368,21 @@ func TestMCPReadsAndWrites(t *testing.T) {
 	}
 	for _, r := range dropReads {
 		if _, ok := r.readSpec(); !ok && r.Role == dropapi.RoleUser {
-			wantToolError(t, callTool(t, h, bearer, "drop_read", map[string]any{"what": r.What, "app": "hello-app"}), 0, "not_available")
+			wantToolError(t, callTool(t, h, bearer, "drop_read", map[string]any{"what": r.What, "app": "dev-hello-app"}), 0, "not_available")
 		}
 	}
 	for _, args := range []map[string]any{
 		{"op": "app.list"}, // a read
-		{"op": "app.archive", "input": map[string]any{"app": "hello-app"}}, // not offered through MCP
+		{"op": "app.archive", "input": map[string]any{"app": "dev-hello-app"}}, // not offered through MCP
 		{"op": "nope"},
-		{"op": "app.stop", "input": "hello-app"},
-		{"op": "app.stop", "input": map[string]any{"app": "hello-app"}, "idempotency_key": "has space"},
+		{"op": "app.stop", "input": "dev-hello-app"},
+		{"op": "app.stop", "input": map[string]any{"app": "dev-hello-app"}, "idempotency_key": "has space"},
 	} {
 		wantToolError(t, callTool(t, h, bearer, "drop_write", args), 0, "invalid_arguments")
 	}
 	// The server's own refusals come back with their status and code.
-	wantToolError(t, callTool(t, h, bearer, "drop_write", map[string]any{"op": "app.create", "input": map[string]any{"name": "Bad", "slug": "B"}}), 400, "invalid_input")
-	wantToolError(t, callTool(t, h, bearer, "drop_write", map[string]any{"op": "app.set", "input": map[string]any{"app": "hello-app", "bogus": 1}}), 400, "invalid_input")
+	wantToolError(t, callTool(t, h, bearer, "drop_write", map[string]any{"op": "developer.create", "input": map[string]any{"name": "Bad", "slug": "B"}}), 400, "invalid_input")
+	wantToolError(t, callTool(t, h, bearer, "drop_write", map[string]any{"op": "app.set", "input": map[string]any{"app": "dev-hello-app", "bogus": 1}}), 400, "invalid_input")
 }
 
 // TestMCPAdminOpAsUserForbidden: a user who forces an admin operation or an
@@ -429,12 +428,12 @@ func TestMCPIsolation(t *testing.T) {
 	_, sessionA := h.User("a@example.test", "developer")
 	_, sessionB := h.User("b@example.test", "developer")
 	a, b, o := h.OAuthToken(sessionA), h.OAuthToken(sessionB), h.OAuthToken(h.Token(h.Owner()))
-	appA := dig(mustTool(t, h, a, "drop_write", map[string]any{"op": "app.create", "input": map[string]any{"name": "A", "slug": "app-of-a"}}), "result", "app", "id").(string)
-	appB := dig(mustTool(t, h, b, "drop_write", map[string]any{"op": "app.create", "input": map[string]any{"name": "B", "slug": "app-of-b"}}), "result", "app", "id").(string)
+	appA := dig(mustTool(t, h, a, "drop_write", map[string]any{"op": "developer.create", "input": map[string]any{"name": "A", "slug": "dev-app-of-a"}}), "result", "app", "id").(string)
+	appB := dig(mustTool(t, h, b, "drop_write", map[string]any{"op": "developer.create", "input": map[string]any{"name": "B", "slug": "dev-app-of-b"}}), "result", "app", "id").(string)
 	mustTool(t, h, a, "drop_write", map[string]any{"op": "secret.set", "input": map[string]any{"app": appA, "name": "TOKEN", "value": "synthetic"}})
 	mustTool(t, h, b, "drop_write", map[string]any{"op": "secret.set", "input": map[string]any{"app": appB, "name": "TOKEN", "value": "synthetic"}})
 
-	// Lists: own apps and events only; admins everything with all.
+	// Lists: own apps and events only; private custom apps stay hidden from admins.
 	for bearer, want := range map[string]string{a: appA, b: appB} {
 		apps := mustTool(t, h, bearer, "drop_read", map[string]any{"what": "apps"})["apps"].([]any)
 		if len(apps) != 1 || dig(apps[0], "id") != want {
@@ -450,11 +449,11 @@ func TestMCPIsolation(t *testing.T) {
 			}
 		}
 	}
-	if all := mustTool(t, h, o, "drop_read", map[string]any{"what": "apps", "all": true})["apps"].([]any); len(all) != 2 {
-		t.Errorf("admin apps %v", all)
+	if all := mustTool(t, h, o, "drop_read", map[string]any{"what": "apps", "all": true})["apps"].([]any); len(all) != 0 {
+		t.Errorf("admin saw private apps %v", all)
 	}
-	if all := mustTool(t, h, o, "drop_read", map[string]any{"what": "events", "all": true})["events"].([]any); len(all) < 4 {
-		t.Errorf("admin events %v", all)
+	if all := mustTool(t, h, o, "drop_read", map[string]any{"what": "events", "all": true})["events"].([]any); len(all) != 0 {
+		t.Errorf("admin saw private events %v", all)
 	}
 
 	// Account archive ownership is independent of ordinary administrative app visibility.
@@ -470,7 +469,7 @@ func TestMCPIsolation(t *testing.T) {
 		}
 	}
 	// Every read and write on B's app, by id and by slug: 404 for A.
-	for _, ref := range []string{appB, "app-of-b"} {
+	for _, ref := range []string{appB, "dev-app-of-b"} {
 		for _, what := range []string{"app", "secrets", "events", "usage"} {
 			wantToolError(t, callTool(t, h, a, "drop_read", map[string]any{"what": what, "app": ref}), 404, "not_found")
 		}
@@ -482,19 +481,12 @@ func TestMCPIsolation(t *testing.T) {
 			wantToolError(t, callTool(t, h, a, "drop_write", map[string]any{"op": op, "input": input}), 404, "not_found")
 		}
 	}
-	// Usage: A reads its own; admins read A's.
-	if got := mustTool(t, h, a, "drop_read", map[string]any{"what": "usage", "app": "app-of-a"}); dig(got, "app") != appA {
+	// Usage: A reads its own; admins cannot read A's private app.
+	if got := mustTool(t, h, a, "drop_read", map[string]any{"what": "usage", "app": "dev-app-of-a"}); dig(got, "app") != appA {
 		t.Errorf("own usage %v", got)
 	}
-	if got := mustTool(t, h, o, "drop_read", map[string]any{"what": "usage", "app": "app-of-a"}); dig(got, "app") != appA {
-		t.Errorf("admin usage read %v", got)
-	}
-	// Admins read A's app and secret names but change only their own.
-	if got := mustTool(t, h, o, "drop_read", map[string]any{"what": "app", "app": "app-of-a"}); dig(got, "app", "id") != appA {
-		t.Errorf("admin app read %v", got)
-	}
-	if s := mustTool(t, h, o, "drop_read", map[string]any{"what": "secrets", "app": appA})["secrets"].([]any); len(s) != 1 {
-		t.Errorf("admin secret names %v", s)
+	for _, what := range []string{"usage", "app", "secrets"} {
+		wantToolError(t, callTool(t, h, o, "drop_read", map[string]any{"what": what, "app": appA}), 404, "not_found")
 	}
 	wantToolError(t, callTool(t, h, o, "drop_write", map[string]any{"op": "app.set", "input": map[string]any{"app": appA, "name": "Admin was here"}}), 403, "forbidden")
 	wantToolError(t, callTool(t, h, o, "drop_write", map[string]any{"op": "secret.delete", "input": map[string]any{"app": appA, "name": "TOKEN"}}), 403, "forbidden")
@@ -508,24 +500,25 @@ func TestMCPIsolation(t *testing.T) {
 		t.Errorf("%d secret names", n)
 	}
 	// Releases, status, upload links and deploys on B's app: 404 for A.
-	link := mustTool(t, h, b, "drop_write", map[string]any{"op": "release.upload_link", "input": map[string]any{"app": appB, "activate": true}})
+	link := mustTool(t, h, b, "drop_write", map[string]any{"op": "developer.upload_link", "input": map[string]any{"app": appB}})
 	path, _ := dig(link, "result", "path").(string)
 	if w := h.Upload(path, droptest.ELF(4096, 3)); w.Code != http.StatusOK {
 		t.Fatalf("B's upload: %d %s", w.Code, w.Body)
 	}
-	releaseB := dig(mustTool(t, h, b, "drop_read", map[string]any{"what": "releases", "app": appB}), "current_release").(string)
-	for _, ref := range []string{appB, "app-of-b"} {
+	releasesB := mustTool(t, h, b, "drop_read", map[string]any{"what": "releases", "app": appB})["releases"].([]any)
+	releaseB := dig(releasesB[0], "id").(string)
+	for _, ref := range []string{appB, "dev-app-of-b"} {
 		for _, what := range []string{"releases", "status"} {
 			wantToolError(t, callTool(t, h, a, "drop_read", map[string]any{"what": what, "app": ref}), 404, "not_found")
 		}
 		for op, input := range map[string]map[string]any{
-			"release.upload_link": {}, "release.deploy": {"release": releaseB},
+			"developer.upload_link": {}, "developer.deploy": {"release": releaseB},
 		} {
 			input["app"] = ref
 			wantToolError(t, callTool(t, h, a, "drop_write", map[string]any{"op": op, "input": input}), 404, "not_found")
 		}
 	}
-	wantToolError(t, callTool(t, h, a, "drop_write", map[string]any{"op": "release.deploy", "input": map[string]any{"app": appA, "release": releaseB}}), 404, "not_found")
+	wantToolError(t, callTool(t, h, a, "drop_write", map[string]any{"op": "developer.deploy", "input": map[string]any{"app": appA, "release": releaseB}}), 404, "not_found")
 	// Nodes and placements are admins' only.
 	n1, _, nodeToken := h.Node("node-one", "host-mcp-0001")
 	wantToolError(t, callTool(t, h, a, "drop_read", map[string]any{"what": "nodes"}), 403, "forbidden")
@@ -659,9 +652,9 @@ func TestMCPSecretSentinel(t *testing.T) {
 	}
 	write := func(bearer string, args map[string]any) toolAnswer { return call(bearer, "drop_write", args) }
 	setInput := func(name, value string) map[string]any {
-		return map[string]any{"app": "sentinel", "name": name, "value": value}
+		return map[string]any{"app": "dev-sentinel", "name": name, "value": value}
 	}
-	if a := write(bearer, map[string]any{"op": "app.create", "input": map[string]any{"name": "Sentinel", "slug": "sentinel"}}); a.IsError {
+	if a := write(bearer, map[string]any{"op": "developer.create", "input": map[string]any{"name": "Sentinel", "slug": "dev-sentinel"}}); a.IsError {
 		t.Fatal(a.Raw)
 	}
 	set := write(bearer, map[string]any{"op": "secret.set", "input": setInput("FROM_MCP", sentinel), "idempotency_key": "set-1"})
@@ -686,7 +679,7 @@ func TestMCPSecretSentinel(t *testing.T) {
 		write(bearer, map[string]any{"op": "secret.set", "input": setInput("lower", sentinel)}),
 		write(bearer, map[string]any{"op": "secret.set", "input": setInput("HOME", sentinel)}),
 		write(bearer, map[string]any{"op": "secret.set", "input": setInput("TOO_LONG", sentinel+strings.Repeat("x", 4096))}),
-		write(bearer, map[string]any{"op": "secret.set", "input": map[string]any{"app": "sentinel", "name": "X", "value": sentinel, "extra": sentinel}}),
+		write(bearer, map[string]any{"op": "secret.set", "input": map[string]any{"app": "dev-sentinel", "name": "X", "value": sentinel, "extra": sentinel}}),
 		write(other, map[string]any{"op": "secret.set", "input": setInput("FROM_MCP", sentinel)}),
 		write(bearer, map[string]any{"op": sentinel, "input": setInput("FROM_MCP", sentinel)}),
 		write(bearer, map[string]any{"op": "secret.set", "input": sentinel}),
@@ -710,7 +703,7 @@ func TestMCPSecretSentinel(t *testing.T) {
 	dropserver.SetServices(h.App, dropserver.Services{Secrets: h.Secrets})
 	// Every read.
 	for _, what := range []string{"secrets", "app", "events"} {
-		a := call(bearer, "drop_read", map[string]any{"what": what, "app": "sentinel"})
+		a := call(bearer, "drop_read", map[string]any{"what": what, "app": "dev-sentinel"})
 		if a.IsError {
 			t.Fatalf("%s: %s", what, a.Raw)
 		}
@@ -724,7 +717,7 @@ func TestMCPSecretSentinel(t *testing.T) {
 	call(bearer, "drop_read", map[string]any{"what": "apps"})
 
 	// The control: the store holds the value.
-	nib := h.MustOp(session, "app.get", map[string]any{"app": "sentinel"})["app"].(map[string]any)["nib_app_id"].(string)
+	nib := h.MustOp(session, "app.get", map[string]any{"app": "dev-sentinel"})["app"].(map[string]any)["nib_app_id"].(string)
 	if v, err := h.Secrets.Get(context.Background(), "/drop/apps/"+nib[2:]+"/FROM_MCP", 1); err != nil || v != sentinel {
 		t.Fatalf("the store does not hold the value: %v", err)
 	}
@@ -821,7 +814,7 @@ func TestMCPDeveloperAccess(t *testing.T) {
 }
 
 func TestOfficialUserHasAutomaticLifecycle(t *testing.T) {
-	names := (mcpProfile{role: dropapi.RoleUser, official: true}).writeNames()
+	names := mcpWriteNames(dropapi.RoleUser)
 	for _, name := range names {
 		if name == "app.start" || name == "app.stop" {
 			t.Fatalf("official user offered %s", name)

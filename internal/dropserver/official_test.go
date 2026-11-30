@@ -97,7 +97,8 @@ func TestOfficialWorkspaceLifecycle(t *testing.T) {
 	publish(crew, "")
 	atlas := stage("atlas", "1.0.0", 2)
 	publish(atlas, "")
-	wantError(t, h.Op(alice, "app.create", map[string]any{"name": "Legacy", "slug": "legacy"}), 403, dropapi.CodeForbidden)
+	wantError(t, h.Op(alice, "app.create", map[string]any{"name": "Legacy", "slug": "legacy"}), 400, dropapi.CodeUnknownOp)
+	wantError(t, h.Op(alice, "developer.create", map[string]any{"name": "Legacy", "slug": "legacy"}), 403, dropapi.CodeForbidden)
 	create := func(user, product, name string) map[string]any {
 		t.Helper()
 		return appOf(t, h.MustOp(user, "catalog.install", map[string]any{"product": product, "name": name, "multiplier": 1}))
@@ -298,7 +299,8 @@ func TestOfficialCatalogEmptyActivation(t *testing.T) {
 		}
 	}
 	wantError(t, h.Op(alice, "catalog.install", map[string]any{"product": "crew", "name": "Workspace", "multiplier": 1}), http.StatusConflict, "release_unavailable")
-	wantError(t, h.Op(alice, "app.create", map[string]any{"name": "Legacy3", "slug": "legacy-3"}), http.StatusForbidden, dropapi.CodeForbidden)
+	wantError(t, h.Op(alice, "app.create", map[string]any{"name": "Legacy3", "slug": "legacy-3"}), http.StatusBadRequest, dropapi.CodeUnknownOp)
+	wantError(t, h.Op(alice, "developer.create", map[string]any{"name": "Legacy3", "slug": "legacy-3"}), http.StatusForbidden, dropapi.CodeForbidden)
 
 	// developer.submit remains available to developer accounts on an empty catalog.
 	const commitURL = "https://github.com/example/product/commit/0123456789abcdef0123456789abcdef01234567"

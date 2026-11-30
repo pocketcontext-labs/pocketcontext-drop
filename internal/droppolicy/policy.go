@@ -97,11 +97,9 @@ func Policy() appserver.Policy {
 		Accounts:         appserver.AccountsMulti,
 		AllowPublicUIDev: true,
 		PublicRoute:      func(core.App) func(method, path string) bool { return PublicRoute },
-		// The SQL and search reads stay usable with the owner's local key only:
-		// they read whole tables and are never public.
 		Maintenance: maintenance.Policy{
-			ReadPosts: map[string]bool{"/api/context/query": true, "/api/context/search": true, "/api/files/token": true},
-			ReadGets:  map[string]bool{"/api/context/schema": true},
+			ReadPosts: map[string]bool{},
+			ReadGets:  map[string]bool{},
 		},
 		Observe:         Observe,
 		OAuthScope:      OAuthScope,

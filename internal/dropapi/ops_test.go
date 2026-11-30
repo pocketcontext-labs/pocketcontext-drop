@@ -54,7 +54,7 @@ func TestBuildChecksTheInputType(t *testing.T) {
 
 func TestNamesByRole(t *testing.T) {
 	user, admin := Names(RoleUser), Names(RoleAdmin)
-	if !slices.Contains(user, "me") || slices.Contains(user, "invite.create") || slices.Contains(admin, "app.create") || !slices.Contains(admin, "app.list") {
+	if !slices.Contains(user, "me") || slices.Contains(user, "invite.create") || slices.Contains(admin, "developer.create") || !slices.Contains(admin, "app.list") {
 		t.Fatalf("user %v admin %v", user, admin)
 	}
 	for _, s := range Specs() {
@@ -69,7 +69,7 @@ func TestNamesByRole(t *testing.T) {
 func TestAppAndSecretSpecs(t *testing.T) {
 	for _, s := range Specs() {
 		if strings.HasPrefix(s.Name, "app.") || strings.HasPrefix(s.Name, "secret.") {
-			if s.Allows(RoleUser) != (s.Name != "app.create") || !s.Allows(RoleDeveloper) {
+			if !s.Allows(RoleUser) || !s.Allows(RoleDeveloper) {
 				t.Errorf("%s has incorrect tenant permissions", s.Name)
 			}
 			if s.SecretInput != (s.Name == "secret.set") {
@@ -86,10 +86,15 @@ func TestAppAndSecretSpecs(t *testing.T) {
 }
 
 func TestReleaseSpecs(t *testing.T) {
-	for _, name := range []string{"release.list", "release.upload_link", "release.deploy"} {
+	for _, name := range []string{"release.list", "developer.upload_link", "developer.deploy"} {
 		s, ok := Lookup(name)
-		if !ok || s.Allows(RoleUser) != (name == "release.list") || !s.Allows(RoleDeveloper) || s.SecretInput || s.Read != (name == "release.list") || s.OnceResult != (name == "release.upload_link") {
+		if !ok || s.Allows(RoleUser) != (name == "release.list") || !s.Allows(RoleDeveloper) || s.SecretInput || s.Read != (name == "release.list") || s.OnceResult != (name == "developer.upload_link") {
 			t.Errorf("%s: %+v %v", name, s, ok)
+		}
+	}
+	for _, removed := range []string{"app.create", "release.upload_link", "release.deploy"} {
+		if _, ok := Lookup(removed); ok {
+			t.Errorf("%s should be removed", removed)
 		}
 	}
 	if UploadTokenPattern.String() != `^[A-Za-z0-9]{32}$` || MaxReleaseBytes != 90<<20 || UploadLinkTTL.Minutes() != 15 {

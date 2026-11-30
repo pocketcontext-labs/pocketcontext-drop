@@ -2,6 +2,7 @@ import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { api, pb } from "./api";
 import App from "./App";
+import UsagePanel from "./Usage";
 import { dropApi, OpError, releaseFileProblem, type App as DropApp, type Me, type Release } from "./dropApi";
 
 const token = `synthetic.${btoa(JSON.stringify({ exp: 4102444800 }))}.signature`;
@@ -77,36 +78,6 @@ it("keeps creation available at the former account limit", async () => {
   vi.spyOn(dropApi, "listApps").mockResolvedValue({ apps: [app, app, app].map((a, i) => ({ ...a, id: `app00000000000${i}` })), quota: { used: 3, limit: 3, unlimited: false }, has_more: false });
   render(<App />);
   expect(await screen.findByRole("link", { name: "Create app" })).toBeInTheDocument();
-});
-
-it("lets a local developer create an app from #/apps/new and opens its page", async () => {
-  vi.spyOn(dropApi, "me").mockResolvedValue({ ...member, hosted: false, admin: true, role: "admin" });
-  history.replaceState(null, "", "/#/apps/new");
-  const create = vi.spyOn(dropApi, "createApp").mockResolvedValue(app);
-  render(<App />);
-  fireEvent.change(await screen.findByLabelText("App name"), { target: { value: " Hello app " } });
-  fireEvent.change(screen.getByLabelText("Slug"), { target: { value: "hello-app" } });
-  expect(screen.queryByLabelText("App type")).toBeNull();
-  const port = screen.getByLabelText("HTTP port");
-  expect(port).toHaveValue(8080);
-  for (const value of ["0", "65536"]) {
-    fireEvent.change(port, { target: { value } });
-    expect(port).toBeInvalid();
-  }
-  fireEvent.change(port, { target: { value: "65535" } });
-  expect(port).toBeValid();
-  fireEvent.change(port, { target: { value: "1" } });
-  fireEvent.click(screen.getByRole("button", { name: "Create app" }));
-  await vi.waitFor(() => expect(location.hash).toBe(`#/apps/${id}`));
-  expect(create).toHaveBeenCalledWith(expect.objectContaining({ name: "Hello app", slug: "hello-app", kind: "ordinary", http_port: 1, hook_port: 0, executable_name: "server", desired_state: "on-request", health_kind: "tcp" }));
-});
-
-it("only offers ordinary apps on a local server", async () => {
-  vi.spyOn(dropApi, "me").mockResolvedValue({ ...member, hosted: false });
-  history.replaceState(null, "", "/#/apps/new");
-  render(<App />);
-  expect(await screen.findByLabelText("App name")).toBeInTheDocument();
-  expect(screen.queryByLabelText("App type")).not.toBeInTheDocument();
 });
 
 it("saves the Crew delivery toggle", async () => {
@@ -211,20 +182,27 @@ it("checks a release file locally like the server", async () => {
 });
 
 it("uploads a release through a one-time link with progress and deploys another", async () => {
-  vi.spyOn(dropApi, "me").mockResolvedValue({ ...member, hosted: false, admin: true, role: "admin" });
+  const apiModule = await import("./dropApi");
+  vi.spyOn(dropApi, "me").mockResolvedValue({ ...member, role: "developer" });
   history.replaceState(null, "", `/#/apps/${id}/releases`);
   vi.spyOn(dropApi, "getApp").mockResolvedValue({ app: { ...app, current_release: release.id }, secrets: [] });
   vi.spyOn(dropApi, "listReleases").mockResolvedValue({ releases: [release, older], current_release: release.id, has_more: false });
-  const link = vi.spyOn(dropApi, "createUploadLink").mockResolvedValue({
-    url: "https://drop.example.test/api/drop/upload/" + "T".repeat(32), path: "/api/drop/upload/" + "T".repeat(32), method: "PUT",
-    max_bytes: 90 * 1024 * 1024, expires_at: "2026-11-19T10:15:00Z", activate: true, example: "curl -fT FILE URL",
+  const uploadPath = "/api/drop/upload/" + "T".repeat(32);
+  const call = vi.spyOn(apiModule, "op").mockImplementation(async (name) => {
+    if (name === "developer.upload_link") {
+      return {
+        url: "https://drop.example.test" + uploadPath, path: uploadPath, method: "PUT",
+        max_bytes: 90 * 1024 * 1024, expires_at: "2026-11-19T10:15:00Z", activate: false, example: "curl -fT FILE URL",
+      };
+    }
+    if (name === "developer.deploy") {
+      return { app, release: older, deployment_bumped: true, deployment_id: `d-${id}-dep-3` };
+    }
+    throw new Error("unexpected operation " + name);
   });
   const put = vi.spyOn(dropApi, "uploadRelease").mockImplementation(async (_path, file, onProgress) => {
     onProgress(file.size, file.size);
-    return { release: { ...release, sha256: "c".repeat(64) }, created: true, deployed: true, deployment_id: `d-${id}-dep-2` };
-  });
-  const deploy = vi.spyOn(dropApi, "deployRelease").mockResolvedValue({
-    app, release: older, deployment_bumped: true, deployment_id: `d-${id}-dep-3`,
+    return { release: { ...release, sha256: "c".repeat(64) }, created: true, deployed: false, deployment_id: "" };
   });
   render(<App />);
   expect(await screen.findByText("Current")).toBeInTheDocument();
@@ -238,13 +216,13 @@ it("uploads a release through a one-time link with progress and deploys another"
   await vi.waitFor(() => expect(upload).toBeEnabled());
   fireEvent.change(screen.getByLabelText("Note (optional)"), { target: { value: " v2 " } });
   fireEvent.click(upload);
-  expect(await screen.findByText(`Uploaded cccccccccccc. Deployed: new deployment d-${id}-dep-2.`)).toBeInTheDocument();
-  expect(link).toHaveBeenCalledWith(id, { note: "v2", activate: true });
-  expect(put).toHaveBeenCalledWith("/api/drop/upload/" + "T".repeat(32), expect.any(File), expect.any(Function));
+  expect(await screen.findByText("Uploaded cccccccccccc.")).toBeInTheDocument();
+  expect(call).toHaveBeenCalledWith("developer.upload_link", { app: id, note: "v2" });
+  expect(put).toHaveBeenCalledWith(uploadPath, expect.any(File), expect.any(Function));
   expect(screen.getByLabelText("App file upload progress")).toHaveAttribute("value", "256");
   fireEvent.click(screen.getByRole("button", { name: "Deploy" }));
   expect(await screen.findByText(`Deployed bbbbbbbbbbbb: new deployment d-${id}-dep-3.`)).toBeInTheDocument();
-  expect(deploy).toHaveBeenCalledWith(id, older.id);
+  expect(call).toHaveBeenCalledWith("developer.deploy", { app: id, release: older.id });
 });
 
 const counts = { class_a: 1200, class_b: 30000, deletes: 40, bytes_in: 1048576, bytes_out: 3 * 2 ** 30, status_4xx: 2, status_5xx: 0, denied: 1 };
@@ -280,13 +258,11 @@ it("shows an app's usage against its limits, with an estimate, and no limit form
   expect(screen.queryByRole("button", { name: "Save limits" })).not.toBeInTheDocument();
 });
 
-it("lets the local administrator override an app's soft limits", async () => {
-  history.replaceState(null, "", `/#/apps/${id}/usage`);
-  vi.spyOn(dropApi, "me").mockResolvedValue({ ...member, hosted: false, role: "admin", admin: true });
-  vi.spyOn(dropApi, "getApp").mockResolvedValue({ app, secrets: [] });
+it("lets an administrator override an app's soft limits", async () => {
+  vi.spyOn(dropApi, "me").mockResolvedValue({ ...member, role: "admin", admin: true });
   vi.spyOn(dropApi, "getUsage").mockResolvedValue(usage);
   const set = vi.spyOn(dropApi, "setUsageLimits").mockResolvedValue({});
-  render(<App />);
+  render(<UsagePanel app={app} />);
   fireEvent.change(await screen.findByLabelText("Bytes sent (GB)"), { target: { value: "5" } });
   fireEvent.click(screen.getByRole("button", { name: "Save limits" }));
   expect(await screen.findByText("Limits saved.")).toBeInTheDocument();

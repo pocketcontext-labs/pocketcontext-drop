@@ -25,7 +25,7 @@ export const stateLabels: Record<App["desired_state"], string> = {
   stopped: "Stopped",
 };
 
-function CreateAppAction({ hosted, developer }: { hosted: boolean; developer: boolean }) {
+function CreateAppAction({ developer }: { developer: boolean }) {
   const [open, setOpen] = useState(false);
   const group = useRef<HTMLDivElement>(null);
   const toggle = useRef<HTMLButtonElement>(null);
@@ -47,8 +47,8 @@ function CreateAppAction({ hosted, developer }: { hosted: boolean; developer: bo
         toggle.current?.focus();
       }
     }}>
-    <a className="button primary" href={hosted ? viewHashes.catalog : viewHashes["app-new"]}>
-      {hosted ? "Create app" : "New app"}
+    <a className="button primary" href={viewHashes.catalog}>
+      Create app
     </a>
     {developer && <>
       <button className="button primary create-toggle" type="button" ref={toggle}
@@ -65,8 +65,7 @@ function CreateAppAction({ hosted, developer }: { hosted: boolean; developer: bo
   </div>;
 }
 
-export default function Apps({ beta = false, developer = false }: { beta?: boolean; developer?: boolean }) {
-  const hosted = beta || developer;
+export default function Apps({ developer = false }: { developer?: boolean }) {
   const [apps, setApps] = useState<App[] | null>(null);
   const [error, setError] = useState("");
   const [commitURL,setCommitURL]=useState("");
@@ -106,7 +105,7 @@ export default function Apps({ beta = false, developer = false }: { beta?: boole
     <section className="app-dashboard" aria-labelledby="apps-title">
       <div className="dashboard-heading">
         <h2 id="apps-title">Your apps</h2>
-        <CreateAppAction developer={developer} hosted={hosted} />
+        <CreateAppAction developer={developer} />
       </div>
       {developer && <form onSubmit={async e => {
         e.preventDefault();
@@ -124,9 +123,7 @@ export default function Apps({ beta = false, developer = false }: { beta?: boole
       {apps === null ? (
         !error && <p className="quiet">Loading apps…</p>
       ) : apps.length === 0 ? (
-        <p className="empty">
-          {hosted ? "No apps yet." : "No apps yet. Create the first one."}
-        </p>
+        <p className="empty">No apps yet.</p>
       ) : (
         <ol className="apps" aria-label="Apps, newest first">
           {apps.map((app) => {
@@ -140,8 +137,7 @@ export default function Apps({ beta = false, developer = false }: { beta?: boole
                 </div>
                 <div className="dashboard-meta">
                   {app.archived ? <span className="dashboard-state">Archived</span> :
-                    (hosted || app.desired_state === "on-request") ? <RuntimeState id={app.id} /> :
-                    <span className="dashboard-state">{stateLabels[app.desired_state]}</span>}
+                    <RuntimeState id={app.id} />}
                   {(app.official_product || app.private_tiered) && <span className="dashboard-tier">{app.memory_mib / 256}×</span>}
                   {product && <span>{productName(product)}</span>}
                   {app.developer_private && <span className="dashboard-tier">Custom</span>}

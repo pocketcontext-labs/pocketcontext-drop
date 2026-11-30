@@ -6,14 +6,7 @@ import PocketBase, {
 } from "pocketbase";
 
 // The SDK synchronizes this application's credentials across same-origin tabs.
-// The single-use sign-in page (/bundle/login) writes the same key.
 export const sessionKey = "drop.reader.auth";
-/**
- * The sign-in identity of the project's one account (Identity.LocalAccountEmail in
- * internal/droppolicy/policy.go). Nobody types or sees it: the reader asks only for
- * the password.
- */
-export const ACCOUNT_EMAIL = "account@drop.invalid";
 function browserAuthStore(): BaseAuthStore {
   try {
     const probe = `${sessionKey}.probe.${Math.random()}`;
@@ -204,32 +197,6 @@ async function signIn(
 export function cancelLogin(): void {
   pendingSignIn?.cancel();
 }
-/** Sign in to the project's one account with its password. */
-export async function loginPassword(password: string): Promise<void> {
-  await signIn((client) =>
-    client.collection("users").authWithPassword(ACCOUNT_EMAIL, password),
-  );
-}
-/** Normalize a one-time code from `drop login-code` or an `open` link. */
-export function normalizeCode(input: string): string {
-  let code = input.trim();
-  // Accept a whole pasted sign-in link; only its fragment is the code.
-  const hash = code.indexOf("#");
-  if (hash >= 0) code = code.slice(hash + 1);
-  if (!/^[A-Za-z0-9_-]{8,256}$/.test(code))
-    throw new Error("Enter the sign-in code exactly as it was given to you");
-  return code;
-}
-/** Redeem a single-use sign-in code (no password passes through anyone else). */
-export async function loginCode(input: string): Promise<void> {
-  const code = normalizeCode(input);
-  await signIn((client) =>
-    client.send<RecordAuthResponse>("/api/bundle/redeem", {
-      method: "POST",
-      body: { code },
-    }),
-  );
-}
 
 export interface PublishedLegal {
   termsURL: string;
@@ -237,7 +204,7 @@ export interface PublishedLegal {
   termsVersion: string;
 }
 export interface SignInOptions {
-  mode: "email" | "password";
+  mode: "email";
   legal?: PublishedLegal;
 }
 
@@ -263,7 +230,6 @@ export async function loginMode(): Promise<SignInOptions> {
   });
   if (!response.ok) throw new Error("Unable to load sign-in options. Please try again.");
   const { mode } = await response.json();
-  if (mode === "password") return { mode };
   if (mode !== "email") throw new Error("Unable to load sign-in options. Please try again.");
   return { mode, legal: publishedLegal(response.headers) };
 }
@@ -299,16 +265,13 @@ export async function loginEmailCode(
   );
 }
 
-/** Where MCP clients connect: the hosted endpoint, or none locally. */
-export type Connection = { kind: "mcp"; url: string } | { kind: "local" };
+/** Where MCP clients connect. */
+export type Connection = { kind: "mcp"; url: string };
 /**
- * Only the hosted origin (email sign-in) serves MCP; the local server never
- * does, so it is not asked (a 404 would be a console error). MCP clients
- * discover the endpoint from the same public document read here; any answer
- * other than this origin's /mcp proves nothing, so it throws.
+ * MCP clients discover the endpoint from the same public document read here;
+ * any answer other than this origin's /mcp proves nothing, so it throws.
  */
 export async function connection(): Promise<Connection> {
-  if ((await api.loginMode()).mode === "password") return { kind: "local" };
   const response = await fetch("/.well-known/oauth-protected-resource", {
     cache: "no-store",
     credentials: "omit",
@@ -395,8 +358,6 @@ export function logout(): void {
 
 export const api = {
   cancelLogin,
-  loginPassword,
-  loginCode,
   refreshSession,
   logout,
   loginMode,

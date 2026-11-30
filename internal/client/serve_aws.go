@@ -79,7 +79,7 @@ func replicaBarrier(getenv func(string) string) (*replica.Socket, error) {
 // a secret), its SSM prefix, the release store's write side, the release cap
 // (DROP_RELEASE_MAX_BYTES, optional, at most 90 MiB) and the app domain
 // (DROP_APP_DOMAIN, optional).
-func serveServices(a *args, hosted bool, listenAddr string, getenv func(string) string) (dropserver.Services, error) {
+func serveServices(a *args, listenAddr string, getenv func(string) string) (dropserver.Services, error) {
 	s := dropserver.Services{CrewReplicaBucket: getenv("DROP_CREW_REPLICA_BUCKET"), AWSRegion: getenv(awsx.EnvRegion)}
 	if raw := getenv("DROP_OFFLINE_GRANT_RETENTION_DAYS"); raw != "" {
 		n, err := strconv.ParseInt(raw, 10, 64)
@@ -156,11 +156,8 @@ func serveServices(a *args, hosted bool, listenAddr string, getenv func(string) 
 	if s.RetentionGrace > 0 && (!usageCfg.Enabled() || usageCfg.InventoryPrefix == "") {
 		return s, fail(2, "DROP_S3_RETENTION_GRACE requires metering and an all-versions inventory prefix")
 	}
-	stores, err := openServeStores(a, hosted, listenAddr)
-	if err != nil || stores == nil {
-		if err == nil && usageCfg.Enabled() {
-			log.Printf("drop: usage metering needs hosted mode or --fake-aws; it is off")
-		}
+	stores, err := openServeStores(a, listenAddr)
+	if err != nil {
 		return s, err
 	}
 	s.Secrets, s.SSMPrefix, s.Releases = stores.Secrets, stores.SSMPrefix, stores.Blobs
@@ -219,8 +216,8 @@ func serveServices(a *args, hosted bool, listenAddr string, getenv func(string) 
 // openServeStores opens the stores for serve. --fake-aws DIR keeps releases and
 // secrets in a local directory for testing, and only with a loopback listen
 // address. Hosted mode without it uses AWS through the default credential
-// chain (docs/aws.md); plain local serve without it opens nothing.
-func openServeStores(a *args, hosted bool, listenAddr string) (*awsx.Stores, error) {
+// chain (docs/aws.md).
+func openServeStores(a *args, listenAddr string) (*awsx.Stores, error) {
 	if a.has("fake-aws") {
 		dir := a.flags["fake-aws"]
 		if dir == "" {
@@ -235,9 +232,6 @@ func openServeStores(a *args, hosted bool, listenAddr string) (*awsx.Stores, err
 		}
 		log.Printf("drop: using %s", stores.Description)
 		return stores, nil
-	}
-	if !hosted {
-		return nil, nil
 	}
 	cfg, err := awsx.ConfigFromEnv(os.Getenv)
 	if err != nil {

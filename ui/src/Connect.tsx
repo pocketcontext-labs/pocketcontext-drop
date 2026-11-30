@@ -103,13 +103,7 @@ export default function Connect() {
           Could not check how this Drop is set up. Refresh to try again.
         </p>
       )}
-      {connection?.kind === "local" && (
-        <p>
-          Remote MCP is available on the hosted Drop only. This local server is
-          for developing the reader.
-        </p>
-      )}
-      {connection?.kind === "mcp" && (
+      {connection && (
         <div className="connect-setup">
           <ol>
             <li>

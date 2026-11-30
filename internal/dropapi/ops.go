@@ -139,8 +139,6 @@ var specs = []Spec{
 		Summary: "Your apps, newest first, with your retained-disk allowance in MiB; archived:true lists archived apps; all:true (admins) lists everyone's."},
 	{Name: "app.get", Role: RoleUser, Read: true, Input: &AppGetInput{},
 		Summary: "One app by id or slug, with the names of its secrets (never their values)."},
-	{Name: "app.create", Role: RoleDeveloper, MCP: true, Input: &AppCreateInput{},
-		Summary: "Create an app: name, unique slug (its hostname), kind (ordinary by default or crew for managed sign-in to your verified email), and optional settings (state, idle timeout, vCPU, memory, disk, port, executable, args, env, health check). Its volume counts against your 10 GiB retained-disk allowance."},
 	{Name: "app.set", Role: RoleUser, MCP: true, Input: &AppSetInput{},
 		Summary: "Change an app's settings (env as {set, unset}, sign_in_email_enabled as a boolean for Crew); a change to the instance configuration starts a new deployment. The slug cannot change; the disk cannot change once the app is placed."},
 	{Name: "app.start", Role: RoleUser, MCP: true, Input: &AppStartInput{},
@@ -161,10 +159,6 @@ var specs = []Spec{
 		Summary: "Delete an app secret (every version) and start a new deployment."},
 	{Name: "release.list", Role: RoleUser, Read: true, Input: &ReleaseListInput{},
 		Summary: "An app's releases (uploaded executables), newest first: id, sha256, size, note, and which one is current."},
-	{Name: "release.upload_link", Role: RoleDeveloper, MCP: true, Input: &ReleaseUploadLinkInput{}, OnceResult: true,
-		Summary: "A one-time upload link for a new release of an app: PUT a static linux/amd64 ELF executable (at most 90 MiB) to the returned URL within 15 minutes, for example with curl -fT FILE URL. activate:true deploys it once uploaded. The URL is shown once."},
-	{Name: "release.deploy", Role: RoleDeveloper, MCP: true, Input: &ReleaseDeployInput{},
-		Summary: "Make one of an app's releases (by id) its current release and start a new deployment."},
 	{Name: "status", Role: RoleUser, Read: true, Input: &StatusInput{},
 		Summary: "An app's runtime status: phase (archived, no_release, unplaced, pending, deploying, staging, starting, running, sleeping, unhealthy, stopped, failed, unknown...), message, current and reported deployment, restarts and last exit code; the node's name for admins."},
 	{Name: "node.list", Role: RoleAdmin, Read: true, Input: &NodeListInput{},
@@ -232,17 +226,6 @@ func (s Spec) Allows(role Role) bool {
 		return s.Read || s.Name == "app.delete"
 	}
 	return role == s.Role
-}
-
-// LegacyDeployment identifies the generic deployment flow used before the
-// official catalog was activated, also used by the local development server.
-func (s Spec) LegacyDeployment() bool {
-	switch s.Name {
-	case "app.create", "release.upload_link", "release.deploy":
-		return true
-	default:
-		return false
-	}
 }
 
 // PrivateOwnerWrite identifies shared lifecycle handlers available to a

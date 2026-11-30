@@ -136,12 +136,8 @@ func accountContext(app core.App, account *core.Record, request *http.Request) (
 }
 
 func (c *Ctx) checkRole(spec dropapi.Spec) error {
-	hosted := accountsOf(c.App).hosted
 	role := dropapi.Role(c.Auth.GetString("role"))
 	if c.Admin {
-		if !hosted && (spec.Role != dropapi.RoleDeveloper || spec.LegacyDeployment()) {
-			return nil
-		}
 		role = dropapi.RoleAdmin
 	}
 	if !spec.Allows(role) {

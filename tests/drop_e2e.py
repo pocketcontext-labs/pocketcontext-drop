@@ -22,7 +22,6 @@ Requires the test SMTP dependency. Usage: python3 tests/drop_e2e.py --binary bin
 import argparse
 import hashlib
 import json
-import os
 from pathlib import Path
 import signal
 import stat
@@ -34,7 +33,7 @@ import time
 import leak_scan
 
 from e2e import (APP_DOMAIN, HOSTED_DOMAIN, build_hello, check, free_port, hosted_request, hosted_mailbox, InvitedUser, isolated_env,
-                 listening)
+                 listening, start_fake_probe)
 
 HOST_ID = 'host-agent-e2e'
 NODE = 'node-agent'
@@ -128,9 +127,7 @@ class Node:
                     'DROP_AGENT_DESIRED': str(self.desired), 'DROP_AGENT_REPORTED': str(self.reported),
                     'DROP_AGENT_ARTIFACTS': str(self.artifacts), 'DROP_AGENT_STATE_DIR': str(self.state_dir),
                     'DROP_AGENT_ALLOWED_HOST_SUFFIX': '.' + APP_DOMAIN, 'DROP_SSM_PREFIX': '/drop',
-                    'DROP_AGENT_PULL_INTERVAL': '5', 'DROP_AGENT_REPORT_INTERVAL': '5',
-                    # Remote mode must not apply to the agent.
-                    'DROP_URL': 'http://127.0.0.1:1'}
+                    'DROP_AGENT_PULL_INTERVAL': '5', 'DROP_AGENT_REPORT_INTERVAL': '5'}
         self.process = None
         self.log_path = root / 'agent.log'
 
@@ -144,7 +141,8 @@ class Node:
                'acceptedRevision': accepted, 'acceptedDigest': None,
                'capacity': {'vcpuCount': 2, 'memoryMib': 7136, 'cacheBytes': 1 << 30},
                'allocatable': {'vcpuCount': 2, 'memoryMib': 7136, 'cacheBytes': 1 << 30},
-               'versions': {'agent': 'fake', 'firecracker': 'fake', 'guestImage': 'fake', 'zerofs': 'fake'},
+               'versions': {'agent': 'fake', 'firecracker': 'fake', 'guestImage': 'fake', 'zerofs': 'fake',
+                            'customPublicIngress': True},
                'checkpoints': [], 'exports': [], 'volumes': [], 'instances': list(instances),
                # Tenant environment that must never reach a report.
                'cron': [{'appId': 'd-' + 'c' * 15, 'deploymentId': 'd-' + 'c' * 15 + '-dep-1', 'enabled': True, 'timeZone': 'UTC',
@@ -188,11 +186,14 @@ class Node:
 def scenario(binary, root):
     env = isolated_env(root / 'home')
     (root / 'home').mkdir()
-    env.update({'DROP_OWNER_EMAIL': 'owner@example.test', 'DROP_SMTP_FROM': 'login@example.test', 'DROP_APP_DOMAIN': APP_DOMAIN,
-                'DROP_SMTP_HOST': '127.0.0.1', 'DROP_SMTP_PORT': '9', 'DROP_SMTP_USERNAME': 'synthetic', 'DROP_SMTP_PASSWORD': 'synthetic',
-                'DROP_CREW_REPLICA_BUCKET': 'replicas-example', 'DROP_USAGE_LOG_BUCKET': 'logs-example', 'DROP_USAGE_LOG_PREFIX': 'access-logs/111122223333/eu-north-1/replicas-example/'})
     server_root = root / 'server'
     server_root.mkdir()
+    probe = start_fake_probe(server_root)
+    env.update({'DROP_OWNER_EMAIL': 'owner@example.test', 'DROP_SMTP_FROM': 'login@example.test', 'DROP_APP_DOMAIN': APP_DOMAIN,
+                'DROP_SMTP_HOST': '127.0.0.1', 'DROP_SMTP_PORT': '9', 'DROP_SMTP_USERNAME': 'synthetic', 'DROP_SMTP_PASSWORD': 'synthetic',
+                'DROP_CREW_REPLICA_BUCKET': 'replicas-example', 'DROP_USAGE_LOG_BUCKET': 'logs-example',
+                'DROP_USAGE_LOG_PREFIX': 'access-logs/111122223333/eu-north-1/replicas-example/',
+                'DROP_MANIFEST_PROBE_SOCKET': str(probe.path)})
     mailbox = hosted_mailbox(server_root, env)
     server = Server(binary, server_root, env)
     server.start(init=True)
@@ -201,8 +202,9 @@ def scenario(binary, root):
         check(hosted_request(server.port, 'GET', '/up', host='127.0.0.1')[0] == 200, 'the hosted server answers /up')
         server.owner('invite', 'create', 'invitee@example.test', '--role', 'developer')
         user = InvitedUser(server.port, server_root)
-        app = user.op('app.create', name='Agent app', slug='agent-app', http_port=80)['app']
-        user.op('secret.set', app='agent-app', name='API_KEY', value=SENTINEL)
+        app = user.op('developer.create', name='Agent app', slug='agent-app', http_port=80)['app']
+        slug = app['slug']
+        user.op('secret.set', app=slug, name='API_KEY', value=SENTINEL)
 
         # Platform credentials: stored KMS-encrypted (the fake KMS in the
         # --fake-aws directory) through `drop op NAME -` on stdin, so no value
@@ -228,10 +230,10 @@ def scenario(binary, root):
         hello = build_hello(server_root)
         hello_bytes = hello.read_bytes()
         hello_sha = hashlib.sha256(hello_bytes).hexdigest()
-        uploaded = user.upload('agent-app', hello, activate=True)
-        check(uploaded['release']['sha256'] == hello_sha, 'the release is uploaded and deployed')
+        uploaded = user.upload(slug, hello)
+        check(uploaded['release']['sha256'] == hello_sha, 'the release is uploaded')
         created = server.owner('node', 'create', NODE, '--host-id', HOST_ID)
-        server.owner('place', 'agent-app', NODE)
+        server.owner('node', 'set-pool', NODE, 'beta')
         app_id = app['nib_app_id']
 
         node = Node(binary, root / 'node', server, created['password'], env)
@@ -251,9 +253,12 @@ def scenario(binary, root):
               and not Path(str(node.desired) + '.drop-prev').exists(), 'check writes nothing')
         check(list(node.work.iterdir()) == [], 'the agent creates nothing in its working directory (no project, no database)')
 
-        # 2. run: stage, resolve, write.
+        # 2. run: agent reports ready, developer.deploy places app, agent stages, resolves, writes.
         node.start()
-        wait_for('the first desired.json write', lambda: node.revision().startswith('drop-'))
+        wait_for('the node to report online', lambda: (lambda ns: ns and ns[0]['online'])(server.owner('node', 'list')['nodes']))
+        deployed = user.op('developer.deploy', app=slug, release=uploaded['release']['id'])
+        check(deployed['deployment_bumped'], 'developer.deploy places and deploys the app')
+        wait_for('the app in desired.json', lambda: (lambda d: d and [i['appId'] for i in d['instances']] == [app_id])(read_json(node.desired)))
         doc = read_json(node.desired)
         mode = stat.S_IMODE(node.desired.stat().st_mode)
         check(mode == 0o600, f'desired.json is 0600 ({oct(mode)})')
@@ -261,15 +266,15 @@ def scenario(binary, root):
               and [v['volumeId'] for v in doc['volumes']] == [app_id + '-vol'], 'desired.json holds the placed app and its volume')
         instance = doc['instances'][0]
         check(instance['config']['httpPort'] == 80, 'the agent renders the configured guest HTTP port 80')
-        check(instance['deploymentId'] == uploaded['deployment_id'] and instance['layers'][0]['objectKey'] == hello_sha
+        check(instance['deploymentId'] == deployed['deployment_id'] and instance['layers'][0]['objectKey'] == hello_sha
               and instance['layers'][0]['digest'] == hello_sha, 'the instance runs the deployed release by sha256')
         check(instance['config']['command']['environment'].get('API_KEY') == SENTINEL, 'the secret version is resolved from the store')
-        check(instance['hostnames'] == [{'hostname': 'agent-app.' + APP_DOMAIN, 'kind': 'platform'}], 'the hostname is the platform one')
+        check(instance['hostnames'] == [{'hostname': slug + '.' + APP_DOMAIN, 'kind': 'platform'}], 'the hostname is the platform one')
         staged = node.artifacts / hello_sha
         check(staged.is_file() and staged.read_bytes() == hello_bytes and stat.S_IMODE(staged.stat().st_mode) == 0o600,
               'the release is staged under its sha256 (0600)')
-        check(Path(str(node.desired) + '.drop-prev').read_bytes() == empty, 'desired.json.drop-prev holds the previous file')
-        state = wait_for('the first state.json write', lambda: read_json(node.state_dir / 'state.json'))
+        check(Path(str(node.desired) + '.drop-prev').is_file(), 'desired.json.drop-prev holds the previous file')
+        state = wait_for('the state.json write', lambda: read_json(node.state_dir / 'state.json'))
         check(state and state['schema'] == 'drop.agent-state/v1' and state['hostId'] == HOST_ID and state['lastRevision'] == node.revision()
               and state['artifacts'].get(hello_sha, {}).get('size') == len(hello_bytes), f'state.json records the applied document: {state}')
 
@@ -277,23 +282,21 @@ def scenario(binary, root):
         revision = node.revision()
         node.write_reported([{'appId': app_id, 'deploymentId': instance['deploymentId'], 'state': 'running', 'restartCount': 0,
                               'compute': None, 'convergedAt': time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime())}], accepted=revision)
-        status = wait_for('the app to be running', lambda: (lambda s: s if s['phase'] == 'running' else None)(server.owner('app', 'status', 'agent-app')))
-        check(status['node'] == NODE and status['reported_deployment_id'] == instance['deploymentId'],
-              f'drop app status shows running from the agent\'s report: {status["phase"]}')
+        status = wait_for('the app to be running', lambda: (lambda s: s if s['phase'] == 'running' else None)(user.op('status', app=slug)))
+        check(status['reported_deployment_id'] == instance['deploymentId'],
+              f'status shows running from the agent\'s report: {status["phase"]}')
         nodes = server.owner('node', 'list')['nodes']
         check(nodes[0]['online'] and nodes[0]['agent_version'], 'the node is online with its agent version')
 
         # 4. A change on the server reaches desired.json through realtime.
-        changed = user.op('app.set', app='agent-app', memory_mib=256)
+        changed = user.op('app.set', app=slug, memory_mib=256)
         check(changed['deployment_bumped'], 'app set starts a new deployment')
         started = time.time()
         wait_for('the new deployment in desired.json', lambda: read_json(node.desired)['instances'][0]['deploymentId'] == changed['app']['nib_app_id'] + '-dep-' + str(changed['app']['deployment_seq']), timeout=30)
         check(time.time() - started < 4.5, f'the change arrived through realtime before the 5 s ticker ({time.time() - started:.1f} s)')
         check(read_json(node.desired)['instances'][0]['config']['resources']['memoryMib'] == 256, 'the new memory size is written')
 
-        # 4b. Usage: S3 access logs in the fake log bucket are metered per app;
-        # past the hard limit the app stops and desired.json follows.
-        server.owner('usage', 'limits', 'agent-app', '--requests-b', '2')
+        # 4b. Usage: S3 access logs in the fake log bucket are metered per app.
         now = time.gmtime()
         stamp = time.strftime('%d/%b/%Y:%H:%M:%S +0000', now)
         line = (f'0000 replicas-example [{stamp}] 192.0.2.10 arn:aws:sts::111122223333:assumed-role/workloads/{app_id} SYNTHREQ '
@@ -303,17 +306,12 @@ def scenario(binary, root):
         log_dir.mkdir(parents=True)
         (log_dir / (time.strftime('%Y-%m-%d', now) + '-00-00-00-SYNTHETIC0001')).write_text((line + '\n') * 25 + 'malformed\n', encoding='utf-8')
         collected = server.owner('usage', 'collect')
-        check(collected['objects_processed'] == 1 and collected['malformed'] == 1 and collected['stopped'] == [app['id']],
-              f'drop usage collect meters the log and stops the app past its hard limit: {collected}')
+        check(collected['objects_processed'] == 1 and collected['malformed'] == 1,
+              f'drop usage collect meters the log: {collected}')
         again = server.owner('usage', 'collect')
-        check(again['objects_processed'] == 0 and again['stopped'] == [], 'a second run counts nothing twice')
-        shown = server.owner('usage', 'show', 'agent-app')
-        check(shown['month_to_date']['class_b'] == 25 and sorted(e['level'] for e in shown['exceeded']) == ['hard', 'soft'],
-              f'drop usage show reports the month and the exceeded limits: {shown["month_to_date"]}')
-        wait_for('the usage stop in desired.json', lambda: read_json(node.desired)['instances'][0]['desiredState'] == 'stopped', timeout=30)
-        check(True, 'the hard-limit stop reaches desired.json')
-        user.op('app.start', app='agent-app')
-        wait_for('the restart in desired.json', lambda: read_json(node.desired)['instances'][0]['desiredState'] != 'stopped', timeout=30)
+        check(again['objects_processed'] == 0, 'a second run counts nothing twice')
+        shown = user.op('usage.get', app=slug)
+        check(shown['month_to_date']['class_b'] == 25, f'usage.get reports the month counts: {shown["month_to_date"]}')
 
         # 5. Server down: no write, the agent keeps retrying.
         node.write_reported([], accepted=node.revision())
@@ -326,7 +324,7 @@ def scenario(binary, root):
               'desired.json is untouched while the server is down')
         check(node.logs().count('not reachable') >= 2, 'the agent keeps retrying (pulls and reconnects logged)')
         server.start(init=False)
-        user.op('app.stop', app='agent-app')
+        user.op('app.stop', app=slug)
         wait_for('the stopped state after the restart', lambda: read_json(node.desired)['instances'][0]['desiredState'] == 'stopped', timeout=45)
         check(True, 'after the server restarts the agent converges again (app stop reaches desired.json)')
 
@@ -358,8 +356,6 @@ def scenario(binary, root):
         check(SENTINEL not in logs and password not in logs, 'the agent output holds no secret value or password')
         check(SENTINEL not in (server_root / 'serve.log').read_text(encoding='utf-8', errors='replace'),
               'the server output holds no secret value (not even from the report)')
-        # The shared leak scan (tests/leak_scan.py) over everything but nibrunner's
-        # input files, which must hold the value, and the fake secret store.
         leak_scan.require_clean({'secret value': SENTINEL, 'node password': password, 'dns platform credential': DNS_SENTINEL},
                                 paths=[node.state_dir, server_root, node.artifacts],
                                 texts={'agent output': logs},
@@ -373,23 +369,26 @@ def scenario(binary, root):
         prefix = server.fake_aws / 'blobs' / app_id
         prefix.mkdir()
         (prefix / 'attachment').write_bytes(b'synthetic')
-        release = server.fake_aws / 'blobs' / 'releases' / hello_sha
+        release = server.fake_aws / 'blobs' / uploaded['release']['s3_key']
         check(release.is_file(), 'release exists before deletion')
-        user.op('app.delete', app=app['id'], confirm_slug='agent-app')
+        user.op('app.delete', app=app['id'], confirm_slug=slug)
         wait_for('the explicit volume deletion', lambda: any(
             v['volumeId'] == app['volume_id'] and v['desiredState'] == 'absent'
             for v in read_json(node.desired)['volumes']))
         check(prefix.is_dir() and release.is_file(), 'remote cleanup waits for NibRunner')
         node.write_reported([], accepted=node.revision())
         wait_for('replica and release removal', lambda: not prefix.exists() and not release.exists())
-        replacement = user.op('app.create', name='Replacement', slug='agent-app')['app']
-        check(replacement['id'] != app['id'], 'the slug is reusable with a new immutable app ID')
+        code_reuse, body_reuse = user.op_raw('developer.create', name='Reused', slug=slug)
+        check(code_reuse == 409 and body_reuse.get('code') == 'slug_taken', 'private slug stays retired after deletion')
+        replacement = user.op('developer.create', name='Replacement', slug='agent-app-2')['app']
+        check(replacement['id'] != app['id'], 'a new slug creates a new immutable app ID')
         check(not any((server.fake_aws / 'secrets').rglob('name')), 'the deleted app has no SSM secret')
     finally:
         if node is not None:
             node.stop()
         server.stop()
         mailbox.stop()
+        probe.stop()
 
 
 def main():

@@ -8,14 +8,11 @@ package dropserver
 
 import (
 	"context"
-	"path/filepath"
 	"sync"
 
 	"ganigeorgiev.com/pocketbase/pocketbase/core"
 
 	"github.com/pocketcontext-labs/pocketcontext-core/appserver"
-
-	"github.com/pocketcontext-labs/pocketcontext-drop/internal/pocketcontext/server"
 )
 
 // Hooks returns the product code at each point the server diverges.
@@ -31,8 +28,6 @@ func Hooks() appserver.Hooks {
 			if err := bindReplica(app, ctx.LivePath); err != nil {
 				return err
 			}
-			// The SQL and search reads (owner's local key only; never public).
-			server.RegisterDatabase(app, filepath.Join(ctx.AppDir, "server.json"), ctx.LivePath)
 			bindAccounts(app)
 			bindBetaTerms(app)
 			bindPlatformMail(app)

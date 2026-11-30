@@ -23,16 +23,16 @@ func num(v any) int {
 	return int(f)
 }
 
-// TestAppCreateDefaults: app.create fills the plan's defaults, derives the
+// TestAppCreateDefaults: developer.create fills the defaults, derives the
 // nibrunner ids and the hostname, starts at deployment 1 and writes one event.
 func TestAppCreateDefaults(t *testing.T) {
 	h := droptest.NewHosted(t, droptest.Options{})
 	user, token := h.User("user@example.test", "developer")
-	app := appOf(t, h.MustOp(token, "app.create", map[string]any{"name": "  Hello app  ", "slug": "hello"}))
+	app := appOf(t, h.MustOp(token, "developer.create", map[string]any{"name": "  Hello app  ", "slug": "hello"}))
 	id := app["id"].(string)
 	want := map[string]any{
-		"name": "Hello app", "slug": "hello", "owner": user.Id, "owner_email": "user@example.test",
-		"nib_app_id": "d-" + id, "volume_id": "d-" + id + "-vol", "hostname": "hello." + droptest.AppDomain,
+		"name": "Hello app", "slug": "dev-hello", "owner": user.Id, "owner_email": "user@example.test",
+		"nib_app_id": "d-" + id, "volume_id": "d-" + id + "-vol", "hostname": "dev-hello." + droptest.AppDomain,
 		"desired_state": "on-request", "idle_timeout_ms": 300000.0, "vcpu": 1.0, "memory_mib": 512.0, "disk_mib": 1024.0,
 		"http_port": 8080.0, "executable_name": "server", "health_kind": "tcp", "health_path": "",
 		"deployment_seq": 1.0, "deployment_id": "d-" + id + "-dep-1", "archived": false,
@@ -45,11 +45,11 @@ func TestAppCreateDefaults(t *testing.T) {
 	if len(app["args"].([]any)) != 0 || len(app["env"].(map[string]any)) != 0 {
 		t.Errorf("args %v env %v", app["args"], app["env"])
 	}
-	if e := events(t, h, "app.create"); len(e) != 1 || e[0].GetString("app") != id || e[0].GetString("actor") != user.Id {
+	if e := events(t, h, "developer.create"); len(e) != 1 || e[0].GetString("app") != id || e[0].GetString("actor") != user.Id {
 		t.Fatalf("events %v", e)
 	}
-	full := appOf(t, h.MustOp(token, "app.create", map[string]any{
-		"name": "Full", "slug": "full-app", "desired_state": "running", "idle_timeout_ms": 60000, "vcpu": 2, "memory_mib": 4096,
+	full := appOf(t, h.MustOp(token, "developer.create", map[string]any{
+		"name": "Full", "slug": "dev-full-app", "desired_state": "running", "idle_timeout_ms": 60000, "vcpu": 2, "memory_mib": 4096,
 		"disk_mib": 8192, "http_port": 1, "executable_name": "crew", "args": []string{"serve", "--port", "1"},
 		"env": map[string]string{"WELCOME_TEXT": "hi", "URL": "https://${NIBRUN_HOSTNAME}:${NIBRUN_HTTP_PORT}/"}, "health_kind": "http",
 	}))
@@ -57,7 +57,7 @@ func TestAppCreateDefaults(t *testing.T) {
 		t.Fatalf("%v", full)
 	}
 	// By slug or id, for the owner.
-	if got := appOf(t, h.MustOp(token, "app.get", map[string]any{"app": "full-app"})); got["id"] != full["id"] || num(got["http_port"]) != 1 {
+	if got := appOf(t, h.MustOp(token, "app.get", map[string]any{"app": "dev-full-app"})); got["id"] != full["id"] || num(got["http_port"]) != 1 {
 		t.Fatalf("app.get by slug: %v", got)
 	}
 }
@@ -67,7 +67,7 @@ func TestAppValidation(t *testing.T) {
 	h := droptest.NewHosted(t, droptest.Options{})
 	_, token := h.User("app-owner@example.test", "developer")
 	base := func(extra map[string]any) map[string]any {
-		in := map[string]any{"name": "App", "slug": "valid-app"}
+		in := map[string]any{"name": "App", "slug": "dev-valid-app"}
 		for k, v := range extra {
 			in[k] = v
 		}
@@ -83,8 +83,8 @@ func TestAppValidation(t *testing.T) {
 		{"slug", base(map[string]any{"slug": "ab"})},
 		{"slug", base(map[string]any{"slug": "Has-Caps"})},
 		{"slug", base(map[string]any{"slug": "ends-"})},
-		{"slug", base(map[string]any{"slug": "drop-dev"})},
-		{"slug", base(map[string]any{"slug": "www"})},
+		{"slug", base(map[string]any{"slug": strings.Repeat("a", 29)})},
+		{"slug", base(map[string]any{"slug": "dev-" + strings.Repeat("a", 29)})},
 		{"desired_state", base(map[string]any{"desired_state": "absent"})},
 		{"idle_timeout_ms", base(map[string]any{"idle_timeout_ms": 59999})},
 		{"idle_timeout_ms", base(map[string]any{"idle_timeout_ms": 86400001})},
@@ -114,7 +114,7 @@ func TestAppValidation(t *testing.T) {
 		{"env", base(map[string]any{"env": map[string]string{"A": strings.Repeat("v", 4097)}})},
 		{"env", base(map[string]any{"env": map[string]string{"A": "nul\x00"}})},
 	} {
-		r := h.Op(token, "app.create", c.in)
+		r := h.Op(token, "developer.create", c.in)
 		wantError(t, r, 400, "invalid_input")
 		if field, _ := r.Error["data"].(map[string]any)["field"].(string); field != c.field {
 			t.Errorf("%v: field %q, want %q", c.in, field, c.field)
@@ -124,17 +124,17 @@ func TestAppValidation(t *testing.T) {
 	for i := 0; i < 65; i++ {
 		many["V"+strings.Repeat("X", i)] = "x"
 	}
-	wantError(t, h.Op(token, "app.create", base(map[string]any{"env": many})), 400, "invalid_input")
-	wantError(t, h.Op(token, "app.create", base(map[string]any{"colour": "red"})), 400, "invalid_input")
-	h.MustOp(token, "app.create", base(nil))
+	wantError(t, h.Op(token, "developer.create", base(map[string]any{"env": many})), 400, "invalid_input")
+	wantError(t, h.Op(token, "developer.create", base(map[string]any{"colour": "red"})), 400, "invalid_input")
+	h.MustOp(token, "developer.create", base(nil))
 	for _, port := range []int{0, 65536} {
-		wantError(t, h.Op(token, "app.set", map[string]any{"app": "valid-app", "http_port": port}), 400, "invalid_input")
+		wantError(t, h.Op(token, "app.set", map[string]any{"app": "dev-valid-app", "http_port": port}), 400, "invalid_input")
 	}
-	wantError(t, h.Op(token, "app.create", base(nil)), 409, "slug_taken")
-	wantError(t, h.Op(token, "app.set", map[string]any{"app": "valid-app", "slug": "renamed"}), 400, "invalid_input")
-	wantError(t, h.Op(token, "app.set", map[string]any{"app": "valid-app"}), 400, "invalid_input")
-	wantError(t, h.Op(token, "app.set", map[string]any{"app": "valid-app", "env": map[string]any{"set": map[string]string{"A": "1"}, "unset": []string{"A"}}}), 400, "invalid_input")
-	if n := len(events(t, h, "app.create")); n != 1 {
+	wantError(t, h.Op(token, "developer.create", base(nil)), 409, "slug_taken")
+	wantError(t, h.Op(token, "app.set", map[string]any{"app": "dev-valid-app", "slug": "renamed"}), 400, "invalid_input")
+	wantError(t, h.Op(token, "app.set", map[string]any{"app": "dev-valid-app"}), 400, "invalid_input")
+	wantError(t, h.Op(token, "app.set", map[string]any{"app": "dev-valid-app", "env": map[string]any{"set": map[string]string{"A": "1"}, "unset": []string{"A"}}}), 400, "invalid_input")
+	if n := len(events(t, h, "developer.create")); n != 1 {
 		t.Fatalf("refused calls wrote events: %d", n)
 	}
 }
@@ -145,12 +145,12 @@ func TestRetainedDisk(t *testing.T) {
 	add := func(slug string, disk int) map[string]any {
 		return map[string]any{"name": slug, "slug": slug, "disk_mib": disk}
 	}
-	h.MustOp(token, "app.create", add("large", 8192))
-	h.MustOp(token, "app.archive", map[string]any{"app": "large"})
-	h.MustOp(token, "app.create", add("small", 2048))
-	wantError(t, h.Op(token, "app.create", add("extra", 1024)), 409, "quota_exceeded")
-	wantError(t, h.Op(token, "app.set", map[string]any{"app": "small", "disk_mib": 4096}), 409, "quota_exceeded")
-	h.MustOp(token, "app.restore", map[string]any{"app": "large"})
+	h.MustOp(token, "developer.create", add("dev-large", 8192))
+	h.MustOp(token, "app.archive", map[string]any{"app": "dev-large"})
+	h.MustOp(token, "developer.create", add("dev-small", 2048))
+	wantError(t, h.Op(token, "developer.create", add("dev-extra", 1024)), 409, "quota_exceeded")
+	wantError(t, h.Op(token, "app.set", map[string]any{"app": "dev-small", "disk_mib": 4096}), 409, "quota_exceeded")
+	h.MustOp(token, "app.restore", map[string]any{"app": "dev-large"})
 	if q := h.MustOp(token, "app.list", nil)["quota"].(map[string]any); num(q["used"]) != 10240 || num(q["limit"]) != 10240 {
 		t.Fatalf("quota %v", q)
 	}
@@ -161,7 +161,7 @@ func TestRetainedDisk(t *testing.T) {
 func TestDeploymentBumps(t *testing.T) {
 	h := droptest.NewHosted(t, droptest.Options{})
 	_, token := h.User("user@example.test", "developer")
-	h.MustOp(token, "app.create", map[string]any{"name": "Bump", "slug": "bump", "env": map[string]string{"A": "1"}, "args": []string{"x"}})
+	h.MustOp(token, "developer.create", map[string]any{"name": "Bump", "slug": "dev-bump", "env": map[string]string{"A": "1"}, "args": []string{"x"}})
 	seq := 1
 	for _, c := range []struct {
 		change map[string]any
@@ -190,7 +190,7 @@ func TestDeploymentBumps(t *testing.T) {
 		{map[string]any{"health_path": "/up"}, true},
 		{map[string]any{"health_kind": "tcp"}, true},
 	} {
-		in := map[string]any{"app": "bump"}
+		in := map[string]any{"app": "dev-bump"}
 		for k, v := range c.change {
 			in[k] = v
 		}
@@ -204,7 +204,7 @@ func TestDeploymentBumps(t *testing.T) {
 		}
 	}
 	for _, op := range []string{"app.stop", "app.start"} {
-		if app := appOf(t, h.MustOp(token, op, map[string]any{"app": "bump"})); num(app["deployment_seq"]) != seq {
+		if app := appOf(t, h.MustOp(token, op, map[string]any{"app": "dev-bump"})); num(app["deployment_seq"]) != seq {
 			t.Fatalf("%s bumped the deployment", op)
 		}
 	}
@@ -221,22 +221,22 @@ func TestDeploymentBumps(t *testing.T) {
 func TestStartStopKeepsTheMode(t *testing.T) {
 	h := droptest.NewHosted(t, droptest.Options{})
 	_, token := h.User("user@example.test", "developer")
-	h.MustOp(token, "app.create", map[string]any{"name": "Mode", "slug": "mode", "desired_state": "running"})
+	h.MustOp(token, "developer.create", map[string]any{"name": "Mode", "slug": "dev-mode", "desired_state": "running"})
 	state := func(op string) any {
-		return appOf(t, h.MustOp(token, op, map[string]any{"app": "mode"}))["desired_state"]
+		return appOf(t, h.MustOp(token, op, map[string]any{"app": "dev-mode"}))["desired_state"]
 	}
 	if state("app.stop") != "stopped" || state("app.start") != "running" {
 		t.Fatal("start did not return to running")
 	}
-	h.MustOp(token, "app.set", map[string]any{"app": "mode", "desired_state": "on-request"})
+	h.MustOp(token, "app.set", map[string]any{"app": "dev-mode", "desired_state": "on-request"})
 	if state("app.stop") != "stopped" || state("app.start") != "on-request" {
 		t.Fatal("start did not return to on-request")
 	}
-	created := appOf(t, h.MustOp(token, "app.create", map[string]any{"name": "Off", "slug": "off-app", "desired_state": "stopped"}))
+	created := appOf(t, h.MustOp(token, "developer.create", map[string]any{"name": "Off", "slug": "dev-off-app", "desired_state": "stopped"}))
 	if created["desired_state"] != "stopped" {
 		t.Fatal(created)
 	}
-	if appOf(t, h.MustOp(token, "app.start", map[string]any{"app": "off-app"}))["desired_state"] != "on-request" {
+	if appOf(t, h.MustOp(token, "app.start", map[string]any{"app": "dev-off-app"}))["desired_state"] != "on-request" {
 		t.Fatal("an app created stopped starts on request")
 	}
 }
@@ -247,10 +247,10 @@ func TestStartStopKeepsTheMode(t *testing.T) {
 func TestSecretOperations(t *testing.T) {
 	h := droptest.NewHosted(t, droptest.Options{})
 	user, token := h.User("user@example.test", "developer")
-	app := appOf(t, h.MustOp(token, "app.create", map[string]any{"name": "Secret", "slug": "secret-app", "env": map[string]string{"PLAIN": "x"}}))
+	app := appOf(t, h.MustOp(token, "developer.create", map[string]any{"name": "Secret", "slug": "dev-secret-app", "env": map[string]string{"PLAIN": "x"}}))
 	nib := app["nib_app_id"].(string)
 	parameter := "/drop/apps/" + nib[2:] + "/API_KEY"
-	set := h.MustOp(token, "secret.set", map[string]any{"app": "secret-app", "name": "API_KEY", "value": "first value"})
+	set := h.MustOp(token, "secret.set", map[string]any{"app": "dev-secret-app", "name": "API_KEY", "value": "first value"})
 	secret := set["secret"].(map[string]any)
 	if secret["name"] != "API_KEY" || num(secret["version"]) != 1 || num(secret["length"]) != 11 || secret["set_via"] != "ui" ||
 		secret["updated_by"] != user.Id || set["deployment_bumped"] != true || set["deployment_id"] != nib+"-dep-2" {
@@ -259,18 +259,18 @@ func TestSecretOperations(t *testing.T) {
 	if v, err := h.Secrets.Get(context.Background(), parameter, 1); err != nil || v != "first value" {
 		t.Fatalf("store %q %v", v, err)
 	}
-	again := h.MustOp(token, "secret.set", map[string]any{"app": "secret-app", "name": "API_KEY", "value": "second"})
+	again := h.MustOp(token, "secret.set", map[string]any{"app": "dev-secret-app", "name": "API_KEY", "value": "second"})
 	if num(again["secret"].(map[string]any)["version"]) != 2 || again["deployment_id"] != nib+"-dep-3" {
 		t.Fatalf("%v", again)
 	}
 	if v, _ := h.Secrets.Get(context.Background(), parameter, 2); v != "second" {
 		t.Fatalf("version 2 = %q", v)
 	}
-	listed := h.MustOp(token, "secret.list", map[string]any{"app": "secret-app"})["secrets"].([]any)
+	listed := h.MustOp(token, "secret.list", map[string]any{"app": "dev-secret-app"})["secrets"].([]any)
 	if len(listed) != 1 || num(listed[0].(map[string]any)["version"]) != 2 {
 		t.Fatalf("%v", listed)
 	}
-	if detail := h.MustOp(token, "app.get", map[string]any{"app": "secret-app"}); len(detail["secrets"].([]any)) != 1 {
+	if detail := h.MustOp(token, "app.get", map[string]any{"app": "dev-secret-app"}); len(detail["secrets"].([]any)) != 1 {
 		t.Fatalf("%v", detail)
 	}
 	for _, c := range []struct {
@@ -279,29 +279,29 @@ func TestSecretOperations(t *testing.T) {
 		{"lower", "x", "name"}, {"HOME", "x", "name"}, {"NIBRUN_X", "x", "name"}, {"DROP_X", "x", "name"}, {"PATH", "x", "name"},
 		{"PLAIN", "x", "name"}, {"OK", "", "value"}, {"OK", strings.Repeat("v", 4097), "value"}, {"OK", "${NIBRUN_OTHER}", "value"},
 	} {
-		r := h.Op(token, "secret.set", map[string]any{"app": "secret-app", "name": c.name, "value": c.value})
+		r := h.Op(token, "secret.set", map[string]any{"app": "dev-secret-app", "name": c.name, "value": c.value})
 		wantError(t, r, 400, "invalid_input")
 		if field := r.Error["data"].(map[string]any)["field"]; field != c.field {
 			t.Errorf("%s: field %v", c.name, field)
 		}
 	}
-	wantError(t, h.Op(token, "app.set", map[string]any{"app": "secret-app", "env": map[string]any{"set": map[string]string{"API_KEY": "plain"}}}), 400, "invalid_input")
+	wantError(t, h.Op(token, "app.set", map[string]any{"app": "dev-secret-app", "env": map[string]any{"set": map[string]string{"API_KEY": "plain"}}}), 400, "invalid_input")
 	// An idempotency key is ignored: no hash of a value is stored.
-	h.MustOp(token, "secret.set", map[string]any{"app": "secret-app", "name": "OTHER", "value": "v"})
-	if r := h.Op(token, "secret.set", map[string]any{"app": "secret-app", "name": "OTHER", "value": "w"}, "key-1"); r.Status != 200 || r.Replayed {
+	h.MustOp(token, "secret.set", map[string]any{"app": "dev-secret-app", "name": "OTHER", "value": "v"})
+	if r := h.Op(token, "secret.set", map[string]any{"app": "dev-secret-app", "name": "OTHER", "value": "w"}, "key-1"); r.Status != 200 || r.Replayed {
 		t.Fatalf("%d %s", r.Status, r.Raw)
 	}
 	if n, _ := h.App.CountRecords("op_keys"); n != 0 {
 		t.Fatalf("secret.set stored %d idempotency keys", n)
 	}
-	deleted := h.MustOp(token, "secret.delete", map[string]any{"app": "secret-app", "name": "API_KEY"})
+	deleted := h.MustOp(token, "secret.delete", map[string]any{"app": "dev-secret-app", "name": "API_KEY"})
 	if deleted["deleted"] != "API_KEY" || deleted["deployment_bumped"] != true {
 		t.Fatalf("%v", deleted)
 	}
 	if _, err := h.Secrets.Get(context.Background(), parameter, 2); err == nil {
 		t.Fatal("secret.delete left the parameter")
 	}
-	wantError(t, h.Op(token, "secret.delete", map[string]any{"app": "secret-app", "name": "API_KEY"}), 404, "not_found")
+	wantError(t, h.Op(token, "secret.delete", map[string]any{"app": "dev-secret-app", "name": "API_KEY"}), 404, "not_found")
 	if n := len(events(t, h, "secret.set")) + len(events(t, h, "secret.delete")); n != 5 {
 		t.Fatalf("%d secret events", n)
 	}
@@ -312,17 +312,17 @@ func TestSecretOperations(t *testing.T) {
 func TestSecretStoreUnavailable(t *testing.T) {
 	h := droptest.NewHosted(t, droptest.Options{NoSecrets: true})
 	_, token := h.User("app-owner@example.test", "developer")
-	h.MustOp(token, "app.create", map[string]any{"name": "App", "slug": "no-store"})
-	wantError(t, h.Op(token, "secret.set", map[string]any{"app": "no-store", "name": "A", "value": "v"}), 503, "secrets_unavailable")
+	h.MustOp(token, "developer.create", map[string]any{"name": "App", "slug": "dev-no-store"})
+	wantError(t, h.Op(token, "secret.set", map[string]any{"app": "dev-no-store", "name": "A", "value": "v"}), 503, "secrets_unavailable")
 
 	failing := droptest.NewHosted(t, droptest.Options{Secrets: failingStore{}})
 	_, token = failing.User("app-owner@example.test", "developer")
-	failing.MustOp(token, "app.create", map[string]any{"name": "App", "slug": "failing"})
-	wantError(t, failing.Op(token, "secret.set", map[string]any{"app": "failing", "name": "A", "value": "v"}), 502, "secret_store_failed")
+	failing.MustOp(token, "developer.create", map[string]any{"name": "App", "slug": "dev-failing"})
+	wantError(t, failing.Op(token, "secret.set", map[string]any{"app": "dev-failing", "name": "A", "value": "v"}), 502, "secret_store_failed")
 	if n, _ := failing.App.CountRecords("app_secret_names"); n != 0 {
 		t.Fatal("a failed store call left a secret name")
 	}
-	if app := appOf(t, failing.MustOp(token, "app.get", map[string]any{"app": "failing"})); num(app["deployment_seq"]) != 1 {
+	if app := appOf(t, failing.MustOp(token, "app.get", map[string]any{"app": "dev-failing"})); num(app["deployment_seq"]) != 1 {
 		t.Fatal("a failed store call bumped the deployment")
 	}
 }

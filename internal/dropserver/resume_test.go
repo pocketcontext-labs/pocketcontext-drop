@@ -485,10 +485,7 @@ func TestCrashRollbackInvariants(t *testing.T) {
 				switch r := rng.Intn(10); {
 				case r < 2: // a deploy (new release)
 					app := apps[rng.Intn(len(apps))]
-					path := uploadLink(t, h, user, app, map[string]any{"activate": true})
-					if a := upload(t, h, path, droptest.ELF(4096, byte(16+rng.Intn(200)))); a.Status != http.StatusOK {
-						t.Fatalf("upload: %s", a.Raw)
-					}
+					seedRelease(t, h, user, app, droptest.ELF(4096, byte(16+rng.Intn(200))), true)
 				case r < 4: // a secret (new deployment)
 					secret++
 					h.MustOp(user, "secret.set", map[string]any{"app": apps[rng.Intn(len(apps))], "name": "API_TOKEN", "value": fmt.Sprintf("value-%04d", secret)})

@@ -1,16 +1,10 @@
 #!/usr/bin/env python3
-"""Check what an anonymous client on the loopback interface can reach.
+"""Check the hosted default-deny surface and local-only CLI refusals.
 
-tests/testdata/public_routes.json is a frozen table of method, path and whether
-the server answers an anonymous request (no token, no local key, correct Host)
-with a success or redirect status. It was generated from the server before it
-moved onto the shared library and must keep passing unchanged. Standard-library
-Python; runs on Linux with synthetic data in a temporary folder.
-
-    python3 tests/public_routes.py --binary bin/drop [--record]
-
---record rewrites the table from the given binary; use it only when the server's
-anonymous surface is meant to change, and review the diff.
+Starts the real binary in hosted mode on loopback with --fake-aws, verifies
+that anonymous requests only reach the documented public endpoints, that a
+foreign Host is refused, that the server listens only on loopback, and that
+removed local-only serve options and commands are refused.
 """
 import argparse
 import http.client
@@ -21,29 +15,9 @@ import socket
 import subprocess
 import sys
 import tempfile
+import time
 
-ROOT = Path(__file__).resolve().parents[1]
-TABLE = ROOT / 'tests' / 'testdata' / 'public_routes.json'
-PASSWORD = 'synthetic test password'
-COLLECTION = 'apps'
-METHODS = ['GET', 'HEAD', 'POST', 'PUT', 'PATCH', 'DELETE']
-PATHS = [
-    '/', '/index.html', '/assets/app.js', '/assets/..%2fsecret', '/bundle/login', '/bundle/login.js',
-    '/_', '/_/', '/up', '/mcp', '/.well-known/oauth-protected-resource', '/.well-known/oauth-authorization-server',
-    '/oauth/authorize', '/oauth/token', '/oauth/register',
-    '/api/health', '/api/settings', '/api/logs', '/api/backups', '/api/batch', '/api/crons', '/api/collections',
-    '/api/realtime', '/api/files/token', '/api/context/query', '/api/context/search', '/api/context/schema',
-    '/api/context/maintenance', '/api/context/traces',
-    '/api/bundle/instance', '/api/bundle/token', '/api/bundle/account', '/api/bundle/password', '/api/bundle/login-code',
-    '/api/bundle/reader-code', '/api/bundle/redeem', '/api/bundle/flush', '/api/bundle/stop', '/api/bundle/name',
-    '/api/bundle/enable-tcp', '/api/bundle/version',
-    '/api/collections/users/records', '/api/collections/users/records/aaaaaaaaaaaaaaa',
-    '/api/collections/users/auth-methods', '/api/collections/users/auth-with-password', '/api/collections/users/auth-refresh',
-    '/api/collections/users/request-password-reset', '/api/collections/users/request-otp',
-    '/api/collections/_superusers/records', '/api/collections/_superusers/auth-with-password',
-    f'/api/collections/{COLLECTION}/records', f'/api/collections/{COLLECTION}/records/aaaaaaaaaaaaaaa',
-    '/api/files/users/aaaaaaaaaaaaaaa/file.txt',
-]
+HOSTED_DOMAIN = 'drop.example.test'
 
 
 def free_port():
@@ -52,16 +26,24 @@ def free_port():
         return s.getsockname()[1]
 
 
-def request(port, method, path, headers=None):
+def listening(port):
+    try:
+        with socket.create_connection(('127.0.0.1', port), timeout=1):
+            return True
+    except OSError:
+        return False
+
+
+def request(port, method, path, host=HOSTED_DOMAIN, headers=None):
     connection = http.client.HTTPConnection('127.0.0.1', port, timeout=30)
     body = b'{}' if method in ('POST', 'PUT', 'PATCH') else None
-    all_headers = {'Host': f'127.0.0.1:{port}', 'Accept': 'application/json'}
+    all_headers = {'Host': host, 'Accept': 'application/json'}
     if body is not None:
         all_headers['Content-Type'] = 'application/json'
     all_headers.update(headers or {})
     try:
         connection.request(method, path, body=body, headers=all_headers)
-        response = connection.getresponse()  # returns once the headers arrive; realtime keeps streaming
+        response = connection.getresponse()
         status = response.status
         data = response.read(65536) if path != '/api/realtime' else b''
         return status, data
@@ -83,7 +65,6 @@ def primary_address():
 def main():
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument('--binary', type=Path, required=True)
-    parser.add_argument('--record', action='store_true', help='rewrite the frozen table from this binary')
     args = parser.parse_args()
     binary = args.binary.resolve()
     problems = []
@@ -92,55 +73,103 @@ def main():
         project = home / 'project'
         project.mkdir()
         db = project / 'routes.db'
+        fake_aws = project / 'fake-aws'
         port = free_port()
         scrubbed = ('DROP_', 'TEMPLATE' + 'CONTEXT_', 'POCKET' + 'CONTEXT_')
         env = {k: v for k, v in os.environ.items() if not k.upper().startswith(scrubbed)}
-        env.update(HOME=str(home), USERPROFILE=str(home), XDG_CACHE_HOME=str(home / 'cache'), LOCALAPPDATA=str(home / 'AppData' / 'Local'))
+        env.update(HOME=str(home), USERPROFILE=str(home), XDG_CACHE_HOME=str(home / 'cache'),
+                   LOCALAPPDATA=str(home / 'AppData' / 'Local'),
+                   DROP_OWNER_EMAIL='owner@example.test')
 
         def run(*command, stdin=None):
-            return subprocess.run([str(binary), *command], input=stdin, capture_output=True, text=True, encoding='utf-8', env=env, timeout=120)
+            return subprocess.run([str(binary), *command], input=stdin, capture_output=True, text=True,
+                                  encoding='utf-8', env=env, timeout=120)
 
-        result = run('init', '--db', str(db), '--port', str(port), '--password-stdin', stdin=PASSWORD + '\n')
-        if result.returncode != 0:
-            print(result.stderr)
-            return 1
+        # Plain local serving, local-only flags, and removed commands are refused.
+        for serve_args, expected in (
+            ((), 'serve requires --hosted'),
+            (('--mcp',), '--mcp requires --hosted'),
+            (('--headless',), '--headless requires --hosted'),
+            (('--domain', 'example.invalid'), '--domain requires --hosted'),
+            (('--domain', 'example.invalid', '--headless'), '--domain requires --hosted'),
+            (('--acme-email', 'a@example.invalid'), 'unknown option --acme-email'),
+            (('--port', '9443'), 'unknown option --port'),
+            (('--tcp-only',), 'unknown option --tcp-only'),
+            (('--ui-dev', 'http://127.0.0.1:5173'), 'unknown option --ui-dev'),
+            (('--hosted-http-address', '127.0.0.1:8100'), 'requires --hosted'),
+            (('--hosted',), '--hosted requires --headless --domain HOST --mcp'),
+            (('--hosted', '--headless', '--mcp', '--domain', 'https://example.invalid'), 'domain must'),
+            (('--hosted', '--headless', '--mcp', '--domain', 'example.invalid', '--hosted-http-address', 'localhost:80'), 'literal IP'),
+        ):
+            result = run('serve', '--db', str(db), *serve_args)
+            if result.returncode != 2 or expected not in result.stderr:
+                problems.append(f'serve {" ".join(serve_args)}: exit {result.returncode}: {result.stderr.strip()[-200:]}')
+
+        for removed in ('init', 'start', 'ensure-running', 'open', 'flush', 'recover', 'password',
+                        'login-code', 'login', 'logout', 'whoami', 'schema', 'sql', 'query', 'search'):
+            result = run(removed)
+            if result.returncode != 2 or 'unknown command' not in result.stderr:
+                problems.append(f'removed command {removed}: exit {result.returncode}: {result.stderr.strip()[-200:]}')
+
+        log_file = open(project / 'serve.log', 'w+', encoding='utf-8')
+        server = subprocess.Popen(
+            [str(binary), '--db', str(db), 'serve', '--hosted', '--hosted-init', '--headless', '--mcp',
+             '--domain', HOSTED_DOMAIN, '--hosted-http-address', f'127.0.0.1:{port}', '--fake-aws', str(fake_aws)],
+            stdout=log_file, stderr=subprocess.STDOUT, env=env,
+        )
         try:
-            result = run('app', 'create', '--db', str(db), 'Synthetic route table app', '--slug', 'route-table')
-            if result.returncode != 0:
-                print(result.stderr)
-                return 1
-            rows = []
-            for path in PATHS:
-                for method in METHODS:
-                    status, _ = request(port, method, path)
-                    rows.append({'method': method, 'path': path, 'allow': status < 400, 'status': status})
-            if args.record:
-                table = [{'method': r['method'], 'path': r['path'], 'allow': r['allow']} for r in rows]
-                TABLE.parent.mkdir(exist_ok=True)
-                TABLE.write_text(json.dumps(table, indent=1) + '\n', encoding='utf-8')
-                print(f'recorded {len(table)} rows; {sum(1 for r in table if r["allow"])} allowed')
-            else:
-                frozen = json.loads(TABLE.read_text(encoding='utf-8'))
-                seen = {(r['method'], r['path']): r for r in rows}
-                for row in frozen:
-                    got = seen.get((row['method'], row['path']))
-                    if got is None:
-                        problems.append(f'{row["method"]} {row["path"]}: not measured')
-                    elif got['allow'] != row['allow']:
-                        problems.append(f'{row["method"]} {row["path"]}: allowed={got["allow"]} (HTTP {got["status"]}), frozen as {row["allow"]}')
-                if len(frozen) != len(rows):
-                    problems.append(f'table has {len(frozen)} rows, {len(rows)} measured')
-                if not any(r['allow'] for r in frozen) or len(frozen) < 300:
-                    problems.append('table looks wrong')
-            # A foreign Host is refused on every route (DNS rebinding).
-            for path in ('/api/bundle/instance', '/', '/api/health'):
-                status, _ = request(port, 'GET', path, {'Host': f'attacker.example:{port}'})
-                if status != 403:
-                    problems.append(f'{path} answers a foreign Host with HTTP {status}')
-            # Anonymous requests see no record.
-            status, data = request(port, 'GET', f'/api/collections/{COLLECTION}/records')
+            deadline = time.time() + 60
+            while not listening(port):
+                if server.poll() is not None or time.time() > deadline:
+                    log_file.seek(0)
+                    print(log_file.read()[-2000:])
+                    return 1
+                time.sleep(0.2)
+
+            # Allowed public hosted endpoints.
+            for method, path, host, expected in (
+                ('GET', '/', HOSTED_DOMAIN, (200,)),
+                ('GET', '/up', '127.0.0.1', (200,)),
+                ('GET', '/api/bundle/auth-mode', HOSTED_DOMAIN, (200,)),
+                ('GET', '/.well-known/oauth-protected-resource', HOSTED_DOMAIN, (200,)),
+                ('GET', '/.well-known/oauth-authorization-server', HOSTED_DOMAIN, (200,)),
+                ('POST', '/mcp', HOSTED_DOMAIN, (401,)),
+                ('POST', '/api/drop/op', HOSTED_DOMAIN, (401,)),
+                ('GET', '/api/drop/me', HOSTED_DOMAIN, (401,)),
+            ):
+                status, _ = request(port, method, path, host=host)
+                if status not in expected:
+                    problems.append(f'{method} {path} (Host {host}): HTTP {status}, want {expected}')
+
+            # Default-deny: local administration, SQL, search, records writes, files and superusers stay off the hosted origin.
+            for method, path in (
+                ('GET', '/_'), ('GET', '/_/'),
+                ('GET', '/api/settings'), ('GET', '/api/logs'), ('GET', '/api/backups'), ('POST', '/api/batch'),
+                ('GET', '/api/crons'), ('GET', '/api/collections'), ('POST', '/api/files/token'),
+                ('POST', '/api/context/query'), ('POST', '/api/context/search'), ('GET', '/api/context/schema'),
+                ('GET', '/api/context/maintenance'), ('GET', '/api/context/traces'),
+                ('GET', '/api/bundle/instance'), ('POST', '/api/bundle/token'), ('POST', '/api/bundle/account'),
+                ('POST', '/api/bundle/password'), ('POST', '/api/bundle/login-code'), ('POST', '/api/bundle/flush'),
+                ('POST', '/api/bundle/stop'), ('POST', '/api/bundle/enable-tcp'),
+                ('GET', '/api/collections/users/records'), ('POST', '/api/collections/users/auth-with-password'),
+                ('POST', '/api/collections/_superusers/auth-with-password'),
+                ('POST', '/api/collections/apps/records'), ('GET', '/api/files/users/aaaaaaaaaaaaaaa/file.txt'),
+            ):
+                status, _ = request(port, method, path)
+                if status != 404:
+                    problems.append(f'anonymous {method} {path}: HTTP {status}, want 404')
+
+            # Anonymous requests see no app records.
+            status, data = request(port, 'GET', '/api/collections/apps/records')
             if status not in (401, 403, 404) and (status != 200 or json.loads(data).get('items')):
                 problems.append(f'an anonymous request lists records: HTTP {status}')
+
+            # A foreign Host is refused on hosted routes.
+            for path in ('/', '/api/bundle/auth-mode', '/api/drop/me'):
+                status, _ = request(port, 'GET', path, host='attacker.example')
+                if status != 403:
+                    problems.append(f'{path} answers a foreign Host with HTTP {status}')
+
             # The server listens on loopback only.
             address = primary_address()
             if address is not None:
@@ -149,33 +178,21 @@ def main():
                         problems.append(f'the server accepts connections on {address}')
                 except OSError:
                     pass
-            # Native public HTTPS is not offered; the hosted options need explicit, valid --hosted serving.
-            for args, expected in (
-                (('--mcp',), '--mcp requires --hosted'),
-                (('--headless',), '--headless requires --hosted'),
-                (('--domain', 'example.invalid'), '--domain requires --hosted'),
-                (('--domain', 'example.invalid', '--headless'), '--domain requires --hosted'),
-                (('--acme-email', 'a@example.invalid'), 'unknown option --acme-email'),
-                (('--port', '9443'), 'unknown option --port'),
-                (('--hosted-http-address', '127.0.0.1:8100'), 'requires --hosted'),
-                (('--hosted',), '--hosted requires --headless --domain HOST --mcp'),
-                (('--hosted', '--headless', '--mcp', '--domain', 'example.invalid', '--tcp-only'), 'cannot be combined'),
-                (('--hosted', '--headless', '--mcp', '--domain', 'https://example.invalid'), 'domain must'),
-                (('--hosted', '--headless', '--mcp', '--domain', 'example.invalid', '--hosted-http-address', 'localhost:80'), 'literal IP'),
-            ):
-                result = run('serve', '--db', str(db), *args)
-                if result.returncode != 2 or expected not in result.stderr:
-                    problems.append(f'serve {" ".join(args)}: exit {result.returncode}: {result.stderr.strip()[-200:]}')
-            result = run('open', '--db', str(db), '--public')
-            if result.returncode != 2 or 'unknown option --public' not in result.stderr:
-                problems.append(f'open --public: exit {result.returncode}: {result.stderr.strip()[-200:]}')
+
+            stopped = run('stop', '--db', str(db))
+            if stopped.returncode != 0:
+                problems.append(f'drop stop failed: {stopped.stderr}')
+            server.wait(timeout=30)
         finally:
-            run('stop', '--db', str(db))
+            if server.poll() is None:
+                server.terminate()
+                server.wait(timeout=30)
+            log_file.close()
     for line in problems:
         print('FAIL -', line)
     if problems:
         return 1
-    print('ok - anonymous route table matches')
+    print('ok - hosted route boundary and CLI refusals match')
     return 0
 
 

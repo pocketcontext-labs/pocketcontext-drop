@@ -39,7 +39,6 @@ func appHostname(a *core.Record, domain string) string {
 func init() {
 	register("app.list", appList)
 	register("app.get", appGet)
-	register("app.create", appCreate)
 	register("developer.create", appCreate)
 	register("app.set", appSet)
 	register("app.start", appStart)
@@ -189,7 +188,7 @@ func (c *Ctx) appOut(r *core.Record, emails map[string]string) dropapi.App {
 func (c *Ctx) quota() (dropapi.Quota, error) {
 	var used int
 	err := c.App.DB().NewQuery("SELECT COALESCE(SUM(disk_mib),0) FROM apps WHERE owner={:o}").Bind(dbx.Params{"o": c.Auth.Id}).Row(&used)
-	return dropapi.Quota{Used: used, Limit: 10 * 1024, Unlimited: c.Admin && !accountsOf(c.App).hosted}, err
+	return dropapi.Quota{Used: used, Limit: 10 * 1024}, err
 }
 func (c *Ctx) checkDisk(add int) error {
 	if add <= 0 {
@@ -431,17 +430,6 @@ func appCreate(c *Ctx, in *dropapi.AppCreateInput) (any, error) {
 }
 
 func createApp(c *Ctx, in *dropapi.AppCreateInput, features runtimeFeatures) (any, error) {
-	// Once self-service is configured, only beta.prepare may create apps for
-	// normal users. Existing, explicitly placed apps keep the operator workflow.
-	if !c.Admin && c.Spec.Name == "app.create" {
-		enabled, err := betaEnabled(c.App)
-		if err != nil {
-			return nil, err
-		}
-		if enabled {
-			return nil, Forbidden("Create a deployment through Drop Beta.")
-		}
-	}
 	name, err := cleanName(in.Name)
 	if err != nil {
 		return nil, err
@@ -516,7 +504,7 @@ func createApp(c *Ctx, in *dropapi.AppCreateInput, features runtimeFeatures) (an
 	case "crew":
 		// authorizeOp reloaded this account inside the creation transaction.
 		// Only hosted OTP verification proves ownership of this mailbox.
-		if !accountsOf(c.App).hosted || !c.Auth.Verified() {
+		if !c.Auth.Verified() {
 			return nil, Forbidden("Sign in to hosted Drop with a verified email to create a Crew app.")
 		}
 		email := lowerASCII(c.Auth.Email())

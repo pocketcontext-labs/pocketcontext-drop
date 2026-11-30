@@ -32,15 +32,22 @@ func me(c *Ctx) (dropapi.Me, error) {
 	if c.Admin {
 		role = dropapi.RoleAdmin
 	}
-	out := dropapi.Me{Hosted: accountsOf(c.App).hosted, ID: c.Auth.Id, Email: c.Auth.Email(), Role: role, Admin: c.Admin, Developer: isDeveloper(c.Auth), Owner: c.Owner, AppQuota: c.Auth.GetInt("app_quota")}
-	if out.Hosted {
-		if domain := servicesOf(c.App).AppDomain; out.Developer && ValidAppDomain(domain) {
-			out.AppDomain = domain
-		}
-		out.OfficialCatalog = true
-		out.ReleaseSelection = true
+	out := dropapi.Me{
+		Hosted:           true,
+		OfficialCatalog:  true,
+		ReleaseSelection: true,
+		ID:               c.Auth.Id,
+		Email:            c.Auth.Email(),
+		Role:             role,
+		Admin:            c.Admin,
+		Developer:        isDeveloper(c.Auth),
+		Owner:            c.Owner,
+		AppQuota:         c.Auth.GetInt("app_quota"),
 	}
-	if out.Hosted && !out.Admin {
+	if domain := servicesOf(c.App).AppDomain; out.Developer && ValidAppDomain(domain) {
+		out.AppDomain = domain
+	}
+	if !out.Admin {
 		state, err := balanceOf(c.App, c.Auth.Id)
 		if err != nil {
 			return out, err
@@ -256,13 +263,10 @@ func canonicalEmail(raw string) (string, error) {
 	return email, nil
 }
 
-// publicURL is the origin people open: the hosted domain, or locally the
-// address the request came to.
+// publicURL is the hosted origin people open.
 func (c *Ctx) publicURL() string {
-	if accountsOf(c.App).hosted {
-		if u := strings.TrimRight(c.App.Settings().Meta.AppURL, "/"); u != "" {
-			return u
-		}
+	if u := strings.TrimRight(c.App.Settings().Meta.AppURL, "/"); u != "" {
+		return u
 	}
 	return "http://" + c.Request.Host
 }
