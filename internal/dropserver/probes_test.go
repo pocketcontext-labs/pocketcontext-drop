@@ -153,9 +153,9 @@ func probeJobRows(t *testing.T, h *droptest.Hosted) int {
 	return n
 }
 
-func probeUploadPath(t *testing.T, h *droptest.Hosted, user string, body []byte) string {
+func probeUploadPath(t *testing.T, h *droptest.Hosted, user string) string {
 	t.Helper()
-	return h.MustOp(user, "beta.probe_upload", map[string]any{"sha256": sha(body)})["path"].(string)
+	return h.MustOp(user, "developer.build_upload", nil)["path"].(string)
 }
 
 func TestManifestProbeOnNode(t *testing.T) {
@@ -168,8 +168,9 @@ func TestManifestProbeOnNode(t *testing.T) {
 		return dropapi.ProbeSuccess, json.RawMessage(validCrewManifest), ""
 	})
 	before := seqOf(t, h, node.id)
-	path := probeUploadPath(t, h, user, body)
-	if w := h.Upload(path, body); w.Code != 200 {
+	path := probeUploadPath(t, h, user)
+	w := h.Upload(path, body)
+	if w.Code != 200 {
 		t.Fatal(w.Code, w.Body)
 	}
 	if !bytes.Equal(got, body) {
@@ -195,8 +196,11 @@ func TestManifestProbeOnNode(t *testing.T) {
 	if d, raw := desired(t, h, node.token); len(d.Probes) != 0 || strings.Contains(raw, job.Release.PrivateKey) {
 		t.Fatal("finished job still in the document")
 	}
-	profile := h.MustOp(user, "beta.inspect", map[string]any{"sha256": sha(body)})
-	if profile["generic"] != false || num(profile["suggested_multiplier"]) != 4 {
+	var profile map[string]any
+	if err := json.Unmarshal(w.Body.Bytes(), &profile); err != nil {
+		t.Fatal(err)
+	}
+	if profile["product"] != "crew" || num(profile["minimum_multiplier"]) != 4 {
 		t.Fatal(profile)
 	}
 }
@@ -206,11 +210,10 @@ func TestManifestProbeInvalidIsDefinite(t *testing.T) {
 	_, user := h.User("probe@example.test", "developer")
 	body := droptest.ELF(4096, 6)
 	startProbeNode(t, h, "probe-node", hostA, func([]byte) (string, json.RawMessage, string) { return dropapi.ProbeInvalid, nil, "" })
-	if w := h.Upload(probeUploadPath(t, h, user, body), body); w.Code != 200 {
-		t.Fatal(w.Code, w.Body)
-	}
-	if profile := h.MustOp(user, "beta.inspect", map[string]any{"sha256": sha(body)}); profile["generic"] != true {
-		t.Fatal(profile)
+	a := upload(t, h, probeUploadPath(t, h, user), body)
+	wantUploadError(t, a, 400, dropapi.CodeInvalidInput)
+	if probeJobRows(t, h) != 0 {
+		t.Fatal("job kept")
 	}
 }
 
@@ -222,7 +225,7 @@ func TestManifestProbeFailuresAreRetriable(t *testing.T) {
 
 	// No node at all, then a node without the capability: retriable, clear,
 	// nothing stored or recorded.
-	path := probeUploadPath(t, h, user, body)
+	path := probeUploadPath(t, h, user)
 	a := upload(t, h, path, body)
 	wantUploadError(t, a, 409, "probe_pending")
 	if !strings.Contains(a.Error.Message, "No node can inspect") || probeJobRows(t, h) != 0 {
@@ -230,7 +233,7 @@ func TestManifestProbeFailuresAreRetriable(t *testing.T) {
 	}
 	_, _, plain := h.Node("plain-node", hostB)
 	report(t, h, plain, capableReport(hostB, false))
-	wantUploadError(t, upload(t, h, probeUploadPath(t, h, user, body), body), 409, "probe_pending")
+	wantUploadError(t, upload(t, h, probeUploadPath(t, h, user), body), 409, "probe_pending")
 
 	// A node's error is retriable too, and a later probe succeeds.
 	fail := true
@@ -243,7 +246,7 @@ func TestManifestProbeFailuresAreRetriable(t *testing.T) {
 		}
 		return dropapi.ProbeSuccess, json.RawMessage(validCrewManifest), ""
 	})
-	a = upload(t, h, probeUploadPath(t, h, user, body), body)
+	a = upload(t, h, probeUploadPath(t, h, user), body)
 	wantUploadError(t, a, 409, "probe_pending")
 	if strings.Contains(a.Error.Message, "No node") || probeJobRows(t, h) != 0 {
 		t.Fatal(a.Raw)
@@ -251,14 +254,14 @@ func TestManifestProbeFailuresAreRetriable(t *testing.T) {
 	mu.Lock()
 	fail = false
 	mu.Unlock()
-	if w := h.Upload(probeUploadPath(t, h, user, body), body); w.Code != 200 {
+	if w := h.Upload(probeUploadPath(t, h, user), body); w.Code != 200 {
 		t.Fatal(w.Code, w.Body)
 	}
 
 	// A draining node gets no job.
 	h.MustOp(owner, "node.set_state", map[string]any{"node": "probe-node", "state": "draining"})
 	other := droptest.ELF(4096, 8)
-	wantUploadError(t, upload(t, h, probeUploadPath(t, h, user, other), other), 409, "probe_pending")
+	wantUploadError(t, upload(t, h, probeUploadPath(t, h, user), other), 409, "probe_pending")
 }
 
 func TestManifestProbeTimeoutAndStaleNodes(t *testing.T) {
@@ -268,7 +271,7 @@ func TestManifestProbeTimeoutAndStaleNodes(t *testing.T) {
 	body := droptest.ELF(4096, 9)
 	node := startProbeNode(t, h, "silent-node", hostA, nil)
 	before := seqOf(t, h, node.id)
-	a := upload(t, h, probeUploadPath(t, h, user, body), body)
+	a := upload(t, h, probeUploadPath(t, h, user), body)
 	wantUploadError(t, a, 409, "probe_pending")
 	if probeJobRows(t, h) != 0 || seqOf(t, h, node.id) != before+2 {
 		t.Fatal("timed-out job kept")
@@ -282,7 +285,7 @@ func TestManifestProbeTimeoutAndStaleNodes(t *testing.T) {
 	}
 	// A node that has not reported for over two minutes gets no job.
 	dropserver.SetAgentClock(h.App, func() time.Time { return time.Now().Add(3 * time.Minute) })
-	a = upload(t, h, probeUploadPath(t, h, user, body), body)
+	a = upload(t, h, probeUploadPath(t, h, user), body)
 	wantUploadError(t, a, 409, "probe_pending")
 	if !strings.Contains(a.Error.Message, "No node can inspect") {
 		t.Fatal(a.Raw)
@@ -302,7 +305,7 @@ func TestManifestProbeIsolation(t *testing.T) {
 	report(t, h, n2, capableReport(hostB, false))
 
 	done := make(chan uploadAnswer, 1)
-	path := probeUploadPath(t, h, user, body)
+	path := probeUploadPath(t, h, user)
 	go func() { done <- upload(t, h, path, body) }()
 	var job dropapi.ProbeJob
 	deadline := time.Now().Add(5 * time.Second)

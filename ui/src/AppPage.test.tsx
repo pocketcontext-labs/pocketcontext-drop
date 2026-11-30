@@ -342,7 +342,7 @@ it("can reopen a completed receipt after the original app is gone", async () => 
 
 it.each(["#/custom/new", "#/private/new"])("creates a custom app from the hosted developer route %s", async route => {
   const apiModule = await import("./dropApi");
-  vi.spyOn(dropApi, "me").mockResolvedValue({ ...member, role: "developer", official_catalog: true });
+  vi.spyOn(dropApi, "me").mockResolvedValue({ ...member, role: "developer" });
   const digest = "c".repeat(64);
   const call = vi.spyOn(apiModule, "op").mockImplementation(async name => {
     if (name === "developer.build_import") return { product: "new-tool", version: "1.2", sha256: digest, minimum_multiplier: 5 };
@@ -368,7 +368,7 @@ it.each(["#/custom/new", "#/private/new"])("creates a custom app from the hosted
 it("shows the workspace overview and resizes a custom app without opening its runtime", async () => {
   const apiModule = await import("./dropApi");
   const call = vi.spyOn(apiModule, "op").mockResolvedValue({});
-  vi.spyOn(dropApi, "me").mockResolvedValue({ ...member, role: "developer", official_catalog: true });
+  vi.spyOn(dropApi, "me").mockResolvedValue({ ...member, role: "developer" });
   vi.spyOn(dropApi, "getApp").mockResolvedValue({ app: { ...app, developer_private: true,
     private_tiered: true, current_release: release.id, installed_version: "1.3", executable_name: "field-notes",
     disk_resize_supported: true }, secrets: [] });
@@ -392,7 +392,7 @@ it("shows the workspace overview and resizes a custom app without opening its ru
 
 it("uploads a private executable and deploys a selected release separately", async () => {
   const apiModule = await import("./dropApi");
-  vi.spyOn(dropApi, "me").mockResolvedValue({ ...member, role: "developer", official_catalog: true });
+  vi.spyOn(dropApi, "me").mockResolvedValue({ ...member, role: "developer" });
   vi.spyOn(dropApi, "getApp").mockResolvedValue({ app: { ...app, developer_private: true }, secrets: [] });
   vi.spyOn(dropApi, "listReleases").mockResolvedValue({ releases: [older], current_release: "", has_more: false });
   const path = "/api/drop/upload/" + "T".repeat(32);
@@ -420,7 +420,7 @@ it("uploads a private executable and deploys a selected release separately", asy
 
 it("accepts a commit without a deployed app",async()=>{
   const apiModule=await import("./dropApi");
-  vi.spyOn(dropApi,"me").mockResolvedValue({...member,role:"developer",official_catalog:true});
+  vi.spyOn(dropApi,"me").mockResolvedValue({...member,role:"developer"});
   vi.spyOn(dropApi,"listApps").mockResolvedValue({apps:[],quota:{used:0,limit:10240,unlimited:false},has_more:false});
   const submit=vi.spyOn(apiModule,"op").mockResolvedValue({});
   history.replaceState(null,"","/#/apps");

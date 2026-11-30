@@ -240,9 +240,6 @@ func (u *uploader) serve(re *core.RequestEvent) error {
 			provenance = &info
 		}
 	}
-	if err := checkBetaUpload(re.App, app, sha, link.GetBool("activate")); err != nil {
-		return writeError(re, err)
-	}
 	var manifest *dropapi.BetaManifest
 	blob, storedSize, storedHash := file, size, sha
 	if app.GetBool("developer_private") {
@@ -315,9 +312,6 @@ func (u *uploader) serve(re *core.RequestEvent) error {
 		}
 		if app.GetBool("archived") {
 			return Conflict(dropapi.CodeAppArchived, "This app is archived. Restore it first.")
-		}
-		if err := checkBetaUpload(tx, app, sha, link.GetBool("activate")); err != nil {
-			return err
 		}
 		release, created, err := findOrCreateRelease(tx, app, sha, key, size, link.GetString("note"), creator.Id)
 		if err != nil {

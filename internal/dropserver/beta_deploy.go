@@ -3,7 +3,6 @@ package dropserver
 import (
 	"errors"
 	"slices"
-	"strconv"
 
 	"ganigeorgiev.com/pocketbase/pocketbase/core"
 	"github.com/pocketcontext-labs/pocketcontext-drop/internal/dropapi"
@@ -19,16 +18,6 @@ func suggestedCrewSize(m dropapi.BetaManifest) int {
 		}
 	}
 	return crewBetaSizes[len(crewBetaSizes)-1]
-}
-
-func betaDisplayName(m dropapi.BetaManifest) string {
-	if m.App == "crew" {
-		return "PocketContext Crew"
-	}
-	if m.App == "" {
-		return "Generic Linux app"
-	}
-	return m.App
 }
 
 func storageNeedsCredits(app core.App, owner string, m dropapi.BetaManifest) (bool, error) {
@@ -56,103 +45,6 @@ func allowBetaRelease(app core.App, owner, digest string) error {
 		return err
 	}
 	return allowRequiredStorage(app, owner, m)
-}
-
-func betaInspect(c *Ctx, in *dropapi.BetaDigest) (any, error) {
-	m, err := betaRelease(c.App, in.SHA256)
-	if err != nil {
-		return nil, err
-	}
-	needs := false
-	if !hostedAdmin(c.App, c.Auth) {
-		needs, err = storageNeedsCredits(c.App, c.Auth.Id, m)
-		if err != nil {
-			return nil, err
-		}
-	}
-	return map[string]any{"needs_storage_credits": needs, "name": betaDisplayName(m), "generic": m.Schema == "", "version": m.Version, "requires": m.Requires, "optional": m.Optional, "http_port": m.HTTPPort, "multipliers": crewBetaSizes, "suggested_multiplier": suggestedCrewSize(m)}, nil
-}
-
-func betaPrepare(c *Ctx, in *dropapi.BetaPrepareInput) (any, error) {
-	m, err := betaRelease(c.App, in.SHA256)
-	if err != nil {
-		return nil, err
-	}
-	if !slices.Contains(crewBetaSizes, in.Multiplier) {
-		return nil, Invalid("multiplier", "Choose an available whole-number size for this release.")
-	}
-	if err := allowRequiredStorage(c.App, c.Auth.Id, m); err != nil {
-		return nil, err
-	}
-	cpu, mem, disk := (in.Multiplier+3)/4, in.Multiplier*256, in.Multiplier*2048
-	if servicesOf(c.App).Releases == nil {
-		return nil, releasesUnavailable()
-	}
-	generic := m.Schema == ""
-	kind, runtime := manifestWorkspaceRuntime(m)
-	runtime.tieredDisk = false // Legacy beta deployments have their original fixed disks.
-	name := betaDisplayName(m)
-	if generic && in.Name != "" {
-		name = in.Name
-	}
-	port := m.HTTPPort
-	if generic {
-		port = in.HTTPPort
-	} else if in.HTTPPort != 0 && in.HTTPPort != port {
-		return nil, Invalid("http_port", "The port is declared by the manifest.")
-	}
-	slug := m.App
-	if slug == "" {
-		slug = "app"
-	}
-	if len(slug) > 12 {
-		slug = slug[:12]
-	}
-	result, err := createApp(c, &dropapi.AppCreateInput{
-		Name: name, Slug: slug + "-" + core.GenerateDefaultRandomId(), Kind: kind, ExecutableName: m.App,
-		VCPU: &cpu, MemoryMiB: &mem, DiskMiB: &disk, Env: map[string]string{"PORT": strconv.Itoa(port)},
-		HTTPPort: &port, HookPort: &m.HookPort, HealthKind: "tcp",
-	}, runtime)
-	if err != nil {
-		return nil, err
-	}
-	app, err := c.App.FindRecordById("apps", result.(dropapi.AppResult).App.ID)
-	if err != nil {
-		return nil, err
-	}
-	app.Set("generic_beta", generic)
-	app.Set("beta_digest", in.SHA256)
-	app.Set("required_s3", slices.Contains(m.Requires, "s3_replica"))
-	if err := c.App.Save(app); err != nil {
-		return nil, err
-	}
-	c.Event(Event{App: app.Id, Detail: map[string]any{"sha256": in.SHA256, "multiplier": in.Multiplier}})
-	return dropapi.AppResult{App: c.appOut(app, nil)}, nil
-}
-
-func checkBetaUpload(app core.App, a *core.Record, digest string, activate bool) error {
-	expected := a.GetString("beta_digest")
-	if expected == "" {
-		return nil
-	}
-	if expected != digest && !genericUpdateAllowed(app, a, digest) {
-		return Conflict("unsupported_binary", "The uploaded bytes do not match the selected release.")
-	}
-	if activate {
-		return Forbidden("Deploy this app through Drop Beta after upload.")
-	}
-	_, err := betaRelease(app, digest)
-	return err
-}
-
-// An existing generic app may stage another inspected generic executable. Its
-// fixed runtime capabilities, placement, owner and volume remain app-scoped.
-func genericUpdateAllowed(tx core.App, app *core.Record, digest string) bool {
-	if !app.GetBool("generic_beta") || app.GetString("current_release") == "" {
-		return false
-	}
-	m, err := betaRelease(tx, digest)
-	return err == nil && m.Schema == ""
 }
 
 func betaCapacityError() error {
@@ -264,81 +156,6 @@ func betaPlacement(c *Ctx, a *core.Record) error {
 	}
 	_, err = placementSet(c, &dropapi.PlacementSetInput{App: a.Id, Node: best.Id})
 	return err
-}
-
-func betaDeploy(c *Ctx, in *dropapi.ReleaseDeployInput) (any, error) {
-	a, err := c.writableApp(in.App)
-	if err != nil {
-		return nil, err
-	}
-	digest := a.GetString("beta_digest")
-	if digest == "" {
-		return nil, Invalid("app", "Select an app prepared through Drop Beta.")
-	}
-
-	size := a.GetInt("memory_mib") / 256
-	if !slices.Contains(crewBetaSizes, size) || a.GetInt("vcpu") != (size+3)/4 || a.GetInt("memory_mib") != size*256 || a.GetInt("disk_mib") != size*2048 {
-		return nil, Conflict("invalid_size", "The app size is unavailable for this release.")
-	}
-	quota, err := c.quota()
-	if err != nil {
-		return nil, err
-	}
-	if !quota.Unlimited && quota.Used > quota.Limit {
-		return nil, Conflict(dropapi.CodeQuotaExceeded, "Your retained disk exceeds the 10 GiB allowance. Delete an unused volume before deploying.")
-	}
-	if !recordID.MatchString(in.Release) {
-		return nil, NotFound("Release")
-	}
-	r, err := c.App.FindRecordById("releases", in.Release)
-	if err != nil || r.GetString("app") != a.Id {
-		return nil, NotFound("Release")
-	}
-	candidate := r.GetString("sha256")
-	if candidate != digest && !genericUpdateAllowed(c.App, a, candidate) {
-		return nil, NotFound("Release")
-	}
-	if err = allowBetaRelease(c.App, a.GetString("owner"), candidate); err != nil {
-		return nil, err
-	}
-	if err := betaPlacement(c, a); err != nil {
-		return nil, err
-	}
-	// placementSet fixes the volume size on the saved record. Reload before
-	// updating the release so the original copy cannot overwrite that field.
-	a, err = c.App.FindRecordById("apps", a.Id)
-	if err != nil {
-		return nil, err
-	}
-	a.Set("beta_digest", candidate)
-	bumped, err := setCurrentRelease(c.App, a, r)
-	if err != nil {
-		return nil, err
-	}
-	if !bumped {
-		raw, err := appStatus(c, &dropapi.StatusInput{App: a.Id})
-		if err != nil {
-			return nil, err
-		}
-		status := raw.(dropapi.Status)
-		if status.ReportedDeploymentID == status.DeploymentID && failurePhases[status.Phase] {
-			if err := bumpDeployment(c.App, a); err != nil {
-				return nil, err
-			}
-			bumped = true
-		}
-	}
-	restart := a.GetString("desired_state") == "stopped"
-	if restart {
-		a.Set("desired_state", a.GetString("start_state"))
-	}
-	if bumped || restart {
-		if err := c.App.Save(a); err != nil {
-			return nil, err
-		}
-	}
-	c.Event(Event{App: a.Id, Detail: map[string]any{"sha256": candidate, "release": r.Id, "deployment_seq": a.GetInt("deployment_seq")}})
-	return dropapi.ReleaseDeployResult{App: c.appOut(a, nil), Release: releaseOut(r, r.Id), DeploymentBumped: bumped, DeploymentID: deploymentID(a)}, nil
 }
 
 // Whole-core configurations can also run on older nodes.

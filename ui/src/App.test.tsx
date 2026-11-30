@@ -47,7 +47,7 @@ it("signs in by email on the hosted origin with the code from the email", async 
   vi.spyOn(api, "watchApps").mockResolvedValue(() => {});
   vi.spyOn(api, "refreshSession").mockResolvedValue();
   render(<App />);
-  fireEvent.click(await screen.findByRole("button", { name: "Sign in" }));
+  expect(await screen.findByRole("heading", { name: "Log in to Drop" })).toBeVisible();
   expect(screen.queryByRole("checkbox")).toBeNull();
   expect(screen.queryByRole("link", {name:"Join waitlist"})).toBeNull();
   const field = await screen.findByLabelText("Email");
@@ -161,14 +161,17 @@ it("fills in the address of an invite's sign-in URL", async () => {
 });
 
 it("keeps hosted admins on administration pages and never reads tenant apps for them", async () => {
+  const apiModule = await import("./dropApi");
   pb.authStore.save(token, user);
   vi.spyOn(dropApi, "me").mockResolvedValue({...member, hosted:true, admin:true, role:"admin"});
   vi.spyOn(api, "refreshSession").mockResolvedValue();
   const appReads = vi.spyOn(dropApi, "listApps");
-  const list = vi.spyOn(dropApi, "listWaitlist").mockResolvedValue({entries:[],has_more:false});
+  const directory = vi.spyOn(apiModule, "op").mockResolvedValue({users:[],total:0});
   render(<App />);
-  expect(await screen.findByText("No verified waitlist entries.")).toBeInTheDocument();
-  expect(list).toHaveBeenCalledWith("", 0, 50);
+  expect(await screen.findByRole("heading", {name:"Users"})).toBeVisible();
+  expect(await screen.findByText("No matching users")).toBeInTheDocument();
+  expect(directory).toHaveBeenCalledWith("user.directory", expect.objectContaining({offset:0, limit:25}));
+  expect(screen.queryByRole("link", {name:"Waitlist"})).toBeNull();
   expect(screen.queryByRole("link", {name:"Apps"})).toBeNull();
   expect(appReads).not.toHaveBeenCalled();
   act(() => { location.hash = "#/apps/new"; window.dispatchEvent(new HashChangeEvent("hashchange")); });
@@ -188,17 +191,18 @@ it("hides the admin waitlist from a hosted member including direct navigation", 
   expect(list).not.toHaveBeenCalled();
 });
 
-it("lists pinned deployments for a hosted developer without preparing an app", async () => {
+it("shows the official catalog to a hosted developer at #/catalog", async () => {
+  const apiModule = await import("./dropApi");
   history.replaceState(null, "", "/#/catalog");
   pb.authStore.save(token, user);
   vi.spyOn(dropApi, "me").mockResolvedValue({ ...member, hosted: true, role: "developer" });
   vi.spyOn(api, "refreshSession").mockResolvedValue();
-  const prepare = vi.spyOn(dropApi, "prepareBeta");
+  vi.spyOn(apiModule, "op").mockResolvedValue({
+    releases: [{ product: "crew", version: "1.2", sha256: "abc", published: 1 }],
+  });
   render(<App />);
-  expect(await screen.findByRole("heading", { name: "App catalog" })).toBeVisible();
-  expect(screen.getByRole("link", { name: "Deploy PocketBase" })).toHaveAttribute("href", expect.stringContaining("/deploy?name=pocketbase&binary="));
-  expect(screen.getByRole("link", { name: "Deploy ZeroClaw" })).toBeVisible();
-  expect(prepare).not.toHaveBeenCalled();
+  expect(await screen.findByRole("heading", { name: "Catalog" })).toBeVisible();
+  expect(await screen.findByRole("button", { name: "Choose Crew" })).toBeVisible();
 });
 
 it("requests only a waitlist code for an unrecognized email and keeps consent bound to that address", async () => {
@@ -261,24 +265,21 @@ it("requests an activation code only after Beta consent and resets it when the e
   expect(screen.queryByRole("checkbox")).toBeNull();
 });
 
-it("routes a user following a generic binary link to the official catalog", async () => {
+it("shows the empty official catalog to a hosted user at #/apps/new", async () => {
   const apiModule = await import("./dropApi");
-  history.replaceState(null, "", "/#/deploy?name=demo&binary=https%3A%2F%2Fexample.test%2Fbinary");
+  history.replaceState(null, "", "/#/apps/new");
   pb.authStore.save(token, user);
   vi.spyOn(dropApi, "me").mockResolvedValue({ ...member, hosted: true });
   vi.spyOn(api, "refreshSession").mockResolvedValue();
-  vi.spyOn(apiModule, "op").mockResolvedValue({ enabled: false, releases: [{ product: "crew", version: "1.2", sha256: "abc", published: 1 }] });
-  const importBinary = vi.spyOn(dropApi, "importURL");
+  vi.spyOn(apiModule, "op").mockResolvedValue({ releases: [] });
   render(<App />);
-  expect(await screen.findByText("The official catalog is awaiting activation.")).toBeVisible();
-  expect(screen.getByRole("heading", { name: "Catalog" })).toBeVisible();
-  expect(screen.queryByRole("button", { name: "Choose Crew" })).toBeNull();
-  expect(screen.queryByText("Choose an app file")).toBeNull();
-  expect(importBinary).not.toHaveBeenCalled();
+  expect(await screen.findByRole("heading", { name: "Catalog" })).toBeVisible();
+  expect(await screen.findByText("No official apps are published yet.")).toBeVisible();
+  expect(screen.queryByText(/awaiting activation/i)).toBeNull();
 });
 
-it("shows the email login form directly at root when the official catalog is active", async () => {
-  vi.spyOn(api, "loginMode").mockResolvedValue({ mode: "email", official: true });
+it("shows the email login form directly at root on hosted origins", async () => {
+  vi.spyOn(api, "loginMode").mockResolvedValue({ mode: "email" });
   render(<App />);
   expect(await screen.findByRole("heading", { name: "Log in to Drop" })).toBeVisible();
   expect(screen.queryByText("Deploy your PocketContext app")).toBeNull();

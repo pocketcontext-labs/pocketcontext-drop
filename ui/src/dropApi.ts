@@ -15,7 +15,6 @@ export const OPS = [
   "catalog.submissions",
   "developer.submit",
   "catalog.publish",
-  "catalog.activate",
   "catalog.install",
   "app.resize",
   "app.upgrade",
@@ -78,20 +77,12 @@ export const OPS = [
   "platform_credential.delete",
   "beta.approve",
   "beta.revoke",
-  "beta.claim",
-  "beta.complete",
-  "beta.probe_upload",
-  "beta.inspect",
-  "beta.import_url",
-  "beta.prepare",
-  "beta.deploy",
 ] as const;
 export type Op = (typeof OPS)[number];
 
 export type Role = "admin" | "developer" | "user";
 export interface Me {
   app_domain?: string;
-  official_catalog?: boolean;
   release_selection?: boolean;
   trial_remaining_seconds?: number;
   hosted?: boolean;
@@ -139,9 +130,7 @@ export interface App {
   installed_version?:string;
   official_product?: string;
   kind: AppKind;
-  beta_managed?: boolean;
   beta_sha256?: string;
-  generic_beta?: boolean;
   crew_owner_email?: string;
   sign_in_email_enabled: boolean;
   id: string;
@@ -276,8 +265,6 @@ export interface NodeSecret {
 }
 /** An app's runtime status (internal/dropapi Status). */
 export interface AppStatus {
-  first_run?: { kind: "pocketbase_installer" | "zeroclaw_pairing"; value: string; expires_at: string };
-  log_tail?: string;
   url_ready?: boolean;
   app: string;
   phase: string;
@@ -613,18 +600,6 @@ async function clearPlacement(app: string): Promise<{ cleared_node: string }> {
   return op("placement.clear", { app });
 }
 
-export interface BetaRelease {
-  generic?: boolean;
-  needs_storage_credits?: boolean;
-  requires?: string[];
-  optional?: string[];
-  http_port?: number;
-  name: string;
-  version: string;
-  multipliers: number[];
-  suggested_multiplier?: number;
-}
-
 export interface WaitlistEntry {
   id: string;
   email: string;
@@ -639,18 +614,10 @@ export interface WaitlistEntry {
 }
 
 export const dropApi = {
-  importURL: (url: string, sha256?: string) =>
-    op<{ content_base64: string; sha256: string }>("beta.import_url", { url, sha256 }),
   listWaitlist: (search: string, offset: number, limit: number) =>
     op<{entries: WaitlistEntry[]; has_more: boolean}>("waitlist.list", {search, offset, limit}),
   changeWaitlist: (action: "invite" | "resend" | "revoke", id: string, role?: Role) =>
     op<{ok: boolean}>(`waitlist.${action}`, { id, role }),
-  inspectBeta: (sha256: string) => op<BetaRelease>("beta.inspect", { sha256 }),
-  probeUpload: (sha256:string) => op<{path:string}>("beta.probe_upload",{sha256}),
-  prepareBeta: (sha256: string, multiplier: number, key: string, http_port?: number, name?: string) =>
-    op<{ app: App }>("beta.prepare", { sha256, multiplier, http_port, name }, key),
-  deployBeta: (app: string, release: string) =>
-    op<{ deployment_id: string }>("beta.deploy", { app, release }),
   me,
   listUsers,
   setUser,

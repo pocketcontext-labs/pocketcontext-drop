@@ -26,6 +26,8 @@ describe("routes", () => {
     expect(viewFromHash("#/apps/app000000000001")).toBe("app");
     expect(viewFromHash("#/apps/app000000000001/env")).toBe("app");
     expect(viewFromHash("#/apps/not-an-id")).toBe("apps");
+    expect(viewFromHash("#/deploy")).toBe("apps");
+    expect(loginReturnHash("#/deploy")).toBeNull();
   });
   it("reads an app's page and tab", () => {
     expect(appRouteFromHash("#/apps/app000000000001")).toEqual({ id: "app000000000001", tab: "overview" });

@@ -254,25 +254,17 @@ it("shows published products beyond Crew and Atlas in the catalog", async () => 
   expect(screen.getByLabelText("Resources").querySelectorAll("option")).toHaveLength(8);
 });
 
-it("enables the official catalog before any release is published", async () => {
-  const onActivated = vi.fn();
-  const ops = vi.spyOn(api, "op").mockImplementation(async (name) =>
-    name === "catalog.submissions"
-      ? { submissions: [] }
-      : name === "catalog.activate"
-        ? { enabled: true }
-        : { enabled: false, releases: [] },
+it("does not show an activation toggle on Releases when no releases exist", async () => {
+  vi.spyOn(api, "op").mockImplementation(async (name) =>
+    name === "catalog.submissions" ? { submissions: [] } : { releases: [] },
   );
-  render(<OfficialReleases onActivated={onActivated} />);
-  const enable = await screen.findByRole("button", { name: "Enable official app catalog" });
-  expect(enable).toBeEnabled();
-  fireEvent.click(enable);
-  await waitFor(() => expect(ops).toHaveBeenCalledWith("catalog.activate"));
-  expect(onActivated).toHaveBeenCalledTimes(1);
+  render(<OfficialReleases />);
+  expect(await screen.findByRole("heading", { name: "Releases" })).toBeVisible();
+  expect(screen.queryByRole("button", { name: /Enable official app catalog/i })).toBeNull();
 });
 
-it("shows an empty catalog message when the official catalog is active without published releases", async () => {
-  vi.spyOn(api, "op").mockResolvedValue({ enabled: true, releases: [] });
+it("shows an empty catalog message when no official releases are published", async () => {
+  vi.spyOn(api, "op").mockResolvedValue({ releases: [] });
   render(<OfficialCatalog />);
   expect(await screen.findByText("No official apps are published yet.")).toBeVisible();
   expect(screen.queryByText(/awaiting activation/i)).toBeNull();

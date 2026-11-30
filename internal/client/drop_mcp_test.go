@@ -173,8 +173,10 @@ func TestMCPToolsByRole(t *testing.T) {
 		if got := read.InputSchema.Properties["what"].Enum; !slices.Equal(got, whats) {
 			t.Errorf("%s what enum %v, want %v", name, got, whats)
 		}
-		if got := write.InputSchema.Properties["op"].Enum; !slices.Equal(got, dropapi.MCPWriteNames(role)) {
-			t.Errorf("%s op enum %v", name, got)
+		profile := mcpProfile{role: role, official: role != dropapi.RoleAdmin}
+		wantOps := profile.writeNames()
+		if got := write.InputSchema.Properties["op"].Enum; !slices.Equal(got, wantOps) {
+			t.Errorf("%s op enum %v, want %v", name, got, wantOps)
 		}
 		if !read.Annotations.ReadOnlyHint || read.Annotations.DestructiveHint == nil || *read.Annotations.DestructiveHint {
 			t.Errorf("%s drop_read hints %+v", name, read.Annotations)
@@ -182,7 +184,11 @@ func TestMCPToolsByRole(t *testing.T) {
 		if write.Annotations.ReadOnlyHint || write.Annotations.DestructiveHint == nil || !*write.Annotations.DestructiveHint {
 			t.Errorf("%s drop_write hints %+v", name, write.Annotations)
 		}
-		if write.Description != dropWriteDescription(dropapi.MCPWriteNames(role)) || read.Description != dropReadDescription(role) {
+		wantWriteDesc := dropWriteDescription(wantOps)
+		if profile.official {
+			wantWriteDesc = "Official apps suspend automatically and wake on HTTP requests. Read the catalog before creating or upgrading one. " + wantWriteDesc
+		}
+		if write.Description != wantWriteDesc || read.Description != dropReadDescription(role) {
 			t.Errorf("%s descriptions differ from the generated ones", name)
 		}
 		if !strings.Contains(write.Description, "passes through this conversation") || !strings.Contains(write.Description, "reader") {
@@ -768,10 +774,6 @@ func TestMCPDeveloperAccess(t *testing.T) {
 	admin := h.Token(h.Owner())
 	_, testerSession := h.User("preview@sample.test", "user")
 	testerToken := h.OAuthToken(testerSession)
-	query := h.App.DB().NewQuery("UPDATE drop_official_config SET enabled = 1 WHERE id = 1")
-	if _, err := query.Execute(); err != nil {
-		t.Fatal(err)
-	}
 	for _, role := range []string{"admin", "user"} {
 		account, session := h.User(role+"-developer@example.test", role)
 		token := h.OAuthToken(session)

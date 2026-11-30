@@ -1,10 +1,7 @@
 import { defineConfig } from "vitest/config";
 import react from "@vitejs/plugin-react";
 import { fileURLToPath } from "node:url";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
-import { execFileSync } from "node:child_process";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { readFileSync } from "node:fs";
 import { marked } from "marked";
 
 // Compile only the reviewed, versioned documents from the release source.
@@ -24,9 +21,6 @@ const legalDocuments = Object.fromEntries(
 );
 export default defineConfig({
   define: { __DROP_LEGAL_DOCUMENTS__: JSON.stringify(legalDocuments) },
-  // Go embeds directory entries with ordinary filenames. Vite otherwise
-  // emits _virtual_drop-guest for the lazy launcher and Go skips the file.
-  build: { rolldownOptions: { output: { chunkFileNames: "assets/chunk-[name]-[hash].js" } } },
   plugins: [
     react(),
     {
@@ -45,46 +39,6 @@ export default defineConfig({
             !/CriOS|FxiOS|EdgiOS|OPiOS/.test(ua);
           if (!mobileSafari) ${connect}
         `);
-      },
-    },
-    {
-      name: "drop-guest-launcher",
-      resolveId(id) {
-        if (id === "virtual:drop-guest") return "\0" + id;
-      },
-      load(id) {
-        if (id !== "\0virtual:drop-guest") return;
-        const dir = mkdtempSync(join(tmpdir(), "drop-guest-build-"));
-        const binary = join(dir, "launcher");
-        try {
-          execFileSync(
-            "go",
-            [
-              "build",
-              "-buildvcs=false",
-              "-trimpath",
-              "-ldflags=-s -w -buildid=",
-              "-o",
-              binary,
-              "./cmd/drop-guest",
-            ],
-            {
-              cwd: fileURLToPath(new URL("..", import.meta.url)),
-              env: {
-                ...process.env,
-                GOOS: "linux",
-                GOARCH: "amd64",
-                CGO_ENABLED: "0",
-              },
-            },
-          );
-          return (
-            "export default " +
-            JSON.stringify(readFileSync(binary).toString("base64"))
-          );
-        } finally {
-          rmSync(dir, { recursive: true, force: true });
-        }
       },
     },
   ],

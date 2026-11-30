@@ -1,21 +1,7 @@
 package dropapi
 
-import "encoding/json"
-
 type BetaDigest struct {
 	SHA256 string `json:"sha256"`
-}
-type BetaCompleteInput struct {
-	SHA256   string          `json:"sha256"`
-	Attempt  string          `json:"attempt"`
-	Outcome  string          `json:"outcome"`
-	Manifest json.RawMessage `json:"manifest,omitempty"`
-}
-type BetaPrepareInput struct {
-	Name       string `json:"name,omitempty"`
-	SHA256     string `json:"sha256"`
-	HTTPPort   int    `json:"http_port,omitempty"`
-	Multiplier int    `json:"multiplier"`
 }
 type BetaManifest struct {
 	Schema   string   `json:"schema"`

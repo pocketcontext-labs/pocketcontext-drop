@@ -101,7 +101,6 @@ var specs = []Spec{
 	{Name: "catalog.submissions", Role: RoleAdmin, Read: true, Input: &MeInput{}, Summary: "Review private releases explicitly submitted for the catalog."},
 	{Name: "developer.submit", Role: RoleDeveloper, Input: &CommitSubmission{}, MCP: true, Summary: "Submit an exact GitHub commit for catalog review."},
 	{Name: "catalog.publish", Role: RoleAdmin, Input: &OfficialPublish{}, Summary: "Publish a checked candidate for new apps."},
-	{Name: "catalog.activate", Role: RoleAdmin, Input: &MeInput{}, Summary: "Switch hosted customer deployment to the official catalog."},
 	{Name: "catalog.install", Role: RoleUser, Input: &CatalogInstall{}, MCP: true, Summary: "Provision an official app at a selected size."},
 	{Name: "app.resize", Role: RoleUser, Input: &AppResize{}, MCP: true, Summary: "Change app resources and resize the disk on a supported node."},
 	{Name: "app.upgrade", Role: RoleUser, Input: &AppUpgrade{}, MCP: true, Summary: "Install the reviewed current official release on one app."},
@@ -199,13 +198,6 @@ var specs = []Spec{
 		Summary: "Remove a stored platform credential; the server falls back to its environment configuration."},
 	{Name: "beta.approve", Role: RoleAdmin, Input: &BetaDigest{}, Summary: "Admit an exact release digest for inspection."},
 	{Name: "beta.revoke", Role: RoleAdmin, Input: &BetaDigest{}, Summary: "Revoke a release digest and stop its Beta apps."},
-	{Name: "beta.claim", Role: RoleAdmin, OnceResult: true, Input: &BetaDigest{}, Summary: "Lease inspection of a binary."},
-	{Name: "beta.complete", Role: RoleAdmin, Input: &BetaCompleteInput{}, Summary: "Finish a leased manifest inspection."},
-	{Name: "beta.probe_upload", Role: RoleDeveloper, OnceResult: true, Input: &BetaDigest{}, Summary: "Issue an upload link for isolated manifest inspection."},
-	{Name: "beta.inspect", Role: RoleUser, Read: true, Input: &BetaDigest{}, Summary: "Look up the supported release and its available sizes."},
-	{Name: "beta.import_url", Role: RoleDeveloper, Read: true, Input: &ImportURLInput{}, Summary: "Download a bounded public HTTPS release for inspection."},
-	{Name: "beta.prepare", Role: RoleDeveloper, Input: &BetaPrepareInput{}, Summary: "Prepare an app for an inspected binary at the selected size."},
-	{Name: "beta.deploy", Role: RoleDeveloper, Input: &ReleaseDeployInput{}, Summary: "Place and deploy an inspected release."},
 }
 
 func init() {
@@ -246,7 +238,7 @@ func (s Spec) Allows(role Role) bool {
 // official catalog was activated, also used by the local development server.
 func (s Spec) LegacyDeployment() bool {
 	switch s.Name {
-	case "app.create", "beta.prepare", "beta.deploy", "beta.inspect", "beta.probe_upload", "beta.import_url", "release.upload_link", "release.deploy":
+	case "app.create", "release.upload_link", "release.deploy":
 		return true
 	default:
 		return false

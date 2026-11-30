@@ -1,20 +1,16 @@
 import { closeOnBackdropClick } from "./dialog";
-import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { ACCOUNT_EMAIL, api, pb, type SignInOptions } from "./api";
 import UserDirectory from "./UserDirectory";
 import {CreateWorkspace,OfficialCatalog,OfficialReleases} from "./Official";
 import AdminNodes from "./AdminNodes";
 import AdminUsers from "./AdminUsers";
-import AdminWaitlist from "./AdminWaitlist";
 import Waitlist, {isWaitlistLeave, waitlistHash} from "./Waitlist";
 import AppNew from "./AppNew";
 import AppPage from "./AppPage";
 import Apps from "./Apps";
-import AppCatalog from "./AppCatalog";
-import { readDeployLink, type DeployRecipe } from "./deployRecipes";
 import AccountMenu from "./AccountMenu";
 import Brand from "./Brand";
-import BetaDeploy, { BetaLanding } from "./BetaDeploy";
 import Credits from "./Credits";
 import Backups from "./Backups";
 import Connect from "./Connect";
@@ -81,41 +77,17 @@ function Status({ children }: { children: React.ReactNode }) {
 /** Email sign-in on the hosted origin; the project's password locally. */
 function SignInGate({
   hash,
-  file,
-  onSelect,
   options,
-  recipe,
 }: {
-  recipe?: DeployRecipe;
   options: SignInOptions;
   hash: string;
-  file: File | null;
-  onSelect: (file: File) => void;
 }) {
-  const [login, setLogin] = useState(false);
   if (options.mode === "email") {
-    if(options.official)return <Login documents={options.legal} initialEmail={inviteEmailFromHash(hash)} betaEnrollment={!!inviteEmailFromHash(hash)}/>;
-    const deployAccess = !!file || !!recipe;
-    const landing = ["", "#/", viewHashes.deploy].includes(hash);
-    if (landing && !login && !file)
-      return (
-        <BetaLanding
-          documents={options.legal}
-          onLogin={() => setLogin(true)}
-          onSelect={(chosen) => {
-            onSelect(chosen);
-            location.hash = viewHashes.deploy;
-          }}
-        />
-      );
     return (
       <Login
         documents={options.legal}
         initialEmail={inviteEmailFromHash(hash)}
-        deployAccess={deployAccess}
-        betaEnrollment={
-          deployAccess || hash === viewHashes.deploy || !!inviteEmailFromHash(hash)
-        }
+        betaEnrollment={!!inviteEmailFromHash(hash)}
       />
     );
   }
@@ -135,16 +107,12 @@ function NotFound({admin = false}: {admin?: boolean}) {
 
 function Workspace({
   fromSignIn,
-  recipe,
   view,
   hash,
-  file,
 }: {
   fromSignIn: boolean;
-  recipe?: DeployRecipe;
   view: View;
   hash: string;
-  file: File | null;
 }) {
   const email = accountEmail();
   // The account's role decides which pages it has; the server checks it on
@@ -158,7 +126,7 @@ function Workspace({
     dropApi.me().then(
       (value) => {
         if (!active) return;
-        if (fromSignIn && value.hosted && value.admin) location.hash = viewHashes[value.official_catalog?"admin-users":"admin-waitlist"];
+        if (fromSignIn && value.hosted && value.admin) location.hash = viewHashes["admin-users"];
         setMe(value);
       },
       () => {
@@ -184,27 +152,24 @@ function Workspace({
   let page;
   const developer = me.hosted === true && me.role === "developer";
   const app = view === "app" ? appRouteFromHash(hash) : null;
-  if(hostedAdmin&&view==="admin-releases")page=<OfficialReleases onActivated={()=>setMe({...me,official_catalog:true})}/>;
-  else if(hostedAdmin&&me.official_catalog&&(defaultPage||view==="admin-waitlist"||view==="admin-users"))page=<UserDirectory me={me} waiting={view==="admin-waitlist"}/>;
-  else if(view==="admin-releases")page=<NotFound/>;
+  if (hostedAdmin && view === "admin-releases") page = <OfficialReleases />;
+  else if (hostedAdmin && (defaultPage || view === "admin-waitlist" || view === "admin-users"))
+    page = <UserDirectory me={me} waiting={view === "admin-waitlist"} />;
+  else if (view === "admin-releases") page = <NotFound />;
   else if (view === "custom-new") page = developer ? <CreateWorkspace privateBuild /> : <NotFound admin={hostedAdmin} />;
   else if (view === "backups") page = me.hosted && !hostedAdmin ? <Backups key={hash} initialApp={new URLSearchParams(hash.split("?")[1]).get("app") || ""} /> : <NotFound />;
   else if (view === "credits") page = <Credits admin={me.admin} />;
-  else if (hostedAdmin && (defaultPage || view === "admin-waitlist"))
-    page = <AdminWaitlist account={me.id} />;
   else if (hostedAdmin && !administration) page = <NotFound admin />;
   else if (administration) {
     if (!me.admin || view === "admin-waitlist") page = <NotFound />;
     else page = view === "admin-users" ? <AdminUsers me={me} /> : <AdminNodes />;
   } else if (view === "connect") page = <Connect />;
-  else if (me.hosted && (me.official_catalog || !developer) && ["catalog", "deploy", "app-new"].includes(view))
-    page = <OfficialCatalog releaseSelection={me.release_selection === true} />;
-  else if (view === "catalog") page = me.hosted ? <AppCatalog /> : <NotFound />;
-  else if (view === "deploy" || (view === "app-new" && me.hosted))
-    page = <BetaDeploy key={recipe ? hash : "generic"} recipe={recipe} initialFile={recipe ? null : file} account={me.id} />;
+  else if (me.hosted && (view === "catalog" || view === "app-new"))
+    page = <OfficialCatalog releaseSelection />;
+  else if (view === "catalog") page = <NotFound />;
   else if (view === "app-new") page = <AppNew />;
-  else if (app) page = <AppPage key={app.id} id={app.id} tab={app.tab} official={me.official_catalog} canDeployBinary={!me.hosted || developer} />;
-  else page = <Apps developer={developer} beta={me.hosted === true} official={me.official_catalog} />;
+  else if (app) page = <AppPage key={app.id} id={app.id} tab={app.tab} canDeployBinary={!me.hosted || developer} />;
+  else page = <Apps developer={developer} beta={me.hosted === true} />;
   return (
     <div className="app">
       <header className="navbar-surface"><div className="topbar">
@@ -223,15 +188,10 @@ function Workspace({
           {me.hosted && !hostedAdmin && (
             <a href={viewHashes.catalog} aria-current={view === "catalog" ? "page" : undefined}><NavIcon path="M3 3h7v7H3z M14 3h7v7h-7z M3 14h7v7H3z M14 14h7v7h-7z" />Catalog</a>
           )}
-          {hostedAdmin&&!me.official_catalog && (
-            <a href={viewHashes["admin-waitlist"]} aria-current={defaultPage || view === "admin-waitlist" ? "page" : undefined}>
-              <NavIcon path="M5 4h14 M5 20h14 M7 4v3l5 5-5 5v3 M17 4v3l-5 5 5 5v3" />Waitlist
-            </a>
-          )}
           {me?.admin && (
             <a
               href={viewHashes["admin-users"]}
-              aria-current={view === "admin-users" || (me.official_catalog && (defaultPage||view==="admin-waitlist")) ? "page" : undefined}
+              aria-current={view === "admin-users" || (hostedAdmin && (defaultPage || view === "admin-waitlist")) ? "page" : undefined}
             >
               <NavIcon path="M16 21v-2a6 6 0 0 0-12 0v2 M14 7a4 4 0 1 1-8 0 4 4 0 0 1 8 0 M18 5a4 4 0 0 1 0 7 M18 15a5 5 0 0 1 3 5" />Users
             </a>
@@ -309,20 +269,12 @@ export default function App() {
     };
   }, [attempt]);
 
-  const [file, setFile] = useState<File | null>(null);
   const signedIn = useSyncExternalStore(subscribe, identity, () => "");
-  useEffect(() => {
-    if (signedIn) return () => setFile(null);
-  }, [signedIn]);
   const initialIdentity = useRef(signedIn);
   useEffect(() => { if (!signedIn) initialIdentity.current = ""; }, [signedIn]);
   const [emailLink, setEmailLink] = useState(() => readEmailLoginLink());
   const [view, setView] = useState(() => viewFromHash(location.hash));
   const [hash, setHash] = useState(() => location.hash);
-  useEffect(() => {
-    if (signedIn && hash !== viewHashes.deploy) setFile(null);
-  }, [signedIn, hash]);
-  const deployLink = useMemo(() => readDeployLink(hash), [hash]);
   const [signinHash, setSigninHash] = useState(currentSigninHash);
   const [returning, setReturning] = useState(false);
   const [checkFailed, setCheckFailed] = useState(false);
@@ -433,9 +385,8 @@ export default function App() {
         }}
       />
     );
-  if (!options.official && deployLink.error) return <Status><h1>Invalid deployment link</h1><p role="alert">{deployLink.error}</p><a href={viewHashes.deploy}>Open deployment form</a></Status>;
   if (!signedIn)
-    return <SignInGate recipe={deployLink.recipe} options={options} hash={hash} file={file} onSelect={setFile} />;
+    return <SignInGate options={options} hash={hash} />;
   if (oauthTarget)
     return (
       <Status>
@@ -457,5 +408,5 @@ export default function App() {
       </Status>
     );
   // Remount per session so no state survives a change of identity.
-  return <Workspace recipe={deployLink.recipe} key={signedIn} fromSignIn={signedIn !== initialIdentity.current} view={view} hash={hash} file={file} />;
+  return <Workspace key={signedIn} fromSignIn={signedIn !== initialIdentity.current} view={view} hash={hash} />;
 }

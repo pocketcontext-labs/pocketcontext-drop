@@ -93,17 +93,11 @@ func TestOfficialWorkspaceLifecycle(t *testing.T) {
 	if rows := h.MustOp(alice, "catalog.list", nil)["releases"].([]any); len(rows) != 0 {
 		t.Fatal(rows)
 	}
-	if got := h.MustOp(admin, "catalog.activate", nil); got["enabled"] != true {
-		t.Fatal(got)
-	}
 	wantError(t, h.Op(alice, "catalog.install", map[string]any{"product": "crew", "name": "Unpublished", "multiplier": 1}), 409, "release_unavailable")
 	publish(crew, "")
-	h.MustOp(admin, "catalog.activate", nil)
 	atlas := stage("atlas", "1.0.0", 2)
 	publish(atlas, "")
-	h.MustOp(admin, "catalog.activate", nil)
 	wantError(t, h.Op(alice, "app.create", map[string]any{"name": "Legacy", "slug": "legacy"}), 403, dropapi.CodeForbidden)
-	wantError(t, h.Op(alice, "beta.import_url", map[string]any{"url": "https://example.test/file"}), 403, dropapi.CodeForbidden)
 	create := func(user, product, name string) map[string]any {
 		t.Helper()
 		return appOf(t, h.MustOp(user, "catalog.install", map[string]any{"product": product, "name": name, "multiplier": 1}))
@@ -265,80 +259,11 @@ func TestOfficialCatalogEmptyActivation(t *testing.T) {
 		t.Fatal(body)
 	}
 
-	// a) Fresh hosted server before activation.
-	if w := h.Request(http.MethodGet, "/api/bundle/auth-mode", "", ""); w.Code != http.StatusOK || w.Header().Get("X-Drop-Catalog") != "" {
-		t.Fatalf("pre-activation auth-mode: %d headers=%v", w.Code, w.Header())
-	}
-	if w := h.Request(http.MethodGet, "/deploy?name=demo", "", ""); w.Code != http.StatusFound || w.Header().Get("Location") != "/#/deploy?name=demo" {
-		t.Fatalf("pre-activation /deploy: %d location=%q", w.Code, w.Header().Get("Location"))
-	}
-	for _, token := range []string{alice, admin} {
-		list := h.MustOp(token, "catalog.list", nil)
-		if enabled, ok := list["enabled"].(bool); !ok || enabled {
-			t.Fatalf("pre-activation catalog.list enabled: %v", list)
-		}
-		if rows, ok := list["releases"].([]any); !ok || len(rows) != 0 {
-			t.Fatalf("pre-activation catalog.list releases: %v", list)
-		}
-	}
-
-	// Seed unused and used upload_links plus a drop_manifest_uploads row before cutover.
-	legacyApp := appOf(t, h.MustOp(dev, "app.create", map[string]any{"name": "Legacy", "slug": "legacy-pre-cutover"}))
-	usedPath := h.MustOp(dev, "release.upload_link", map[string]any{"app": legacyApp["id"]})["path"].(string)
-	if w := h.Upload(usedPath, droptest.ELF(4096, 11)); w.Code != http.StatusOK {
-		t.Fatalf("seed used upload link: %d %s", w.Code, w.Body)
-	}
-	h.MustOp(dev, "release.upload_link", map[string]any{"app": legacyApp["id"]})
-	h.MustOp(dev, "beta.probe_upload", map[string]any{"sha256": sha(droptest.ELF(4096, 12))})
-
-	countRows := func(app *droptest.Hosted, query string) int {
-		t.Helper()
-		var n int
-		if err := app.App.DB().NewQuery(query).Row(&n); err != nil {
-			t.Fatal(query, err)
-		}
-		return n
-	}
-	if got := countRows(h, "SELECT COUNT(*) FROM upload_links WHERE used_at=''"); got != 1 {
-		t.Fatalf("expected 1 unused upload_link before activation, got %d", got)
-	}
-	if got := countRows(h, "SELECT COUNT(*) FROM upload_links WHERE used_at!=''"); got != 1 {
-		t.Fatalf("expected 1 used upload_link before activation, got %d", got)
-	}
-	if got := countRows(h, "SELECT COUNT(*) FROM drop_manifest_uploads"); got != 1 {
-		t.Fatalf("expected 1 drop_manifest_uploads row before activation, got %d", got)
-	}
-
-	// b) Admin activates an empty catalog (idempotent, writes event, cleans up links/probes).
-	wantError(t, h.Op(alice, "catalog.activate", nil), http.StatusForbidden, dropapi.CodeForbidden)
-	wantError(t, h.Op(dev, "catalog.activate", nil), http.StatusForbidden, dropapi.CodeForbidden)
-	for i := range 2 {
-		res := h.Op(admin, "catalog.activate", nil)
-		if res.Status != http.StatusOK || res.Result["enabled"] != true {
-			t.Fatalf("catalog.activate call %d: status=%d raw=%s", i+1, res.Status, res.Raw)
-		}
-	}
-	if got := countRows(h, "SELECT COUNT(*) FROM events WHERE action='catalog.activate'"); got != 2 {
-		t.Fatalf("expected 2 catalog.activate events, got %d", got)
-	}
-	if got := countRows(h, "SELECT COUNT(*) FROM upload_links WHERE used_at=''"); got != 0 {
-		t.Fatalf("unused upload_links survived activation: %d", got)
-	}
-	if got := countRows(h, "SELECT COUNT(*) FROM upload_links WHERE used_at!=''"); got != 1 {
-		t.Fatalf("used upload_links altered by activation: %d", got)
-	}
-	if got := countRows(h, "SELECT COUNT(*) FROM drop_manifest_uploads"); got != 0 {
-		t.Fatalf("drop_manifest_uploads survived activation: %d", got)
-	}
-
 	checkActiveSurface := func(inst *droptest.Hosted, token string) {
 		t.Helper()
 		w := inst.Request(http.MethodGet, "/api/bundle/auth-mode", "", "")
-		if w.Code != http.StatusOK || w.Header().Get("Cache-Control") != "no-store" || w.Header().Get("X-Drop-Catalog") != "official" {
+		if w.Code != http.StatusOK || w.Header().Get("Cache-Control") != "no-store" || w.Header().Get("X-Drop-Catalog") != "" {
 			t.Fatalf("active auth-mode: %d headers=%v", w.Code, w.Header())
-		}
-		if w := inst.Request(http.MethodGet, "/deploy?name=demo", "", ""); w.Code != http.StatusFound || w.Header().Get("Location") != "/#/catalog" {
-			t.Fatalf("active /deploy: %d location=%q", w.Code, w.Header().Get("Location"))
 		}
 		meResp := inst.Request(http.MethodGet, dropapi.MeRoute, token, "")
 		if meResp.Code != http.StatusOK {
@@ -353,7 +278,7 @@ func TestOfficialCatalogEmptyActivation(t *testing.T) {
 		}
 	}
 
-	// c) Immediately after empty activation.
+	// a) Fresh hosted server has the catalog active even with no published releases.
 	checkActiveSurface(h, alice)
 	checkActiveSurface(h, dev)
 	checkActiveSurface(h, admin)
@@ -373,19 +298,13 @@ func TestOfficialCatalogEmptyActivation(t *testing.T) {
 		}
 	}
 	wantError(t, h.Op(alice, "catalog.install", map[string]any{"product": "crew", "name": "Workspace", "multiplier": 1}), http.StatusConflict, "release_unavailable")
-
-	// LegacyDeployment() ops are refused for both developer and user accounts.
-	wantError(t, h.Op(dev, "app.create", map[string]any{"name": "Legacy2", "slug": "legacy-2"}), http.StatusForbidden, dropapi.CodeForbidden)
 	wantError(t, h.Op(alice, "app.create", map[string]any{"name": "Legacy3", "slug": "legacy-3"}), http.StatusForbidden, dropapi.CodeForbidden)
-	wantError(t, h.Op(dev, "beta.import_url", map[string]any{"url": "https://example.test/file"}), http.StatusForbidden, dropapi.CodeForbidden)
-	wantError(t, h.Op(dev, "beta.probe_upload", map[string]any{"sha256": sha(droptest.ELF(4096, 13))}), http.StatusForbidden, dropapi.CodeForbidden)
-	wantError(t, h.Op(dev, "release.upload_link", map[string]any{"app": legacyApp["id"]}), http.StatusForbidden, dropapi.CodeForbidden)
 
-	// developer.submit remains available to developer accounts after empty activation.
+	// developer.submit remains available to developer accounts on an empty catalog.
 	const commitURL = "https://github.com/example/product/commit/0123456789abcdef0123456789abcdef01234567"
 	h.MustOp(dev, "developer.submit", map[string]string{"commit_url": commitURL})
 
-	// d) Restart persistence on the same database without re-calling catalog.activate.
+	// b) Restart persistence on the same database.
 	h.MustOp(admin, "node.set_pool", map[string]any{"node": "official-node", "pool": "beta"})
 	snapshot := filepath.Join(t.TempDir(), "drop.db")
 	h.Snapshot(snapshot)
@@ -395,10 +314,6 @@ func TestOfficialCatalogEmptyActivation(t *testing.T) {
 		Secrets:     h.Secrets,
 		Releases:    h.Releases,
 	})
-	var persistedEnabled bool
-	if err := restarted.App.DB().NewQuery("SELECT enabled FROM drop_official_config WHERE id=1").Row(&persistedEnabled); err != nil || !persistedEnabled {
-		t.Fatalf("persisted drop_official_config.enabled = %v, err = %v", persistedEnabled, err)
-	}
 	restartedAdmin := restarted.Token(restarted.Owner())
 	aliceRec, err := restarted.App.FindAuthRecordByEmail("users", "alice@example.test")
 	if err != nil {

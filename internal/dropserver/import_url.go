@@ -16,8 +16,6 @@ import (
 	"github.com/pocketcontext-labs/pocketcontext-drop/internal/dropapi"
 )
 
-func init() { register("beta.import_url", importReleaseURL) }
-
 var importSlots = make(chan struct{}, 2)
 
 // Use public IPv4 unicast only. Pin each connection to the address checked
@@ -67,12 +65,6 @@ func dialRelease(ctx context.Context, network, address string) (net.Conn, error)
 		}
 	}
 	return nil, errors.New("release address unavailable")
-}
-
-func importReleaseURL(c *Ctx, in *dropapi.ImportURLInput) (any, error) {
-	return downloadReleaseURL(c, in, func(data []byte, digest string) (any, error) {
-		return map[string]any{"sha256": digest, "content_base64": data}, nil
-	})
 }
 
 func downloadReleaseURL(c *Ctx, in *dropapi.ImportURLInput, accept func([]byte, string) (any, error)) (any, error) {

@@ -37,12 +37,8 @@ func me(c *Ctx) (dropapi.Me, error) {
 		if domain := servicesOf(c.App).AppDomain; out.Developer && ValidAppDomain(domain) {
 			out.AppDomain = domain
 		}
-		var err error
-		out.OfficialCatalog, err = officialEnabled(c.App)
-		out.ReleaseSelection = out.OfficialCatalog
-		if err != nil {
-			return out, err
-		}
+		out.OfficialCatalog = true
+		out.ReleaseSelection = true
 	}
 	if out.Hosted && !out.Admin {
 		state, err := balanceOf(c.App, c.Auth.Id)
@@ -219,7 +215,6 @@ func userSet(c *Ctx, in *dropapi.UserSetInput) (any, error) {
 		if changes["role"] != nil {
 			for _, statement := range []string{
 				"DELETE FROM upload_links WHERE created_by={:id} AND used_at=''",
-				"DELETE FROM drop_manifest_uploads WHERE owner={:id}",
 				"DELETE FROM drop_official_uploads WHERE owner={:id}",
 			} {
 				if err := waitExec(c.App, statement, dbx.Params{"id": target.Id}); err != nil {

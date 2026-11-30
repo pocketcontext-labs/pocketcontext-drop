@@ -210,7 +210,7 @@ func TestHostedRoleBoundaries(t *testing.T) {
 	admin := h.Token(h.Owner())
 	member, user := h.User("member@example.test", "user")
 	for _, token := range []string{admin, user} {
-		for _, op := range []string{"app.create", "release.upload_link", "release.deploy", "beta.prepare", "beta.deploy", "beta.probe_upload", "beta.import_url", "developer.create", "developer.upload_link", "developer.deploy"} {
+		for _, op := range []string{"app.create", "release.upload_link", "release.deploy", "developer.create", "developer.upload_link", "developer.deploy"} {
 			wantError(t, h.Op(token, op, nil), 403, "forbidden")
 		}
 	}

@@ -2,15 +2,12 @@ package dropserver
 
 import (
 	"database/sql"
-	"encoding/json"
 	"errors"
 	"regexp"
 	"slices"
-	"time"
 
 	"ganigeorgiev.com/pocketbase/dbx"
 	"ganigeorgiev.com/pocketbase/pocketbase/core"
-	"ganigeorgiev.com/pocketbase/pocketbase/tools/security"
 
 	"github.com/pocketcontext-labs/pocketcontext-drop/internal/appspec"
 	"github.com/pocketcontext-labs/pocketcontext-drop/internal/dropapi"
@@ -19,7 +16,6 @@ import (
 // Bump the contract when changes to the guest probe or validation require
 // reinspection. Approval of the content digest is independent of the cache.
 const betaProbeContract = 2
-const betaProbeLease = 5 * time.Minute
 const maxBetaManifest = 16 << 10
 
 var betaDigestPattern = regexp.MustCompile("^[0-9a-f]{64}$")
@@ -28,12 +24,6 @@ var betaVersionPattern = regexp.MustCompile("^[0-9A-Za-z][0-9A-Za-z.+-]{0,79}$")
 func init() {
 	register("beta.approve", betaApprove)
 	register("beta.revoke", betaRevoke)
-	register("beta.claim", betaClaim)
-	register("beta.complete", betaComplete)
-	register("beta.probe_upload", betaProbeUpload)
-	register("beta.inspect", betaInspect)
-	register("beta.prepare", betaPrepare)
-	register("beta.deploy", betaDeploy)
 }
 
 func betaApproved(app core.App, digest string) error {
@@ -101,34 +91,6 @@ func getBetaProbe(app core.App, digest string) (betaProbe, error) {
 	return probe, err
 }
 
-func betaClaim(c *Ctx, in *dropapi.BetaDigest) (any, error) {
-	if err := betaApproved(c.App, in.SHA256); err != nil {
-		return nil, err
-	}
-	if err := waitExec(c.App, "INSERT INTO drop_beta_catalog(digest,approved) VALUES ({:digest},1) ON CONFLICT DO NOTHING", dbx.Params{"digest": in.SHA256}); err != nil {
-		return nil, err
-	}
-	probe, err := getBetaProbe(c.App, in.SHA256)
-	if err != nil {
-		return nil, err
-	}
-	c.Event(Event{Detail: map[string]any{"sha256": in.SHA256, "contract": betaProbeContract}})
-	now := time.Now().UTC()
-	switch probe.State {
-	case "valid", "invalid":
-		return map[string]any{"cached": true, "state": probe.State}, nil
-	case "running":
-		if probe.Expires > now.Unix() {
-			return nil, Conflict("probe_busy", "This release is being inspected.")
-		}
-	}
-	attempt := security.RandomString(32)
-	exp := now.Add(betaProbeLease)
-	_, err = c.App.DB().NewQuery(`INSERT INTO drop_beta_probes(digest,contract,state,attempt,expires_at) VALUES ({:d},{:v},'running',{:a},{:e})
-		ON CONFLICT(digest,contract) DO UPDATE SET state='running',attempt=excluded.attempt,expires_at=excluded.expires_at,manifest=''`).Bind(dbx.Params{"d": in.SHA256, "v": betaProbeContract, "a": attempt, "e": exp.Unix()}).Execute()
-	return map[string]any{"attempt": attempt, "expires_at": exp.Format(time.RFC3339)}, err
-}
-
 func parseBetaManifest(raw []byte) (dropapi.BetaManifest, error) {
 	var m dropapi.BetaManifest
 	if len(raw) > maxBetaManifest || decodeStrict(raw, &m) != nil || m.Schema != "drop.manifest/v1" || !slugPattern.MatchString(m.App) || !betaVersionPattern.MatchString(m.Version) ||
@@ -147,46 +109,6 @@ func parseBetaManifest(raw []byte) (dropapi.BetaManifest, error) {
 		seen[feature] = true
 	}
 	return m, nil
-}
-
-func betaComplete(c *Ctx, in *dropapi.BetaCompleteInput) (any, error) {
-	if err := betaApproved(c.App, in.SHA256); err != nil {
-		return nil, err
-	}
-	probe, err := getBetaProbe(c.App, in.SHA256)
-	if err != nil {
-		return nil, err
-	}
-	if probe.State != "running" || probe.Expires <= time.Now().Unix() || probe.Attempt != in.Attempt {
-		return nil, Conflict("probe_expired", "This probe lease is no longer current.")
-	}
-	state := ""
-	var manifest []byte
-	switch in.Outcome {
-	case "success":
-		m, err := parseBetaManifest(in.Manifest)
-		if err != nil {
-			// A successful, bounded probe completed. Repeating it for the
-			// same bytes and contract cannot change an incompatible manifest.
-			state = "invalid"
-			break
-		}
-		manifest, err = json.Marshal(m)
-		if err != nil {
-			return nil, err
-		}
-		state = "valid"
-	case "invalid", "retry":
-		if len(in.Manifest) > 0 {
-			return nil, Invalid("manifest", "A failed probe has no manifest.")
-		}
-		state = in.Outcome
-	default:
-		return nil, Invalid("outcome", "Use success, invalid or retry.")
-	}
-	_, err = c.App.DB().NewQuery("UPDATE drop_beta_probes SET state={:s},attempt='',expires_at=0,manifest={:m} WHERE digest={:d} AND contract={:v}").Bind(dbx.Params{"d": in.SHA256, "v": betaProbeContract, "s": state, "m": string(manifest)}).Execute()
-	c.Event(Event{Detail: map[string]any{"sha256": in.SHA256, "state": state, "contract": betaProbeContract}})
-	return map[string]any{"state": state}, err
 }
 
 func betaRelease(app core.App, digest string) (dropapi.BetaManifest, error) {

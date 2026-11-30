@@ -21,7 +21,6 @@ func init() {
 	register("catalog.upload", officialUpload)
 	register("catalog.publish", officialPublish)
 	register("catalog.archive", officialArchive)
-	register("catalog.activate", officialActivate)
 	register("catalog.install", catalogInstall)
 	register("app.resize", appResize)
 	register("app.upgrade", appUpgrade)
@@ -40,12 +39,6 @@ type officialRelease struct {
 	Digest      string   `db:"digest" json:"sha256"`
 	Size        int64    `db:"size" json:"size_bytes"`
 	Published   int64    `db:"published" json:"published"`
-}
-
-func officialEnabled(app core.App) (bool, error) {
-	var enabled bool
-	err := app.DB().NewQuery("SELECT enabled FROM drop_official_config WHERE id=1").Row(&enabled)
-	return enabled, err
 }
 
 func officialList(c *Ctx, in *dropapi.CatalogListInput) (any, error) {
@@ -78,8 +71,7 @@ func officialList(c *Ctx, in *dropapi.CatalogListInput) (any, error) {
 			rows[i].BuiltBy = ""
 		}
 	}
-	enabled, err := officialEnabled(c.App)
-	return map[string]any{"enabled": enabled, "releases": rows}, err
+	return map[string]any{"enabled": true, "releases": rows}, nil
 }
 
 func validateCandidate(product, version string) error {
@@ -203,20 +195,6 @@ func officialArchive(c *Ctx, in *dropapi.BetaDigest) (any, error) {
 	return map[string]bool{"archived": true}, nil
 }
 
-func officialActivate(c *Ctx, _ *dropapi.MeInput) (any, error) {
-	if err := waitExec(c.App, "UPDATE drop_official_config SET enabled=1 WHERE id=1", nil); err != nil {
-		return nil, err
-	}
-	// Links handed out under the old deployment policy cannot cross cutover.
-	if err := waitExec(c.App, "DELETE FROM upload_links WHERE used_at=''", nil); err != nil {
-		return nil, err
-	}
-	if err := waitExec(c.App, "DELETE FROM drop_manifest_uploads", nil); err != nil {
-		return nil, err
-	}
-	return map[string]bool{"enabled": true}, nil
-}
-
 func currentOfficial(app core.App, product string) (officialRelease, error) {
 	var r officialRelease
 	err := app.DB().NewQuery("SELECT * FROM drop_official_releases WHERE product={:product} AND archived=0 AND published>0 ORDER BY published DESC LIMIT 1").Bind(dbx.Params{"product": product}).One(&r)
@@ -243,13 +221,6 @@ func selectedOfficial(app core.App, in *dropapi.CatalogInstall) (officialRelease
 }
 
 func catalogInstall(c *Ctx, in *dropapi.CatalogInstall) (any, error) {
-	enabled, err := officialEnabled(c.App)
-	if err != nil {
-		return nil, err
-	}
-	if !enabled {
-		return nil, Conflict("catalog_pending", "The app catalog is not enabled yet.")
-	}
 	if !slices.Contains(crewBetaSizes, in.Multiplier) {
 		return nil, Invalid("multiplier", "Choose a resource multiplier from 1 to 8.")
 	}

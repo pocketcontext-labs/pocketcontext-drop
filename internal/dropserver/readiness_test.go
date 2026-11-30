@@ -45,22 +45,20 @@ func TestCrewURLReadyChecksOnlyManagedOriginAndHostedLogin(t *testing.T) {
 	}
 }
 
-func TestImportedReadinessRequiresCurrentManagedHTTPResponse(t *testing.T) {
+func TestBetaURLReadyRequiresCurrentManagedHTTPResponse(t *testing.T) {
 	for _, tc := range []struct {
-		executable, endpoint string
-		status               int
-		ready                bool
+		status int
+		ready  bool
 	}{
-		{"bin/pocketbase", "/api/health", 200, true},
-		{"zeroclaw", "/", 200, true},
-		{"ordinary", "/", 401, true},
-		{"ordinary", "/", 404, false},
-		{"ordinary", "/", 502, false},
-		{"ordinary", "/", 504, false},
-		{"ordinary", "/", 0, false},
+		{200, true},
+		{401, true},
+		{404, true},
+		{502, false},
+		{504, false},
+		{0, false},
 	} {
 		client := &http.Client{Transport: readinessTransport(func(req *http.Request) (*http.Response, error) {
-			if req.Method != "GET" || req.URL.String() != "https://demo.example.test"+tc.endpoint || req.Header.Get("Cache-Control") != "no-cache" || req.Header.Get("Authorization") != "" || req.Header.Get("Cookie") != "" {
+			if req.Method != "HEAD" || req.URL.String() != "https://demo.example.test/" || req.Header.Get("Cache-Control") != "no-cache" || req.Header.Get("Authorization") != "" || req.Header.Get("Cookie") != "" {
 				t.Fatalf("unexpected readiness request %v", req)
 			}
 			if tc.status == 0 {
@@ -68,10 +66,10 @@ func TestImportedReadinessRequiresCurrentManagedHTTPResponse(t *testing.T) {
 			}
 			return &http.Response{StatusCode: tc.status, Body: io.NopCloser(strings.NewReader(""))}, nil
 		}), CheckRedirect: readinessClient.CheckRedirect}
-		if got := betaURLReady(context.Background(), "example.test", "demo", "demo.example.test", tc.executable, client); got != tc.ready {
+		if got := betaURLReady(context.Background(), "example.test", "demo", "demo.example.test", client); got != tc.ready {
 			t.Errorf("status %d: got %v", tc.status, got)
 		}
-		if betaURLReady(context.Background(), "example.test", "demo", "other.example.test", tc.executable, client) {
+		if betaURLReady(context.Background(), "example.test", "demo", "other.example.test", client) {
 			t.Fatal("checked another app")
 		}
 	}

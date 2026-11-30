@@ -65,7 +65,8 @@ function CreateAppAction({ hosted, developer }: { hosted: boolean; developer: bo
   </div>;
 }
 
-export default function Apps({ beta = false, official=false, developer=false }: { beta?: boolean; official?:boolean; developer?: boolean }) {
+export default function Apps({ beta = false, developer = false }: { beta?: boolean; developer?: boolean }) {
+  const hosted = beta || developer;
   const [apps, setApps] = useState<App[] | null>(null);
   const [error, setError] = useState("");
   const [commitURL,setCommitURL]=useState("");
@@ -105,7 +106,7 @@ export default function Apps({ beta = false, official=false, developer=false }: 
     <section className="app-dashboard" aria-labelledby="apps-title">
       <div className="dashboard-heading">
         <h2 id="apps-title">Your apps</h2>
-        <CreateAppAction developer={developer} hosted={beta || official || developer} />
+        <CreateAppAction developer={developer} hosted={hosted} />
       </div>
       {developer && <form onSubmit={async e => {
         e.preventDefault();
@@ -124,7 +125,7 @@ export default function Apps({ beta = false, official=false, developer=false }: 
         !error && <p className="quiet">Loading apps…</p>
       ) : apps.length === 0 ? (
         <p className="empty">
-          {official ? "No apps yet." : "No apps yet. Create the first one."}
+          {hosted ? "No apps yet." : "No apps yet. Create the first one."}
         </p>
       ) : (
         <ol className="apps" aria-label="Apps, newest first">
@@ -139,7 +140,7 @@ export default function Apps({ beta = false, official=false, developer=false }: 
                 </div>
                 <div className="dashboard-meta">
                   {app.archived ? <span className="dashboard-state">Archived</span> :
-                    (official || app.desired_state === "on-request") ? <RuntimeState id={app.id} /> :
+                    (hosted || app.desired_state === "on-request") ? <RuntimeState id={app.id} /> :
                     <span className="dashboard-state">{stateLabels[app.desired_state]}</span>}
                   {(app.official_product || app.private_tiered) && <span className="dashboard-tier">{app.memory_mib / 256}×</span>}
                   {product && <span>{productName(product)}</span>}

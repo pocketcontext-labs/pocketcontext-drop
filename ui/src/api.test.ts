@@ -43,6 +43,16 @@ describe("requests", () => {
 
 describe("connection", () => {
   beforeEach(() => vi.spyOn(api, "loginMode").mockResolvedValue({ mode: "email" }));
+  it("reads the email sign-in mode without reading X-Drop-Catalog", async () => {
+    vi.restoreAllMocks();
+    vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(
+      new Response(JSON.stringify({ mode: "email" }), {
+        status: 200,
+        headers: { "Content-Type": "application/json", "X-Drop-Catalog": "official" },
+      }),
+    );
+    expect(await api.loginMode()).toEqual({ mode: "email" });
+  });
   it("reads the MCP endpoint from the protected resource document", async () => {
     const resource = `https://${location.host}/mcp`;
     vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(json({ resource }));

@@ -96,23 +96,6 @@ func register[In any](name string, run func(c *Ctx, in *In) (any, error)) {
 
 // registerOpRoutes adds POST /api/drop/op and GET /api/drop/me.
 func registerOpRoutes(e *core.ServeEvent) {
-	// A shareable deploy link opens the reader. Only the authenticated
-	// deployment flow may create an app or consume an invitation.
-	e.Router.GET("/deploy", func(re *core.RequestEvent) error {
-		enabled, err := officialEnabled(re.App)
-		if err != nil {
-			return err
-		}
-		if enabled {
-			return re.Redirect(http.StatusFound, "/#/catalog")
-		}
-		target := "/#/deploy"
-		if query := re.Request.URL.RawQuery; query != "" {
-			target += "?" + query
-		}
-		re.Response.Header().Set("Referrer-Policy", "no-referrer")
-		return re.Redirect(http.StatusFound, target)
-	})
 	var keys sync.Map // In-flight idempotency keys, shared only by requests for that same key.
 	e.Router.POST(dropapi.Route, func(re *core.RequestEvent) error {
 		return serveOp(re, &keys)
@@ -154,15 +137,6 @@ func accountContext(app core.App, account *core.Record, request *http.Request) (
 
 func (c *Ctx) checkRole(spec dropapi.Spec) error {
 	hosted := accountsOf(c.App).hosted
-	if hosted && spec.LegacyDeployment() {
-		enabled, err := officialEnabled(c.App)
-		if err != nil {
-			return err
-		}
-		if enabled {
-			return Forbidden("Choose a published app from the catalog.")
-		}
-	}
 	role := dropapi.Role(c.Auth.GetString("role"))
 	if c.Admin {
 		if !hosted && (spec.Role != dropapi.RoleDeveloper || spec.LegacyDeployment()) {

@@ -78,10 +78,6 @@ try {
     await publish.click();
     await row.getByText(/Published/).waitFor();
   }
-  await admin
-    .getByRole("button", { name: "Enable official app catalog" })
-    .click();
-  await admin.getByText("The official app catalog is active.").waitFor();
   await admin.getByRole("link", { name: "Users", exact: true }).click();
   await admin
     .getByRole("combobox", { name: /^Status/ })

@@ -561,12 +561,6 @@ func appStatus(c *Ctx, in *dropapi.StatusInput) (any, error) {
 	row := rows[0]
 	out.Phase, out.Message = row.GetString("phase"), row.GetString("message")
 	out.ReportedDeploymentID = row.GetString("deployment_id")
-	if app.GetBool("generic_beta") && out.ReportedDeploymentID == out.DeploymentID && app.GetString("owner") == c.Auth.Id {
-		out.LogTail = row.GetString("log_tail")
-		if setup := storedFirstRun(row); setup.Available(state.clock()) {
-			out.FirstRun = setup
-		}
-	}
 	out.RestartCount = row.GetInt("restart_count")
 	if row.GetBool("has_exit_code") {
 		code := row.GetInt("last_exit_code")
@@ -583,18 +577,8 @@ func appStatus(c *Ctx, in *dropapi.StatusInput) (any, error) {
 	}
 	if in.VerifyURL && out.ReportedDeploymentID == out.DeploymentID &&
 		(out.Phase == "running" || out.Phase == "sleeping") {
-		if app.GetString("beta_digest") != "" && (app.GetString("executable_name") != "crew" || app.GetBool("generic_beta") || app.GetString("crew_owner_email") == "") {
-			var executable string
-			if app.GetBool("generic_beta") {
-				release, err := c.App.FindRecordById("releases", app.GetString("current_release"))
-				if err != nil {
-					return nil, err
-				}
-				if release.GetString("archive_sha256") != "" {
-					executable = release.GetString("executable_path")
-				}
-			}
-			out.URLReady = betaURLReady(c.Request.Context(), servicesOf(c.App).AppDomain, app.GetString("slug"), out.Hostname, executable, readinessClient)
+		if app.GetString("beta_digest") != "" && (app.GetString("executable_name") != "crew" || app.GetString("crew_owner_email") == "") {
+			out.URLReady = betaURLReady(c.Request.Context(), servicesOf(c.App).AppDomain, app.GetString("slug"), out.Hostname, readinessClient)
 		} else if app.GetString("crew_owner_email") != "" {
 			out.URLReady = crewURLReady(c.Request.Context(), servicesOf(c.App).AppDomain, app.GetString("slug"), out.Hostname, readinessClient)
 		}

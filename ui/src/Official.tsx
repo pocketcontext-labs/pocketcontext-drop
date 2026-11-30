@@ -27,7 +27,7 @@ type Published = {
   published: number;
 };
 type Submission = { commit_url: string; submitted_by: string };
-type Catalog = { enabled: boolean; releases: Published[] };
+type Catalog = { releases: Published[] };
 export function productName(id: string) {
   return id.split("-").map(word => word.charAt(0).toUpperCase() + word.slice(1)).join(" ");
 }
@@ -116,9 +116,7 @@ export function CreateWorkspace({ catalog, loadError, releaseSelection = true, p
       <h2>
         {privateBuild ? "Create custom app" : product ? (`Create ${/^[aeiou]/i.test(product) ? "an" : "a"} ${productName(product)} app`) : "Catalog"}
       </h2>
-      {catalog && !catalog.enabled ? (
-        <p>The official catalog is awaiting activation.</p>
-      ) : product || privateBuild ? (
+      {product || privateBuild ? (
         <form
           className={privateBuild ? "private-create-card app-create-form" : "stack app-create-form"}
           onSubmit={async (e) => {
@@ -256,11 +254,7 @@ export function CreateWorkspace({ catalog, loadError, releaseSelection = true, p
     </section>
   );
 }
-export function OfficialReleases({
-  onActivated,
-}: {
-  onActivated?: () => void;
-}) {
+export function OfficialReleases() {
   const { catalog, error: loadError, refresh } = useCatalog();
   const [product, setProduct] = useState("crew"),
     [version, setVersion] = useState(""),
@@ -472,21 +466,6 @@ export function OfficialReleases({
           </li>
         ))}
       </ul>
-      {catalog && !catalog.enabled && (
-        <button
-          className="secondary"
-          disabled={busy}
-          onClick={() =>
-            void act(async () => {
-              await op("catalog.activate");
-              onActivated?.();
-              return "The official app catalog is active.";
-            })
-          }
-        >
-          Enable official app catalog
-        </button>
-      )}
     </section>
   );
 }

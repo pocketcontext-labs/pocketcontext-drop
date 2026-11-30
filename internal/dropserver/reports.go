@@ -475,11 +475,6 @@ func ingestApps(app core.App, nodeID string, reports []dropapi.AppReport, now ti
 		if r.Fence != nil {
 			fences = append(fences, fence{appRecord, r.Fence})
 		}
-		privateOutput := appRecord.GetBool("generic_beta") && r.DeploymentID == deploymentID(appRecord)
-		if !privateOutput {
-			r.FirstRun = nil
-			r.LogTail = ""
-		}
 		out.accepted++
 		billed, err := meterReport(app, nodeID, appRecord, r, sampleAt, apply)
 		if err != nil {
@@ -517,14 +512,6 @@ func ingestApps(app core.App, nodeID string, reports []dropapi.AppReport, now ti
 		previousPhase := ""
 		if row != nil {
 			previousPhase = row.GetString("phase")
-			// Startup output can rotate before the owner opens the app. Keep the
-			// private action only within this deployment and process lifetime.
-			if privateOutput && r.FirstRun == nil && row.GetString("deployment_id") == r.DeploymentID && row.GetInt("restart_count") == r.RestartCount {
-				r.FirstRun = storedFirstRun(row)
-			}
-		}
-		if !r.FirstRun.Available(now) {
-			r.FirstRun = nil
 		}
 		updateVolume := newVolumeMeasurement(row, r.VolumeUsage, now, sampleAt) && r.DeploymentID == deploymentID(appRecord) && r.VolumeUsage.TotalBytes <= int64(appRecord.GetInt("disk_mib"))<<20
 		if row != nil && !updateVolume && sameReport(row, r) && !hostUsageDue(row, r, now) {
@@ -544,12 +531,10 @@ func ingestApps(app core.App, nodeID string, reports []dropapi.AppReport, now ti
 		} else if row.GetString("deployment_id") != r.DeploymentID {
 			row.Set("volume_usage", nil)
 		}
-		row.Set("first_run", r.FirstRun)
 		row.Set("app", appRecord.Id)
 		row.Set("deployment_id", r.DeploymentID)
 		row.Set("phase", r.Phase)
 		row.Set("message", r.Message)
-		row.Set("log_tail", r.LogTail)
 		row.Set("restart_count", r.RestartCount)
 		row.Set("has_exit_code", r.LastExitCode != nil)
 		row.Set("last_exit_code", 0)
@@ -592,12 +577,6 @@ func ingestApps(app core.App, nodeID string, reports []dropapi.AppReport, now ti
 	return out, nil
 }
 
-func storedFirstRun(row *core.Record) *dropapi.FirstRun {
-	var setup *dropapi.FirstRun
-	_ = row.UnmarshalJSONField("first_run", &setup)
-	return setup
-}
-
 func storedHook(row *core.Record) *dropapi.HookResult {
 	var hook *dropapi.HookResult
 	_ = row.UnmarshalJSONField("last_hook", &hook)
@@ -607,7 +586,7 @@ func storedHook(row *core.Record) *dropapi.HookResult {
 // sameReport reports whether a stored row already says what r says.
 func sameReport(row *core.Record, r dropapi.AppReport) bool {
 	exitSame := row.GetBool("has_exit_code") == (r.LastExitCode != nil) && (r.LastExitCode == nil || row.GetInt("last_exit_code") == *r.LastExitCode)
-	return reflect.DeepEqual(storedFirstRun(row), r.FirstRun) && reflect.DeepEqual(storedHook(row), r.LastHook) && exitSame && row.GetString("deployment_id") == r.DeploymentID && row.GetString("phase") == r.Phase &&
-		row.GetString("log_tail") == r.LogTail && row.GetString("message") == r.Message && row.GetInt("restart_count") == r.RestartCount &&
+	return reflect.DeepEqual(storedHook(row), r.LastHook) && exitSame && row.GetString("deployment_id") == r.DeploymentID && row.GetString("phase") == r.Phase &&
+		row.GetString("message") == r.Message && row.GetInt("restart_count") == r.RestartCount &&
 		row.GetString("converged_at") == r.ConvergedAt
 }

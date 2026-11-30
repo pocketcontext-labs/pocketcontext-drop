@@ -257,7 +257,6 @@ def run(args, root):
         )
         for release in RELEASES[:2]:
             publish(server, args.assets, release)
-        owner(server, "catalog.activate")
         apps = [
             operation(
                 server,

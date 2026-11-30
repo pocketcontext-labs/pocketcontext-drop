@@ -23,7 +23,6 @@ import {
 import { message } from "./errors";
 import AppAddress from "./AppAddress";
 import Releases from "./Releases";
-import BetaDeploy, { BetaStatus } from "./BetaDeploy";
 import UsagePanel from "./Usage";
 import { appHash, viewHashes, type AppTab } from "./routes";
 
@@ -709,12 +708,12 @@ function Secrets({
 }
 
 /** `#/apps/<id>`: one app with its Overview, Releases, Settings, Env & secrets and Usage tabs. */
-export default function AppPage({ id, tab, official=false, canDeployBinary = false }: { id: string; tab: AppTab;official?:boolean; canDeployBinary?: boolean }) {
+export default function AppPage({ id, tab, canDeployBinary = false }: { id: string; tab: AppTab; canDeployBinary?: boolean }) {
   if (tab === "deletion") return <DeletionStatus key={id} id={id} />;
-  return <AppDetailPage id={id} tab={tab} official={official} canDeployBinary={canDeployBinary}/>;
+  return <AppDetailPage id={id} tab={tab} canDeployBinary={canDeployBinary} />;
 }
 
-function AppDetailPage({ id, tab, official, canDeployBinary }: { id: string; tab: AppTab;official:boolean; canDeployBinary:boolean }) {
+function AppDetailPage({ id, tab, canDeployBinary }: { id: string; tab: AppTab; canDeployBinary: boolean }) {
   const [app, setApp] = useState<App | null>(null);
   const [secrets, setSecrets] = useState<Secret[]>([]);
   const [updating, setUpdating] = useState("");
@@ -798,15 +797,6 @@ function AppDetailPage({ id, tab, official, canDeployBinary }: { id: string; tab
       {tab === "usage" && <UsagePanel app={app} />}
     </details>
   </WorkspaceDetail>;
-  if(official&&app)return <><BetaStatus id={app.id} name={app.name} release={app.current_release} hostname={app.hostname}/><DeleteApp app={app} slider/></>;
-  if (app?.beta_managed) return <>
-    {canDeployBinary && !app.archived && (!app.current_release || updating === app.id)
-      ? <BetaDeploy key={app.id} account={app.owner} initialFile={null} prepared={app} onComplete={() => { setUpdating(""); void load(); }} />
-      : <BetaStatus id={app.id} name={app.name} release={app.current_release} hostname={app.hostname} />}
-    {canDeployBinary && app.generic_beta && !app.archived && app.current_release && <button className="secondary"
-      onClick={() => setUpdating(updating === app.id ? "" : app.id)}>{updating === app.id ? "Cancel update" : "Deploy a new release"}</button>}
-    <DeleteApp app={app} />
-  </>;
   if (missing)
     return (
       <section className="panel" aria-labelledby="not-found-title">
