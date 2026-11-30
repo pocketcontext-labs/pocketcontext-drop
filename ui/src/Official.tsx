@@ -220,6 +220,10 @@ export function CreateWorkspace({ catalog, loadError, releaseSelection = true, p
             </button>}
           </div>
         </form>
+      ) : !catalog ? (
+        !loadError && <p role="status">Loading catalog…</p>
+      ) : products.length === 0 ? (
+        <p className="empty">No official apps are published yet.</p>
       ) : (
         <ul className="catalog-grid">
           {products.map((r) => (
@@ -471,10 +475,7 @@ export function OfficialReleases({
       {catalog && !catalog.enabled && (
         <button
           className="secondary"
-          disabled={
-            busy ||
-            !catalog.releases.some(r => !r.archived && r.published)
-          }
+          disabled={busy}
           onClick={() =>
             void act(async () => {
               await op("catalog.activate");

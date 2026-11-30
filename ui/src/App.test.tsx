@@ -276,3 +276,10 @@ it("routes a user following a generic binary link to the official catalog", asyn
   expect(screen.queryByText("Choose an app file")).toBeNull();
   expect(importBinary).not.toHaveBeenCalled();
 });
+
+it("shows the email login form directly at root when the official catalog is active", async () => {
+  vi.spyOn(api, "loginMode").mockResolvedValue({ mode: "email", official: true });
+  render(<App />);
+  expect(await screen.findByRole("heading", { name: "Log in to Drop" })).toBeVisible();
+  expect(screen.queryByText("Deploy your PocketContext app")).toBeNull();
+});

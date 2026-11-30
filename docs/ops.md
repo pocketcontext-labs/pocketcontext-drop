@@ -299,9 +299,10 @@ downloads to 90 MiB, two concurrent imports, and two minutes per download.
 
 ## Official Crew and Atlas apps
 
-The administrator stages and checks both binaries before switching an existing
-installation. Use **Releases** in the hosted admin reader. All transitions also
-use the authenticated operation endpoint.
+An administrator can enable the official catalog (`catalog.activate`) before
+publishing the first release; on an existing installation with active users,
+stage and publish the initial releases first. Use **Releases** in the hosted
+admin reader. All transitions also use the authenticated operation endpoint.
 
 Developers submit one full GitHub commit URL with `developer.submit {commit_url}`. They can submit before creating a private app. The administrator sees pending commits through `catalog.submissions {}`. An administrator can also enter a commit directly.
 

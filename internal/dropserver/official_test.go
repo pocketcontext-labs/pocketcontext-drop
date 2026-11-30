@@ -7,6 +7,7 @@ import (
 	"ganigeorgiev.com/pocketbase/dbx"
 	"io"
 	"net"
+	"net/http"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -92,7 +93,10 @@ func TestOfficialWorkspaceLifecycle(t *testing.T) {
 	if rows := h.MustOp(alice, "catalog.list", nil)["releases"].([]any); len(rows) != 0 {
 		t.Fatal(rows)
 	}
-	wantError(t, h.Op(admin, "catalog.activate", nil), 409, "release_unavailable")
+	if got := h.MustOp(admin, "catalog.activate", nil); got["enabled"] != true {
+		t.Fatal(got)
+	}
+	wantError(t, h.Op(alice, "catalog.install", map[string]any{"product": "crew", "name": "Unpublished", "multiplier": 1}), 409, "release_unavailable")
 	publish(crew, "")
 	h.MustOp(admin, "catalog.activate", nil)
 	atlas := stage("atlas", "1.0.0", 2)
@@ -237,5 +241,225 @@ func TestOfficialWorkspaceLifecycle(t *testing.T) {
 		reportApp(resized, "running")
 		checkBackupRoundTrip(t, h, alice, bob, nodeToken, resized)
 	})
+}
 
+func TestOfficialCatalogEmptyActivation(t *testing.T) {
+	sock := filepath.Join(t.TempDir(), "probe.sock")
+	ln, err := net.Listen("unix", sock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln.Close()
+
+	h := droptest.NewHosted(t, droptest.Options{ProbeSocket: sock})
+	admin := h.Token(h.Owner())
+	_, alice := h.User("alice@example.test", "user")
+	_, dev := h.User("dev@example.test", "developer")
+
+	node := h.MustOp(admin, "node.create", map[string]any{"name": "official-node", "host_id": hostA})
+	_, nodeToken := h.NodeLogin("official-node", node["password"].(string))
+	ready := reportOf(hostA)
+	ready["nibrunner"].(map[string]any)["allocatable"].(map[string]any)["vcpuCount"] = 8
+	ready["nibrunner"].(map[string]any)["versions"].(map[string]any)["cpuQuarterQuota"] = true
+	if code, body := report(t, h, nodeToken, ready); code != 200 {
+		t.Fatal(body)
+	}
+
+	// a) Fresh hosted server before activation.
+	if w := h.Request(http.MethodGet, "/api/bundle/auth-mode", "", ""); w.Code != http.StatusOK || w.Header().Get("X-Drop-Catalog") != "" {
+		t.Fatalf("pre-activation auth-mode: %d headers=%v", w.Code, w.Header())
+	}
+	if w := h.Request(http.MethodGet, "/deploy?name=demo", "", ""); w.Code != http.StatusFound || w.Header().Get("Location") != "/#/deploy?name=demo" {
+		t.Fatalf("pre-activation /deploy: %d location=%q", w.Code, w.Header().Get("Location"))
+	}
+	for _, token := range []string{alice, admin} {
+		list := h.MustOp(token, "catalog.list", nil)
+		if enabled, ok := list["enabled"].(bool); !ok || enabled {
+			t.Fatalf("pre-activation catalog.list enabled: %v", list)
+		}
+		if rows, ok := list["releases"].([]any); !ok || len(rows) != 0 {
+			t.Fatalf("pre-activation catalog.list releases: %v", list)
+		}
+	}
+
+	// Seed unused and used upload_links plus a drop_manifest_uploads row before cutover.
+	legacyApp := appOf(t, h.MustOp(dev, "app.create", map[string]any{"name": "Legacy", "slug": "legacy-pre-cutover"}))
+	usedPath := h.MustOp(dev, "release.upload_link", map[string]any{"app": legacyApp["id"]})["path"].(string)
+	if w := h.Upload(usedPath, droptest.ELF(4096, 11)); w.Code != http.StatusOK {
+		t.Fatalf("seed used upload link: %d %s", w.Code, w.Body)
+	}
+	h.MustOp(dev, "release.upload_link", map[string]any{"app": legacyApp["id"]})
+	h.MustOp(dev, "beta.probe_upload", map[string]any{"sha256": sha(droptest.ELF(4096, 12))})
+
+	countRows := func(app *droptest.Hosted, query string) int {
+		t.Helper()
+		var n int
+		if err := app.App.DB().NewQuery(query).Row(&n); err != nil {
+			t.Fatal(query, err)
+		}
+		return n
+	}
+	if got := countRows(h, "SELECT COUNT(*) FROM upload_links WHERE used_at=''"); got != 1 {
+		t.Fatalf("expected 1 unused upload_link before activation, got %d", got)
+	}
+	if got := countRows(h, "SELECT COUNT(*) FROM upload_links WHERE used_at!=''"); got != 1 {
+		t.Fatalf("expected 1 used upload_link before activation, got %d", got)
+	}
+	if got := countRows(h, "SELECT COUNT(*) FROM drop_manifest_uploads"); got != 1 {
+		t.Fatalf("expected 1 drop_manifest_uploads row before activation, got %d", got)
+	}
+
+	// b) Admin activates an empty catalog (idempotent, writes event, cleans up links/probes).
+	wantError(t, h.Op(alice, "catalog.activate", nil), http.StatusForbidden, dropapi.CodeForbidden)
+	wantError(t, h.Op(dev, "catalog.activate", nil), http.StatusForbidden, dropapi.CodeForbidden)
+	for i := range 2 {
+		res := h.Op(admin, "catalog.activate", nil)
+		if res.Status != http.StatusOK || res.Result["enabled"] != true {
+			t.Fatalf("catalog.activate call %d: status=%d raw=%s", i+1, res.Status, res.Raw)
+		}
+	}
+	if got := countRows(h, "SELECT COUNT(*) FROM events WHERE action='catalog.activate'"); got != 2 {
+		t.Fatalf("expected 2 catalog.activate events, got %d", got)
+	}
+	if got := countRows(h, "SELECT COUNT(*) FROM upload_links WHERE used_at=''"); got != 0 {
+		t.Fatalf("unused upload_links survived activation: %d", got)
+	}
+	if got := countRows(h, "SELECT COUNT(*) FROM upload_links WHERE used_at!=''"); got != 1 {
+		t.Fatalf("used upload_links altered by activation: %d", got)
+	}
+	if got := countRows(h, "SELECT COUNT(*) FROM drop_manifest_uploads"); got != 0 {
+		t.Fatalf("drop_manifest_uploads survived activation: %d", got)
+	}
+
+	checkActiveSurface := func(inst *droptest.Hosted, token string) {
+		t.Helper()
+		w := inst.Request(http.MethodGet, "/api/bundle/auth-mode", "", "")
+		if w.Code != http.StatusOK || w.Header().Get("Cache-Control") != "no-store" || w.Header().Get("X-Drop-Catalog") != "official" {
+			t.Fatalf("active auth-mode: %d headers=%v", w.Code, w.Header())
+		}
+		if w := inst.Request(http.MethodGet, "/deploy?name=demo", "", ""); w.Code != http.StatusFound || w.Header().Get("Location") != "/#/catalog" {
+			t.Fatalf("active /deploy: %d location=%q", w.Code, w.Header().Get("Location"))
+		}
+		meResp := inst.Request(http.MethodGet, dropapi.MeRoute, token, "")
+		if meResp.Code != http.StatusOK {
+			t.Fatalf("GET %s: %d %s", dropapi.MeRoute, meResp.Code, meResp.Body)
+		}
+		var me dropapi.Me
+		if err := json.Unmarshal(meResp.Body.Bytes(), &me); err != nil {
+			t.Fatal(err)
+		}
+		if !me.OfficialCatalog || !me.ReleaseSelection {
+			t.Fatalf("GET %s: expected official_catalog=true and release_selection=true, got %+v", dropapi.MeRoute, me)
+		}
+	}
+
+	// c) Immediately after empty activation.
+	checkActiveSurface(h, alice)
+	checkActiveSurface(h, dev)
+	checkActiveSurface(h, admin)
+
+	for _, token := range []string{alice, admin} {
+		for _, input := range []map[string]any{
+			{},
+			{"all_versions": true, "include_archived": true},
+		} {
+			list := h.MustOp(token, "catalog.list", input)
+			if enabled, ok := list["enabled"].(bool); !ok || !enabled {
+				t.Fatalf("catalog.list(%v) enabled: %v", input, list)
+			}
+			if rows, ok := list["releases"].([]any); !ok || len(rows) != 0 {
+				t.Fatalf("catalog.list(%v) releases: %v", input, list)
+			}
+		}
+	}
+	wantError(t, h.Op(alice, "catalog.install", map[string]any{"product": "crew", "name": "Workspace", "multiplier": 1}), http.StatusConflict, "release_unavailable")
+
+	// LegacyDeployment() ops are refused for both developer and user accounts.
+	wantError(t, h.Op(dev, "app.create", map[string]any{"name": "Legacy2", "slug": "legacy-2"}), http.StatusForbidden, dropapi.CodeForbidden)
+	wantError(t, h.Op(alice, "app.create", map[string]any{"name": "Legacy3", "slug": "legacy-3"}), http.StatusForbidden, dropapi.CodeForbidden)
+	wantError(t, h.Op(dev, "beta.import_url", map[string]any{"url": "https://example.test/file"}), http.StatusForbidden, dropapi.CodeForbidden)
+	wantError(t, h.Op(dev, "beta.probe_upload", map[string]any{"sha256": sha(droptest.ELF(4096, 13))}), http.StatusForbidden, dropapi.CodeForbidden)
+	wantError(t, h.Op(dev, "release.upload_link", map[string]any{"app": legacyApp["id"]}), http.StatusForbidden, dropapi.CodeForbidden)
+
+	// developer.submit remains available to developer accounts after empty activation.
+	const commitURL = "https://github.com/example/product/commit/0123456789abcdef0123456789abcdef01234567"
+	h.MustOp(dev, "developer.submit", map[string]string{"commit_url": commitURL})
+
+	// d) Restart persistence on the same database without re-calling catalog.activate.
+	h.MustOp(admin, "node.set_pool", map[string]any{"node": "official-node", "pool": "beta"})
+	snapshot := filepath.Join(t.TempDir(), "drop.db")
+	h.Snapshot(snapshot)
+	restarted := droptest.NewHosted(t, droptest.Options{
+		Database:    snapshot,
+		ProbeSocket: sock,
+		Secrets:     h.Secrets,
+		Releases:    h.Releases,
+	})
+	var persistedEnabled bool
+	if err := restarted.App.DB().NewQuery("SELECT enabled FROM drop_official_config WHERE id=1").Row(&persistedEnabled); err != nil || !persistedEnabled {
+		t.Fatalf("persisted drop_official_config.enabled = %v, err = %v", persistedEnabled, err)
+	}
+	restartedAdmin := restarted.Token(restarted.Owner())
+	aliceRec, err := restarted.App.FindAuthRecordByEmail("users", "alice@example.test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	restartedAlice := restarted.Token(aliceRec)
+	checkActiveSurface(restarted, restartedAlice)
+	checkActiveSurface(restarted, restartedAdmin)
+
+	// e) First subsequent publication works and enables immediate catalog.install without re-activating.
+	body := droptest.ELF(4096, 21)
+	digest := sha(body)
+	uploadPath := restarted.MustOp(restartedAdmin, "catalog.upload", map[string]any{
+		"product":    "crew",
+		"version":    "1.0.0",
+		"commit_url": "https://github.com/example/product/commit/" + digest[:40],
+	})["path"].(string)
+	probeErr := make(chan error, 1)
+	go func() {
+		c, err := ln.Accept()
+		if err != nil {
+			probeErr <- err
+			return
+		}
+		defer c.Close()
+		reader := bufio.NewReader(c)
+		if _, err = reader.ReadString('\n'); err == nil {
+			_, err = io.CopyN(io.Discard, reader, int64(len(body)))
+		}
+		if err == nil {
+			m := strings.NewReplacer(
+				`"version":"0.45.4-drop.4"`, `"version":"1.0.0"`,
+				`"s3_replica",`, ``,
+				`"minimum":`, `"optional":["s3_replica","platform_backup_v1"],"minimum":`,
+			).Replace(validCrewManifest)
+			err = json.NewEncoder(c).Encode(map[string]any{"outcome": "success", "manifest": json.RawMessage(m)})
+		}
+		probeErr <- err
+	}()
+	if res := restarted.Upload(uploadPath, body); res.Code != http.StatusOK {
+		t.Fatalf("catalog.upload PUT: %d %s", res.Code, res.Body)
+	}
+	if err := <-probeErr; err != nil {
+		t.Fatal(err)
+	}
+	restarted.MustOp(restartedAdmin, "catalog.publish", map[string]any{"sha256": digest})
+
+	listed := restarted.MustOp(restartedAlice, "catalog.list", nil)
+	if listed["enabled"] != true {
+		t.Fatalf("post-publish catalog.list enabled: %v", listed)
+	}
+	rows := listed["releases"].([]any)
+	if len(rows) != 1 || rows[0].(map[string]any)["product"] != "crew" || rows[0].(map[string]any)["sha256"] != digest {
+		t.Fatalf("post-publish catalog.list releases: %v", rows)
+	}
+	installed := appOf(t, restarted.MustOp(restartedAlice, "catalog.install", map[string]any{
+		"product":    "crew",
+		"name":       "First Workspace",
+		"multiplier": 1,
+	}))
+	if installed["official_product"] != "crew" || installed["beta_sha256"] != digest {
+		t.Fatalf("post-publish catalog.install: %v", installed)
+	}
 }

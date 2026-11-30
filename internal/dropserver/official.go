@@ -204,17 +204,6 @@ func officialArchive(c *Ctx, in *dropapi.BetaDigest) (any, error) {
 }
 
 func officialActivate(c *Ctx, _ *dropapi.MeInput) (any, error) {
-	var digest string
-	err := c.App.DB().NewQuery("SELECT digest FROM drop_official_releases WHERE archived=0 AND published>0 ORDER BY published DESC LIMIT 1").Row(&digest)
-	if errors.Is(err, sql.ErrNoRows) {
-		return nil, Conflict("release_unavailable", "Publish a checked release before enabling the catalog.")
-	}
-	if err != nil {
-		return nil, err
-	}
-	if _, err = betaRelease(c.App, digest); err != nil {
-		return nil, err
-	}
 	if err := waitExec(c.App, "UPDATE drop_official_config SET enabled=1 WHERE id=1", nil); err != nil {
 		return nil, err
 	}

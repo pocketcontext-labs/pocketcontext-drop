@@ -253,3 +253,28 @@ it("shows published products beyond Crew and Atlas in the catalog", async () => 
   expect(screen.getByLabelText("Release")).toHaveValue("abc");
   expect(screen.getByLabelText("Resources").querySelectorAll("option")).toHaveLength(8);
 });
+
+it("enables the official catalog before any release is published", async () => {
+  const onActivated = vi.fn();
+  const ops = vi.spyOn(api, "op").mockImplementation(async (name) =>
+    name === "catalog.submissions"
+      ? { submissions: [] }
+      : name === "catalog.activate"
+        ? { enabled: true }
+        : { enabled: false, releases: [] },
+  );
+  render(<OfficialReleases onActivated={onActivated} />);
+  const enable = await screen.findByRole("button", { name: "Enable official app catalog" });
+  expect(enable).toBeEnabled();
+  fireEvent.click(enable);
+  await waitFor(() => expect(ops).toHaveBeenCalledWith("catalog.activate"));
+  expect(onActivated).toHaveBeenCalledTimes(1);
+});
+
+it("shows an empty catalog message when the official catalog is active without published releases", async () => {
+  vi.spyOn(api, "op").mockResolvedValue({ enabled: true, releases: [] });
+  render(<OfficialCatalog />);
+  expect(await screen.findByText("No official apps are published yet.")).toBeVisible();
+  expect(screen.queryByText(/awaiting activation/i)).toBeNull();
+  expect(screen.queryByRole("button")).toBeNull();
+});

@@ -77,9 +77,10 @@ Without `--db`, the database is `bin/drop.db`. The server listens on `http://127
 
 ### Official app catalog
 
-After the admin stages and publishes checked Crew and Atlas releases and
-enables the official catalog, customers create named apps from the
-catalog, choose a 1×–8× resource size, and install new releases individually.
+An administrator can enable the official catalog before publishing the first
+release. Once enabled and checked Crew, Atlas or other catalog releases are
+staged and published, customers create named apps from the catalog, choose a
+1×–8× resource size, and install new releases individually.
 Developers can use the same form with a custom Linux executable from a file or public HTTPS URL. Drop inspects its manifest before creation. Custom instances receive a generated `dev-` address. Its HTTPS root opens directly and the app handles its own sign-in. When an admin publishes a new product, its catalog prefix applies to new catalog instances.
 The admin **Users** page combines waiting, invited and active accounts with
 search, filters and pagination. **Releases** manages official binaries and
