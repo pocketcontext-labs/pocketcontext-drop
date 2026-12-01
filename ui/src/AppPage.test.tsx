@@ -288,6 +288,7 @@ it("requires an exact slug in the permanent deletion dialog and returns to the a
   vi.spyOn(dropApi, "listApps").mockResolvedValue({ apps: [], quota: { used: 0, limit: 10240, unlimited: false }, has_more: false });
   render(<App />);
   const open = await screen.findByRole("button", {name: "Delete app permanently"});
+  await vi.waitFor(() => expect(open).toBeEnabled());
   fireEvent.click(open);
   fireEvent.click(await screen.findByRole("button", { name: "Keep the app" }));
   expect(screen.queryByRole("dialog")).toBeNull();
@@ -359,6 +360,7 @@ it("shows the workspace overview and resizes a custom app without opening its ru
   expect(screen.getByRole("button", {name: "Copy app URL"})).toBeVisible();
   expect(screen.getByRole("link", {name: "https://" + app.hostname})).toHaveAttribute("href", "https://" + app.hostname);
   expect(screen.queryByText("Testers")).toBeNull();
+  await screen.findByText("Pending");
   const size = screen.getByLabelText("Resources");
   expect(size.querySelectorAll("option")).toHaveLength(8);
   fireEvent.change(size, {target: {value: "1"}});

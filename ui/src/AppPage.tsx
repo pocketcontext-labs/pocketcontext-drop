@@ -1,3 +1,4 @@
+import { useRuntimeStatus } from "./RuntimeState";
 import { OfficialWorkspace, WorkspaceDetail } from "./Catalog";
 import { DeleteApp, DeletionStatus } from "./AppDeletion";
 import {
@@ -190,6 +191,7 @@ function Overview({
   app: App;
   onChange: (app: App) => void;
 }) {
+  const status = useRuntimeStatus(app.id, app.deployment_id);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const act = async (
@@ -281,7 +283,7 @@ function Overview({
             )}
           </>
         )}
-        <DeleteApp app={app} />
+        <DeleteApp app={app} status={status} />
       </div>
     </div>
   );

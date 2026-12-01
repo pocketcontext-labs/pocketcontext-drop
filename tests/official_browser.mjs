@@ -143,6 +143,17 @@ try {
     await remove.waitFor();
     assert.equal(await page.getByRole("heading", { name: "App settings" }).count(), 0);
     assert.equal(await page.getByText(/^Installed ·/).count(), 0);
+    await page.getByText("Deletion is available after deployment finishes.").waitFor();
+    assert.equal(await remove.isDisabled(), true);
+    const app = result.result.app;
+    const reported = await page.request.post(origin + "/api/drop/agent/report", {
+      headers: { Authorization: fixture.nodeToken },
+      data: { ...fixture.nodeReport, apps: [{
+        appId: app.nib_app_id, deploymentId: app.deployment_id, phase: "running",
+        message: "", restartCount: 0, lastExitCode: null, convergedAt: "",
+      }] },
+    });
+    assert.equal(reported.status(), 200, await reported.text());
     await remove.click();
     const slider = page.getByRole("slider");
     await page.locator("[role=slider][aria-disabled=false]").waitFor();

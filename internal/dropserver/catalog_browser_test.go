@@ -100,7 +100,7 @@ func TestCatalogBrowser(t *testing.T) {
 		h.Server.Public().ServeHTTP(w, r)
 	}))
 	defer server.Close()
-	input, _ := json.Marshal(map[string]any{"files": files, "admin": admin, "adminId": owner.Id, "customer": customer, "customerId": alice.Id, "legacy": legacy})
+	input, _ := json.Marshal(map[string]any{"files": files, "admin": admin, "adminId": owner.Id, "customer": customer, "customerId": alice.Id, "legacy": legacy, "nodeToken": nt, "nodeReport": ready})
 	cmd := exec.Command("node", filepath.Join(root, "tests", "official_browser.mjs"), server.URL)
 	cmd.Stdin = bytes.NewReader(input)
 	cmd.Stdout, cmd.Stderr = os.Stdout, os.Stderr

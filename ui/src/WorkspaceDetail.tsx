@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { AppBackupSetting } from "./Backups";
 import { op, type App } from "./dropApi";
 import { message } from "./errors";
-import RuntimeState from "./RuntimeState";
+import { RuntimeBadge, useRuntimeStatus } from "./RuntimeState";
 import AppAddress, { appURL } from "./AppAddress";
 import OpenArrow from "./OpenArrow";
 import { DeleteApp } from "./AppDeletion";
@@ -39,6 +39,7 @@ export function WorkspaceDetail({
     [error, setError] = useState(""),
     [busy, setBusy] = useState(false),
     [review, setReview] = useState(false);
+  const status = useRuntimeStatus(app.id, app.deployment_id);
   const resizing = app.disk_resize?.outcome === "pending";
   useEffect(() => setSize(app.memory_mib / 256), [app.id, app.memory_mib]);
   async function mutate(fn: () => Promise<unknown>) {
@@ -64,7 +65,7 @@ export function WorkspaceDetail({
         <header className="status-header">
           <div className="status-identity">
             <h1>{app.name}</h1>
-            <RuntimeState key={app.id} id={app.id} />
+            <RuntimeBadge status={status} />
             {app.developer_private && <span className="custom-app-label">Custom</span>}
           </div>
           {appURL(app.hostname) && (
@@ -171,14 +172,12 @@ export function WorkspaceDetail({
         )}
         {(error || loadError) && <p role="alert">{error || loadError}</p>}
         {app.product === "crew" && !app.archived && <AppBackupSetting app={app.id} />}
-        {!resizing && (
-          <div className="workspace-delete">
-            <DeleteApp app={app} />
-          </div>
-        )}
-      </section> : !resizing && (
+        <div className="workspace-delete">
+          <DeleteApp app={app} status={status} />
+        </div>
+      </section> : (
         <section className="panel">
-          <DeleteApp app={app} />
+          <DeleteApp app={app} status={status} />
         </section>
       )}
       {children}

@@ -1,11 +1,16 @@
 import { closeOnBackdropClick } from "./dialog";
 import DeleteSlider from "./DeleteSlider";
 import { useEffect, useRef, useState, type FormEvent } from "react";
-import { dropApi, type App, type DeletionReceipt } from "./dropApi";
+import { dropApi, type App, type AppStatus, type DeletionReceipt } from "./dropApi";
 import { message } from "./errors";
+import { deploymentInProgress } from "./RuntimeState";
 import { viewHashes } from "./routes";
 
-export function DeleteApp({ app, slider = !!(app.product || app.developer_private) }: { app: App; slider?:boolean }) {
+export function DeleteApp({ app, status, slider = !!(app.product || app.developer_private) }: {
+  app: App;
+  status?: AppStatus | null;
+  slider?: boolean;
+}) {
   const dialog = useRef<HTMLDialogElement>(null);
   const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -16,15 +21,23 @@ export function DeleteApp({ app, slider = !!(app.product || app.developer_privat
     if (!open) return;
     let active = true;
     dialog.current?.showModal();
+    setDetail(undefined);
     dropApi.getApp(app.id, true).then(result => {
       if (active) setDetail(result);
     }).catch(e => { if (active) setError(message(e)); });
     return () => { active = false; };
-  }, [open, app.id]);
+  }, [open, app.id, app.deployment_id, app.disk_resize?.outcome]);
+  const unavailable = app.disk_resize?.outcome === "pending" || (open && detail?.app.disk_resize?.outcome === "pending")
+    ? "Deletion is available after the disk resize finishes."
+    : !status
+      ? "Waiting for app status before deletion."
+      : deploymentInProgress(status)
+        ? "Deletion is available after deployment finishes."
+        : "";
   const cancel = () => dialog.current?.close();
   async function remove(event?: FormEvent) {
     event?.preventDefault();
-    if (busy || (!slider && slug !== app.slug) || !detail?.deletion_inventory) return;
+    if (busy || unavailable || (!slider && slug !== app.slug) || !detail?.deletion_inventory) return;
     setBusy(true);
     setError("");
     try {
@@ -39,9 +52,10 @@ export function DeleteApp({ app, slider = !!(app.product || app.developer_privat
   }
   const inventory = detail?.deletion_inventory;
   return <>
-    <button type="button" onClick={() => {
+    <button type="button" disabled={!!unavailable} onClick={() => {
       setSlug(""); setError(""); setDetail(undefined); setOpen(true);
     }}>Delete app permanently</button>
+    {unavailable && !open && <p className="quiet" role="status">{unavailable}</p>}
     {open && <dialog ref={dialog} className="delete-app-dialog" aria-labelledby="delete-app-title"
       onClick={busy ? undefined : closeOnBackdropClick}
       onCancel={e => { if (busy) e.preventDefault(); }} onClose={() => setOpen(false)}>
@@ -59,13 +73,14 @@ export function DeleteApp({ app, slider = !!(app.product || app.developer_privat
       </ul>}
       {!inventory && !error && <p role="status">Loading affected resources…</p>}
       <form onSubmit={e=>{e.preventDefault();if(!slider)void remove()}}>
-        {slider?<DeleteSlider disabled={busy||!inventory} onConfirm={()=>void remove()}/>:<label>Type {app.slug} to confirm
+        {slider?<DeleteSlider disabled={busy||!inventory||!!unavailable} onConfirm={()=>void remove()}/>:<label>Type {app.slug} to confirm
           <input value={slug} onChange={e => setSlug(e.target.value)} autoComplete="off" spellCheck={false} disabled={busy} />
         </label>}
+        {unavailable && <p className="quiet" role="status">{unavailable}</p>}
         {error && <p role="alert">{error}</p>}
         <div className="row">
           <button autoFocus type="button" disabled={busy} onClick={cancel}>Keep the app</button>
-          {!slider&&<button type="submit" className="delete-confirm" disabled={busy || !inventory || slug !== app.slug}>Delete {app.name}</button>}
+          {!slider&&<button type="submit" className="delete-confirm" disabled={busy || !inventory || !!unavailable || slug !== app.slug}>Delete {app.name}</button>}
         </div>
       </form>
     </dialog>}
