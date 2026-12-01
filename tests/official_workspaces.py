@@ -248,6 +248,7 @@ def run(args, root):
             node.write_reported(reports.values(), accepted=node.revision())
             doc = read_json(node.reported)
             doc["versions"]["cpuQuarterQuota"] = True
+            doc["versions"]["deferUntilRequest"] = True
             node.reported.write_text(json.dumps(doc))
 
         report()
@@ -277,10 +278,16 @@ def run(args, root):
         operation(server, users[1], "app.get", expected=404, app=apps[0]["id"])
         sessions, records, before = {}, {}, {}
         phases = [("original-crew", 0, releases[0]), ("original-atlas", 1, releases[1])]
-        if not default_sizes:
+        if default_sizes:
+            phases.append(("topped-up-crew", 0, releases[0]))
+        else:
             phases += [("resized-atlas", 1, releases[1]), ("upgraded-crew", 0, releases[2])]
         for phase, index, release in phases:
             app = apps[index]
+            if phase == "topped-up-crew":
+                bought = operation(server, users[index], "credits.buy", key="fixture-crew-top-up")
+                replay = operation(server, users[index], "credits.buy", key="fixture-crew-top-up")
+                assert bought["balance"] == replay["balance"] == 500_000_000
             if phase == "upgraded-crew":
                 publish(server, args.assets, release, RELEASES[0][3])
                 operation(
@@ -311,6 +318,11 @@ def run(args, root):
                             phase != "resized-atlas"
                             or i["config"]["resources"]["memoryMib"] == 512
                         )
+                        and (phase != "topped-up-crew" or (
+                            i["deploymentId"] != reports[0]["deploymentId"]
+                            and i.get("deferUntilRequest") is True
+                            and not i.get("hostServices", {}).get("s3", False)
+                        ))
                     ),
                     None,
                 )
@@ -384,10 +396,11 @@ def run(args, root):
         after = operation(server, users[1], "app.get", app=atlas_id)["app"]
         assert after["desired_state"] == current["desired_state"]
         assert after["volume_id"] == apps[1]["volume_id"]
+        crew_balance = operation(server, users[0], "credits.get")["state"]["balance"]
         bought = operation(server, users[1], "credits.buy", key="fixture-top-up")
         replay = operation(server, users[1], "credits.buy", key="fixture-top-up")
         assert bought["balance"] == replay["balance"] and bought["balance"] > 0
-        assert operation(server, users[0], "credits.get")["state"]["balance"] == 0
+        assert operation(server, users[0], "credits.get")["state"]["balance"] == crew_balance
         evidence["atlas-controls"] = {
             "manual_stop_start_denied": True,
             "purchase_replay": True,
