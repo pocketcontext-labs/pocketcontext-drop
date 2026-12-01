@@ -1,9 +1,9 @@
 package dropapi
 
-type BetaDigest struct {
+type DigestInput struct {
 	SHA256 string `json:"sha256"`
 }
-type BetaManifest struct {
+type AppManifest struct {
 	Schema   string   `json:"schema"`
 	App      string   `json:"app"`
 	Version  string   `json:"version"`

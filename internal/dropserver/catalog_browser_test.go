@@ -19,7 +19,7 @@ import (
 )
 
 // Synthetic manifests and node reports isolate the hosted browser flow from KVM.
-func TestOfficialBrowser(t *testing.T) {
+func TestCatalogBrowser(t *testing.T) {
 	if os.Getenv("DROP_TEST_BROWSER") != "1" {
 		t.Skip("set DROP_TEST_BROWSER=1 with Playwright and the built reader")
 	}
@@ -37,8 +37,9 @@ func TestOfficialBrowser(t *testing.T) {
 	alice, customer := h.User("browser@example.test", "developer")
 	legacy := newApp(t, h, customer, "retained-workspace")
 	h.MustOp(admin, "user.set", map[string]any{"user": alice.Id, "role": "user"})
-	dropserver.SetServices(h.App, dropserver.Services{Releases: h.Releases, Secrets: h.Secrets, ProbeSocket: sock, BetaNodes: []string{"official-node"}, AppDomain: droptest.AppDomain, CrewReplicaBucket: "crew-replica-fixture", AWSRegion: "eu-north-1"})
+	dropserver.SetServices(h.App, dropserver.Services{Releases: h.Releases, Secrets: h.Secrets, ProbeSocket: sock, AppDomain: droptest.AppDomain, CrewReplicaBucket: "crew-replica-fixture", AWSRegion: "eu-north-1"})
 	node := h.MustOp(admin, "node.create", map[string]any{"name": "official-node", "host_id": hostA})
+	h.MustOp(admin, "node.set_pool", map[string]any{"node": "official-node", "pool": "shared"})
 	_, nt := h.NodeLogin("official-node", node["password"].(string))
 	ready := reportOf(hostA)
 	ready["nibrunner"].(map[string]any)["versions"].(map[string]any)["cpuQuarterQuota"] = true

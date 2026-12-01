@@ -62,28 +62,28 @@ func testPrivateDeveloperRelease(t *testing.T, withManifest bool) {
 		done <- err
 	}()
 	store := awsx.NewMemBlobStore()
-	h := droptest.NewHosted(t, droptest.Options{ProbeSocket: socket, BetaNodes: []string{"old-node", "new-node"}, Releases: store})
+	h := droptest.NewHosted(t, droptest.Options{ProbeSocket: socket, Releases: store})
 	h.Releases = store
 	owner := h.Owner()
 	admin := h.Token(owner)
 	joe, user := h.User("private-developer@example.test", "user")
 	_, other := h.User("other-private@example.test", "user")
-	input := map[string]any{"name": "Developer build", "slug": "private-build"}
-	if withManifest {
-		input["kind"] = "crew"
-	}
-	wantError(t, h.Op(user, "developer.create", input), 403, dropapi.CodeForbidden)
-	wantError(t, h.Op(admin, "developer.create", input), 403, dropapi.CodeForbidden)
+	wantError(t, h.Op(user, "developer.build_upload", nil), 403, dropapi.CodeForbidden)
+	wantError(t, h.Op(admin, "developer.build_upload", nil), 403, dropapi.CodeForbidden)
 	h.MustOp(admin, "user.set", map[string]any{"user": joe.Id, "role": "developer"})
-	if _, err := h.App.DB().NewQuery("INSERT INTO drop_app_deletions (app,owner,slug,nib,completed) VALUES ('past','past','dev-retired-build','d-past',1)").Execute(); err != nil {
-		t.Fatal(err)
+	fields := map[string]any{"name": "Developer build"}
+	if withManifest {
+		fields["executable_name"] = "crew"
+		fields["hook_port"] = 8081
+		fields["crew_owner_email"] = joe.Email()
+		fields["sign_in_email_enabled"] = true
+		fields["crew_enrollment"] = "fresh"
 	}
-	wantError(t, h.Op(user, "developer.create", map[string]any{"slug": "retired-build", "name": "Retired host"}), 409, dropapi.CodeSlugTaken)
-	app := appOf(t, h.MustOp(user, "developer.create", input))
+	id := newDevAppWith(t, h, user, "private-build", fields)
+	app := appOf(t, h.MustOp(user, "app.get", map[string]any{"app": id}))
 	if app["developer_private"] != true {
 		t.Fatal(app)
 	}
-	id := app["id"].(string)
 	ref := map[string]any{"app": id}
 	path := h.MustOp(user, "developer.upload_link", ref)["path"].(string)
 	raw := droptest.ELF(8192, 67)
@@ -109,11 +109,13 @@ func testPrivateDeveloperRelease(t *testing.T, withManifest bool) {
 	deploy := map[string]any{"app": id, "release": rel.ID}
 	wantError(t, h.Op(other, "developer.deploy", deploy), 403, dropapi.CodeForbidden)
 	_, _, oldNode := h.Node("old-node", hostA)
+	h.MustOp(admin, "node.set_pool", map[string]any{"node": "old-node", "pool": "shared"})
 	if code, _ := report(t, h, oldNode, reportOf(hostA)); code != 200 {
 		t.Fatal(code)
 	}
-	wantError(t, h.Op(user, "developer.deploy", deploy), 409, "beta_no_capacity")
+	wantError(t, h.Op(user, "developer.deploy", deploy), 409, "no_capacity")
 	_, _, node := h.Node("new-node", hostB)
+	h.MustOp(admin, "node.set_pool", map[string]any{"node": "new-node", "pool": "shared"})
 	ready := reportOf(hostB)
 	versions := ready["nibrunner"].(map[string]any)["versions"].(map[string]any)
 	versions[dropapi.CustomPublicIngress] = true

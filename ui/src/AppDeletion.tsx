@@ -5,7 +5,7 @@ import { dropApi, type App, type DeletionReceipt } from "./dropApi";
 import { message } from "./errors";
 import { viewHashes } from "./routes";
 
-export function DeleteApp({ app, slider = !!(app.official_product || app.developer_private) }: { app: App; slider?:boolean }) {
+export function DeleteApp({ app, slider = !!(app.product || app.developer_private) }: { app: App; slider?:boolean }) {
   const dialog = useRef<HTMLDialogElement>(null);
   const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState(false);

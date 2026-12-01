@@ -35,7 +35,7 @@ type inspectedBuild struct {
 	file               *os.File
 	digest, accountKey string
 	size               int64
-	manifest           dropapi.BetaManifest
+	manifest           dropapi.AppManifest
 	raw                []byte
 	deadline           time.Time
 	timer              *time.Timer
@@ -245,7 +245,7 @@ func privateBuildCreate(c *Ctx, in *dropapi.PrivateBuildCreate) (any, error) {
 	if err := c.App.Save(a); err != nil {
 		return nil, err
 	}
-	if err := betaPlacement(c, a); err != nil {
+	if err := placeApp(c, a); err != nil {
 		return nil, err
 	}
 	a, err = c.App.FindRecordById("apps", a.Id)

@@ -52,7 +52,7 @@ func testPrivateBuild(t *testing.T, archive bool) {
 		t.Fatal(err)
 	}
 	defer ln.Close()
-	h := droptest.NewHosted(t, droptest.Options{ProbeSocket: socket, BetaNodes: []string{"test-node"}})
+	h := droptest.NewHosted(t, droptest.Options{ProbeSocket: socket})
 	_, dev := h.User("builder@example.test", "developer")
 	_, other := h.User("second@example.test", "developer")
 	_, user := h.User("reader@example.test", "user")
@@ -111,8 +111,9 @@ func testPrivateBuild(t *testing.T, archive bool) {
 	input["multiplier"] = 0
 	wantError(t, h.Op(dev, "developer.build_create", input), 400, dropapi.CodeInvalidInput)
 	input["multiplier"] = 1
-	wantError(t, h.Op(dev, "developer.build_create", input), 409, "beta_no_capacity")
+	wantError(t, h.Op(dev, "developer.build_create", input), 409, "no_capacity")
 	_, _, node := h.Node("test-node", hostA)
+	h.MustOp(h.Token(h.Owner()), "node.set_pool", map[string]any{"node": "test-node", "pool": "shared"})
 	ready := reportOf(hostA)
 	versions := ready["nibrunner"].(map[string]any)["versions"].(map[string]any)
 	versions[dropapi.CustomPublicIngress] = true

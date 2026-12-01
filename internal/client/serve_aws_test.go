@@ -49,20 +49,6 @@ func TestServeServicesHandOverTheWriteSide(t *testing.T) {
 	}
 }
 
-func TestBetaNodePoolsAreDisjoint(t *testing.T) {
-	a, _ := parseArgs([]string{"--fake-aws", t.TempDir()}, []string{"fake-aws"}, nil)
-	env := map[string]string{"DROP_BETA_NODES": "public-node", "DROP_BETA_OWNER_NODES": "private-node"}
-	read := func(key string) string { return env[key] }
-	s, err := serveServices(a, "127.0.0.1:0", read)
-	if err != nil || len(s.BetaOwnerNodes) != 1 || s.BetaOwnerNodes[0] != "private-node" || len(s.BetaNodes) != 1 || s.BetaNodes[0] != "public-node" {
-		t.Fatalf("unexpected node pools: %v, %v, %v", s.BetaOwnerNodes, s.BetaNodes, err)
-	}
-	env["DROP_BETA_NODES"] = "private-node"
-	if _, err := serveServices(a, "127.0.0.1:0", read); err == nil {
-		t.Fatal("accepted the same node in both pools")
-	}
-}
-
 // TestReplicaBarrierConfiguration: DROP_REPLICA_SOCKET turns the durability
 // barrier on; without it there is none, and a malformed setting refuses serve.
 func TestReplicaBarrierConfiguration(t *testing.T) {

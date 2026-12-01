@@ -185,7 +185,11 @@ func TestUsageCollectEndToEnd(t *testing.T) {
 	}
 	wantError(t, h.Op(b, "usage.get", map[string]any{"app": appA}), 404, "not_found")
 	wantError(t, h.Op(b, "usage.set_limits", map[string]any{"app": appA, "requests_b": 1}), 403, "forbidden")
-	if got := h.MustOp(owner, "usage.get", map[string]any{"app": appB}); num(got["month_to_date"].(map[string]any)["class_b"]) != 2 {
+	wantB := 2
+	if yesterday.Month() != now.Month() {
+		wantB = 1
+	}
+	if got := h.MustOp(owner, "usage.get", map[string]any{"app": appB}); num(got["month_to_date"].(map[string]any)["class_b"]) != wantB {
 		t.Fatalf("admin usage of B %v", got)
 	}
 	// usage.collect: admins only; one event with counts.
@@ -271,9 +275,14 @@ func TestUsageMetricsFilters(t *testing.T) {
 	const alice = "alice@example.test"
 	h.Invite(alice, "developer")
 	a := h.SignIn(alice).Token
-	plain := appOf(t, h.MustOp(a, "developer.create", map[string]any{"name": "Plain", "slug": "dev-plain-app"}))
-	crew := appOf(t, h.MustOp(a, "developer.create", map[string]any{"name": "Crew", "slug": "dev-crew-app", "kind": "crew"}))
+	plainID := newApp(t, h, a, "plain-app")
+	crewID := newCrewApp(t, h, a, "crew-app")
+	plain := appOf(t, h.MustOp(a, "app.get", map[string]any{"app": plainID}))
+	crew := appOf(t, h.MustOp(a, "app.get", map[string]any{"app": crewID}))
 	id, nib := crew["id"].(string), crew["nib_app_id"].(string)
+	if r := collect(t, h); r["created"] != 1 {
+		t.Fatalf("initial reconcile %v", r)
+	}
 	if f := h.Usage.Filters(); len(f) != 1 || f[nib] != nib+"/" {
 		t.Fatalf("filters %v", f)
 	}
@@ -318,8 +327,10 @@ func TestReplicaSyncIntervalSetting(t *testing.T) {
 	h.Invite(alice, "developer")
 	a := h.SignIn(alice).Token
 	_, b := h.User("b@example.test", "developer")
-	crew := appOf(t, h.MustOp(a, "developer.create", map[string]any{"name": "Crew", "slug": "dev-crew-app", "kind": "crew"}))
-	plain := appOf(t, h.MustOp(a, "developer.create", map[string]any{"name": "Plain", "slug": "dev-plain-app"}))
+	crewID := newCrewApp(t, h, a, "crew-app")
+	plainID := newApp(t, h, a, "plain-app")
+	crew := appOf(t, h.MustOp(a, "app.get", map[string]any{"app": crewID}))
+	plain := appOf(t, h.MustOp(a, "app.get", map[string]any{"app": plainID}))
 	if crew["replica_sync_interval"] != "10s" || plain["replica_sync_interval"] != nil {
 		t.Fatalf("defaults %v / %v", crew["replica_sync_interval"], plain["replica_sync_interval"])
 	}
@@ -334,12 +345,8 @@ func TestReplicaSyncIntervalSetting(t *testing.T) {
 		t.Fatalf("set %v", r)
 	}
 	_, _, token := readyBetaNode(t, h, "node-one", hostA)
-	path := uploadLink(t, h, a, id, nil)
-	up := upload(t, h, path, droptest.ELF(4096, 1))
-	if up.Status != 200 {
-		t.Fatal(up.Raw)
-	}
-	h.MustOp(a, "developer.deploy", map[string]any{"app": id, "release": up.Result.Release.ID})
+	seedRelease(t, h, a, id, droptest.ELF(4096, 1), true)
+	h.MustOp(h.Token(h.Owner()), "placement.set", map[string]any{"app": id, "node": "node-one"})
 	d, _ := desired(t, h, token)
 	if len(d.Apps) != 1 || d.Apps[0].ReplicaSyncSeconds != 120 {
 		t.Fatalf("desired %+v", d.Apps)

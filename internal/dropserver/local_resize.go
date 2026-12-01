@@ -68,7 +68,7 @@ func startDiskResize(c *Ctx, a, p *core.Record, target int) (any, error) {
 	preview.Set("memory_mib", target*256)
 	preview.Set("vcpu", (target+3)/4)
 	preview.Set("beta_digest", a.GetString("official_target"))
-	if err = betaPlacement(c, preview); err != nil {
+	if err = placeApp(c, preview); err != nil {
 		return nil, err
 	}
 	var id [16]byte

@@ -17,16 +17,16 @@ import (
 )
 
 func init() {
-	register("catalog.list", officialList)
-	register("catalog.upload", officialUpload)
-	register("catalog.publish", officialPublish)
-	register("catalog.archive", officialArchive)
+	register("catalog.list", catalogList)
+	register("catalog.upload", catalogUpload)
+	register("catalog.publish", catalogPublish)
+	register("catalog.archive", catalogArchive)
 	register("catalog.install", catalogInstall)
 	register("app.resize", appResize)
 	register("app.upgrade", appUpgrade)
 }
 
-type officialRelease struct {
+type catalogRelease struct {
 	Baselines   string   `db:"baselines" json:"-"`
 	UpgradeFrom []string `db:"-" json:"upgrade_from,omitempty"`
 	Prefix      string   `db:"prefix" json:"prefix,omitempty"`
@@ -41,8 +41,8 @@ type officialRelease struct {
 	Published   int64    `db:"published" json:"published"`
 }
 
-func officialList(c *Ctx, in *dropapi.CatalogListInput) (any, error) {
-	rows := []officialRelease{}
+func catalogList(c *Ctx, in *dropapi.CatalogListInput) (any, error) {
+	rows := []catalogRelease{}
 	// Only current published releases are public to customers. Operators also
 	// see the last 50 candidate and superseded versions.
 	const columns = "r.*,COALESCE((SELECT group_concat(baseline) FROM drop_upgrade_sources WHERE candidate=r.digest),'') AS baselines,COALESCE((SELECT prefix FROM drop_official_products WHERE product=r.product),'') AS prefix"
@@ -75,13 +75,13 @@ func officialList(c *Ctx, in *dropapi.CatalogListInput) (any, error) {
 }
 
 func validateCandidate(product, version string) error {
-	if !slugPattern.MatchString(product) || !betaVersionPattern.MatchString(version) {
+	if !slugPattern.MatchString(product) || !versionPattern.MatchString(version) {
 		return Invalid("version", "Enter a valid manifest product and release version.")
 	}
 	return nil
 }
 
-func officialUpload(c *Ctx, in *dropapi.OfficialUpload) (any, error) {
+func catalogUpload(c *Ctx, in *dropapi.CatalogUpload) (any, error) {
 	if err := validateCandidate(in.Product, in.Version); err != nil {
 		return nil, err
 	}
@@ -129,9 +129,9 @@ func assignCatalogPrefix(app core.App, product, prefix string) error {
 	return err
 }
 
-func officialPublish(c *Ctx, in *dropapi.OfficialPublish) (any, error) {
+func catalogPublish(c *Ctx, in *dropapi.CatalogPublish) (any, error) {
 	p := dbx.Params{"digest": in.SHA256}
-	var r officialRelease
+	var r catalogRelease
 	if err := c.App.DB().NewQuery("SELECT * FROM drop_official_releases WHERE digest={:digest}").Bind(p).One(&r); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return nil, NotFound("Candidate")
@@ -141,7 +141,7 @@ func officialPublish(c *Ctx, in *dropapi.OfficialPublish) (any, error) {
 	if r.Archived {
 		return nil, Conflict("release_archived", "This release is archived.")
 	}
-	if _, err := betaRelease(c.App, r.Digest); err != nil {
+	if _, err := approvedManifest(c.App, r.Digest); err != nil {
 		return nil, err
 	}
 	if err := assignCatalogPrefix(c.App, r.Product, in.Prefix); err != nil {
@@ -168,18 +168,11 @@ func officialPublish(c *Ctx, in *dropapi.OfficialPublish) (any, error) {
 			return nil, err
 		}
 	}
-	// Adopt verified legacy deployments only when the exact running release,
-	// product executable and managed volume agree. Their runtime stays pinned.
-	if err := waitExec(c.App, `UPDATE apps SET official_product={:p},official_target={:d},official_minimum={:minimum} WHERE developer_private=0 AND official_product='' AND executable_name={:p}
-	AND crew_enrollment!='' AND crew_owner_email!='' AND generic_beta=0 AND current_release IN
-	(SELECT id FROM releases WHERE sha256={:d})`, dbx.Params{"p": r.Product, "d": r.Digest, "minimum": r.Minimum}); err != nil {
-		return nil, err
-	}
 	c.Event(Event{Detail: map[string]any{"product": r.Product, "version": r.Version, "sha256": r.Digest}})
 	return map[string]bool{"published": true}, nil
 }
 
-func officialArchive(c *Ctx, in *dropapi.BetaDigest) (any, error) {
+func catalogArchive(c *Ctx, in *dropapi.DigestInput) (any, error) {
 	result, err := c.App.DB().NewQuery("UPDATE drop_official_releases SET archived=1 WHERE digest={:d} AND published>0").Bind(dbx.Params{"d": in.SHA256}).Execute()
 	if err != nil {
 		return nil, err
@@ -195,8 +188,8 @@ func officialArchive(c *Ctx, in *dropapi.BetaDigest) (any, error) {
 	return map[string]bool{"archived": true}, nil
 }
 
-func currentOfficial(app core.App, product string) (officialRelease, error) {
-	var r officialRelease
+func currentCatalogRelease(app core.App, product string) (catalogRelease, error) {
+	var r catalogRelease
 	err := app.DB().NewQuery("SELECT * FROM drop_official_releases WHERE product={:product} AND archived=0 AND published>0 ORDER BY published DESC LIMIT 1").Bind(dbx.Params{"product": product}).One(&r)
 	if errors.Is(err, sql.ErrNoRows) {
 		err = Conflict("release_unavailable", "Publish a checked release for this product first.")
@@ -204,11 +197,11 @@ func currentOfficial(app core.App, product string) (officialRelease, error) {
 	return r, err
 }
 
-func selectedOfficial(app core.App, in *dropapi.CatalogInstall) (officialRelease, error) {
+func selectedCatalogRelease(app core.App, in *dropapi.CatalogInstall) (catalogRelease, error) {
 	if in.SHA256 == "" {
-		return currentOfficial(app, in.Product)
+		return currentCatalogRelease(app, in.Product)
 	}
-	var r officialRelease
+	var r catalogRelease
 	err := app.DB().NewQuery("SELECT * FROM drop_official_releases WHERE product={:p} AND digest={:d} AND published>0").
 		Bind(dbx.Params{"p": in.Product, "d": in.SHA256}).One(&r)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -221,14 +214,14 @@ func selectedOfficial(app core.App, in *dropapi.CatalogInstall) (officialRelease
 }
 
 func catalogInstall(c *Ctx, in *dropapi.CatalogInstall) (any, error) {
-	if !slices.Contains(crewBetaSizes, in.Multiplier) {
+	if !slices.Contains(resourceMultipliers, in.Multiplier) {
 		return nil, Invalid("multiplier", "Choose a resource multiplier from 1 to 8.")
 	}
-	r, err := selectedOfficial(c.App, in)
+	r, err := selectedCatalogRelease(c.App, in)
 	if err != nil {
 		return nil, err
 	}
-	m, err := betaRelease(c.App, r.Digest)
+	m, err := approvedManifest(c.App, r.Digest)
 	if err != nil {
 		return nil, err
 	}
@@ -260,17 +253,17 @@ func catalogInstall(c *Ctx, in *dropapi.CatalogInstall) (any, error) {
 	if err = c.App.Save(a); err != nil {
 		return nil, err
 	}
-	if err = betaPlacement(c, a); err != nil {
+	if err = placeApp(c, a); err != nil {
 		return nil, err
 	}
 	a, err = c.App.FindRecordById("apps", a.Id)
 	if err != nil {
 		return nil, err
 	}
-	return installOfficial(c, a, r)
+	return installCatalogRelease(c, a, r)
 }
 
-func installOfficial(c *Ctx, a *core.Record, r officialRelease) (any, error) {
+func installCatalogRelease(c *Ctx, a *core.Record, r catalogRelease) (any, error) {
 	key, err := awsx.ReleaseKey(r.Digest)
 	if err != nil {
 		return nil, err
@@ -322,7 +315,7 @@ func appResize(c *Ctx, in *dropapi.AppResize) (any, error) {
 	if a.GetString("official_product") == "" && !(a.GetBool("developer_private") && a.GetBool("private_tiered")) {
 		return nil, Invalid("app", "Select an app with resource tiers.")
 	}
-	if !slices.Contains(crewBetaSizes, in.Multiplier) {
+	if !slices.Contains(resourceMultipliers, in.Multiplier) {
 		return nil, Invalid("multiplier", "Choose a resource multiplier from 1 to 8.")
 	}
 	if r := workspaceDiskRequest(a); r != nil && r.Outcome == "pending" {
@@ -351,7 +344,7 @@ func appResize(c *Ctx, in *dropapi.AppResize) (any, error) {
 		a.Set("beta_digest", a.GetString("official_target"))
 		a.Set("vcpu", (in.Multiplier+3)/4)
 		a.Set("memory_mib", in.Multiplier*256)
-		if err := betaPlacement(c, a); err != nil {
+		if err := placeApp(c, a); err != nil {
 			return nil, err
 		}
 		if err := bumpDeployment(c.App, a); err != nil {
@@ -375,11 +368,11 @@ func appUpgrade(c *Ctx, in *dropapi.AppUpgrade) (any, error) {
 		return nil, Invalid("app", "Select an official app.")
 	}
 	desired := a.GetString("official_target")
-	var r officialRelease
+	var r catalogRelease
 	if in.SHA256 == desired {
 		err = c.App.DB().NewQuery("SELECT * FROM drop_official_releases WHERE digest={:d} AND product={:p} AND published>0").Bind(dbx.Params{"d": desired, "p": product}).One(&r)
 	} else {
-		r, err = currentOfficial(c.App, product)
+		r, err = currentCatalogRelease(c.App, product)
 	}
 	if err != nil {
 		return nil, err
@@ -399,7 +392,7 @@ func appUpgrade(c *Ctx, in *dropapi.AppUpgrade) (any, error) {
 			return nil, Conflict("upgrade_unavailable", "The administrator has not enabled this upgrade.")
 		}
 	}
-	m, err := betaRelease(c.App, r.Digest)
+	m, err := approvedManifest(c.App, r.Digest)
 	if err != nil {
 		return nil, err
 	}
@@ -414,5 +407,5 @@ func appUpgrade(c *Ctx, in *dropapi.AppUpgrade) (any, error) {
 		return nil, err
 	}
 	a.Set("required_s3", slices.Contains(m.Requires, "s3_replica"))
-	return installOfficial(c, a, r)
+	return installCatalogRelease(c, a, r)
 }

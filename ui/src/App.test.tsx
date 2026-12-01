@@ -8,7 +8,7 @@ import { browserNavigation } from "./routes";
 const token = `synthetic.${btoa(JSON.stringify({ exp: 4102444800 }))}.signature`;
 const user = { id: "user00000000001", collectionId: "_pb_users_auth_", collectionName: "users", email: "owner@example.test" };
 const noApps = { apps: [], quota: { used: 0, limit: 3, unlimited: false }, has_more: false };
-const member: Me = { id: user.id, email: user.email, role: "user", admin: false, owner: false, app_quota: 3 };
+const member: Me = { id: user.id, email: user.email, role: "user", admin: false, owner: false };
 beforeEach(() => {
   history.replaceState(null, "", "/");
   vi.spyOn(api, "loginMode").mockResolvedValue({ mode: "email" });
@@ -136,7 +136,7 @@ it("shows admins the Users directory and everyone else Not found there", async (
   vi.spyOn(dropApi, "me").mockResolvedValue({ ...member, role: "admin", admin: true, owner: true });
   vi.spyOn(apiModule, "op").mockResolvedValue({ users: [], total: 0 });
   const create = vi.spyOn(dropApi, "createInvite").mockResolvedValue({
-    invite: { id: "inv000000000001", email: "friend@example.test", role: "user", app_quota: 3, state: "open", invited_by: user.id, expires_at: "2026-11-26 10:00:00.000Z", used_at: "", used_by: "", revoked_at: "", created: "2026-11-19 10:00:00.000Z" },
+    invite: { id: "inv000000000001", email: "friend@example.test", role: "user", state: "open", invited_by: user.id, expires_at: "2026-11-26 10:00:00.000Z", used_at: "", used_by: "", revoked_at: "", created: "2026-11-19 10:00:00.000Z" },
     sign_in_url: "https://drop.example.test/#/invite?email=friend%40example.test",
   });
   render(<App />);

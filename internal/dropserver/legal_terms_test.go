@@ -12,11 +12,11 @@ import (
 	"github.com/pocketcontext-labs/pocketcontext-drop/internal/droptest"
 )
 
-func TestBetaActivationRequiresVerifiedConsent(t *testing.T) {
-	legal := dropserver.BetaLegal{TermsURL: "https://drop.example.test/terms/one", PrivacyURL: "https://drop.example.test/privacy/one", TermsVersion: "terms-1"}
+func TestLegalActivationRequiresVerifiedConsent(t *testing.T) {
+	legal := dropserver.LegalDocs{TermsURL: "https://drop.example.test/terms/one", PrivacyURL: "https://drop.example.test/privacy/one", TermsVersion: "terms-1"}
 	for _, tc := range []struct {
 		name     string
-		legal    dropserver.BetaLegal
+		legal    dropserver.LegalDocs
 		accepted string
 		link     bool
 		want     int
@@ -25,10 +25,12 @@ func TestBetaActivationRequiresVerifiedConsent(t *testing.T) {
 		{"link accepted", legal, "terms-1", true, 200},
 		{"raw code without a receipt", legal, "", false, 428},
 		{"raw link with an old version", legal, "terms-old", true, 428},
-		{"closed Beta", dropserver.BetaLegal{}, "terms-1", false, 409},
+		{"closed activation", dropserver.LegalDocs{}, "terms-1", false, 409},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			h := droptest.NewHosted(t, droptest.Options{BetaNodes: []string{"demo-node"}, BetaLegal: tc.legal})
+			h := droptest.NewHosted(t, droptest.Options{LegalDocs: tc.legal})
+			h.Node("demo-node", "demo-host")
+			h.MustOp(h.Token(h.Owner()), "node.set_pool", map[string]any{"node": "demo-node", "pool": "shared"})
 			email := "new@example.test"
 			h.Invite(email, "user")
 			id := h.RequestOTP(email)
@@ -65,6 +67,9 @@ func TestBetaActivationRequiresVerifiedConsent(t *testing.T) {
 			if w.Code != tc.want {
 				t.Fatalf("got %d %s", w.Code, w.Body)
 			}
+			if tc.want == 409 && !strings.Contains(w.Body.String(), `"code":"activation_closed"`) {
+				t.Fatalf("expected activation_closed, got %s", w.Body)
+			}
 			user, err := h.App.FindAuthRecordByEmail("users", email)
 			if err != nil {
 				t.Fatal(err)
@@ -83,10 +88,10 @@ func TestBetaActivationRequiresVerifiedConsent(t *testing.T) {
 	}
 }
 
-func TestBetaPreservesVerifiedAccountSignIn(t *testing.T) {
+func TestLegalEnrollmentPreservesVerifiedAccountSignIn(t *testing.T) {
 	h := droptest.NewHosted(t, droptest.Options{})
 	existing, _ := h.User("existing@example.test", "user")
-	h.MustOp(h.Token(h.Owner()), "beta.approve", map[string]any{"sha256": strings.Repeat("a", 64)})
+	h.MustOp(h.Token(h.Owner()), "catalog.approve", map[string]any{"sha256": strings.Repeat("a", 64)})
 	if got := h.SignIn(existing.Email()); got.Token == "" {
 		t.Fatal("returning verified user denied")
 	}
@@ -96,11 +101,11 @@ func TestBetaPreservesVerifiedAccountSignIn(t *testing.T) {
 }
 
 func TestHostedLegalMetadata(t *testing.T) {
-	for _, legal := range []dropserver.BetaLegal{
+	for _, legal := range []dropserver.LegalDocs{
 		{TermsURL: "https://docs.example.test/terms", PrivacyURL: "https://docs.example.test/privacy", TermsVersion: "test-2"},
 		{TermsURL: "https://docs.example.test/terms", TermsVersion: "test-2"},
 	} {
-		h := droptest.NewHosted(t, droptest.Options{BetaLegal: legal})
+		h := droptest.NewHosted(t, droptest.Options{LegalDocs: legal})
 		w := h.Request("GET", "/api/bundle/auth-mode", "", "")
 		if w.Code != 200 || w.Header().Get("Cache-Control") != "no-store" {
 			t.Fatalf("auth-mode %d %v", w.Code, w.Header())
@@ -108,7 +113,7 @@ func TestHostedLegalMetadata(t *testing.T) {
 		headers := w.Header()
 		want := legal
 		if legal.PrivacyURL == "" {
-			want = dropserver.BetaLegal{}
+			want = dropserver.LegalDocs{}
 		}
 		if headers.Get("X-Drop-Terms-URL") != want.TermsURL || headers.Get("X-Drop-Privacy-URL") != want.PrivacyURL || headers.Get("X-Drop-Terms-Version") != want.TermsVersion {
 			t.Fatal(headers)

@@ -223,7 +223,6 @@ def run(args, root):
         DROP_OWNER_EMAIL="owner@example.test",
         DROP_APP_DOMAIN=APP_DOMAIN,
         DROP_SMTP_FROM="login@example.test",
-        DROP_BETA_NODES=NODE,
         DROP_CREW_REPLICA_BUCKET="fixture",
         DROP_AWS_REGION="eu-north-1",
         # This rehearsal answers probes on the control plane's local socket.
@@ -239,6 +238,7 @@ def run(args, root):
         emails = ["desktop@example.test", "mobile@example.test"]
         users = [admit(server, email) for email in emails]
         created = server.owner("node", "create", NODE, "--host-id", HOST_ID)
+        server.owner("node", "set-pool", NODE, "shared")
         node = Node(args.drop, root / "node", server, created["password"], env)
         node.write_empty()
         reports = {}

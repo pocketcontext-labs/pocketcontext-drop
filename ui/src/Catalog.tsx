@@ -477,7 +477,7 @@ export function OfficialWorkspace({
   reload: () => void;
 }) {
   const { catalog, error: loadError } = useCatalog();
-  const latest = catalog?.releases.find(r => r.product === app.official_product);
+  const latest = catalog?.releases.find(r => r.product === app.product);
   return <WorkspaceDetail app={app} reload={reload} latest={latest} loadError={loadError} />;
 }
 
@@ -523,13 +523,13 @@ export function WorkspaceDetail({ app, reload, latest, loadError, children }: {
       <section className="panel official-page">
         <h2>App settings</h2>
         <p>
-          {app.current_release || app.official_product ? <>
-            Installed · {productName(app.official_product || app.executable_name)}{" "}
-            {app.installed_version || (app.official_product ? "· awaiting first healthy deployment" : "")}
+          {app.current_release || app.product ? <>
+            Installed · {productName(app.product || app.executable_name)}{" "}
+            {app.installed_version || (app.product ? "· awaiting first healthy deployment" : "")}
           </> : "Upload a release to run this app."}
         </p>
         {latest &&
-          latest.upgrade_from?.includes(app.beta_sha256 ?? "") && !resizing &&
+          latest.upgrade_from?.includes(app.target_sha256 ?? "") && !resizing &&
           (!review ? (
             <button className="secondary" onClick={() => setReview(true)}>
               Review upgrade to {latest.version}
@@ -562,7 +562,7 @@ export function WorkspaceDetail({ app, reload, latest, loadError, children }: {
           ))}
         {resizing && <p role="status">Resizing the disk for {app.disk_resize?.multiplier}× resources. Your current configuration stays in effect until the node confirms the change.</p>}
         {app.disk_resize?.outcome === "refused" && <p role="alert">The node could not resize the disk for {app.disk_resize.multiplier}× resources. Your original disk and resources are intact.</p>}
-        {(app.official_product || app.private_tiered) && <>
+        {(app.product || app.private_tiered) && <>
         <Size
           value={size}
           recommended={app.minimum_multiplier || 4}
@@ -583,7 +583,7 @@ export function WorkspaceDetail({ app, reload, latest, loadError, children }: {
         </>}
         {app.archived && app.developer_private && <button className="secondary" disabled={busy} onClick={() => void mutate(() => op("app.restore", {app: app.id}))}>Restore app</button>}
         {(error || loadError) && <p role="alert">{error || loadError}</p>}
-        {app.official_product === "crew" && !app.archived && <AppBackupSetting app={app.id} />}
+        {app.product === "crew" && !app.archived && <AppBackupSetting app={app.id} />}
         {!resizing && <div className="workspace-delete"><DeleteApp app={app} /></div>}
       </section>
       {children}

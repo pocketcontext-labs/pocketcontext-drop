@@ -54,7 +54,7 @@ func TestBuildChecksTheInputType(t *testing.T) {
 
 func TestNamesByRole(t *testing.T) {
 	user, admin := Names(RoleUser), Names(RoleAdmin)
-	if !slices.Contains(user, "me") || slices.Contains(user, "invite.create") || slices.Contains(admin, "developer.create") || !slices.Contains(admin, "app.list") {
+	if !slices.Contains(user, "me") || slices.Contains(user, "invite.create") || slices.Contains(admin, "developer.build_create") || !slices.Contains(admin, "app.list") {
 		t.Fatalf("user %v admin %v", user, admin)
 	}
 	for _, s := range Specs() {
@@ -92,7 +92,7 @@ func TestReleaseSpecs(t *testing.T) {
 			t.Errorf("%s: %+v %v", name, s, ok)
 		}
 	}
-	for _, removed := range []string{"app.create", "release.upload_link", "release.deploy"} {
+	for _, removed := range []string{"app.create", "developer.create", "release.upload_link", "release.deploy", "beta.approve", "beta.revoke"} {
 		if _, ok := Lookup(removed); ok {
 			t.Errorf("%s should be removed", removed)
 		}

@@ -118,17 +118,10 @@ func runOps(c *Client, command string, a *args) (any, error) {
 	}
 	switch command + " " + sub {
 	case "invite create":
-		if err := a.need(2, "invite create EMAIL [--role user|developer|admin] [--quota N] [--expires-days N]"); err != nil {
+		if err := a.need(2, "invite create EMAIL [--role user|developer|admin] [--expires-days N]"); err != nil {
 			return nil, err
 		}
 		in := dropapi.InviteCreateInput{Email: a.pos[1], Role: dropapi.Role(a.flags["role"])}
-		if a.has("quota") {
-			q, err := a.intFlag("quota", 0)
-			if err != nil {
-				return nil, err
-			}
-			in.AppQuota = &q
-		}
 		days, err := a.intFlag("expires-days", 0)
 		if err != nil {
 			return nil, err
@@ -159,20 +152,13 @@ func runOps(c *Client, command string, a *args) (any, error) {
 		}
 		return c.Op("user.list", dropapi.UserListInput{Limit: limit}, "")
 	case "user set":
-		if err := a.need(2, "user set USER_ID|EMAIL [--role user|developer] [--quota N] [--suspend | --unsuspend]"); err != nil {
+		if err := a.need(2, "user set USER_ID|EMAIL [--role user|developer] [--suspend | --unsuspend]"); err != nil {
 			return nil, err
 		}
 		in := dropapi.UserSetInput{User: a.pos[1]}
 		if a.has("role") {
 			role := dropapi.Role(a.flags["role"])
 			in.Role = &role
-		}
-		if a.has("quota") {
-			q, err := a.intFlag("quota", 0)
-			if err != nil {
-				return nil, err
-			}
-			in.AppQuota = &q
 		}
 		if a.bools["suspend"] && a.bools["unsuspend"] {
 			return nil, fail(2, "choose --suspend or --unsuspend")
@@ -181,8 +167,8 @@ func runOps(c *Client, command string, a *args) (any, error) {
 			suspended := a.bools["suspend"]
 			in.Suspended = &suspended
 		}
-		if in.Role == nil && in.AppQuota == nil && in.Suspended == nil {
-			return nil, fail(2, "usage: drop user set USER_ID|EMAIL [--role user|developer] [--quota N] [--suspend | --unsuspend]")
+		if in.Role == nil && in.Suspended == nil {
+			return nil, fail(2, "usage: drop user set USER_ID|EMAIL [--role user|developer] [--suspend | --unsuspend]")
 		}
 		return c.Op("user.set", in, "")
 	}
@@ -256,9 +242,6 @@ func typedOp[In any](c *Client, op string, fields map[string]any) (any, error) {
 }
 
 func runApp(c *Client, sub string, a *args) (any, error) {
-	if a.bools["finish-enrollment"] && sub != "set" {
-		return nil, fail(2, "--finish-enrollment is only for app set")
-	}
 	if a.has("sign-in-email") && sub != "set" {
 		return nil, fail(2, "--sign-in-email is only for app set")
 	}
@@ -286,7 +269,7 @@ func runApp(c *Client, sub string, a *args) (any, error) {
 		}
 		return c.Op("app.get", dropapi.AppGetInput{App: a.pos[1]}, "")
 	case "set":
-		usage := "app set APP [--name NAME] [--sign-in-email enabled|disabled] [--finish-enrollment] [--replica-sync-interval 10s] " + appSettingsUsage
+		usage := "app set APP [--name NAME] [--sign-in-email enabled|disabled] [--replica-sync-interval 10s] " + appSettingsUsage
 		if err := a.need(2, usage); err != nil {
 			return nil, err
 		}
@@ -299,9 +282,6 @@ func runApp(c *Client, sub string, a *args) (any, error) {
 		}
 		if a.has("name") {
 			fields["name"] = a.flags["name"]
-		}
-		if a.bools["finish-enrollment"] {
-			fields["finish_enrollment"] = true
 		}
 		if a.has("replica-sync-interval") {
 			fields["replica_sync_interval"] = a.flags["replica-sync-interval"]
@@ -420,7 +400,7 @@ func runNode(c *Client, sub string, a *args) (any, error) {
 		}
 		return c.Op("node.set_state", dropapi.NodeSetStateInput{Node: a.pos[1], State: a.pos[2]}, "")
 	case "set-pool":
-		if err := a.need(3, "node set-pool NODE beta|owner|none"); err != nil {
+		if err := a.need(3, "node set-pool NODE shared|owner|none"); err != nil {
 			return nil, err
 		}
 		pool := a.pos[2]

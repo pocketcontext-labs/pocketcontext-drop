@@ -39,7 +39,6 @@ func appHostname(a *core.Record, domain string) string {
 func init() {
 	register("app.list", appList)
 	register("app.get", appGet)
-	register("developer.create", appCreate)
 	register("app.set", appSet)
 	register("app.start", appStart)
 	register("app.stop", appStop)
@@ -155,21 +154,19 @@ func (c *Ctx) appOut(r *core.Record, emails map[string]string) dropapi.App {
 	installedVersion := r.GetString("official_version")
 	if c.Spec.Name == "app.get" && r.GetBool("developer_private") && r.GetString("current_release") != "" {
 		if rel, err := c.App.FindRecordById("releases", r.GetString("current_release")); err == nil {
-			var manifest dropapi.BetaManifest
+			var manifest dropapi.AppManifest
 			if rel.UnmarshalJSONField("private_manifest", &manifest) == nil {
 				installedVersion = manifest.Version
 			}
 		}
 	}
 	return dropapi.App{
-		PrivateTiered:     r.GetBool("private_tiered"),
-		DiskResize:        resizing,
-		DeveloperPrivate:  r.GetBool("developer_private"),
-		MinimumMultiplier: r.GetInt("official_minimum"), InstalledVersion: installedVersion, OfficialProduct: r.GetString("official_product"),
-		BetaSHA256:          digest,
-		BetaManaged:         r.GetString("beta_digest") != "",
-		GenericBeta:         r.GetBool("generic_beta"),
-		CrewFreshEnrollment: r.GetString("crew_enrollment") == "fresh", Kind: kind, CrewOwnerEmail: crewOwnerEmail, SignInEmailEnabled: r.GetBool("sign_in_email_enabled"),
+		PrivateTiered:       r.GetBool("private_tiered"),
+		DiskResize:          resizing,
+		DeveloperPrivate:    r.GetBool("developer_private"),
+		MinimumMultiplier:   r.GetInt("official_minimum"), InstalledVersion: installedVersion, Product: r.GetString("official_product"),
+		TargetSHA256:        digest,
+		Kind:                kind, CrewOwnerEmail: crewOwnerEmail, SignInEmailEnabled: r.GetBool("sign_in_email_enabled"),
 		ReplicaSyncInterval: syncInterval,
 		ID:                  r.Id, Name: r.GetString("name"), Slug: r.GetString("slug"), Owner: owner, OwnerEmail: email,
 		NibAppID: r.GetString("nib_app_id"), VolumeID: r.GetString("volume_id"), Hostname: appHostname(r, servicesOf(c.App).AppDomain),
@@ -418,17 +415,6 @@ type runtimeFeatures struct {
 	ownerEmail  bool
 }
 
-func appCreate(c *Ctx, in *dropapi.AppCreateInput) (any, error) {
-	if c.Spec.Name == "developer.create" && !strings.HasPrefix(in.Slug, "dev-") {
-		if !slugPattern.MatchString(in.Slug) {
-			return nil, Invalid("slug", "Choose a valid custom app slug.")
-		}
-		in.Slug = "dev-" + in.Slug
-	}
-	crew := in.Kind == "crew"
-	return createApp(c, in, runtimeFeatures{storage: crew, signInEmail: crew, ownerEmail: crew})
-}
-
 func createApp(c *Ctx, in *dropapi.AppCreateInput, features runtimeFeatures) (any, error) {
 	name, err := cleanName(in.Name)
 	if err != nil {
@@ -441,7 +427,7 @@ func createApp(c *Ctx, in *dropapi.AppCreateInput, features runtimeFeatures) (an
 		return nil, Invalid("slug", "The slug "+in.Slug+" is reserved.")
 	}
 
-	private := c.Spec.Name == "developer.create" || c.Spec.Name == "developer.build_create"
+	private := c.Spec.Name == "developer.build_create"
 	var taken bool
 	err = c.App.DB().NewQuery(`SELECT EXISTS (SELECT 1 FROM apps WHERE slug={:slug}
 		UNION ALL SELECT 1 FROM drop_private_slugs WHERE slug={:slug}
@@ -557,20 +543,10 @@ func appSet(c *Ctx, in *dropapi.AppSetInput) (any, error) {
 		return nil, err
 	}
 	if app.GetString("beta_digest") != "" || app.GetString("official_product") != "" || app.GetBool("private_tiered") {
-		// Only the enrollment transition is also needed by the managed runtime.
-		if *in != (dropapi.AppSetInput{App: in.App, FinishEnrollment: true}) {
-			return nil, Forbidden("Drop manages the settings for this Beta deployment.")
-		}
+		return nil, Forbidden("Drop manages the settings for this app.")
 	}
 	s := settingsOf(app)
 	var changed []string
-	if in.FinishEnrollment {
-		if !s.crew {
-			return nil, Invalid("finish_enrollment", "Only a Crew app has a fresh enrollment.")
-		}
-		app.Set("crew_enrollment", "established")
-		changed = append(changed, "crew_enrollment")
-	}
 	if in.SignInEmailEnabled != nil {
 		if app.GetString("crew_owner_email") == "" {
 			return nil, Invalid("sign_in_email_enabled", "Sign-in email is available for Crew apps.")
@@ -728,7 +704,7 @@ func setState(c *Ctx, ref string, start bool) (any, error) {
 			digest = desired
 		}
 		if digest != "" {
-			if err := allowBetaRelease(c.App, app.GetString("owner"), digest); err != nil {
+			if err := allowApprovedRelease(c.App, app.GetString("owner"), digest); err != nil {
 				return nil, err
 			}
 		}
@@ -795,7 +771,7 @@ func appRestore(c *Ctx, in *dropapi.AppRestoreInput) (any, error) {
 		digest = desired
 	}
 	if digest != "" {
-		if err := allowBetaRelease(c.App, app.GetString("owner"), digest); err != nil {
+		if err := allowApprovedRelease(c.App, app.GetString("owner"), digest); err != nil {
 			return nil, err
 		}
 	}

@@ -10,7 +10,6 @@ import (
 	"testing"
 	"time"
 
-	"ganigeorgiev.com/pocketbase/dbx"
 	"ganigeorgiev.com/pocketbase/pocketbase/core"
 
 	"github.com/pocketcontext-labs/pocketcontext-drop/internal/dropapi"
@@ -120,7 +119,8 @@ func TestUserAndInviteIsolation(t *testing.T) {
 	a, aToken := h.User("a@example.test", "developer")
 	b, bToken := h.User("b@example.test", "developer")
 	invite := h.MustOp(owner, "invite.create", map[string]any{"email": "c@example.test"})["invite"].(map[string]any)["id"].(string)
-	h.MustOp(owner, "user.set", map[string]any{"user": b.Id, "app_quota": 4})
+	h.MustOp(owner, "user.set", map[string]any{"user": b.Id, "role": "user"})
+	h.MustOp(owner, "user.set", map[string]any{"user": b.Id, "role": "developer"})
 	// An app of A and an event about it, written as an operation would.
 	appA := createApp(t, h, a.Id, "app-of-a")
 	if err := dropserver.WriteEvent(h.App, dropserver.EventRecord{Actor: a.Id, App: appA, Action: "app.set", Detail: map[string]any{"changed": []string{"name"}}}); err != nil {
@@ -137,7 +137,7 @@ func TestUserAndInviteIsolation(t *testing.T) {
 		}
 	}
 	wantError(t, h.Op(aToken, "user.list", nil), 403, "forbidden")
-	wantError(t, h.Op(aToken, "user.set", map[string]any{"user": b.Id, "app_quota": 50}), 403, "forbidden")
+	wantError(t, h.Op(aToken, "user.set", map[string]any{"user": b.Id, "suspended": true}), 403, "forbidden")
 	wantError(t, h.Op(aToken, "user.set", map[string]any{"user": a.Id, "role": "admin"}), 403, "forbidden")
 
 	// Invites: only admins see them, through the records API and the operations.
@@ -770,25 +770,22 @@ func TestCrewSignInProvisioning(t *testing.T) {
 	_, _, nodeB := h.Node("node-two", hostB)
 	create := func(token, slug string) map[string]any {
 		t.Helper()
-		return appOf(t, h.MustOp(token, "developer.create", map[string]any{"slug": slug, "name": slug, "kind": "crew"}))
+		id := newCrewApp(t, h, token, slug)
+		return appOf(t, h.MustOp(token, "app.get", map[string]any{"app": id}))
 	}
 	place := func(token, app, node string) {
 		t.Helper()
-		if _, err := h.App.DB().NewQuery("UPDATE apps SET developer_private=0 WHERE id={:id}").Bind(dbx.Params{"id": app}).Execute(); err != nil {
-			t.Fatal(err)
-		}
 		seedRelease(t, h, token, app, droptest.ELF(4096, 1), true)
 		h.MustOp(admin, "placement.set", map[string]any{"app": app, "node": node})
 	}
-	// The hosted owner hasn't signed in yet. An existing account alone is insufficient.
-	wantError(t, h.Op(admin, "developer.create", map[string]any{"name": "Pending", "slug": "pending", "kind": "crew"}), 403, "forbidden")
 	const alice = "alice+crew@example.test"
 	const bob = "bob@example.test"
 	h.Invite(alice, "developer")
 	h.Invite(bob, "developer")
 	a := h.SignIn(alice)
 	b := h.SignIn(bob)
-	ordinary := appOf(t, h.MustOp(a.Token, "developer.create", map[string]any{"name": "Ordinary", "slug": "plain-app"}))
+	ordinaryID := newApp(t, h, a.Token, "plain-app")
+	ordinary := appOf(t, h.MustOp(a.Token, "app.get", map[string]any{"app": ordinaryID}))
 	if ordinary["kind"] != "ordinary" || ordinary["sign_in_email_enabled"] != false || ordinary["crew_owner_email"] != nil {
 		t.Fatal("ordinary app received mail configuration")
 	}
@@ -816,7 +813,6 @@ func TestCrewSignInProvisioning(t *testing.T) {
 		wantError(t, h.Op(a.Token, "app.set", map[string]any{"app": idA, "env": map[string]any{"set": map[string]string{name: "dummy"}}}), 400, "invalid_input")
 	}
 	for _, field := range []string{"crew_owner_email", "recipient", "owner_email"} {
-		wantError(t, h.Op(a.Token, "developer.create", map[string]any{"slug": "other", "name": "Other", "kind": "crew", field: bob}), 400, "invalid_input")
 		wantError(t, h.Op(a.Token, "app.set", map[string]any{"app": idA, field: bob}), 400, "invalid_input")
 	}
 	wantError(t, h.Op(a.Token, "app.set", map[string]any{"app": idA, "kind": "ordinary"}), 400, "invalid_input")
@@ -834,15 +830,6 @@ func TestCrewSignInProvisioning(t *testing.T) {
 	}
 	assertRecipient(nodeA, alice, bob, true)
 	assertRecipient(nodeB, bob, alice, true)
-	wantError(t, h.Op(b.Token, "app.set", map[string]any{"app": idA, "finish_enrollment": true}), 404, "not_found")
-	finished := h.MustOp(a.Token, "app.set", map[string]any{"app": idA, "finish_enrollment": true})
-	if finished["deployment_bumped"] != true {
-		t.Fatal("finishing enrollment did not remove bootstrap")
-	}
-	afterEnrollment, _ := desired(t, h, nodeA)
-	if !afterEnrollment.Apps[0].ManagedCrew || afterEnrollment.Apps[0].CrewFreshEnrollment {
-		t.Fatal("finished enrollment must keep the managed runtime without bootstrap")
-	}
 	h.MustOp(a.Token, "app.set", map[string]any{"app": idA, "sign_in_email_enabled": false})
 	assertRecipient(nodeA, alice, bob, false)
 	h.MustOp(a.Token, "app.set", map[string]any{"app": idA, "sign_in_email_enabled": true})

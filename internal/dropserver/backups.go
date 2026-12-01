@@ -102,7 +102,7 @@ func backupSupported(app core.App, a *core.Record) error {
 		return Conflict("backups_unavailable", "Backup storage is unavailable.")
 	}
 	if a.GetString("official_product") == "crew" && !a.GetBool("archived") && !a.GetBool("deleting") {
-		m, err := betaRelease(app, a.GetString("official_target"))
+		m, err := approvedManifest(app, a.GetString("official_target"))
 		if err == nil && slices.Contains(m.Optional, "platform_backup_v1") {
 			return nil
 		}

@@ -237,7 +237,7 @@ func (u *uploader) serve(re *core.RequestEvent) error {
 			provenance = &info
 		}
 	}
-	var manifest *dropapi.BetaManifest
+	var manifest *dropapi.AppManifest
 	blob, storedSize, storedHash := file, size, sha
 	if app.GetBool("developer_private") {
 		outcome, raw, err := probeFile(re.Request.Context(), re.App, file, size, sha)
@@ -248,7 +248,7 @@ func (u *uploader) serve(re *core.RequestEvent) error {
 			return writeError(re, Invalid("manifest", "The executable must implement --drop-manifest."))
 		}
 		if outcome == "success" {
-			parsed, err := parseBetaManifest(raw)
+			parsed, err := parseAppManifest(raw)
 			if err != nil {
 				return writeError(re, err)
 			}

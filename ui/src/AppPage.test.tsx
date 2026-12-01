@@ -7,7 +7,7 @@ import { dropApi, OpError, releaseFileProblem, type App as DropApp, type Me, typ
 
 const token = `synthetic.${btoa(JSON.stringify({ exp: 4102444800 }))}.signature`;
 const user = { id: "user00000000001", collectionId: "_pb_users_auth_", collectionName: "users", email: "owner@example.test" };
-const member: Me = { id: user.id, email: user.email, role: "user", hosted: true, admin: false, owner: false, app_quota: 3 };
+const member: Me = { id: user.id, email: user.email, role: "user", hosted: true, admin: false, owner: false };
 const id = "app000000000001";
 const app: DropApp = {
   id, kind: "ordinary", sign_in_email_enabled: false, name: "Hello app", slug: "hello-app", owner: user.id, owner_email: user.email, nib_app_id: `d-${id}`,

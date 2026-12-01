@@ -101,7 +101,7 @@ func creditsGet(c *Ctx, in *dropapi.CreditViewInput) (any, error) {
  AND NOT EXISTS(SELECT 1 FROM drop_app_deletions d WHERE d.app=l.app AND d.developer_private=1)) THEN l.app ELSE '' END AS app,
  created FROM drop_credit_ledger l WHERE owner={:o} AND ({:before}=0 OR id<{:before}) AND ({:kind}='' OR kind={:kind}))
  SELECT v.* FROM visible v LEFT JOIN apps a ON a.id=v.app
- WHERE {:q}='' OR instr(lower(v.app),{:q})>0 OR instr(lower(a.name),{:q})>0 OR instr(lower(v.kind),{:q})>0
+ WHERE {:q}='' OR instr(lower(v.app),{:q})>0 OR instr(lower(a.name),{:q})>0 OR instr(lower(a.slug),{:q})>0 OR instr(lower(v.kind),{:q})>0
  OR instr(CASE v.kind WHEN 's3' THEN 'storage' WHEN 'backup_storage' THEN 'backup storage' WHEN 'compute' THEN 'app runtime' ELSE '' END,{:q})>0
  ORDER BY v.id DESC LIMIT {:limit}`).Bind(params).All(&entries)
 	if err != nil {

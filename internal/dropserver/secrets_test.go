@@ -97,9 +97,7 @@ func TestSecretSentinel(t *testing.T) {
 		answers = append(answers, r.Raw)
 		return r
 	}
-	if r := call(token, "developer.create", map[string]any{"name": "Sentinel", "slug": "dev-sentinel"}); r.Status != 200 {
-		t.Fatal(r.Raw)
-	}
+	newDevApp(t, h, token, "dev-sentinel")
 	set := func(auth, name, value string, key ...string) droptest.OpResult {
 		return call(auth, "secret.set", map[string]any{"app": "dev-sentinel", "name": name, "value": value}, key...)
 	}

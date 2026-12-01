@@ -56,10 +56,8 @@ type Mail struct {
 
 // Options select optional parts of the hosted server.
 type Options struct {
-	ReaderDir      string // optional built UI for browser tests
-	BetaLegal      dropserver.BetaLegal
-	BetaOwnerNodes []string
-	BetaNodes      []string // nodes explicitly eligible for Beta placements
+	ReaderDir string // optional built UI for browser tests
+	LegalDocs dropserver.LegalDocs
 	// MCPHandler builds the MCP adapter around the unfiltered router; nil
 	// leaves /mcp and OAuth off.
 	MCPHandler func(api http.Handler) http.Handler
@@ -242,7 +240,7 @@ func NewHosted(t *testing.T, opts Options) *Hosted {
 		}
 	}
 	h := &Hosted{T: t, App: app, mail: make(chan Mail, 64)}
-	services := dropserver.Services{BetaLegal: opts.BetaLegal, BetaNodes: opts.BetaNodes, BetaOwnerNodes: opts.BetaOwnerNodes, AppDomain: AppDomain, CrewReplicaBucket: "crew-replica-fixture", AWSRegion: "eu-north-1"}
+	services := dropserver.Services{LegalDocs: opts.LegalDocs, AppDomain: AppDomain, CrewReplicaBucket: "crew-replica-fixture", AWSRegion: "eu-north-1"}
 	switch {
 	case opts.NoSecrets:
 	case opts.Secrets != nil:
@@ -501,7 +499,7 @@ func (h *Hosted) Invite(email, role string) string {
 	invite.Set("email", strings.ToLower(email))
 	invite.Set("email_lower", strings.ToLower(email))
 	invite.Set("role", role)
-	invite.Set("app_quota", 3)
+	invite.Set("app_quota", 0)
 	invite.Set("invited_by", h.Owner().Id)
 	invite.Set("expires_at", time.Now().UTC().Add(7*24*time.Hour))
 	if err := h.App.Save(invite); err != nil {
@@ -667,6 +665,44 @@ func (h *Hosted) Node(name, hostID string) (id, password, token string) {
 		h.T.Fatalf("node %s: sign-in %d", name, status)
 	}
 	return id, password, token
+}
+
+// StartManifestProbe starts a local Unix manifest-probe helper that reports
+// every uploaded ELF with a valid minimal drop.manifest/v1 document.
+func StartManifestProbe(t testing.TB) string {
+	t.Helper()
+	socket := filepath.Join(t.TempDir(), "probe.sock")
+	ln, err := net.Listen("unix", socket)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = ln.Close() })
+	go func() {
+		for {
+			c, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			func() {
+				defer c.Close()
+				r := bufio.NewReader(c)
+				line, err := r.ReadString('\n')
+				if err != nil {
+					return
+				}
+				var digest string
+				var size int64
+				if _, err := fmt.Sscan(line, &digest, &size); err != nil {
+					return
+				}
+				if _, err := io.CopyN(io.Discard, r, size); err != nil {
+					return
+				}
+				_, _ = io.WriteString(c, `{"outcome":"success","manifest":{"schema":"drop.manifest/v1","app":"demo","version":"1.0.0","http_port":8080,"hook_port":0,"health":"tcp","hooks":[],"minimum":{"cpu_quarters":1,"memory_mib":256,"disk_mib":1024}}}`)
+			}()
+		}
+	}()
+	return socket
 }
 
 // StartFakeProbe starts a local Unix manifest-probe helper that reports every

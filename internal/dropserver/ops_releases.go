@@ -181,7 +181,7 @@ func releaseDeploy(c *Ctx, in *dropapi.ReleaseDeployInput) (any, error) {
 		return nil, NotFound("Release")
 	}
 	if app.GetBool("developer_private") {
-		if err := betaPlacement(c, app); err != nil {
+		if err := placeApp(c, app); err != nil {
 			return nil, err
 		}
 		// Placement fixes the volume size on its saved record.
@@ -226,10 +226,10 @@ func checkInstalledPrivateManifest(tx core.App, app *core.Record) error {
 // The probe is performed per uploaded app release. A generic ELF with no
 // manifest uses the owner's declared settings, never a catalog record.
 func checkPrivateManifest(tx core.App, app, release *core.Record) error {
-	var manifest dropapi.BetaManifest
+	var manifest dropapi.AppManifest
 	if raw := release.GetString("private_manifest"); raw != "" && raw != "null" {
 		var err error
-		manifest, err = parseBetaManifest([]byte(raw))
+		manifest, err = parseAppManifest([]byte(raw))
 		if err != nil {
 			return err
 		}
@@ -248,7 +248,7 @@ func checkPrivateManifest(tx core.App, app, release *core.Record) error {
 		return Invalid("app", "The app's HTTP and lifecycle ports must match the private release manifest.")
 	}
 	cpuQuarters := app.GetInt("vcpu") * 4
-	if quarters := betaFractionalQuota(app); quarters != 0 {
+	if quarters := fractionalQuota(app); quarters != 0 {
 		cpuQuarters = quarters
 	}
 	if !app.GetBool("private_tiered") && (cpuQuarters < manifest.Minimum.CPUQuarters || app.GetInt("memory_mib") < manifest.Minimum.MemoryMiB || app.GetInt("disk_mib") < manifest.Minimum.DiskMiB) {

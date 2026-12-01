@@ -45,14 +45,13 @@ func setInvite(t *testing.T, h *droptest.Hosted, id string, fields map[string]an
 func TestInvitedEmailGetsTheInvitesRole(t *testing.T) {
 	h := droptest.NewHosted(t, droptest.Options{})
 	inviteID := h.Invite("helper@example.test", "admin")
-	setInvite(t, h, inviteID, map[string]any{"app_quota": 7})
 	auth := h.SignIn("Helper@Example.TEST")
 	user, err := h.App.FindAuthRecordByEmail("users", "helper@example.test")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if user.GetString("role") != "admin" || user.GetInt("app_quota") != 7 || user.GetString("invited_by") != h.Owner().Id || !user.EmailVisibility() || !user.Verified() {
-		t.Fatalf("account fields: role=%q quota=%d invited_by=%q", user.GetString("role"), user.GetInt("app_quota"), user.GetString("invited_by"))
+	if user.GetString("role") != "admin" || user.GetString("invited_by") != h.Owner().Id || !user.EmailVisibility() || !user.Verified() {
+		t.Fatalf("account fields: role=%q invited_by=%q", user.GetString("role"), user.GetString("invited_by"))
 	}
 	invite, _ := h.App.FindRecordById("invites", inviteID)
 	if invite.GetDateTime("used_at").IsZero() || invite.GetString("used_by") != user.Id {

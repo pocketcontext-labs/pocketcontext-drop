@@ -1,6 +1,6 @@
 import type { PublishedLegal } from "./api";
 
-export function BetaLegalLinks({ documents }: { documents?: PublishedLegal }) {
+export function LegalLinks({ documents }: { documents?: PublishedLegal }) {
   return documents ? (
     <footer className="beta-legal">
       <a href={documents.termsURL} target="_blank" rel="noreferrer">

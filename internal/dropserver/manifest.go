@@ -16,18 +16,18 @@ import (
 // Bump the contract when changes to the guest probe or validation require
 // reinspection. Approval of the content digest is independent of the cache.
 const betaProbeContract = 2
-const maxBetaManifest = 16 << 10
+const maxAppManifest = 16 << 10
 
-var betaDigestPattern = regexp.MustCompile("^[0-9a-f]{64}$")
-var betaVersionPattern = regexp.MustCompile("^[0-9A-Za-z][0-9A-Za-z.+-]{0,79}$")
+var digestPattern = regexp.MustCompile("^[0-9a-f]{64}$")
+var versionPattern = regexp.MustCompile("^[0-9A-Za-z][0-9A-Za-z.+-]{0,79}$")
 
 func init() {
-	register("beta.approve", betaApprove)
-	register("beta.revoke", betaRevoke)
+	register("catalog.approve", catalogApprove)
+	register("catalog.revoke", catalogRevoke)
 }
 
-func betaApproved(app core.App, digest string) error {
-	if !betaDigestPattern.MatchString(digest) {
+func digestApproved(app core.App, digest string) error {
+	if !digestPattern.MatchString(digest) {
 		return Invalid("sha256", "Select a file with a lowercase SHA-256 digest.")
 	}
 	var approved int
@@ -41,8 +41,8 @@ func betaApproved(app core.App, digest string) error {
 	return err
 }
 
-func betaApprove(c *Ctx, in *dropapi.BetaDigest) (any, error) {
-	if !betaDigestPattern.MatchString(in.SHA256) {
+func catalogApprove(c *Ctx, in *dropapi.DigestInput) (any, error) {
+	if !digestPattern.MatchString(in.SHA256) {
 		return nil, Invalid("sha256", "Supply a lowercase SHA-256 digest.")
 	}
 	_, err := c.App.DB().NewQuery("INSERT INTO drop_beta_catalog(digest,approved) VALUES ({:d},1) ON CONFLICT(digest) DO UPDATE SET approved=1").Bind(dbx.Params{"d": in.SHA256}).Execute()
@@ -50,8 +50,8 @@ func betaApprove(c *Ctx, in *dropapi.BetaDigest) (any, error) {
 	return map[string]any{"approved": true}, err
 }
 
-func betaRevoke(c *Ctx, in *dropapi.BetaDigest) (any, error) {
-	if err := betaApproved(c.App, in.SHA256); err != nil {
+func catalogRevoke(c *Ctx, in *dropapi.DigestInput) (any, error) {
+	if err := digestApproved(c.App, in.SHA256); err != nil {
 		return nil, err
 	}
 	p := dbx.Params{"d": in.SHA256}
@@ -75,15 +75,15 @@ func betaRevoke(c *Ctx, in *dropapi.BetaDigest) (any, error) {
 	return map[string]any{"approved": false}, nil
 }
 
-type betaProbe struct {
+type manifestProbe struct {
 	State    string `db:"state"`
 	Attempt  string `db:"attempt"`
 	Expires  int64  `db:"expires_at"`
 	Manifest string `db:"manifest"`
 }
 
-func getBetaProbe(app core.App, digest string) (betaProbe, error) {
-	var probe betaProbe
+func getManifestProbe(app core.App, digest string) (manifestProbe, error) {
+	var probe manifestProbe
 	err := app.DB().NewQuery("SELECT state,attempt,expires_at,manifest FROM drop_beta_probes WHERE digest={:d} AND contract={:v}").Bind(dbx.Params{"d": digest, "v": betaProbeContract}).One(&probe)
 	if errors.Is(err, sql.ErrNoRows) {
 		err = nil
@@ -91,9 +91,9 @@ func getBetaProbe(app core.App, digest string) (betaProbe, error) {
 	return probe, err
 }
 
-func parseBetaManifest(raw []byte) (dropapi.BetaManifest, error) {
-	var m dropapi.BetaManifest
-	if len(raw) > maxBetaManifest || decodeStrict(raw, &m) != nil || m.Schema != "drop.manifest/v1" || !slugPattern.MatchString(m.App) || !betaVersionPattern.MatchString(m.Version) ||
+func parseAppManifest(raw []byte) (dropapi.AppManifest, error) {
+	var m dropapi.AppManifest
+	if len(raw) > maxAppManifest || decodeStrict(raw, &m) != nil || m.Schema != "drop.manifest/v1" || !slugPattern.MatchString(m.App) || !versionPattern.MatchString(m.Version) ||
 		m.HTTPPort < appspec.MinPort || m.HTTPPort > appspec.MaxPort || !appspec.ValidHookPort(m.HookPort, m.HTTPPort) || m.Health != "tcp" || m.Minimum.MemoryMiB < 1 || m.Minimum.CPUQuarters < 1 || m.Minimum.DiskMiB < 1 {
 		return m, Invalid("manifest", "The manifest is incompatible with this Drop runtime.")
 	}
@@ -111,18 +111,18 @@ func parseBetaManifest(raw []byte) (dropapi.BetaManifest, error) {
 	return m, nil
 }
 
-func betaRelease(app core.App, digest string) (dropapi.BetaManifest, error) {
-	var m dropapi.BetaManifest
-	if err := betaApproved(app, digest); err != nil {
+func approvedManifest(app core.App, digest string) (dropapi.AppManifest, error) {
+	var m dropapi.AppManifest
+	if err := digestApproved(app, digest); err != nil {
 		return m, err
 	}
-	p, err := getBetaProbe(app, digest)
+	p, err := getManifestProbe(app, digest)
 	if err != nil {
 		return m, err
 	}
 	switch p.State {
 	case "valid":
-		return parseBetaManifest([]byte(p.Manifest))
+		return parseAppManifest([]byte(p.Manifest))
 	case "invalid":
 		return m, nil
 	default:

@@ -188,7 +188,6 @@ func TestPlacementChecksNodeTotal(t *testing.T) {
 	h := droptest.NewHosted(t, droptest.Options{})
 	owner := h.Token(h.Owner())
 	_, a := h.User("a@example.test", "developer")
-	h.MustOp(owner, "user.set", map[string]any{"user": mustUser(t, h, "a@example.test"), "app_quota": 10})
 	n1, _, t1 := h.Node("node-one", hostA)
 	small := reportOf(hostA)
 	small["nibrunner"].(map[string]any)["allocatable"] = map[string]any{"vcpuCount": 3, "memoryMib": 2048, "cacheBytes": 0}
@@ -275,7 +274,7 @@ func TestSecretLeakScan(t *testing.T) {
 		}
 		return r
 	}
-	app := appOf(t, keep("developer.create", h.Op(a, "developer.create", map[string]any{"name": "Leak", "slug": "dev-leak-app"})).Result)["id"].(string)
+	app := newDevApp(t, h, a, "dev-leak-app")
 	keep("secret.set", h.Op(a, "secret.set", map[string]any{"app": app, "name": "API_TOKEN", "value": secret}, "retry-1"))
 	keep("secret.set replay", h.Op(a, "secret.set", map[string]any{"app": app, "name": "API_TOKEN", "value": secret}, "retry-1"))
 	// The link answer shows the token once; it is not scanned.

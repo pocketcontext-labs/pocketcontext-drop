@@ -81,7 +81,7 @@ func TestInviteOperations(t *testing.T) {
 	admin := h.Token(h.Owner())
 	created := h.MustOp(admin, "invite.create", map[string]any{"email": " New.Person@Example.test "})
 	invite := created["invite"].(map[string]any)
-	if invite["email"] != "new.person@example.test" || invite["role"] != "user" || invite["app_quota"] != float64(3) || invite["state"] != "open" || invite["invited_by"] != h.Owner().Id {
+	if invite["email"] != "new.person@example.test" || invite["role"] != "user" || invite["state"] != "open" || invite["invited_by"] != h.Owner().Id {
 		t.Fatalf("invite: %v", invite)
 	}
 	if created["sign_in_url"] != "https://"+droptest.Domain+"/#/invite?email=new.person%40example.test" {
@@ -92,13 +92,13 @@ func TestInviteOperations(t *testing.T) {
 	wantError(t, h.Op(admin, "invite.create", map[string]any{"email": droptest.OwnerEmail}), 409, "account_exists")
 	for _, bad := range []map[string]any{
 		{"email": "not an address"}, {"email": "Name <a@example.test>"}, {"email": "ünï@example.test"}, {"email": "account@drop.invalid"},
-		{"email": "a@example.test", "role": "root"}, {"email": "a@example.test", "app_quota": 101}, {"email": "a@example.test", "app_quota": -1},
+		{"email": "a@example.test", "role": "root"},
 		{"email": "a@example.test", "expires_days": 31}, {"email": strings.Repeat("a", 250) + "@example.test"},
 	} {
 		wantError(t, h.Op(admin, "invite.create", bad), 400, "invalid_input")
 	}
-	second := h.MustOp(admin, "invite.create", map[string]any{"email": "boss@example.test", "role": "admin", "app_quota": 0, "expires_days": 1})["invite"].(map[string]any)
-	if second["role"] != "admin" || second["app_quota"] != float64(0) {
+	second := h.MustOp(admin, "invite.create", map[string]any{"email": "boss@example.test", "role": "admin", "expires_days": 1})["invite"].(map[string]any)
+	if second["role"] != "admin" {
 		t.Fatalf("second invite: %v", second)
 	}
 	list := h.MustOp(admin, "invite.list", map[string]any{"state": "open"})["invites"].([]any)
@@ -156,8 +156,8 @@ func TestUserOperations(t *testing.T) {
 	}
 	wantError(t, h.Op(owner, "user.set", map[string]any{"user": deputy.Id, "role": "developer"}), 403, "forbidden")
 	wantError(t, h.Op(deputyToken, "user.set", map[string]any{"user": member.Id, "role": "admin"}), 403, "forbidden")
-	set := h.MustOp(deputyToken, "user.set", map[string]any{"user": member.Id, "role": "developer", "app_quota": 9})["user"].(map[string]any)
-	if set["role"] != "developer" || set["app_quota"] != float64(9) {
+	set := h.MustOp(deputyToken, "user.set", map[string]any{"user": member.Id, "role": "developer"})["user"].(map[string]any)
+	if set["role"] != "developer" {
 		t.Fatalf("set: %v", set)
 	}
 	wantError(t, h.Op(deputyToken, "user.set", map[string]any{"user": deputy.Id, "role": "user"}), 403, "forbidden")
@@ -165,13 +165,10 @@ func TestUserOperations(t *testing.T) {
 	wantError(t, h.Op(deputyToken, "user.set", map[string]any{"user": droptest.OwnerEmail, "role": "user"}), 403, "forbidden")
 	wantError(t, h.Op(deputyToken, "user.set", map[string]any{"user": droptest.OwnerEmail, "suspended": true}), 403, "forbidden")
 	wantError(t, h.Op(owner, "user.set", map[string]any{"user": member.Id}), 400, "invalid_input")
-	wantError(t, h.Op(owner, "user.set", map[string]any{"user": member.Id, "app_quota": 500}), 400, "invalid_input")
 	wantError(t, h.Op(owner, "user.set", map[string]any{"user": member.Id, "role": "root"}), 400, "invalid_input")
 	wantError(t, h.Op(owner, "user.set", map[string]any{"user": "nobody@example.test", "role": "user"}), 404, "not_found")
-	// Changing your own quota is allowed; it changes nothing else.
-	h.MustOp(deputyToken, "user.set", map[string]any{"user": deputy.Id, "app_quota": 5})
 	sets := events(t, h, "user.set")
-	if len(sets) != 2 || sets[0].GetString("subject_user") != member.Id || sets[0].GetString("actor") != deputy.Id {
+	if len(sets) != 1 || sets[0].GetString("subject_user") != member.Id || sets[0].GetString("actor") != deputy.Id {
 		t.Fatalf("user.set events: %d", len(sets))
 	}
 }
@@ -210,10 +207,10 @@ func TestHostedRoleBoundaries(t *testing.T) {
 	admin := h.Token(h.Owner())
 	member, user := h.User("member@example.test", "user")
 	for _, token := range []string{admin, user} {
-		for _, op := range []string{"app.create", "release.upload_link", "release.deploy"} {
+		for _, op := range []string{"app.create", "developer.create", "release.upload_link", "release.deploy", "beta.approve", "beta.revoke"} {
 			wantError(t, h.Op(token, op, nil), 400, "unknown_op")
 		}
-		for _, op := range []string{"developer.create", "developer.upload_link", "developer.deploy"} {
+		for _, op := range []string{"developer.build_upload", "developer.build_create", "developer.upload_link", "developer.deploy"} {
 			wantError(t, h.Op(token, op, nil), 403, "forbidden")
 		}
 	}
@@ -224,7 +221,7 @@ func TestHostedRoleBoundaries(t *testing.T) {
 		wantError(t, h.Op(user, "user.set", target), 403, "forbidden")
 		h.MustOp(admin, "user.set", target)
 		self := h.MustOp(user, "me", nil)
-		if self["role"] != role || self["admin"] != false || self["developer"] != (role == "developer") {
+		if self["role"] != role || self["admin"] != false {
 			t.Fatalf("unexpected account permissions: %v", self)
 		}
 		users := h.MustOp(admin, "user.directory", map[string]any{"search": member.Id, "role": role})["users"].([]any)

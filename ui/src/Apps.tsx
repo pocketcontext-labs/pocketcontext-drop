@@ -1,4 +1,4 @@
-import {productName} from "./Official";
+import {productName} from "./Catalog";
 import RuntimeState from "./RuntimeState";
 import OpenArrow from "./OpenArrow";
 import { useCallback, useEffect, useRef, useState } from "react";
@@ -128,7 +128,7 @@ export default function Apps({ developer = false }: { developer?: boolean }) {
         <ol className="apps" aria-label="Apps, newest first">
           {apps.map((app) => {
             const url = appURL(app.hostname);
-            const product = app.official_product || (app.developer_private && app.executable_name);
+            const product = app.product || (app.developer_private && app.executable_name);
             return <li className="dashboard-row" key={app.id}>
               <div>
                 <div className="dashboard-identity">
@@ -138,7 +138,7 @@ export default function Apps({ developer = false }: { developer?: boolean }) {
                 <div className="dashboard-meta">
                   {app.archived ? <span className="dashboard-state">Archived</span> :
                     <RuntimeState id={app.id} />}
-                  {(app.official_product || app.private_tiered) && <span className="dashboard-tier">{app.memory_mib / 256}×</span>}
+                  {(app.product || app.private_tiered) && <span className="dashboard-tier">{app.memory_mib / 256}×</span>}
                   {product && <span>{productName(product)}</span>}
                   {app.developer_private && <span className="dashboard-tier">Custom</span>}
                   {!product && app.kind === "crew" && <span>Crew · {app.crew_owner_email}</span>}

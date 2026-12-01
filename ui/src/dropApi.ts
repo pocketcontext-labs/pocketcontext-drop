@@ -25,7 +25,6 @@ export const OPS = [
   "developer.build_upload",
   "developer.build_import",
   "developer.build_create",
-  "developer.create",
   "developer.upload_link",
   "developer.deploy",
   "credits.buy",
@@ -72,15 +71,14 @@ export const OPS = [
   "platform_credential.list",
   "platform_credential.set",
   "platform_credential.delete",
-  "beta.approve",
-  "beta.revoke",
+  "catalog.approve",
+  "catalog.revoke",
 ] as const;
 export type Op = (typeof OPS)[number];
 
 export type Role = "admin" | "developer" | "user";
 export interface Me {
   app_domain?: string;
-  release_selection?: boolean;
   trial_remaining_seconds?: number;
   hosted?: boolean;
   id: string;
@@ -88,13 +86,11 @@ export interface Me {
   role: Role;
   admin: boolean;
   owner: boolean;
-  app_quota: number;
 }
 export interface User {
   id: string;
   email: string;
   role: Role;
-  app_quota: number;
   suspended: boolean;
   owner: boolean;
   signed_in: boolean;
@@ -106,7 +102,6 @@ export interface Invite {
   id: string;
   email: string;
   role: Role;
-  app_quota: number;
   state: InviteState;
   invited_by: string;
   expires_at: string;
@@ -125,9 +120,9 @@ export interface App {
   private_tiered?: boolean;
   minimum_multiplier?:number;
   installed_version?:string;
-  official_product?: string;
+  product?: string;
   kind: AppKind;
-  beta_sha256?: string;
+  target_sha256?: string;
   crew_owner_email?: string;
   sign_in_email_enabled: boolean;
   id: string;
@@ -252,7 +247,7 @@ export interface DropNode {
   apps: number;
   created: string;
 }
-export type NodePool = "" | "beta" | "owner";
+export type NodePool = "" | "shared" | "owner";
 /** A node's agent password, shown once (node.create, node.rotate_secret). */
 export interface NodeSecret {
   node: DropNode;
@@ -380,14 +375,13 @@ async function listUsers(): Promise<User[]> {
 }
 async function setUser(
   user: string,
-  change: { role?: Role; app_quota?: number; suspended?: boolean },
+  change: { role?: Role; suspended?: boolean },
 ): Promise<User> {
   return (await op<{ user: User }>("user.set", { user, ...change })).user;
 }
 async function createInvite(input: {
   email: string;
   role: Role;
-  app_quota?: number;
   expires_days?: number;
 }): Promise<{ invite: Invite; sign_in_url: string }> {
   return op("invite.create", input);

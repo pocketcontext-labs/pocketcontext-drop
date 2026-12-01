@@ -122,7 +122,7 @@ func bindAccounts(app core.App) {
 		var invite *core.Record
 		if adminAddress(e.App, email) {
 			e.Record.Set("role", string(dropapi.RoleAdmin))
-			e.Record.Set("app_quota", dropapi.DefaultAppQuota)
+			e.Record.Set("app_quota", 0)
 		} else {
 			// Defence in depth: AllowSignIn already required the invite.
 			found, err := openInvite(e.App, email)
@@ -137,7 +137,7 @@ func bindAccounts(app core.App) {
 				return err
 			}
 			e.Record.Set("role", invite.GetString("role"))
-			e.Record.Set("app_quota", invite.GetInt("app_quota"))
+			e.Record.Set("app_quota", 0)
 			e.Record.Set("invited_by", invite.GetString("invited_by"))
 		}
 		e.Record.Set("suspended", false)

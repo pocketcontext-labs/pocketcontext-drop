@@ -43,7 +43,7 @@ func TestNodeTunnelAndPool(t *testing.T) {
 		t.Fatalf("node %v", n)
 	}
 	wantError(t, h.Op(admin, "node.set_pool", map[string]any{"node": "node-one", "pool": "everyone"}), 400, dropapi.CodeInvalidInput)
-	if n := h.MustOp(admin, "node.set_pool", map[string]any{"node": "node-one", "pool": "beta"})["node"].(map[string]any); n["pool"] != "beta" {
+	if n := h.MustOp(admin, "node.set_pool", map[string]any{"node": "node-one", "pool": "shared"})["node"].(map[string]any); n["pool"] != "shared" {
 		t.Fatalf("set_pool %v", n)
 	}
 	h.MustOp(admin, "node.set_pool", map[string]any{"node": "node-one", "pool": ""})

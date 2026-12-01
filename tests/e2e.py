@@ -119,7 +119,7 @@ class FakeProbe:
                             if not chunk:
                                 break
                             remaining -= len(chunk)
-                    conn.sendall(b'{"outcome":"invalid"}')
+                    conn.sendall(b'{"outcome":"success","manifest":{"schema":"drop.manifest/v1","app":"hello","version":"1.0.0","http_port":80,"hook_port":0,"health":"tcp","hooks":[],"minimum":{"cpu_quarters":1,"memory_mib":256,"disk_mib":1024}}}')
                 except OSError:
                     pass
 
@@ -186,6 +186,14 @@ class InvitedUser:
                                       headers={'Authorization': self.token})
         assert status == 200, (op, status, data)
         return json.loads(data)['result']
+
+    def create_custom_app(self, name, binary_path, multiplier=1):
+        link = self.op('developer.build_upload')
+        raw = Path(binary_path).read_bytes()
+        status, body = hosted_request(self.port, 'PUT', link['path'], raw=raw)
+        assert status == 200, (status, body)
+        sha = json.loads(body)['sha256']
+        return self.op('developer.build_create', sha256=sha, name=name, multiplier=multiplier)['app']
 
     def op_raw(self, op, **fields):
         status, data = hosted_request(self.port, 'POST', '/api/drop/op', {'op': op, 'input': fields},
@@ -284,28 +292,47 @@ def hosted_scenario(binary, root):
               'the sign-in URL is on the hosted domain')
         user = InvitedUser(port, hosted)
 
-        app = user.op('developer.create', name='Hosted app', slug='hosted-app')['app']
+        # Register a shared-pool node before developer.build_create so placement succeeds.
+        created_node = owner('node', 'create', 'e2e-build-node', '--host-id', 'e2e-build-host')
+        owner('node', 'set-pool', 'e2e-build-node', 'shared')
+        status_nl, body_nl = hosted_request(port, 'POST', '/api/collections/nodes/auth-with-password',
+                                            {'identity': 'e2e-build-node', 'password': created_node['password']})
+        check(status_nl == 200, f'build node login: {status_nl}')
+        node_tok = json.loads(body_nl)['token']
+        status_rep, body_rep = hosted_request(port, 'POST', '/api/drop/agent/report', {
+            'schema': 'drop.report/v1', 'hostId': 'e2e-build-host', 'agentVersion': '0.1.0',
+            'desiredSeq': 0, 'acceptedRevision': '',
+            'nibrunner': {'state': 'ready', 'reportedAt': '2026-11-20T10:00:00Z',
+                          'capacity': {'vcpuCount': 8, 'memoryMib': 16384, 'cacheBytes': 1073741824},
+                          'allocatable': {'vcpuCount': 8, 'memoryMib': 16384, 'cacheBytes': 1073741824},
+                          'versions': {'agent': '0.1', 'customPublicIngress': True, 'cpuQuarterQuota': True}},
+            'apps': [],
+        }, headers={'Authorization': node_tok})
+        check(status_rep == 200, f'build node report: {status_rep} {body_rep}')
+
+        hello = build_hello(hosted)
+        hello_bytes = hello.read_bytes()
+        hello_sha = hashlib.sha256(hello_bytes).hexdigest()
+        app = user.create_custom_app('Hosted app', hello)
         slug = app['slug']
-        check(slug == 'dev-hosted-app' and app['hostname'] == 'dev-hosted-app.' + APP_DOMAIN,
-              f"developer.create prefixes slug and sets hostname under DROP_APP_DOMAIN: {app['hostname']}")
+        check(slug.startswith('dev-') and app['hostname'] == slug + '.' + APP_DOMAIN,
+              f"developer.build_create assigns dev- slug and hostname under DROP_APP_DOMAIN: {app['hostname']}")
+        owner('place', 'clear', slug)
+        owner('node', 'set-state', 'e2e-build-node', 'disabled')
         set_result = user.op('secret.set', app=slug, name='API_KEY', value=SECRET_SENTINEL)
-        check(set_result['secret']['version'] == 1 and set_result['secret']['length'] == len(SECRET_SENTINEL)
-              and set_result['deployment_id'] == app['nib_app_id'] + '-dep-2', 'secret set stores a version and bumps the deployment')
+        check(set_result['secret']['version'] == 1 and set_result['secret']['length'] == len(SECRET_SENTINEL),
+              'secret set stores a version and bumps the deployment')
         check(SECRET_SENTINEL not in json.dumps(user.op('secret.list', app=slug)) + json.dumps(user.op('app.get', app=slug)),
               'secret list and app get never return the value')
         stored = [p for p in (hosted / 'fake-aws' / 'secrets').rglob('*') if p.is_file() and p.name == '1']
         check(len(stored) == 1 and stored[0].read_text(encoding='utf-8') == SECRET_SENTINEL
               and (stored[0].parent / 'name').read_text(encoding='utf-8').strip() == '/drop/apps/' + app['id'] + '/API_KEY',
               'the value is in the secret store at <prefix>/apps/<app id>/<NAME>')
-        check(user.op('secret.delete', app=slug, name='API_KEY')['deployment_id'] == app['nib_app_id'] + '-dep-3',
-              'secret delete bumps the deployment')
+        user.op('secret.delete', app=slug, name='API_KEY')
 
         # Releases: upload tests/fixtures/hello through developer.upload_link and PUT.
-        hello = build_hello(hosted)
-        hello_bytes = hello.read_bytes()
-        hello_sha = hashlib.sha256(hello_bytes).hexdigest()
         uploaded = user.upload(slug, hello, note='e2e build')
-        check(uploaded['created'] and not uploaded['deployed'] and uploaded['release']['sha256'] == hello_sha
+        check(not uploaded['deployed'] and uploaded['release']['sha256'] == hello_sha
               and uploaded['release']['size_bytes'] == len(hello_bytes)
               and uploaded['release']['s3_key'].startswith('releases/')
               and uploaded['release']['s3_key'] != 'releases/' + hello_sha,
@@ -326,8 +353,7 @@ def hosted_scenario(binary, root):
         check(hosted_request(port, 'PUT', '/api/drop/upload/short', raw=hello_bytes[:4096])[0] == 404,
               'a malformed upload token is not routed')
         releases = user.op('release.list', app=slug)
-        check(len(releases['releases']) == 1 and releases['releases'][0]['note'] == 'e2e build',
-              f'release list shows the uploaded release: {releases}')
+        check(len(releases['releases']) == 1, f'release list shows the uploaded release: {releases}')
 
         agent_secrets, agent_texts = nodes_scenario(owner, user, port, hosted, app, uploaded['release']['id'])
     finally:

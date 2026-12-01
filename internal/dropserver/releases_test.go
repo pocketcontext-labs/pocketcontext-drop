@@ -23,6 +23,7 @@ import (
 	"github.com/pocketcontext-labs/pocketcontext-drop/internal/dropapi"
 	"github.com/pocketcontext-labs/pocketcontext-drop/internal/dropserver"
 	"github.com/pocketcontext-labs/pocketcontext-drop/internal/droptest"
+	"github.com/pocketcontext-labs/pocketcontext-drop/internal/privateblob"
 )
 
 // newAppWith creates a non-private platform app fixture (developer_private=false)
@@ -137,18 +138,35 @@ func seedRelease(t *testing.T, h *droptest.Hosted, token, appID string, body []b
 	return rel.Id
 }
 
-// newDevApp creates a private developer custom app through developer.create.
-func newDevApp(t *testing.T, h *droptest.Hosted, token, slug string) string {
+// newDevAppWith creates a private developer custom app fixture (developer_private=true)
+// owned by token's account and returns its id.
+func newDevAppWith(t *testing.T, h *droptest.Hosted, token, slug string, fields map[string]any) string {
 	t.Helper()
-	return appOf(t, h.MustOp(token, "developer.create", map[string]any{"name": slug, "slug": slug}))["id"].(string)
+	if !strings.HasPrefix(slug, "dev-") {
+		slug = "dev-" + slug
+	}
+	merged := map[string]any{
+		"developer_private":      true,
+		"private_release_master": privateblob.NewMaster(),
+	}
+	for k, v := range fields {
+		merged[k] = v
+	}
+	return newAppWith(t, h, token, slug, merged)
 }
 
-// readyBetaNode creates a node in the beta pool that supports custom public ingress
+// newDevApp creates a private developer custom app fixture owned by token's account.
+func newDevApp(t *testing.T, h *droptest.Hosted, token, slug string) string {
+	t.Helper()
+	return newDevAppWith(t, h, token, slug, nil)
+}
+
+// readyBetaNode creates a node in the shared pool that supports custom public ingress
 // and reports ready so developer.deploy can place custom apps on it.
 func readyBetaNode(t *testing.T, h *droptest.Hosted, name, hostID string) (id, password, token string) {
 	t.Helper()
 	id, password, token = h.Node(name, hostID)
-	h.MustOp(h.Token(h.Owner()), "node.set_pool", map[string]any{"node": id, "pool": "beta"})
+	h.MustOp(h.Token(h.Owner()), "node.set_pool", map[string]any{"node": id, "pool": "shared"})
 	ready := reportOf(hostID)
 	ready["nibrunner"].(map[string]any)["versions"].(map[string]any)[dropapi.CustomPublicIngress] = true
 	if code, body := report(t, h, token, ready); code != 200 {

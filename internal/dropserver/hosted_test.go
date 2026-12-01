@@ -101,11 +101,12 @@ func TestAppRecordsAreReadOnly(t *testing.T) {
 	h := droptest.NewHosted(t, droptest.Options{})
 	owner, ownerToken := h.User("app-owner@example.test", "developer")
 	other, _ := h.User("other@example.test", "developer")
-	created := h.MustOp(ownerToken, "developer.create", map[string]any{"name": "Owner app", "slug": "dev-owner-app"})["app"].(map[string]any)
+	id := newDevApp(t, h, ownerToken, "dev-owner-app")
+	created := appOf(t, h.MustOp(ownerToken, "app.get", map[string]any{"app": id}))
 	if created["owner"] != owner.Id {
-		t.Fatalf("developer.create chose owner %v", created["owner"])
+		t.Fatalf("app owner %v", created["owner"])
 	}
-	if r := h.Op(ownerToken, "developer.create", map[string]any{"name": "Theirs", "slug": "dev-their-app", "owner": other.Id}); r.Status != 400 {
+	if r := h.Op(ownerToken, "developer.build_create", map[string]any{"name": "Theirs", "sha256": strings.Repeat("a", 64), "multiplier": 1, "owner": other.Id}); r.Status != 400 {
 		t.Fatalf("an owner field was accepted: %d %s", r.Status, r.Raw)
 	}
 	router := func(method, path, body string) int {
@@ -116,7 +117,6 @@ func TestAppRecordsAreReadOnly(t *testing.T) {
 		h.Server.Router().ServeHTTP(w, r)
 		return w.Code
 	}
-	id := created["id"].(string)
 	for _, c := range []struct{ method, path, body string }{
 		{"POST", "/api/collections/apps/records", `{"name":"Direct","slug":"direct-app"}`},
 		{"PATCH", "/api/collections/apps/records/" + id, `{"owner":"` + other.Id + `"}`},

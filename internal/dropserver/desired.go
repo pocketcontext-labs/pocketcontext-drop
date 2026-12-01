@@ -179,7 +179,7 @@ func desiredApp(app core.App, record *core.Record, services Services, publicCust
 		HTTPPort:       record.GetInt("http_port"),
 		HookPort:       record.GetInt("hook_port"),
 		Args:           appArgs(record),
-		Resources:      render.Resources{CPUQuarters: betaFractionalQuota(record), VCPU: record.GetInt("vcpu"), MemoryMib: record.GetInt("memory_mib")},
+		Resources:      render.Resources{CPUQuarters: fractionalQuota(record), VCPU: record.GetInt("vcpu"), MemoryMib: record.GetInt("memory_mib")},
 		HealthCheck:    render.HealthCheck{Kind: record.GetString("health_kind"), Path: record.GetString("health_path")},
 		Hostnames:      []render.Hostname{},
 		Env:            appEnv(record),

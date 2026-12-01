@@ -202,10 +202,6 @@ def scenario(binary, root):
         check(hosted_request(server.port, 'GET', '/up', host='127.0.0.1')[0] == 200, 'the hosted server answers /up')
         server.owner('invite', 'create', 'invitee@example.test', '--role', 'developer')
         user = InvitedUser(server.port, server_root)
-        app = user.op('developer.create', name='Agent app', slug='agent-app', http_port=80)['app']
-        slug = app['slug']
-        user.op('secret.set', app=slug, name='API_KEY', value=SENTINEL)
-
         # Platform credentials: stored KMS-encrypted (the fake KMS in the
         # --fake-aws directory) through `drop op NAME -` on stdin, so no value
         # is on a command line. After a restart without any DROP_SMTP_*
@@ -230,9 +226,18 @@ def scenario(binary, root):
         hello = build_hello(server_root)
         hello_bytes = hello.read_bytes()
         hello_sha = hashlib.sha256(hello_bytes).hexdigest()
+        created = server.owner('node', 'create', NODE, '--host-id', HOST_ID)
+        server.owner('node', 'set-pool', NODE, 'shared')
+        node = Node(binary, root / 'node', server, created['password'], env)
+        node.write_empty()
+        node.write_reported([])
+        node.start()
+        wait_for('agent online', lambda: server.owner('node', 'list')['nodes'][0]['online'])
+        app = user.create_custom_app('Agent app', hello)
+        slug = app['slug']
+        user.op('secret.set', app=slug, name='API_KEY', value=SENTINEL)
         uploaded = user.upload(slug, hello)
         check(uploaded['release']['sha256'] == hello_sha, 'the release is uploaded')
-        created = server.owner('node', 'create', NODE, '--host-id', HOST_ID)
         server.owner('node', 'set-pool', NODE, 'beta')
         app_id = app['nib_app_id']
 
@@ -378,10 +383,8 @@ def scenario(binary, root):
         check(prefix.is_dir() and release.is_file(), 'remote cleanup waits for NibRunner')
         node.write_reported([], accepted=node.revision())
         wait_for('replica and release removal', lambda: not prefix.exists() and not release.exists())
-        code_reuse, body_reuse = user.op_raw('developer.create', name='Reused', slug=slug)
-        check(code_reuse == 409 and body_reuse.get('code') == 'slug_taken', 'private slug stays retired after deletion')
-        replacement = user.op('developer.create', name='Replacement', slug='agent-app-2')['app']
-        check(replacement['id'] != app['id'], 'a new slug creates a new immutable app ID')
+        replacement = user.create_custom_app('Replacement', hello)
+        check(replacement['id'] != app['id'] and replacement['slug'] != slug, 'a new app gets a new immutable app ID and slug')
         check(not any((server.fake_aws / 'secrets').rglob('name')), 'the deleted app has no SSM secret')
     finally:
         if node is not None:

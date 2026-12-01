@@ -93,7 +93,7 @@ func checkAndStageCandidate(ctx context.Context, app core.App, body io.Reader, l
 		if err := authorize(tx); err != nil {
 			return err
 		}
-		if err := stageOfficial(tx, m, raw, minimum, digest, size); err != nil {
+		if err := stageCatalogRelease(tx, m, raw, minimum, digest, size); err != nil {
 			return err
 		}
 		ctx, cancel := context.WithTimeout(ctx, uploadStoreTimeout)
@@ -121,8 +121,8 @@ func checkAndStageCandidate(ctx context.Context, app core.App, body io.Reader, l
 	return map[string]any{"sha256": digest, "product": m.App, "version": m.Version, "size_bytes": size}, nil
 }
 
-func workspaceManifest(raw []byte) (dropapi.BetaManifest, int, error) {
-	m, err := parseBetaManifest(raw)
+func workspaceManifest(raw []byte) (dropapi.AppManifest, int, error) {
+	m, err := parseAppManifest(raw)
 	if err != nil {
 		return m, 0, err
 	}
@@ -132,8 +132,8 @@ func workspaceManifest(raw []byte) (dropapi.BetaManifest, int, error) {
 	return m, max(m.Minimum.CPUQuarters, (m.Minimum.MemoryMiB+255)/256, (m.Minimum.DiskMiB+2047)/2048), nil
 }
 
-func checkOfficialCandidate(tx core.App, m dropapi.BetaManifest, digest string) error {
-	if err := betaApproved(tx, digest); err != nil {
+func checkCatalogCandidate(tx core.App, m dropapi.AppManifest, digest string) error {
+	if err := digestApproved(tx, digest); err != nil {
 		return err
 	}
 	var collision bool
@@ -147,8 +147,8 @@ func checkOfficialCandidate(tx core.App, m dropapi.BetaManifest, digest string) 
 	return nil
 }
 
-func stageOfficial(tx core.App, m dropapi.BetaManifest, raw []byte, minimum int, digest string, size int64) error {
-	if err := checkOfficialCandidate(tx, m, digest); err != nil {
+func stageCatalogRelease(tx core.App, m dropapi.AppManifest, raw []byte, minimum int, digest string, size int64) error {
+	if err := checkCatalogCandidate(tx, m, digest); err != nil {
 		return err
 	}
 	p := dbx.Params{"product": m.App, "version": m.Version, "digest": digest, "size": size, "minimum": minimum}

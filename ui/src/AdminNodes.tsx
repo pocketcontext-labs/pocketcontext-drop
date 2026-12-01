@@ -332,7 +332,7 @@ function Nodes({
                   }}
                 >
                   <option value="">None</option>
-                  <option value="beta">Beta</option>
+                  <option value="shared">Shared</option>
                   <option value="owner">Owner</option>
                 </select>
               </label>

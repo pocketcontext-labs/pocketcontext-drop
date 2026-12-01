@@ -158,7 +158,7 @@ func loginAccess(app core.App, email string) (map[string]bool, error) {
 	if err != nil {
 		return nil, err
 	}
-	enabled, err := betaEnabled(app)
+	enabled, err := legalEnrollmentEnabled(app)
 	if err != nil {
 		return nil, err
 	}

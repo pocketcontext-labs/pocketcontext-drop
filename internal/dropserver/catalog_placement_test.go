@@ -51,7 +51,7 @@ func stageOfficialManifest(t *testing.T, h *droptest.Hosted, ln net.Listener, ad
 	return digest
 }
 
-func TestBetaRevocationAndPlacementHeadroom(t *testing.T) {
+func TestCatalogRevocationAndPlacementHeadroom(t *testing.T) {
 	sock := filepath.Join(t.TempDir(), "probe.sock")
 	ln, err := net.Listen("unix", sock)
 	if err != nil {
@@ -59,17 +59,17 @@ func TestBetaRevocationAndPlacementHeadroom(t *testing.T) {
 	}
 	defer ln.Close()
 
-	h := droptest.NewHosted(t, droptest.Options{ProbeSocket: sock, BetaNodes: []string{"beta-node"}, BetaOwnerNodes: []string{"owner-node"}})
+	h := droptest.NewHosted(t, droptest.Options{ProbeSocket: sock})
 	admin := h.Token(h.Owner())
 	_, alice := h.User("alice@example.test", "user")
 	_, bob := h.User("bob@example.test", "user")
 	body := droptest.ELF(4096, 7)
 	digest := sha(body)
 	ref := map[string]any{"sha256": digest}
-	for _, op := range []string{"beta.approve", "beta.revoke"} {
+	for _, op := range []string{"catalog.approve", "catalog.revoke"} {
 		wantError(t, h.Op(alice, op, ref), 403, dropapi.CodeForbidden)
 	}
-	wantError(t, h.Op(admin, "beta.approve", map[string]any{"sha256": "not-a-digest"}), 400, dropapi.CodeInvalidInput)
+	wantError(t, h.Op(admin, "catalog.approve", map[string]any{"sha256": "not-a-digest"}), 400, dropapi.CodeInvalidInput)
 
 	stageOfficialManifest(t, h, ln, admin, "crew", "0.45.4-drop.4", body, json.RawMessage(validCrewManifest))
 	h.MustOp(admin, "catalog.publish", ref)
@@ -85,25 +85,27 @@ func TestBetaRevocationAndPlacementHeadroom(t *testing.T) {
 	}
 
 	installArgs := map[string]any{"product": "crew", "name": "Alice Crew", "multiplier": 5}
-	wantError(t, h.Op(alice, "catalog.install", installArgs), 409, "beta_no_capacity")
+	wantError(t, h.Op(alice, "catalog.install", installArgs), 409, "no_capacity")
 
 	// Owner-only pool nodes do not accept non-owner apps.
 	ownerNode := h.MustOp(admin, "node.create", map[string]any{"name": "owner-node", "host_id": "owner-node"})
+	h.MustOp(admin, "node.set_pool", map[string]any{"node": "owner-node", "pool": "owner"})
 	_, ownerNodeToken := h.NodeLogin("owner-node", ownerNode["password"].(string))
 	ownerReport := reportOf("owner-node")
 	ownerReport["nibrunner"].(map[string]any)["versions"].(map[string]any)["cpuQuarterQuota"] = true
 	if code, r := report(t, h, ownerNodeToken, ownerReport); code != http.StatusOK {
 		t.Fatal(code, r)
 	}
-	wantError(t, h.Op(alice, "catalog.install", installArgs), 409, "beta_no_capacity")
+	wantError(t, h.Op(alice, "catalog.install", installArgs), 409, "no_capacity")
 
 	// Fractional multiplier (5) needs cpuQuarterQuota capability.
-	node := h.MustOp(admin, "node.create", map[string]any{"name": "beta-node", "host_id": hostA})
-	_, token := h.NodeLogin("beta-node", node["password"].(string))
+	node := h.MustOp(admin, "node.create", map[string]any{"name": "shared-node", "host_id": hostA})
+	h.MustOp(admin, "node.set_pool", map[string]any{"node": "shared-node", "pool": "shared"})
+	_, token := h.NodeLogin("shared-node", node["password"].(string))
 	if code, r := report(t, h, token, reportOf(hostA)); code != http.StatusOK {
 		t.Fatal(code, r)
 	}
-	wantError(t, h.Op(alice, "catalog.install", installArgs), 409, "beta_no_capacity")
+	wantError(t, h.Op(alice, "catalog.install", installArgs), 409, "no_capacity")
 
 	ready := reportOf(hostA)
 	ready["nibrunner"].(map[string]any)["versions"].(map[string]any)["cpuQuarterQuota"] = true
@@ -112,10 +114,9 @@ func TestBetaRevocationAndPlacementHeadroom(t *testing.T) {
 	}
 
 	// The earlier busy node is still eligible, but its observed RAM peak
-	// leaves less room than the second node. The second node joins the pool
-	// through its record, not the environment.
+	// leaves less room than the second node.
 	_, _, anotherToken := h.Node("another-node", hostB)
-	h.MustOp(admin, "node.set_pool", map[string]any{"node": "another-node", "pool": "beta"})
+	h.MustOp(admin, "node.set_pool", map[string]any{"node": "another-node", "pool": "shared"})
 	reportMemory := func(host, token string, used int, at time.Time) {
 		t.Helper()
 		doc := reportOf(host)
@@ -140,7 +141,7 @@ func TestBetaRevocationAndPlacementHeadroom(t *testing.T) {
 		t.Fatal(installed.Raw)
 	}
 	a := appOf(t, installed.Result)
-	if a["beta_managed"] != true || num(a["vcpu"]) != 2 || num(a["memory_mib"]) != 1280 || num(a["disk_mib"]) != 10240 {
+	if a["product"] != "crew" || a["target_sha256"] != digest || num(a["vcpu"]) != 2 || num(a["memory_mib"]) != 1280 || num(a["disk_mib"]) != 10240 {
 		t.Fatal(a)
 	}
 	app := a["id"].(string)
@@ -155,13 +156,13 @@ func TestBetaRevocationAndPlacementHeadroom(t *testing.T) {
 	}
 
 	// Revoking the digest stops running apps and blocks new installs.
-	h.MustOp(admin, "beta.revoke", ref)
+	h.MustOp(admin, "catalog.revoke", ref)
 	wantError(t, h.Op(bob, "catalog.install", map[string]any{"product": "crew", "name": "Revoked", "multiplier": 1}), 409, "unsupported_binary")
 	if appRecord(t, h, app).GetString("desired_state") != "stopped" {
 		t.Fatal("revocation did not stop app")
 	}
 	// Re-approving allows new installs without automatically restarting stopped apps.
-	h.MustOp(admin, "beta.approve", ref)
+	h.MustOp(admin, "catalog.approve", ref)
 	if appRecord(t, h, app).GetString("desired_state") != "stopped" {
 		t.Fatal("approval restarted the app")
 	}
@@ -171,7 +172,7 @@ func TestBetaRevocationAndPlacementHeadroom(t *testing.T) {
 	}
 }
 
-func TestBetaIndependentServicesAndStorageEntitlement(t *testing.T) {
+func TestCatalogIndependentServicesAndStorageEntitlement(t *testing.T) {
 	for _, tc := range []struct {
 		name                        string
 		required                    []string
@@ -192,10 +193,11 @@ func TestBetaIndependentServicesAndStorageEntitlement(t *testing.T) {
 			}
 			defer ln.Close()
 
-			h := droptest.NewHosted(t, droptest.Options{ProbeSocket: sock, BetaNodes: []string{"manifest-node"}})
+			h := droptest.NewHosted(t, droptest.Options{ProbeSocket: sock})
 			admin := h.Token(h.Owner())
 			_, user := h.User("manifest@example.test", "user")
 			_, _, node := h.Node("manifest-node", hostA)
+			h.MustOp(admin, "node.set_pool", map[string]any{"node": "manifest-node", "pool": "shared"})
 			heartbeat := reportOf(hostA)
 			heartbeat["nibrunner"].(map[string]any)["versions"].(map[string]any)["cpuQuarterQuota"] = true
 			if code, reply := report(t, h, node, heartbeat); code != 200 {
@@ -243,7 +245,7 @@ func TestBetaIndependentServicesAndStorageEntitlement(t *testing.T) {
 	}
 }
 
-func TestParseBetaManifestRejectsIncompatible(t *testing.T) {
+func TestParseAppManifestRejectsIncompatible(t *testing.T) {
 	sock := filepath.Join(t.TempDir(), "probe.sock")
 	ln, err := net.Listen("unix", sock)
 	if err != nil {

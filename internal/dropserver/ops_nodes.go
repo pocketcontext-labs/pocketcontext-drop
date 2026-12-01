@@ -215,9 +215,9 @@ func nodeSetPool(c *Ctx, in *dropapi.NodeSetPoolInput) (any, error) {
 		return nil, err
 	}
 	switch in.Pool {
-	case "", dropapi.PoolBeta, dropapi.PoolOwner:
+	case "", dropapi.PoolShared, dropapi.PoolOwner:
 	default:
-		return nil, Invalid("pool", "pool must be beta, owner or empty.")
+		return nil, Invalid("pool", "pool must be shared, owner or empty.")
 	}
 	previous := node.GetString("pool")
 	node.Set("pool", in.Pool)

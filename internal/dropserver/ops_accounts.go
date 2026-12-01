@@ -33,18 +33,14 @@ func me(c *Ctx) (dropapi.Me, error) {
 		role = dropapi.RoleAdmin
 	}
 	out := dropapi.Me{
-		Hosted:           true,
-		OfficialCatalog:  true,
-		ReleaseSelection: true,
-		ID:               c.Auth.Id,
-		Email:            c.Auth.Email(),
-		Role:             role,
-		Admin:            c.Admin,
-		Developer:        isDeveloper(c.Auth),
-		Owner:            c.Owner,
-		AppQuota:         c.Auth.GetInt("app_quota"),
+		Hosted: true,
+		ID:     c.Auth.Id,
+		Email:  c.Auth.Email(),
+		Role:   role,
+		Admin:  c.Admin,
+		Owner:  c.Owner,
 	}
-	if domain := servicesOf(c.App).AppDomain; out.Developer && ValidAppDomain(domain) {
+	if domain := servicesOf(c.App).AppDomain; isDeveloper(c.Auth) && ValidAppDomain(domain) {
 		out.AppDomain = domain
 	}
 	if !out.Admin {
@@ -62,8 +58,8 @@ func me(c *Ctx) (dropapi.Me, error) {
 
 func userOut(app core.App, r *core.Record) dropapi.User {
 	return dropapi.User{
-		ID: r.Id, Email: r.Email(), Role: dropapi.Role(r.GetString("role")), AppQuota: r.GetInt("app_quota"),
-		Developer: isDeveloper(r), Suspended: r.GetBool("suspended"), Owner: isOwner(app, r), SignedIn: r.Verified(),
+		ID: r.Id, Email: r.Email(), Role: dropapi.Role(r.GetString("role")),
+		Suspended: r.GetBool("suspended"), Owner: isOwner(app, r), SignedIn: r.Verified(),
 		InvitedBy: r.GetString("invited_by"), Created: r.GetDateTime("created").String(),
 	}
 }
@@ -86,7 +82,7 @@ func inviteOut(r *core.Record) dropapi.Invite {
 		return d.String()
 	}
 	return dropapi.Invite{
-		ID: r.Id, Email: r.GetString("email"), Role: dropapi.Role(r.GetString("role")), AppQuota: r.GetInt("app_quota"),
+		ID: r.Id, Email: r.GetString("email"), Role: dropapi.Role(r.GetString("role")),
 		State: state, InvitedBy: r.GetString("invited_by"), ExpiresAt: date("expires_at"), UsedAt: date("used_at"),
 		UsedBy: r.GetString("used_by"), RevokedAt: date("revoked_at"), Created: date("created"),
 	}
@@ -154,8 +150,8 @@ func userSet(c *Ctx, in *dropapi.UserSetInput) (any, error) {
 	if in.User == "" {
 		return nil, Invalid("user", "Name the account by id or email.")
 	}
-	if in.Role == nil && in.AppQuota == nil && in.Suspended == nil {
-		return nil, Invalid("user", "Change at least one of role, app_quota or suspended.")
+	if in.Role == nil && in.Suspended == nil {
+		return nil, Invalid("user", "Change at least one of role or suspended.")
 	}
 	target, err := findUser(c.App, in.User)
 	if err != nil {
@@ -181,15 +177,6 @@ func userSet(c *Ctx, in *dropapi.UserSetInput) (any, error) {
 			}
 			target.Set("role", string(*in.Role))
 			changes["role"] = map[string]any{"from": from, "to": *in.Role}
-		}
-	}
-	if in.AppQuota != nil {
-		if *in.AppQuota < 0 || *in.AppQuota > dropapi.MaxAppQuota {
-			return nil, Invalid("app_quota", "app_quota must be 0-100.")
-		}
-		if from := target.GetInt("app_quota"); *in.AppQuota != from {
-			target.Set("app_quota", *in.AppQuota)
-			changes["app_quota"] = map[string]any{"from": from, "to": *in.AppQuota}
 		}
 	}
 	if in.Suspended != nil && *in.Suspended != target.GetBool("suspended") {
@@ -293,13 +280,6 @@ func createInvitation(c *Ctx, in *dropapi.InviteCreateInput, direct bool) (any, 
 	if !validRole(role) {
 		return nil, Invalid("role", "Choose user, developer or admin.")
 	}
-	quota := dropapi.DefaultAppQuota
-	if in.AppQuota != nil {
-		quota = *in.AppQuota
-	}
-	if quota < 0 || quota > dropapi.MaxAppQuota {
-		return nil, Invalid("app_quota", "app_quota must be 0-100.")
-	}
 	days := in.ExpiresDays
 	if days == 0 {
 		days = dropapi.DefaultInviteDays
@@ -336,7 +316,7 @@ func createInvitation(c *Ctx, in *dropapi.InviteCreateInput, direct bool) (any, 
 	invite.Set("email", email)
 	invite.Set("email_lower", email)
 	invite.Set("role", string(role))
-	invite.Set("app_quota", quota)
+	invite.Set("app_quota", 0)
 	invite.Set("invited_by", c.Auth.Id)
 	invite.Set("expires_at", time.Now().UTC().Add(time.Duration(days)*24*time.Hour))
 	if err := c.App.Save(invite); err != nil {
@@ -348,7 +328,7 @@ func createInvitation(c *Ctx, in *dropapi.InviteCreateInput, direct bool) (any, 
 		}
 	}
 	out := inviteOut(invite)
-	c.Event(Event{Detail: map[string]any{"invite": invite.Id, "email": email, "role": role, "app_quota": quota, "expires_at": out.ExpiresAt}})
+	c.Event(Event{Detail: map[string]any{"invite": invite.Id, "email": email, "role": role, "expires_at": out.ExpiresAt}})
 	return dropapi.InviteCreateResult{Invite: out, SignInURL: SignInURL(c.publicURL(), email)}, nil
 }
 

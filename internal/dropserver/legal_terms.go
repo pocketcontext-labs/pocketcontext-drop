@@ -12,13 +12,13 @@ import (
 )
 
 // These references identify the documents the operator has actually published.
-type BetaLegal struct {
+type LegalDocs struct {
 	TermsURL, PrivacyURL, TermsVersion string
 }
 
 var legalVersion = regexp.MustCompile("^[A-Za-z0-9][A-Za-z0-9._-]{0,79}$")
 
-func (l BetaLegal) ready() bool {
+func (l LegalDocs) ready() bool {
 	if !legalVersion.MatchString(l.TermsVersion) {
 		return false
 	}
@@ -37,7 +37,7 @@ func registerLegalHeaders(e *core.ServeEvent) {
 		if re.Request.Method == http.MethodGet && re.Request.URL.Path == "/api/bundle/auth-mode" {
 			h := re.Response.Header()
 			h.Set("Cache-Control", "no-store")
-			if legal := servicesOf(re.App).BetaLegal; legal.ready() {
+			if legal := servicesOf(re.App).LegalDocs; legal.ready() {
 				h.Set("X-Drop-Terms-URL", legal.TermsURL)
 				h.Set("X-Drop-Privacy-URL", legal.PrivacyURL)
 				h.Set("X-Drop-Terms-Version", legal.TermsVersion)
@@ -47,11 +47,7 @@ func registerLegalHeaders(e *core.ServeEvent) {
 	})
 }
 
-func betaEnabled(app core.App) (bool, error) {
-	services := servicesOf(app)
-	if len(services.BetaNodes) != 0 || len(services.BetaOwnerNodes) != 0 {
-		return true, nil
-	}
+func legalEnrollmentEnabled(app core.App) (bool, error) {
 	var enabled bool
 	err := app.DB().NewQuery("SELECT EXISTS(SELECT 1 FROM drop_beta_catalog) OR EXISTS(SELECT 1 FROM nodes WHERE pool != '')").Row(&enabled)
 	return enabled, err
@@ -61,7 +57,7 @@ func markBetaEnrollment(app core.App, r *core.Record) error {
 	if adminAddress(app, lowerASCII(r.Email())) || r.GetString("beta_terms_version") != "" {
 		return nil
 	}
-	enabled, err := betaEnabled(app)
+	enabled, err := legalEnrollmentEnabled(app)
 	if err == nil && enabled {
 		r.Set("beta_terms_pending", true)
 	}
@@ -93,10 +89,10 @@ func bindBetaTerms(app core.App) {
 			if !r.GetBool("beta_terms_pending") {
 				return nil
 			}
-			legal := servicesOf(tx).BetaLegal
+			legal := servicesOf(tx).LegalDocs
 			switch {
 			case !legal.ready():
-				rejection = &dropapi.Error{Status: http.StatusConflict, Code: "beta_activation_closed", Message: "New Beta accounts cannot activate until the Terms of Service and Privacy Policy are published."}
+				rejection = &dropapi.Error{Status: http.StatusConflict, Code: "activation_closed", Message: "New accounts cannot activate until the Terms of Service and Privacy Policy are published."}
 			case !r.Verified() || e.AuthMethod != core.MFAMethodOTP || e.Request.Header.Get("X-Drop-Accept-Terms") != legal.TermsVersion:
 				rejection = &dropapi.Error{Status: http.StatusPreconditionRequired, Code: "terms_required", Message: "Read and accept the current Terms of Service, then request a new sign-in code."}
 			default:

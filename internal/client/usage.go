@@ -37,18 +37,18 @@ Apps (through Drop's operations; APP is an app's id or slug):
   release list APP                   uploaded executables, newest first
 
 Accounts and nodes (admins; Drop emails admin invitations):
-  invite create EMAIL [--role user|developer|admin] [--quota N] [--expires-days N]
+  invite create EMAIL [--role user|developer|admin] [--expires-days N]
                                      invite an address; prints the sign-in URL to share
   invite list [--state all|open]     invites, newest first, with their state
   invite revoke INVITE_ID            close an open invite
-  user list                          accounts with role, quota and suspension
-  user set USER_ID|EMAIL [--role user|developer] [--quota N] [--suspend | --unsuspend]
+  user list                          accounts with role and suspension
+  user set USER_ID|EMAIL [--role user|developer] [--suspend | --unsuspend]
                                      change an account
   node list                          nodes (hosts) with state, online and capacity
   node create NAME --host-id HOST_ID add a node; prints its agent password once
   node rotate-secret NODE            replace a node's password (shown once)
   node set-state NODE active|draining|disabled
-  node set-pool NODE beta|owner|none
+  node set-pool NODE shared|owner|none
   place APP NODE | place APP --clear put an app on a node, or take it off
   usage show APP                     an app's S3 usage, limits and estimated cost
   usage limits APP [--requests-a N] [--requests-b N] [--bytes-out B] [--stored-bytes B] [--reset]

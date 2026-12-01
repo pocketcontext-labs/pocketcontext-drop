@@ -495,7 +495,7 @@ func ingestApps(app core.App, nodeID string, reports []dropapi.AppReport, now ti
 					return out, err
 				}
 				if deploymentID(fresh) == r.DeploymentID {
-					var release officialRelease
+					var release catalogRelease
 					if err := app.DB().NewQuery("SELECT * FROM drop_official_releases WHERE digest={:d}").Bind(dbx.Params{"d": digest}).One(&release); err != nil {
 						return out, err
 					}

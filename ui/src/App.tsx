@@ -2,7 +2,7 @@ import { closeOnBackdropClick } from "./dialog";
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { api, pb, type SignInOptions } from "./api";
 import UserDirectory from "./UserDirectory";
-import {CreateWorkspace,OfficialCatalog,OfficialReleases} from "./Official";
+import {CreateWorkspace,OfficialCatalog,OfficialReleases} from "./Catalog";
 import AdminNodes from "./AdminNodes";
 import Waitlist, {isWaitlistLeave, waitlistHash} from "./Waitlist";
 import AppPage from "./AppPage";

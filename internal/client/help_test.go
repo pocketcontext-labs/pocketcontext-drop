@@ -72,7 +72,7 @@ func TestDataHelpDocumentsShapes(t *testing.T) {
 		"app":    {`"apps"`, `"quota"`, `"app"`, `"secrets"`, `"deployment_bumped"`, "80", "quota_exceeded", "exit 4"},
 		"secret": {`"secret"`, `"secrets"`, "standard input", "never", "secrets_unavailable"},
 		"invite": {`"invite"`, `"sign_in_url"`, `"invites"`, "Drop emails admin invitations", "exit 4"},
-		"user":   {`"users"`, "app_quota", "suspended"},
+		"user":   {`"users"`, "role", "suspended"},
 		"op":     {"--idempotency-key", "exit 4", "docs/ops.md"},
 	} {
 		for _, want := range wants {

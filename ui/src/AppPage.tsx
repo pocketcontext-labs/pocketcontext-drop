@@ -1,4 +1,4 @@
-import { OfficialWorkspace, WorkspaceDetail } from "./Official";
+import { OfficialWorkspace, WorkspaceDetail } from "./Catalog";
 import { DeleteApp, DeletionStatus } from "./AppDeletion";
 import {
   useCallback,
@@ -810,7 +810,7 @@ function AppDetailPage({ id, tab, canDeployBinary }: { id: string; tab: AppTab; 
     setApp(next);
     setVersion((v) => v + 1);
   };
-  if(app?.official_product)return <OfficialWorkspace app={app} reload={()=>void load()}/>;
+  if(app?.product)return <OfficialWorkspace app={app} reload={()=>void load()}/>;
   if (app?.developer_private) return <WorkspaceDetail app={app} reload={() => void load()}>
     <details key={tab} className="panel workspace-tools" open={tab !== "overview"}>
       <summary>Developer tools</summary>

@@ -6,7 +6,7 @@ import {
   waitFor,
 } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
-import { CreateWorkspace, OfficialCatalog, OfficialReleases } from "./Official";
+import { CreateWorkspace, OfficialCatalog, OfficialReleases } from "./Catalog";
 import UserDirectory from "./UserDirectory";
 import DeleteSlider from "./DeleteSlider";
 import * as api from "./dropApi";
@@ -93,7 +93,6 @@ it("keeps the combined directory paginated and sends selected filters to the ser
         role: "admin",
         admin: true,
         owner: true,
-        app_quota: 3,
       }}
     />,
   );
@@ -201,10 +200,10 @@ it("selects the submitted revision for an admin build", async () => {
 it("invites an account directly as a developer", async () => {
   vi.spyOn(api, "op").mockResolvedValue({ users: [], total: 0 });
   const invite = vi.spyOn(api.dropApi, "createInvite").mockResolvedValue({
-    invite: { id: "inv000000000001", email: "dev@example.test", role: "developer", app_quota: 3, state: "open", invited_by: "owner", created: "", expires_at: "", used_by: "", used_at: "", revoked_at: "" },
+    invite: { id: "inv000000000001", email: "dev@example.test", role: "developer", state: "open", invited_by: "owner", created: "", expires_at: "", used_by: "", used_at: "", revoked_at: "" },
     sign_in_url: "https://drop.example.test/#/invite",
   });
-  render(<UserDirectory me={{ hosted: true, id: "owner", email: "admin@example.test", role: "admin", admin: true, owner: true, app_quota: 3 }} />);
+  render(<UserDirectory me={{ hosted: true, id: "owner", email: "admin@example.test", role: "admin", admin: true, owner: true }} />);
   fireEvent.click(screen.getByRole("button", { name: "Invite someone" }));
   fireEvent.change(screen.getByLabelText("Email"), { target: { value: "dev@example.test" } });
   fireEvent.change(screen.getByLabelText("Invitation role"), { target: { value: "developer" } });

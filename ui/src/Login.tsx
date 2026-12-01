@@ -6,7 +6,7 @@ import Waitlist, {
   waitlistVersion,
 } from "./Waitlist";
 import Brand from "./Brand";
-import { BetaLegalLinks } from "./BetaLegal";
+import { LegalLinks } from "./LegalLinks";
 import { message } from "./errors";
 import {
   clearLoginReturn,
@@ -209,7 +209,7 @@ export default function Login({
       } catch (error) {
         const code = (error as { response?: { code?: string } })?.response
           ?.code;
-        if (code === "terms_required" || code === "beta_activation_closed") {
+        if (code === "terms_required" || code === "activation_closed") {
           setLink(undefined);
           setError(
             code === "terms_required"
@@ -454,7 +454,7 @@ export default function Login({
       <section className="card" aria-labelledby="sign-in-title">
         <Brand />
         {body}
-        <BetaLegalLinks documents={documents} />
+        <LegalLinks documents={documents} />
         {error && (
           <p role="alert" className="error">
             {error}

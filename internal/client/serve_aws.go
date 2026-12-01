@@ -6,7 +6,6 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
-	"strings"
 	"time"
 
 	"github.com/pocketcontext-labs/pocketcontext-drop/internal/awsx"
@@ -95,23 +94,7 @@ func serveServices(a *args, listenAddr string, getenv func(string) string) (drop
 		}
 		s.RetentionGrace = grace
 	}
-	s.BetaLegal = dropserver.BetaLegal{TermsURL: getenv("DROP_TERMS_URL"), PrivacyURL: getenv("DROP_PRIVACY_URL"), TermsVersion: getenv("DROP_TERMS_VERSION")}
-	assigned := map[string]bool{}
-	for _, pool := range []struct {
-		variable string
-		nodes    *[]string
-	}{{"DROP_BETA_NODES", &s.BetaNodes}, {"DROP_BETA_OWNER_NODES", &s.BetaOwnerNodes}} {
-		if raw := getenv(pool.variable); raw != "" {
-			for _, entry := range strings.Split(raw, ",") {
-				name := strings.TrimSpace(entry)
-				if !dropapi.NodeNamePattern.MatchString(name) || assigned[name] {
-					return s, fail(2, "%s requires distinct node names, each in only one Beta pool", pool.variable)
-				}
-				assigned[name] = true
-				*pool.nodes = append(*pool.nodes, name)
-			}
-		}
-	}
+	s.LegalDocs = dropserver.LegalDocs{TermsURL: getenv("DROP_TERMS_URL"), PrivacyURL: getenv("DROP_PRIVACY_URL"), TermsVersion: getenv("DROP_TERMS_VERSION")}
 	if domain := getenv(EnvAppDomain); domain != "" {
 		if !dropserver.ValidAppDomain(domain) {
 			return s, fail(2, "%s must be a lower-case domain name such as apps.example.com", EnvAppDomain)

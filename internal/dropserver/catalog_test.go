@@ -18,18 +18,19 @@ import (
 
 // The isolated probe is replaced with its wire contract; every customer and
 // operator interaction below uses the hosted HTTP operations and upload routes.
-func TestOfficialWorkspaceLifecycle(t *testing.T) {
+func TestCatalogWorkspaceLifecycle(t *testing.T) {
 	sock := filepath.Join(t.TempDir(), "probe.sock")
 	ln, err := net.Listen("unix", sock)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer ln.Close()
-	h := droptest.NewHosted(t, droptest.Options{ProbeSocket: sock, BetaNodes: []string{"official-node"}})
+	h := droptest.NewHosted(t, droptest.Options{ProbeSocket: sock})
 	admin := h.Token(h.Owner())
 	_, alice := h.User("alice@example.test", "user")
 	_, bob := h.User("bob@example.test", "user")
 	node := h.MustOp(admin, "node.create", map[string]any{"name": "official-node", "host_id": hostA})
+	h.MustOp(admin, "node.set_pool", map[string]any{"node": "official-node", "pool": "shared"})
 	_, nodeToken := h.NodeLogin("official-node", node["password"].(string))
 	ready := reportOf(hostA)
 	ready["nibrunner"].(map[string]any)["allocatable"].(map[string]any)["vcpuCount"] = 8
@@ -98,7 +99,7 @@ func TestOfficialWorkspaceLifecycle(t *testing.T) {
 	atlas := stage("atlas", "1.0.0", 2)
 	publish(atlas, "")
 	wantError(t, h.Op(alice, "app.create", map[string]any{"name": "Legacy", "slug": "legacy"}), 400, dropapi.CodeUnknownOp)
-	wantError(t, h.Op(alice, "developer.create", map[string]any{"name": "Legacy", "slug": "legacy"}), 403, dropapi.CodeForbidden)
+	wantError(t, h.Op(alice, "developer.create", map[string]any{"name": "Legacy", "slug": "legacy"}), 400, dropapi.CodeUnknownOp)
 	create := func(user, product, name string) map[string]any {
 		t.Helper()
 		return appOf(t, h.MustOp(user, "catalog.install", map[string]any{"product": product, "name": name, "multiplier": 1}))
@@ -117,7 +118,7 @@ func TestOfficialWorkspaceLifecycle(t *testing.T) {
 		t.Fatal(resized)
 	}
 	a, b := create(alice, "atlas", "Research"), create(bob, "atlas", "Library")
-	if a["official_product"] != "atlas" || a["name"] != "Research" {
+	if a["product"] != "atlas" || a["name"] != "Research" {
 		t.Fatal(a)
 	}
 	wantError(t, h.Op(bob, "app.resize", map[string]any{"app": a["id"], "multiplier": 2}), 404, dropapi.CodeNotFound)
@@ -161,17 +162,17 @@ func TestOfficialWorkspaceLifecycle(t *testing.T) {
 	if actual := appOf(t, h.MustOp(alice, "app.get", map[string]any{"app": a["id"]})); actual["installed_version"] != "1.1.0" {
 		t.Fatal(actual)
 	}
-	if appOf(t, h.MustOp(bob, "app.get", map[string]any{"app": b["id"]}))["beta_sha256"] != atlas {
+	if appOf(t, h.MustOp(bob, "app.get", map[string]any{"app": b["id"]}))["target_sha256"] != atlas {
 		t.Fatal("other owner's selection changed")
 	}
-	if third := create(bob, "atlas", "New library"); third["beta_sha256"] != newVersion {
+	if third := create(bob, "atlas", "New library"); third["target_sha256"] != newVersion {
 		t.Fatal(third)
 	}
 	ref := map[string]any{"sha256": newVersion}
 	wantError(t, h.Op(alice, "catalog.archive", ref), 403, dropapi.CodeForbidden)
 	h.MustOp(admin, "catalog.archive", ref)
 	wantError(t, h.Op(admin, "catalog.publish", ref), 409, "release_archived")
-	if actual := appOf(t, h.MustOp(alice, "app.get", map[string]any{"app": a["id"]})); actual["installed_version"] != "1.1.0" || actual["beta_sha256"] != newVersion {
+	if actual := appOf(t, h.MustOp(alice, "app.get", map[string]any{"app": a["id"]})); actual["installed_version"] != "1.1.0" || actual["target_sha256"] != newVersion {
 		t.Fatal("archive changed an installed executable", actual)
 	}
 	for _, rr := range h.MustOp(alice, "catalog.list", nil)["releases"].([]any) {
@@ -196,10 +197,10 @@ func TestOfficialWorkspaceLifecycle(t *testing.T) {
 		}
 	}
 	choose["allow_archived"] = true
-	if pinned := appOf(t, h.MustOp(eve, "catalog.install", choose)); pinned["beta_sha256"] != newVersion {
+	if pinned := appOf(t, h.MustOp(eve, "catalog.install", choose)); pinned["target_sha256"] != newVersion {
 		t.Fatal(pinned)
 	}
-	if fallback := create(eve, "atlas", "Default version"); fallback["beta_sha256"] != atlas {
+	if fallback := create(eve, "atlas", "Default version"); fallback["target_sha256"] != atlas {
 		t.Fatal(fallback)
 	}
 	thirdProduct := "a-completely-new-app"
@@ -219,7 +220,7 @@ func TestOfficialWorkspaceLifecycle(t *testing.T) {
 	wantError(t, h.Op(admin, "catalog.publish", ref), 409, "prefix_assigned")
 	h.MustOp(admin, "catalog.publish", map[string]any{"sha256": thirdDigest})
 	thirdApp := appOf(t, h.MustOp(bob, "catalog.install", map[string]any{"product": thirdProduct, "name": "New app type", "multiplier": 4}))
-	if !strings.HasPrefix(thirdApp["slug"].(string), "notes-") || thirdApp["official_product"] != thirdProduct {
+	if !strings.HasPrefix(thirdApp["slug"].(string), "notes-") || thirdApp["product"] != thirdProduct {
 		t.Fatal(thirdApp)
 	}
 	// A release with no selected upgrade sources is available for new apps only.
@@ -238,7 +239,7 @@ func TestOfficialWorkspaceLifecycle(t *testing.T) {
 	})
 }
 
-func TestOfficialCatalogEmptyActivation(t *testing.T) {
+func TestCatalogEmptyActivation(t *testing.T) {
 	sock := filepath.Join(t.TempDir(), "probe.sock")
 	ln, err := net.Listen("unix", sock)
 	if err != nil {
@@ -274,8 +275,8 @@ func TestOfficialCatalogEmptyActivation(t *testing.T) {
 		if err := json.Unmarshal(meResp.Body.Bytes(), &me); err != nil {
 			t.Fatal(err)
 		}
-		if !me.OfficialCatalog || !me.ReleaseSelection {
-			t.Fatalf("GET %s: expected official_catalog=true and release_selection=true, got %+v", dropapi.MeRoute, me)
+		if !me.Hosted || me.ID == "" {
+			t.Fatalf("GET %s: expected hosted me, got %+v", dropapi.MeRoute, me)
 		}
 	}
 
@@ -300,14 +301,14 @@ func TestOfficialCatalogEmptyActivation(t *testing.T) {
 	}
 	wantError(t, h.Op(alice, "catalog.install", map[string]any{"product": "crew", "name": "Workspace", "multiplier": 1}), http.StatusConflict, "release_unavailable")
 	wantError(t, h.Op(alice, "app.create", map[string]any{"name": "Legacy3", "slug": "legacy-3"}), http.StatusBadRequest, dropapi.CodeUnknownOp)
-	wantError(t, h.Op(alice, "developer.create", map[string]any{"name": "Legacy3", "slug": "legacy-3"}), http.StatusForbidden, dropapi.CodeForbidden)
+	wantError(t, h.Op(alice, "developer.create", map[string]any{"name": "Legacy3", "slug": "legacy-3"}), http.StatusBadRequest, dropapi.CodeUnknownOp)
 
 	// developer.submit remains available to developer accounts on an empty catalog.
 	const commitURL = "https://github.com/example/product/commit/0123456789abcdef0123456789abcdef01234567"
 	h.MustOp(dev, "developer.submit", map[string]string{"commit_url": commitURL})
 
 	// b) Restart persistence on the same database.
-	h.MustOp(admin, "node.set_pool", map[string]any{"node": "official-node", "pool": "beta"})
+	h.MustOp(admin, "node.set_pool", map[string]any{"node": "official-node", "pool": "shared"})
 	snapshot := filepath.Join(t.TempDir(), "drop.db")
 	h.Snapshot(snapshot)
 	restarted := droptest.NewHosted(t, droptest.Options{
@@ -376,7 +377,7 @@ func TestOfficialCatalogEmptyActivation(t *testing.T) {
 		"name":       "First Workspace",
 		"multiplier": 1,
 	}))
-	if installed["official_product"] != "crew" || installed["beta_sha256"] != digest {
+	if installed["product"] != "crew" || installed["target_sha256"] != digest {
 		t.Fatalf("post-publish catalog.install: %v", installed)
 	}
 }

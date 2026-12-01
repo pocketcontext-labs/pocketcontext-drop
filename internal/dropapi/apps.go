@@ -42,16 +42,13 @@ type App struct {
 	DiskResizeSupported bool                 `json:"disk_resize_supported,omitempty"`
 	PrivateTiered       bool                 `json:"private_tiered,omitempty"`
 	DeveloperPrivate    bool                 `json:"developer_private,omitempty"`
-	MinimumMultiplier   int                  `json:"minimum_multiplier,omitempty"`
-	InstalledVersion    string               `json:"installed_version,omitempty"`
-	OfficialProduct     string               `json:"official_product,omitempty"`
-	GenericBeta         bool                 `json:"generic_beta,omitempty"`
-	BetaSHA256          string               `json:"beta_sha256,omitempty"`
-	BetaManaged         bool                 `json:"beta_managed,omitempty"`
-	Kind                string               `json:"kind"`
-	CrewOwnerEmail      string               `json:"crew_owner_email,omitempty"`
-	SignInEmailEnabled  bool                 `json:"sign_in_email_enabled"`
-	CrewFreshEnrollment bool                 `json:"crew_fresh_enrollment,omitempty"`
+	MinimumMultiplier  int    `json:"minimum_multiplier,omitempty"`
+	InstalledVersion   string `json:"installed_version,omitempty"`
+	Product            string `json:"product,omitempty"`
+	TargetSHA256       string `json:"target_sha256,omitempty"`
+	Kind               string `json:"kind"`
+	CrewOwnerEmail     string `json:"crew_owner_email,omitempty"`
+	SignInEmailEnabled bool   `json:"sign_in_email_enabled"`
 	// ReplicaSyncInterval is a Crew app's Litestream sync interval ("10s");
 	// empty on ordinary apps and on Crew apps that keep the guest's default.
 	ReplicaSyncInterval string `json:"replica_sync_interval,omitempty"`
@@ -203,7 +200,6 @@ type AppSetInput struct {
 	HealthKind     *string    `json:"health_kind,omitempty"`
 	HealthPath     *string    `json:"health_path,omitempty"`
 
-	FinishEnrollment   bool  `json:"finish_enrollment,omitempty"`
 	SignInEmailEnabled *bool `json:"sign_in_email_enabled,omitempty"`
 	// ReplicaSyncInterval is a Crew app's Litestream sync interval, a Go
 	// duration of whole seconds from "1s" to "300s" (default "10s"), handed

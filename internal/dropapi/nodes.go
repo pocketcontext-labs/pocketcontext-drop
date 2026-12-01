@@ -26,12 +26,12 @@ var HostIDPattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_-]{0,62}$`)
 // writes it in the tunnel's credentials file.
 var TunnelIDPattern = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`)
 
-// Placement pools. Drop Beta places new apps on active nodes in the beta
+// Placement pools. Drop places new apps on active nodes in the shared
 // pool; the instance owner's own apps try the owner pool first. A node in no
 // pool takes only explicit placement.set.
 const (
-	PoolBeta  = "beta"
-	PoolOwner = "owner"
+	PoolShared = "shared"
+	PoolOwner  = "owner"
 )
 
 // NodePasswordLength is the length of a generated node password.
@@ -106,7 +106,7 @@ type NodeSetStateInput struct {
 	State string `json:"state"`
 }
 
-// NodeSetPoolInput puts a node in a placement pool (beta or owner) or, with
+// NodeSetPoolInput puts a node in a placement pool (shared or owner) or, with
 // an empty pool, takes it out of automatic placement. Placed apps stay.
 type NodeSetPoolInput struct {
 	Node string `json:"node"`

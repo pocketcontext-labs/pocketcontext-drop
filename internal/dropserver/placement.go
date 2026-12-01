@@ -9,18 +9,9 @@ import (
 )
 
 // Each unit buys 256 MiB, 2 GiB of disk and one quarter of a core.
-var crewBetaSizes = []int{1, 2, 3, 4, 5, 6, 7, 8}
+var resourceMultipliers = []int{1, 2, 3, 4, 5, 6, 7, 8}
 
-func suggestedCrewSize(m dropapi.BetaManifest) int {
-	for _, size := range crewBetaSizes {
-		if size >= m.Minimum.CPUQuarters && size*256 >= m.Minimum.MemoryMiB && size*2048 >= m.Minimum.DiskMiB {
-			return size
-		}
-	}
-	return crewBetaSizes[len(crewBetaSizes)-1]
-}
-
-func storageNeedsCredits(app core.App, owner string, m dropapi.BetaManifest) (bool, error) {
+func storageNeedsCredits(app core.App, owner string, m dropapi.AppManifest) (bool, error) {
 	if !slices.Contains(m.Requires, "s3_replica") {
 		return false, nil
 	}
@@ -28,7 +19,7 @@ func storageNeedsCredits(app core.App, owner string, m dropapi.BetaManifest) (bo
 	return wallet.Balance <= 0, err
 }
 
-func allowRequiredStorage(app core.App, owner string, m dropapi.BetaManifest) error {
+func allowRequiredStorage(app core.App, owner string, m dropapi.AppManifest) error {
 	needs, err := storageNeedsCredits(app, owner, m)
 	if err != nil {
 		return err
@@ -39,35 +30,21 @@ func allowRequiredStorage(app core.App, owner string, m dropapi.BetaManifest) er
 	return nil
 }
 
-func allowBetaRelease(app core.App, owner, digest string) error {
-	m, err := betaRelease(app, digest)
+func allowApprovedRelease(app core.App, owner, digest string) error {
+	m, err := approvedManifest(app, digest)
 	if err != nil {
 		return err
 	}
 	return allowRequiredStorage(app, owner, m)
 }
 
-func betaCapacityError() error {
-	return Conflict("beta_no_capacity", "There is no capacity for this deployment right now. Retry this app in a few minutes.")
+func noCapacityError() error {
+	return Conflict("no_capacity", "There is no capacity for this deployment right now. Retry this app in a few minutes.")
 }
 
-// placementPools are the nodes Drop Beta may place new apps on: the nodes
-// whose pool field is beta or owner, by name, after the deprecated
-// DROP_BETA_NODES and DROP_BETA_OWNER_NODES lists. A node keeps its first
-// pool when it appears in both places.
-func placementPools(app core.App) (beta, owner []string, err error) {
-	services := servicesOf(app)
-	seen := map[string]bool{}
-	add := func(list *[]string, names ...string) {
-		for _, name := range names {
-			if !seen[name] {
-				seen[name] = true
-				*list = append(*list, name)
-			}
-		}
-	}
-	add(&beta, services.BetaNodes...)
-	add(&owner, services.BetaOwnerNodes...)
+// placementPools returns the nodes eligible for automatic placement: nodes
+// whose pool field is shared or owner, ordered by name.
+func placementPools(app core.App) (shared, owner []string, err error) {
 	var rows []struct {
 		Name string `db:"name"`
 		Pool string `db:"pool"`
@@ -77,24 +54,24 @@ func placementPools(app core.App) (beta, owner []string, err error) {
 	}
 	for _, r := range rows {
 		if r.Pool == dropapi.PoolOwner {
-			add(&owner, r.Name)
-		} else {
-			add(&beta, r.Name)
+			owner = append(owner, r.Name)
+		} else if r.Pool == dropapi.PoolShared {
+			shared = append(shared, r.Name)
 		}
 	}
-	return beta, owner, nil
+	return shared, owner, nil
 }
 
-func betaPlacement(c *Ctx, a *core.Record) error {
+func placeApp(c *Ctx, a *core.Record) error {
 	p, err := placementOf(c.App, a.Id)
 	if err != nil {
 		return err
 	}
-	beta, owner, err := placementPools(c.App)
+	shared, owner, err := placementPools(c.App)
 	if err != nil {
 		return err
 	}
-	names := beta
+	names := shared
 	if c.Owner && c.Auth.Id == a.GetString("owner") {
 		names = slices.Concat(owner, names)
 	}
@@ -115,7 +92,7 @@ func betaPlacement(c *Ctx, a *core.Record) error {
 		if a.GetBool("developer_private") && versions[dropapi.CustomPublicIngress] != true {
 			continue
 		}
-		if betaFractionalQuota(a) != 0 && versions["cpuQuarterQuota"] != true {
+		if fractionalQuota(a) != 0 && versions["cpuQuarterQuota"] != true {
 			continue
 		}
 		cpu, mem := allocatable(node)
@@ -152,14 +129,14 @@ func betaPlacement(c *Ctx, a *core.Record) error {
 		}
 	}
 	if best == nil {
-		return betaCapacityError()
+		return noCapacityError()
 	}
 	_, err = placementSet(c, &dropapi.PlacementSetInput{App: a.Id, Node: best.Id})
 	return err
 }
 
 // Whole-core configurations can also run on older nodes.
-func betaFractionalQuota(a *core.Record) int {
+func fractionalQuota(a *core.Record) int {
 	units := a.GetInt("memory_mib") / 256
 	if (a.GetString("beta_digest") != "" || a.GetBool("private_tiered")) && units%4 != 0 {
 		return units
@@ -167,7 +144,7 @@ func betaFractionalQuota(a *core.Record) int {
 	return 0
 }
 
-func manifestWorkspaceRuntime(m dropapi.BetaManifest) (string, runtimeFeatures) {
+func manifestWorkspaceRuntime(m dropapi.AppManifest) (string, runtimeFeatures) {
 	features := slices.Concat(m.Requires, m.Optional)
 	runtime := runtimeFeatures{tieredDisk: true, storage: slices.Contains(features, "s3_replica"), signInEmail: slices.Contains(features, "sign_in_email"), ownerEmail: slices.Contains(features, "verified_owner_email")}
 	kind := "ordinary"

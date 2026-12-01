@@ -6,7 +6,7 @@ import { dropApi, type DropNode, type Me } from "./dropApi";
 
 const token = `synthetic.${btoa(JSON.stringify({ exp: 4102444800 }))}.signature`;
 const user = { id: "user00000000001", collectionId: "_pb_users_auth_", collectionName: "users", email: "owner@example.test" };
-const member: Me = { id: user.id, email: user.email, role: "user", admin: false, owner: false, app_quota: 3 };
+const member: Me = { id: user.id, email: user.email, role: "user", admin: false, owner: false };
 const node: DropNode = {
   id: "node00000000001", name: "walter-aws", host_id: "host-0001", ec2_instance_id: "", private_ip: "", state: "active",
   desired_seq: 3, online: true, last_heartbeat: "2026-11-20T10:00:00Z", last_report_at: "", host_state: "ready",
@@ -70,4 +70,15 @@ it("shows the concurrent VM count from the hour of highest measured memory", asy
   fireEvent.click(screen.getByText("View data"));
   expect(screen.getByRole("cell", { name: "700 MiB" })).toBeVisible();
   expect(screen.getByRole("cell", { name: "950 MiB" })).toBeVisible();
+});
+
+it("updates a node's placement pool to shared", async () => {
+  vi.spyOn(dropApi, "me").mockResolvedValue({ ...member, role: "admin", admin: true });
+  vi.spyOn(dropApi, "listNodes").mockResolvedValue([node]);
+  const setPool = vi.spyOn(dropApi, "setNodePool").mockResolvedValue({ ...node, pool: "shared" });
+  render(<App />);
+  const pool = await screen.findByLabelText("Pool");
+  expect(screen.getByRole("option", { name: "Shared" })).toHaveValue("shared");
+  fireEvent.change(pool, { target: { value: "shared" } });
+  expect(setPool).toHaveBeenCalledWith(node.id, "shared");
 });

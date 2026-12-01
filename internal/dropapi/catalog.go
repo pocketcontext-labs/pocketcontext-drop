@@ -4,13 +4,13 @@ type CommitSubmission struct {
 	CommitURL string `json:"commit_url"`
 }
 
-type OfficialPublish struct {
+type CatalogPublish struct {
 	UpgradeFrom []string `json:"upgrade_from,omitempty"`
 	SHA256      string   `json:"sha256"`
 	Prefix      string   `json:"prefix,omitempty"`
 }
 
-type OfficialUpload struct {
+type CatalogUpload struct {
 	CommitURL string `json:"commit_url"`
 	Product   string `json:"product"`
 	Version   string `json:"version"`
