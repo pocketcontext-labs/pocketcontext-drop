@@ -410,3 +410,20 @@ it("accepts a commit without a deployed app",async()=>{
   fireEvent.click(screen.getByRole("button",{name:"Submit for catalog review"}));
   await vi.waitFor(()=>expect(submit).toHaveBeenCalledWith("developer.submit",{commit_url:url}));
 });
+
+it("opens a registered official workspace through Drop sign-in and keeps the direct address", async () => {
+  vi.spyOn(dropApi, "getApp").mockResolvedValue({
+    app: {
+      ...app,
+      product: "crew",
+      env: { POCKETCONTEXT_IDENTITY_LOGIN: JSON.stringify({ issuer: location.origin }) },
+    },
+    secrets: [],
+  });
+  history.replaceState(null, "", `/#/apps/${id}`);
+  render(<App />);
+  expect(await screen.findByRole("link", { name: "Open app" }))
+    .toHaveAttribute("href", "https://" + app.hostname + "/api/drop/sign-in");
+  expect(screen.getByRole("link", { name: "https://" + app.hostname }))
+    .toHaveAttribute("href", "https://" + app.hostname);
+});

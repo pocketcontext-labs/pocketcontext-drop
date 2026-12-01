@@ -3,7 +3,7 @@ import RuntimeState from "./RuntimeState";
 import OpenArrow from "./OpenArrow";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api } from "./api";
-import { appURL } from "./AppAddress";
+import { appOpenURL, appURL } from "./AppAddress";
 import CopyButton from "./CopyButton";
 import { op, dropApi, type App } from "./dropApi";
 import { message } from "./errors";
@@ -147,7 +147,7 @@ export default function Apps({ developer = false }: { developer?: boolean }) {
               </div>
               {url && <div className="dashboard-actions">
                 <CopyButton text={url} icon label="Copy app URL" />
-                <a className="button secondary" href={url} target="_blank" rel="noreferrer">Open <OpenArrow /></a>
+                <a className="button secondary" href={appOpenURL(app)} target="_blank" rel="noreferrer">Open <OpenArrow /></a>
               </div>}
             </li>;
           })}

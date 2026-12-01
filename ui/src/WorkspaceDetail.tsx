@@ -3,7 +3,7 @@ import { AppBackupSetting } from "./Backups";
 import { op, type App } from "./dropApi";
 import { message } from "./errors";
 import { RuntimeBadge, useRuntimeStatus } from "./RuntimeState";
-import AppAddress, { appURL } from "./AppAddress";
+import AppAddress, { appOpenURL, appURL } from "./AppAddress";
 import OpenArrow from "./OpenArrow";
 import { DeleteApp } from "./AppDeletion";
 import { productName, Size, useCatalog, type Published } from "./Catalog";
@@ -69,7 +69,7 @@ export function WorkspaceDetail({
             {app.developer_private && <span className="custom-app-label">Custom</span>}
           </div>
           {appURL(app.hostname) && (
-            <a className="button primary" href={appURL(app.hostname)} target="_blank" rel="noreferrer">
+            <a className="button primary" href={appOpenURL(app)} target="_blank" rel="noreferrer">
               Open app <OpenArrow />
             </a>
           )}
