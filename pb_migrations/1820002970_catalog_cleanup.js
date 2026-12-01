@@ -7,5 +7,6 @@ migrate((app) => {
   run("UPDATE nodes SET pool='shared' WHERE pool='beta'");
   run("DROP TABLE IF EXISTS drop_official_config");
   run("DROP TABLE IF EXISTS drop_manifest_uploads");
+  run("DROP TABLE IF EXISTS drop_official_rehearsals");
   run("DROP TABLE IF EXISTS drop_legacy_catalog_releases");
 }, () => { throw new Error("Restore the database backup to roll back."); });
