@@ -56,6 +56,7 @@ Each hosted account has one role. Users deploy approved catalog releases and man
 | `invite.revoke` | admin | `{invite}` | `{invite}` |
 | `app.list` | user | `{all?, archived?, include_archived?, limit?, offset?}` | `{apps, has_more, quota}`, newest first |
 | `app.get` | user | `{app}` | `{app, secrets}` |
+| `identity.authorize` | user | `{client_id, redirect_uri, code_challenge, nonce}` | `{code}`, for a configured official workspace owned by the caller |
 | `app.set` | user | `{app, name?, sign_in_email_enabled?, replica_sync_interval?, desired_state?, idle_timeout_ms?, vcpu?, memory_mib?, disk_mib?, http_port?, hook_port?, executable_name?, args?, env?: {set?, unset?}, health_kind?, health_path?}` | `{app, deployment_bumped}` |
 | `app.start`, `app.stop` | user | `{app}` | `{app}` |
 | `app.archive`, `app.restore` | user | `{app}` | `{app}` |

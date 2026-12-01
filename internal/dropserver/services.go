@@ -12,6 +12,7 @@ import (
 	"github.com/pocketcontext-labs/pocketcontext-drop/internal/awsx"
 	"github.com/pocketcontext-labs/pocketcontext-drop/internal/dnsx"
 	"github.com/pocketcontext-labs/pocketcontext-drop/internal/dropapi"
+	"github.com/pocketcontext-labs/pocketcontext-drop/internal/guestlogin"
 	"github.com/pocketcontext-labs/pocketcontext-drop/internal/replica"
 )
 
@@ -21,6 +22,7 @@ import (
 // awsx.SecretWriter (Put and Delete), never a reader, so no operation can
 // read a value back (TestServerNeverReadsSecrets keeps it that way).
 type Services struct {
+	GuestIdentity        *guestlogin.Issuer
 	OfflineRetentionDays int64
 	RetentionGrace       time.Duration
 	// Secrets stores app secret values in SSM, or a fake; nil means this

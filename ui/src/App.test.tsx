@@ -281,3 +281,31 @@ it("shows the email login form directly at root on hosted origins", async () => 
   expect(await screen.findByRole("heading", { name: "Log in to Drop" })).toBeVisible();
   expect(screen.queryByText("Deploy your PocketContext app")).toBeNull();
 });
+
+it("uses the current Drop session to authorize a workspace callback", async () => {
+  const challenge = "a".repeat(43);
+  const nonce = "b".repeat(43);
+  const state = "c".repeat(43);
+  const redirect = "https://guest.example.test/";
+  const query = new URLSearchParams({
+    response_type: "code", response_mode: "fragment", scope: "openid",
+    code_challenge_method: "S256", code_challenge: challenge,
+    client_id: "app000000000001", redirect_uri: redirect, nonce, state,
+  });
+  history.replaceState(null, "", "/?" + query);
+  pb.authStore.save(token, user);
+  vi.spyOn(api, "refreshSession").mockResolvedValue();
+  const send = vi.spyOn(pb, "send").mockResolvedValue({ result: { code: "synthetic-code" } });
+  const navigate = vi.spyOn(browserNavigation, "replace").mockImplementation(() => {});
+  render(<App />);
+  const submit = await screen.findByRole("button", { name: "Continue with Drop" });
+  await act(async () => fireEvent.click(submit));
+  expect(send).toHaveBeenCalledWith("/api/drop/op", {
+    method: "POST",
+    body: {
+      op: "identity.authorize",
+      input: { client_id: "app000000000001", redirect_uri: redirect, code_challenge: challenge, nonce },
+    },
+  });
+  expect(navigate).toHaveBeenCalledWith(redirect + "#code=synthetic-code&state=" + state);
+});

@@ -21,7 +21,7 @@ func Hooks() appserver.Hooks {
 		PreRegister: func(app core.App, _ *appserver.Project, opts appserver.ServeOptions) error {
 			rememberAccounts(app, opts)
 			takeServices(app)
-			return nil
+			return configureGuestIdentity(app, opts.HTTPSDomain)
 		},
 		Register: func(app core.App, ctx appserver.RegisterContext) error {
 			// Litestream follows the private working database, not the project file.
@@ -38,6 +38,7 @@ func Hooks() appserver.Hooks {
 				registerUploadRoute(e)
 				registerAgentRoutes(e)
 				registerBackupRoutes(e)
+				registerGuestIdentityRoutes(e)
 				return e.Next()
 			})
 			return nil

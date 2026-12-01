@@ -9,6 +9,7 @@ export const OPS = [
   "backup.configure",
   "backup.create",
   "backup.restore",
+  "identity.authorize",
   "catalog.list",
   "catalog.upload",
   "catalog.archive",

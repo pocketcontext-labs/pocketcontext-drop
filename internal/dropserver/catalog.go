@@ -283,11 +283,19 @@ func installCatalogRelease(c *Ctx, a *core.Record, r catalogRelease) (any, error
 	if a.GetString("beta_digest") != "" {
 		a.Set("beta_digest", r.Digest)
 	}
+	identityChanged, err := applyGuestIdentityConfiguration(c.App, a)
+	if err != nil {
+		return nil, err
+	}
 	bumped, err := setCurrentRelease(c.App, a, release)
 	if err != nil {
 		return nil, err
 	}
-	if !bumped {
+	if !bumped && identityChanged {
+		if err := bumpDeployment(c.App, a); err != nil {
+			return nil, err
+		}
+	} else if !bumped {
 		raw, err := appStatus(c, &dropapi.StatusInput{App: a.Id})
 		if err != nil {
 			return nil, err

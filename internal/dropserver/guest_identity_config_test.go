@@ -1,0 +1,64 @@
+package dropserver
+
+import (
+	"crypto/rand"
+	"crypto/rsa"
+	"encoding/json"
+	"testing"
+
+	"ganigeorgiev.com/pocketbase/pocketbase/core"
+
+	"github.com/pocketcontext-labs/pocketcontext-drop/internal/guestlogin"
+)
+
+func TestGuestIdentityConfigurationFollowsRegistration(t *testing.T) {
+	app := core.NewBaseApp(core.BaseAppConfig{DataDir: t.TempDir()})
+	collection := core.NewBaseCollection("apps")
+	collection.Fields.Add(
+		&core.TextField{Name: "hostname"},
+		&core.TextField{Name: "owner"},
+		&core.JSONField{Name: "env"},
+	)
+	record := core.NewRecord(collection)
+	record.Id = "app000000000001"
+	record.Set("owner", "owner0000000001")
+	record.Set("hostname", "guest.example.test")
+	record.Set("env", map[string]string{"PORT": "8080"})
+	key, err := rsa.GenerateKey(rand.Reader, 2048)
+	if err != nil {
+		t.Fatal(err)
+	}
+	issuer, err := NewGuestIdentityIssuer(app, "https://issuer.example.test", "active", key, []guestlogin.Client{{
+		ID: record.Id, RedirectURI: "https://guest.example.test/",
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	SetServices(app, Services{GuestIdentity: issuer})
+
+	checkChange := func(want bool) {
+		t.Helper()
+		got, err := applyGuestIdentityConfiguration(app, record)
+		if got != want || err != nil {
+			t.Fatalf("configuration changed=%t, want %t: %v", got, want, err)
+		}
+	}
+	const name = "POCKETCONTEXT_IDENTITY_LOGIN"
+	checkChange(true)
+	env := appEnv(record)
+	var config map[string]string
+	if err := json.Unmarshal([]byte(env[name]), &config); err != nil {
+		t.Fatal(err)
+	}
+	if env["PORT"] != "8080" || config["subject"] != record.GetString("owner") ||
+		config["issuer"] != "https://issuer.example.test" || config["public_key"] == "" || config["private_key"] != "" {
+		t.Fatal("unexpected guest configuration")
+	}
+	checkChange(false)
+	SetServices(app, Services{})
+	checkChange(true)
+	if env := appEnv(record); len(env) != 1 || env["PORT"] != "8080" {
+		t.Fatal("disabling sign-in did not restore the original environment")
+	}
+	checkChange(false)
+}

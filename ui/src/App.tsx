@@ -14,6 +14,7 @@ import Backups from "./Backups";
 import Connect from "./Connect";
 import { dropApi, type Me } from "./dropApi";
 import Login from "./Login";
+import WorkspaceSignIn, { workspaceSignInRequest } from "./WorkspaceSignIn";
 import { LegalDocument, publishedLegalDocument } from "./LegalDocument";
 import {
   appRouteFromHash,
@@ -381,6 +382,9 @@ export default function App() {
     );
   if (!signedIn)
     return <SignInGate options={options} hash={hash} />;
+  const workspaceRequest = workspaceSignInRequest(new URLSearchParams(location.search));
+  if (workspaceRequest && !oauthTarget)
+    return <Status><WorkspaceSignIn key={signedIn} request={workspaceRequest} account={signedIn} /></Status>;
   if (oauthTarget)
     return (
       <Status>

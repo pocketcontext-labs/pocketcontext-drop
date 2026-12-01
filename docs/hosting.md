@@ -22,6 +22,22 @@ Visitors can also join the waitlist from the sign-in form or its inbox screen. A
 
 The reader asks for an email address and sends a sign-in email with a six-digit code and a link. The code is bound to the browser or home-screen app that asked for it, works for 15 minutes and once (shared with the link), and five wrong codes end the request. The link (`/#/login?otpId=…&otp=…`) asks to confirm before it signs in, so a mail scanner cannot spend it. Every request answers the same way whether or not an email was sent, takes at least 250 ms, and is rate-limited per client address, per address and per instance. Password sign-in, `/bundle/login` and `/api/bundle/redeem` answer 404 on the hosted origin.
 
+## Workspace sign-in pilot
+
+Set `DROP_GUEST_IDENTITY_FILE` only on the pilot control plane. The file is
+private to the service account and contains one PKCS#8 RSA private key
+(`private_key`), its identifier (`key_id`), and a `clients` array of exact
+`{id, redirect_uri}` pairs. Each ID is a Drop app record ID and each callback
+is the corresponding workspace's HTTPS root URL. Register only the selected
+official Crew and Atlas workspaces.
+
+Install or reapply the approved release on each selected workspace after
+configuring the issuer. The catalog operation adds the public verification
+configuration to the deployment. Reapply the same release after removing the
+registration to remove the guest option. Drop checks current ownership when
+issuing and redeeming a code. The workspace creates its own local session and
+continues to deliver email codes through its node when the issuer is offline.
+
 ## What is public
 
 The hosted origin answers only the allowlist in `internal/droppolicy/routes.go` (golden table `internal/droppolicy/testdata/public_routes.json`): the reader, `POST /api/drop/op` and `GET /api/drop/me` ([Operations](ops.md)), `PUT /api/drop/upload/<token>` for a 32-character token (one-time release uploads, anonymous but scoped to one link; [Operations](ops.md#releases)), record reads of `apps`, `invites` and `events` (their rules decide who sees what), realtime and session renewal, the node agent's routes (`POST /api/collections/nodes/auth-with-password` and `auth-refresh`, `GET /api/drop/agent/desired`, `POST /api/drop/agent/report`; node tokens only, [Agent API](agent-api.md)), plus the routes core adds: the sign-in email routes, `/up` (for health checks, on any Host) and, with `--mcp`, `/mcp`, `/oauth/*` and `/.well-known/*`. Everything else answers 404, including the SQL and search reads (`/api/context/*`, which read whole tables and stay local), every record write, `/api/batch`, `/api/files/*`, `/_/` and all local administration. Requests for any Host other than `--domain` are refused.
