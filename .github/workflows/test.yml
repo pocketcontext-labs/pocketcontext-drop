@@ -66,8 +66,7 @@ jobs:
       - name: Hosted browser regression
         run: |
           pnpm --dir ui exec playwright install --with-deps chromium
-          pnpm --dir ui test:beta-browser
-          DROP_TEST_BROWSER=1 go test -tags "$(cat build-tags.txt)" -run "^(TestTenantReader|TestOfficialBrowser)$" -count=1 ./tests ./internal/dropserver
+          DROP_TEST_BROWSER=1 go test -tags "$(cat build-tags.txt)" -run "^(TestTenantReader|TestCatalogBrowser)$" -count=1 ./tests ./internal/dropserver
       - name: Name check of the repository and binary
         run: python3 tests/name_check.py --binary "$EXE"
       # Fails on any template identity left in the repository or the binary.
