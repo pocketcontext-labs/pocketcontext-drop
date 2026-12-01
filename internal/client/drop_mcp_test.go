@@ -889,4 +889,31 @@ func TestOfficialUserAppControls(t *testing.T) {
 	if _, ok := catalog["products"].([]any); !ok || len(catalog) != 1 {
 		t.Fatalf("official user catalog: %v", catalog)
 	}
+	admin := h.Token(h.Owner())
+	link := h.MustOp(admin, "catalog.upload", map[string]any{
+		"product": "demo", "version": "1.0.0",
+		"commit_url": "https://github.com/example/demo/commit/" + strings.Repeat("a", 40),
+	})
+	upload := h.Upload(link["path"].(string), droptest.ELF(4096, 51))
+	if upload.Code != http.StatusOK {
+		t.Fatalf("catalog fixture upload: %d %s", upload.Code, upload.Body)
+	}
+	var candidate struct {
+		SHA256 string `json:"sha256"`
+	}
+	if err := json.Unmarshal(upload.Body.Bytes(), &candidate); err != nil {
+		t.Fatal(err)
+	}
+	h.MustOp(admin, "catalog.publish", map[string]any{"sha256": candidate.SHA256, "prefix": "demo"})
+	installed := mustTool(t, h, bearer, "drop_write", map[string]any{
+		"op": "catalog.install", "input": map[string]any{"product": "demo", "name": "Manifest default"},
+	})
+	id, ok := dig(installed, "result", "app", "id").(string)
+	if !ok {
+		t.Fatalf("installed app: %v", installed)
+	}
+	app := h.MustOp(session, "app.get", map[string]any{"app": id})["app"]
+	if dig(app, "memory_mib") != float64(256) || dig(app, "disk_mib") != float64(2048) {
+		t.Fatalf("MCP installation did not use the release manifest: %v", app)
+	}
 }
