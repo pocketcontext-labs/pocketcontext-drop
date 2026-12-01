@@ -631,6 +631,111 @@
  },
  {
   "method": "DELETE",
+  "path": "/.well-known/openid-configuration",
+  "allow": false
+ },
+ {
+  "method": "GET",
+  "path": "/.well-known/openid-configuration",
+  "allow": true
+ },
+ {
+  "method": "HEAD",
+  "path": "/.well-known/openid-configuration",
+  "allow": false
+ },
+ {
+  "method": "OPTIONS",
+  "path": "/.well-known/openid-configuration",
+  "allow": false
+ },
+ {
+  "method": "PATCH",
+  "path": "/.well-known/openid-configuration",
+  "allow": false
+ },
+ {
+  "method": "POST",
+  "path": "/.well-known/openid-configuration",
+  "allow": false
+ },
+ {
+  "method": "PUT",
+  "path": "/.well-known/openid-configuration",
+  "allow": false
+ },
+ {
+  "method": "DELETE",
+  "path": "/oidc/jwks",
+  "allow": false
+ },
+ {
+  "method": "GET",
+  "path": "/oidc/jwks",
+  "allow": true
+ },
+ {
+  "method": "HEAD",
+  "path": "/oidc/jwks",
+  "allow": false
+ },
+ {
+  "method": "OPTIONS",
+  "path": "/oidc/jwks",
+  "allow": false
+ },
+ {
+  "method": "PATCH",
+  "path": "/oidc/jwks",
+  "allow": false
+ },
+ {
+  "method": "POST",
+  "path": "/oidc/jwks",
+  "allow": false
+ },
+ {
+  "method": "PUT",
+  "path": "/oidc/jwks",
+  "allow": false
+ },
+ {
+  "method": "DELETE",
+  "path": "/oidc/token",
+  "allow": false
+ },
+ {
+  "method": "GET",
+  "path": "/oidc/token",
+  "allow": false
+ },
+ {
+  "method": "HEAD",
+  "path": "/oidc/token",
+  "allow": false
+ },
+ {
+  "method": "OPTIONS",
+  "path": "/oidc/token",
+  "allow": false
+ },
+ {
+  "method": "PATCH",
+  "path": "/oidc/token",
+  "allow": false
+ },
+ {
+  "method": "POST",
+  "path": "/oidc/token",
+  "allow": true
+ },
+ {
+  "method": "PUT",
+  "path": "/oidc/token",
+  "allow": false
+ },
+ {
+  "method": "DELETE",
   "path": "/oauth/authorize",
   "allow": false
  },

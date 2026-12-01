@@ -26,6 +26,12 @@ var recordID = regexp.MustCompile(`^[a-z0-9]{15}$`)
 // email routes, /up and, with --mcp, /oauth/*, /mcp and /.well-known/*
 // itself. testdata/public_routes.json is its golden table.
 func PublicRoute(method, p string) bool {
+	switch p {
+	case "/.well-known/openid-configuration", "/oidc/jwks":
+		return method == http.MethodGet
+	case "/oidc/token":
+		return method == http.MethodPost
+	}
 	if p == dropapi.AgentBackupJobsRoute {
 		return method == http.MethodGet
 	}
