@@ -24,8 +24,10 @@ func TestAuthorizationCode(t *testing.T) {
 	const workspace = "workspace-a"
 	const callback = "https://guest.example/"
 	allowed := true
-	issuer, err := New(origin, "active", key, []Client{{ID: workspace, RedirectURI: callback}},
-		func(subject, clientID string) bool { return allowed && subject == owner && clientID == workspace })
+	issuer, err := New(origin, "active", key,
+		func(subject, clientID, redirectURI string) bool {
+			return allowed && subject == owner && clientID == workspace && redirectURI == callback
+		})
 	if err != nil {
 		t.Fatal(err)
 	}

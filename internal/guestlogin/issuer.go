@@ -1,4 +1,4 @@
-// Package guestlogin issues OIDC ID tokens for explicitly registered workspaces.
+// Package guestlogin issues OIDC ID tokens for official workspaces.
 package guestlogin
 
 import (
@@ -27,12 +27,6 @@ var (
 	ErrCapacity       = errors.New("workspace sign-in temporarily unavailable")
 )
 
-// Client binds a workspace to one exact callback.
-type Client struct {
-	ID          string `json:"id"`
-	RedirectURI string `json:"redirect_uri"`
-}
-
 // Request carries the security parameters for a browser authorization.
 type Request struct {
 	ClientID    string
@@ -43,7 +37,7 @@ type Request struct {
 
 // Eligible checks the current Drop account and workspace ownership. It must
 // reject suspended accounts and unavailable workspaces.
-type Eligible func(subject, clientID string) bool
+type Eligible func(subject, clientID, redirectURI string) bool
 
 type grant struct {
 	request Request
@@ -56,29 +50,20 @@ type Issuer struct {
 	origin   string
 	keyID    string
 	key      *rsa.PrivateKey
-	clients  map[string]string
 	eligible Eligible
 
 	mu    sync.Mutex
 	codes map[[sha256.Size]byte]grant
 }
 
-func New(origin, keyID string, key *rsa.PrivateKey, clients []Client, eligible Eligible) (*Issuer, error) {
+func New(origin, keyID string, key *rsa.PrivateKey, eligible Eligible) (*Issuer, error) {
 	u := httpsURL(origin)
 	if u == nil || u.Path != "" || keyID == "" || key == nil || key.N == nil ||
-		key.N.BitLen() < 2048 || key.Validate() != nil || len(clients) == 0 || eligible == nil {
+		key.N.BitLen() < 2048 || key.Validate() != nil || eligible == nil {
 		return nil, errors.New("invalid workspace identity issuer configuration")
 	}
-	configured := make(map[string]string, len(clients))
-	for _, client := range clients {
-		callback := httpsURL(client.RedirectURI)
-		if client.ID == "" || configured[client.ID] != "" || callback == nil || callback.Host == u.Host {
-			return nil, errors.New("invalid workspace identity client configuration")
-		}
-		configured[client.ID] = client.RedirectURI
-	}
 	return &Issuer{
-		origin: origin, keyID: keyID, key: key, clients: configured, eligible: eligible,
+		origin: origin, keyID: keyID, key: key, eligible: eligible,
 		codes: make(map[[sha256.Size]byte]grant),
 	}, nil
 }
@@ -92,10 +77,11 @@ func httpsURL(value string) *url.URL {
 	return u
 }
 
-// Validate checks a request before showing its authorization page.
-func (i *Issuer) Validate(request Request) error {
+// validate checks the shape of the authorization request.
+func (i *Issuer) validate(request Request) error {
 	challenge, err := base64.RawURLEncoding.Strict().DecodeString(request.Challenge)
-	if i.clients[request.ClientID] == "" || i.clients[request.ClientID] != request.RedirectURI ||
+	callback := httpsURL(request.RedirectURI)
+	if request.ClientID == "" || callback == nil || callback.Scheme+"://"+callback.Host == i.origin ||
 		len(request.Challenge) != 43 || err != nil || len(challenge) != sha256.Size ||
 		request.Nonce == "" || len(request.Nonce) > 256 {
 		return ErrInvalidRequest
@@ -105,7 +91,7 @@ func (i *Issuer) Validate(request Request) error {
 
 // Issue creates a code for the account already authenticated by Drop.
 func (i *Issuer) Issue(request Request, subject string) (string, error) {
-	if i.Validate(request) != nil || subject == "" || !i.eligible(subject, request.ClientID) {
+	if i.validate(request) != nil || subject == "" || !i.eligible(subject, request.ClientID, request.RedirectURI) {
 		return "", ErrInvalidRequest
 	}
 	now := time.Now()
@@ -145,7 +131,7 @@ func (i *Issuer) Redeem(clientID, redirectURI, code, verifier string) (string, e
 	if !ok || !now.Before(pending.expires) || clientID != pending.request.ClientID ||
 		redirectURI != pending.request.RedirectURI ||
 		subtle.ConstantTimeCompare([]byte(base64.RawURLEncoding.EncodeToString(challenge[:])), []byte(pending.request.Challenge)) != 1 ||
-		!i.eligible(pending.subject, clientID) {
+		!i.eligible(pending.subject, clientID, redirectURI) {
 		return "", ErrInvalidGrant
 	}
 	claims := struct {

@@ -10,8 +10,6 @@ import (
 	"os"
 
 	"ganigeorgiev.com/pocketbase/pocketbase/core"
-
-	"github.com/pocketcontext-labs/pocketcontext-drop/internal/guestlogin"
 )
 
 func configureGuestIdentity(app core.App, domain string) error {
@@ -29,9 +27,9 @@ func configureGuestIdentity(app core.App, domain string) error {
 		return errors.New("workspace identity configuration must be a private regular file of at most 32 KiB")
 	}
 	var config struct {
-		KeyID      string              `json:"key_id"`
-		PrivateKey string              `json:"private_key"`
-		Clients    []guestlogin.Client `json:"clients"`
+		KeyID         string          `json:"key_id"`
+		PrivateKey    string          `json:"private_key"`
+		LegacyClients json.RawMessage `json:"clients"` // Accepted during upgrade.
 	}
 	decoder := json.NewDecoder(io.LimitReader(file, 32<<10))
 	decoder.DisallowUnknownFields()
@@ -54,7 +52,7 @@ func configureGuestIdentity(app core.App, domain string) error {
 	if !ok {
 		return errors.New("workspace identity signing key must be RSA")
 	}
-	issuer, err := NewGuestIdentityIssuer(app, "https://"+domain, config.KeyID, key, config.Clients)
+	issuer, err := NewGuestIdentityIssuer(app, "https://"+domain, config.KeyID, key)
 	if err != nil {
 		return err
 	}

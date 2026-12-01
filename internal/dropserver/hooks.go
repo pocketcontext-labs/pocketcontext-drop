@@ -57,7 +57,7 @@ func Hooks() appserver.Hooks {
 				return err
 			}
 			startPlatformCredentials(e.App)
-			return nil
+			return reconcileGuestIdentity(e.App)
 		},
 		Background: func(ctx context.Context, app core.App) {
 			var workers sync.WaitGroup

@@ -20,8 +20,10 @@ func TestTokenEndpoint(t *testing.T) {
 	}
 	const client = "workspace-a"
 	const callback = "https://guest.example/"
-	issuer, err := New("https://issuer.example", "active", key, []Client{{ID: client, RedirectURI: callback}},
-		func(subject, clientID string) bool { return subject == "owner-a" && clientID == client })
+	issuer, err := New("https://issuer.example", "active", key,
+		func(subject, clientID, redirectURI string) bool {
+			return subject == "owner-a" && clientID == client && redirectURI == callback
+		})
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -24,19 +24,19 @@ The reader asks for an email address and sends a sign-in email with a six-digit 
 
 ## Workspace sign-in pilot
 
-Set `DROP_GUEST_IDENTITY_FILE` only on the pilot control plane. The file is
-private to the service account and contains one PKCS#8 RSA private key
-(`private_key`), its identifier (`key_id`), and a `clients` array of exact
-`{id, redirect_uri}` pairs. Each ID is a Drop app record ID and each callback
-is the corresponding workspace's HTTPS root URL. Register only the selected
-official Crew and Atlas workspaces.
+Set `DROP_GUEST_IDENTITY_FILE` on a control plane to enable federated sign-in
+for compatible official Crew and Atlas guests. The file is private to the
+service account and contains one PKCS#8 RSA private key (`private_key`) and
+its identifier (`key_id`). A legacy `clients` property is ignored.
 
-Install or reapply the approved release on each selected workspace after
-configuring the issuer. The catalog operation adds the public verification
-configuration to the deployment. Reapply the same release after removing the
-registration to remove the guest option. Drop checks current ownership when
-issuing and redeeming a code. The workspace creates its own local session and
-continues to deliver email codes through its node when the issuer is offline.
+Drop uses the app record ID as the client ID and derives the exact HTTPS root
+callback from the platform-assigned hostname under `DROP_APP_DOMAIN`. It
+checks ownership, app eligibility and the exact callback when issuing and
+redeeming a code. The catalog supplies the guest's verification settings
+during install or upgrade. On startup Drop also refreshes these settings for
+eligible, settled deployments without changing their release, volume or
+placement. Guests still create their local session and can deliver email codes
+through the node while the issuer is offline.
 
 ## What is public
 

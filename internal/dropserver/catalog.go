@@ -283,7 +283,7 @@ func installCatalogRelease(c *Ctx, a *core.Record, r catalogRelease) (any, error
 	if a.GetString("beta_digest") != "" {
 		a.Set("beta_digest", r.Digest)
 	}
-	identityChanged, err := applyGuestIdentityConfiguration(c.App, a)
+	identityChanged, err := applyGuestIdentityConfiguration(c.App, a, r.Version)
 	if err != nil {
 		return nil, err
 	}

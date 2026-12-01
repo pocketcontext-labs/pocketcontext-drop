@@ -6,10 +6,9 @@ import (
 	"encoding/json"
 )
 
-// GuestConfiguration returns the public verification configuration for an
-// explicitly registered workspace and its owner.
-func (i *Issuer) GuestConfiguration(clientID, subject, callback string) (string, error) {
-	if i == nil || subject == "" || i.clients[clientID] == "" || i.clients[clientID] != callback {
+// GuestConfiguration returns the public verification configuration for an eligible workspace owner.
+func (i *Issuer) GuestConfiguration(subject string) (string, error) {
+	if i == nil || subject == "" {
 		return "", nil
 	}
 	der, err := x509.MarshalPKIXPublicKey(&i.key.PublicKey)

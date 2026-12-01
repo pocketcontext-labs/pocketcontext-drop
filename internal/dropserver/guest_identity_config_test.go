@@ -7,8 +7,6 @@ import (
 	"testing"
 
 	"ganigeorgiev.com/pocketbase/pocketbase/core"
-
-	"github.com/pocketcontext-labs/pocketcontext-drop/internal/guestlogin"
 )
 
 func TestGuestIdentityConfigurationFollowsRegistration(t *testing.T) {
@@ -17,28 +15,30 @@ func TestGuestIdentityConfigurationFollowsRegistration(t *testing.T) {
 	collection.Fields.Add(
 		&core.TextField{Name: "hostname"},
 		&core.TextField{Name: "owner"},
+		&core.TextField{Name: "official_product"},
+		&core.BoolField{Name: "sign_in_email_enabled"},
 		&core.JSONField{Name: "env"},
 	)
 	record := core.NewRecord(collection)
 	record.Id = "app000000000001"
 	record.Set("owner", "owner0000000001")
 	record.Set("hostname", "guest.example.test")
+	record.Set("official_product", "atlas")
+	record.Set("sign_in_email_enabled", true)
 	record.Set("env", map[string]string{"PORT": "8080"})
 	key, err := rsa.GenerateKey(rand.Reader, 2048)
 	if err != nil {
 		t.Fatal(err)
 	}
-	issuer, err := NewGuestIdentityIssuer(app, "https://issuer.example.test", "active", key, []guestlogin.Client{{
-		ID: record.Id, RedirectURI: "https://guest.example.test/",
-	}})
+	issuer, err := NewGuestIdentityIssuer(app, "https://issuer.example.test", "active", key)
 	if err != nil {
 		t.Fatal(err)
 	}
-	SetServices(app, Services{GuestIdentity: issuer})
+	SetServices(app, Services{GuestIdentity: issuer, AppDomain: "example.test"})
 
 	checkChange := func(want bool) {
 		t.Helper()
-		got, err := applyGuestIdentityConfiguration(app, record)
+		got, err := applyGuestIdentityConfiguration(app, record, "0.25.0-drop.5")
 		if got != want || err != nil {
 			t.Fatalf("configuration changed=%t, want %t: %v", got, want, err)
 		}

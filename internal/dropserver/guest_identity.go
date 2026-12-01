@@ -4,7 +4,8 @@ import (
 	"crypto/rsa"
 	"errors"
 	"net/http"
-	"net/url"
+	"strconv"
+	"strings"
 
 	"ganigeorgiev.com/pocketbase/pocketbase/core"
 
@@ -13,33 +14,53 @@ import (
 )
 
 // NewGuestIdentityIssuer uses the application record ID as the client ID.
-// Authorization and redemption both verify that the configured callback still
-// belongs to the intended workspace and that the subject still owns it.
-func NewGuestIdentityIssuer(app core.App, origin, keyID string, key *rsa.PrivateKey, clients []guestlogin.Client) (*guestlogin.Issuer, error) {
-	callbackHosts := make(map[string]string, len(clients))
-	for _, client := range clients {
-		if callback, err := url.Parse(client.RedirectURI); err == nil {
-			callbackHosts[client.ID] = callback.Host
-		}
-	}
-	return guestlogin.New(origin, keyID, key, clients, func(subject, clientID string) bool {
+func NewGuestIdentityIssuer(app core.App, origin, keyID string, key *rsa.PrivateKey) (*guestlogin.Issuer, error) {
+	return guestlogin.New(origin, keyID, key, func(subject, clientID, redirectURI string) bool {
 		account, err := app.FindRecordById("users", subject)
 		if err != nil || !account.Verified() || account.GetBool("suspended") {
 			return false
 		}
 		workspace, err := app.FindRecordById("apps", clientID)
-		if err != nil || workspace.GetString("owner") != subject ||
-			workspace.GetBool("archived") || workspace.GetBool("deleting") ||
-			workspace.GetString("hostname") != callbackHosts[clientID] {
+		if err != nil || workspace.GetString("owner") != subject {
 			return false
 		}
-		switch workspace.GetString("official_product") {
-		case "crew", "atlas":
-			return true
-		default:
-			return false
-		}
+		callback := guestIdentityCallback(app, workspace)
+		return callback != "" && callback == redirectURI
 	})
+}
+
+func guestIdentityCallback(app core.App, workspace *core.Record) string {
+	switch workspace.GetString("official_product") {
+	case "crew", "atlas":
+	default:
+		return ""
+	}
+	if workspace.GetBool("archived") || workspace.GetBool("deleting") || !workspace.GetBool("sign_in_email_enabled") {
+		return ""
+	}
+	host, domain := workspace.GetString("hostname"), servicesOf(app).AppDomain
+	label, ok := strings.CutSuffix(host, "."+domain)
+	if !ok || !ValidAppDomain(domain) || !slugPattern.MatchString(label) {
+		return ""
+	}
+	return "https://" + host + "/"
+}
+
+// Earlier guest binaries ignore the identity settings. Do not generate an
+// Open app sign-in link for those releases.
+func supportsGuestIdentity(product, version string) bool {
+	switch product {
+	case "crew":
+		number, ok := strings.CutPrefix(version, "0.45.4-drop.")
+		n, err := strconv.Atoi(number)
+		return ok && err == nil && n >= 9
+	case "atlas":
+		number, ok := strings.CutPrefix(version, "0.25.0-drop.")
+		n, err := strconv.Atoi(number)
+		return ok && err == nil && n >= 3
+	default:
+		return false
+	}
 }
 
 func init() {
@@ -69,12 +90,15 @@ func authorizeGuestIdentity(c *Ctx, input *dropapi.IdentityAuthorizeInput) (any,
 
 // applyGuestIdentityConfiguration updates only the official release's
 // environment. The caller saves it with the associated deployment revision.
-func applyGuestIdentityConfiguration(app core.App, workspace *core.Record) (bool, error) {
+func applyGuestIdentityConfiguration(app core.App, workspace *core.Record, version string) (bool, error) {
 	const envName = "POCKETCONTEXT_IDENTITY_LOGIN"
-	callback := "https://" + workspace.GetString("hostname") + "/"
-	config, err := servicesOf(app).GuestIdentity.GuestConfiguration(workspace.Id, workspace.GetString("owner"), callback)
-	if err != nil {
-		return false, err
+	var config string
+	if supportsGuestIdentity(workspace.GetString("official_product"), version) && guestIdentityCallback(app, workspace) != "" {
+		var err error
+		config, err = servicesOf(app).GuestIdentity.GuestConfiguration(workspace.GetString("owner"))
+		if err != nil {
+			return false, err
+		}
 	}
 	env := appEnv(workspace)
 	if env[envName] == config {
@@ -87,4 +111,48 @@ func applyGuestIdentityConfiguration(app core.App, workspace *core.Record) (bool
 	}
 	workspace.Set("env", env)
 	return true, nil
+}
+
+// reconcileGuestIdentity updates running compatible releases without changing
+// their binary, volume, or placement. The node sees the revision atomically.
+func reconcileGuestIdentity(app core.App) error {
+	if servicesOf(app).GuestIdentity == nil {
+		return nil
+	}
+	return app.RunInTransaction(func(tx core.App) error {
+		apps, err := tx.FindRecordsByFilter("apps",
+			`(official_product = 'crew' || official_product = 'atlas') && archived = false && deleting = false && official_target = official_installed && official_installed != ''`,
+			"", 0, 0)
+		if err != nil {
+			return err
+		}
+		changed := false
+		for _, record := range apps {
+			placement, err := placementOf(tx, record.Id)
+			if err != nil {
+				return err
+			}
+			if placement == nil || placement.GetString("moving_to") != "" || pendingDiskRequest(record) {
+				continue
+			}
+			update, err := applyGuestIdentityConfiguration(tx, record, record.GetString("official_version"))
+			if err != nil {
+				return err
+			}
+			if !update {
+				continue
+			}
+			if err := bumpDeployment(tx, record); err != nil {
+				return err
+			}
+			if err := tx.Save(record); err != nil {
+				return err
+			}
+			changed = true
+		}
+		if changed {
+			return syncDesiredSeqs(tx)
+		}
+		return nil
+	})
 }

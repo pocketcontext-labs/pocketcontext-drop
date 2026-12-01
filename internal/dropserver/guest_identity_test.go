@@ -24,6 +24,7 @@ func TestGuestIdentityRequiresCurrentWorkspaceOwner(t *testing.T) {
 	const hostname = "identity-guest.example.test"
 	workspace.Set("hostname", hostname)
 	workspace.Set("official_product", "atlas")
+	workspace.Set("sign_in_email_enabled", true)
 	if err := h.App.Save(workspace); err != nil {
 		t.Fatal(err)
 	}
@@ -33,8 +34,7 @@ func TestGuestIdentityRequiresCurrentWorkspaceOwner(t *testing.T) {
 		t.Fatal(err)
 	}
 	callback := "https://" + hostname + "/"
-	issuer, err := dropserver.NewGuestIdentityIssuer(h.App, "https://issuer.example.test", "active", key,
-		[]guestlogin.Client{{ID: id, RedirectURI: callback}})
+	issuer, err := dropserver.NewGuestIdentityIssuer(h.App, "https://issuer.example.test", "active", key)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -49,7 +49,7 @@ func TestGuestIdentityRequiresCurrentWorkspaceOwner(t *testing.T) {
 			t.Fatalf("issued a code to a non-owner: %v", err)
 		}
 	}
-	dropserver.SetServices(h.App, dropserver.Services{GuestIdentity: issuer})
+	dropserver.SetServices(h.App, dropserver.Services{GuestIdentity: issuer, AppDomain: "example.test"})
 	input := map[string]any{
 		"client_id": id, "redirect_uri": callback, "code_challenge": request.Challenge, "nonce": request.Nonce,
 	}
@@ -61,6 +61,23 @@ func TestGuestIdentityRequiresCurrentWorkspaceOwner(t *testing.T) {
 	}
 	code := issue()
 	if _, err := issuer.Redeem(id, callback, code, verifier); err != nil {
+		t.Fatal(err)
+	}
+	invalid := map[string]any{
+		"client_id": id, "redirect_uri": "https://different.example.test/",
+		"code_challenge": request.Challenge, "nonce": request.Nonce,
+	}
+	wantError(t, h.Op(token, "identity.authorize", invalid), 404, dropapi.CodeNotFound)
+	code = issue()
+	workspace.Set("hostname", "new-identity-guest.example.test")
+	if err := h.App.Save(workspace); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := issuer.Redeem(id, callback, code, verifier); !errors.Is(err, guestlogin.ErrInvalidGrant) {
+		t.Fatalf("redeemed a code after workspace hostname changed: %v", err)
+	}
+	workspace.Set("hostname", hostname)
+	if err := h.App.Save(workspace); err != nil {
 		t.Fatal(err)
 	}
 	code = issue()
