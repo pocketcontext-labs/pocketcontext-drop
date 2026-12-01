@@ -119,7 +119,7 @@ try {
     await page.getByRole("link", { name: "Backups", exact: true }).click();
     await page.getByRole("heading", { name: "Saved backups", exact: true }).waitFor();
     assert.equal(await page.locator("dialog[open]").count(), 0);
-    await page.goto(origin + "/#/deploy?name=obsolete");
+    await page.goto(origin + "/#/catalog");
     await page.getByRole("button", { name: "Choose " + product }).click();
     const resources = page.getByRole("combobox", { name: "Resources", exact: true });
     assert.equal(await resources.inputValue(), "4");
@@ -153,9 +153,14 @@ try {
     await page
       .getByRole("heading", { name: "Your apps" })
       .waitFor();
-    const denied = await page.request.post(origin + "/api/drop/op", {
+    const removed = await page.request.post(origin + "/api/drop/op", {
       headers: { Authorization: fixture.customer },
       data: { op: "app.create", input: { name: "Blocked", slug: "blocked" } },
+    });
+    assert.equal(removed.status(), 400);
+    const denied = await page.request.post(origin + "/api/drop/op", {
+      headers: { Authorization: fixture.customer },
+      data: { op: "developer.build_upload", input: {} },
     });
     assert.equal(denied.status(), 403);
     await page.context().close();
