@@ -590,8 +590,8 @@ func TestReportPhases(t *testing.T) {
 		t.Fatalf("not yet seen is pending: %+v", got[2])
 	}
 	other := "drop-6-aaaaaaaaaaaa"
-	if p := appReports(intents[:1], r, other, now)[0].Phase; p != "deploying" {
-		t.Fatalf("before nibrunner accepts the written revision it is deploying, got %s", p)
+	if p := appReports(intents[:1], r, other, now)[0].Phase; p != "sleeping" {
+		t.Fatalf("an unchanged app stays sleeping while the node accepts the revision, got %s", p)
 	}
 	if p := appReports(intents[:1], r, rev, now.Add(2*time.Minute))[0]; p.Phase != "unknown" || p.Message != "nibrunner report stale" {
 		t.Fatalf("a stale report is unknown: %+v", p)
@@ -603,6 +603,40 @@ func TestReportPhases(t *testing.T) {
 		}
 	}
 
+}
+
+func TestAppStatusDuringNodeDeletion(t *testing.T) {
+	now := time.Now()
+	previous, next := "drop-7-0123456789ab", "drop-8-0123456789ab"
+	deployment := appB + "-dep-1"
+	report := &nibReported{
+		HostID: testHostID, ReportedAt: now.Format(time.RFC3339Nano),
+		AcceptedRevision: &previous,
+		Instances:        []nibInstance{{AppID: appB, DeploymentID: deployment, State: "running", RestartCount: 2}},
+	}
+	if err := json.Unmarshal([]byte(`{"volumes":[]}`), report); err != nil {
+		t.Fatal(err)
+	}
+	intents := []appIntent{{AppID: appB, DeploymentID: deployment}}
+	for _, accepted := range []*string{&previous, &next} {
+		report.AcceptedRevision = accepted
+		got := buildReport(testHostID, "dev", 8, intents, report, next, now)
+		app := got.Apps[0]
+		if app.Phase != "running" || app.DeploymentID != deployment || app.RestartCount != 2 {
+			t.Fatalf("surviving app changed while node accepted %s: %+v", *accepted, app)
+		}
+		if got.AcceptedRevision != *accepted {
+			t.Fatalf("node acknowledgment was lost: %+v", got)
+		}
+		removed := confirmedVolumeRemovals([]string{appA}, report, testHostID, next)
+		if *accepted == previous && len(removed) != 0 || *accepted == next && (len(removed) != 1 || removed[0] != appA) {
+			t.Fatalf("unexpected deletion receipt under %s: %v", *accepted, removed)
+		}
+	}
+	intents[0].DeploymentID = appB + "-dep-2"
+	if got := appReports(intents, report, next, now)[0]; got.Phase != "deploying" || got.DeploymentID != deployment {
+		t.Fatalf("a real upgrade must report deploying: %+v", got)
+	}
 }
 
 func TestReportOmitsNibrunnerDiagnosticText(t *testing.T) {
