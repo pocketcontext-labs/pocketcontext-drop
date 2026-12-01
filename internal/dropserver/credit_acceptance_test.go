@@ -230,6 +230,8 @@ func TestCreditHostCounterDelta(t *testing.T) {
 
 func TestExistingManagedCrewEntersTrial(t *testing.T) {
 	h := droptest.NewHosted(t, droptest.Options{})
+	services := dropserver.Services{Releases: h.Releases, Secrets: h.Secrets, AppDomain: droptest.AppDomain, CrewReplicaBucket: "crew-replica-fixture", AWSRegion: "eu-north-1"}
+	dropserver.SetServices(h.App, services)
 	h.Invite("legacy-crew@example.test", "developer")
 	token := h.SignIn("legacy-crew@example.test").Token
 	id := newCrewApp(t, h, token, "existing-crew")
@@ -304,7 +306,7 @@ func TestExistingManagedCrewEntersTrial(t *testing.T) {
 	if r := h.Op(token, "credits.buy", nil, "legacy-pack"); r.Status != 200 {
 		t.Fatal(r.Raw)
 	}
-	checkStorage(true)
+	checkStorage(false)
 	staged := appRecord(t, h, id)
 	if staged.GetInt("deployment_seq") != rec.GetInt("deployment_seq")+1 || staged.GetString("volume_id") != rec.GetString("volume_id") || staged.GetString("current_release") != rec.GetString("current_release") || staged.GetString("desired_state") != "on-request" {
 		t.Fatal("top-up must restore eligibility with one revision on the existing volume and release")
@@ -324,13 +326,51 @@ func TestExistingManagedCrewEntersTrial(t *testing.T) {
 	}
 	ready, _ := desired(t, h, agent)
 	next := ready.Apps[0]
-	if next.DesiredState != "on-request" || !next.DeferUntilRequest || !next.ProxyOnly || next.DeploymentID != legacy.Apps[0].DeploymentID {
-		t.Fatal("funded configuration must be staged for the next request")
+	if next.DesiredState != "on-request" || !next.DeferUntilRequest || !next.LocalOnly || next.ProxyOnly || next.DeploymentID != legacy.Apps[0].DeploymentID {
+		t.Fatal("local configuration must be staged for the next request")
 	}
 	if !h.Op(token, "credits.buy", nil, "legacy-pack").Replayed || appRecord(t, h, id).GetInt("deployment_seq") != staged.GetInt("deployment_seq") {
 		t.Fatal("replayed purchase changed the staged deployment")
 	}
+	// Simulate the already-delivered generation from an older control plane.
+	if _, err := db.NewQuery("DELETE FROM drop_credit_local_deploy").Execute(); err != nil {
+		t.Fatal(err)
+	}
+	checkStorage(false)
+	repaired := appRecord(t, h, id)
+	if repaired.GetInt("deployment_seq") != staged.GetInt("deployment_seq")+1 ||
+		repaired.GetString("volume_id") != staged.GetString("volume_id") ||
+		repaired.GetString("current_release") != staged.GetString("current_release") {
+		t.Fatal("repair must reapply local storage on the same volume and release")
+	}
+	checkStorage(false)
+	if appRecord(t, h, id).GetInt("deployment_seq") != repaired.GetInt("deployment_seq") {
+		t.Fatal("a repeated desired pull redeployed an already repaired app")
+	}
+
+	// Grant-enabled deployments must keep the metered local generation
+	// available until the node can accept an allocation.
+	services.OfflineRetentionDays, services.Replica = 7, &fakeBarrier{}
+	dropserver.SetServices(h.App, services)
+	checkStorage(false)
+	if appRecord(t, h, id).GetInt("deployment_seq") != repaired.GetInt("deployment_seq") {
+		t.Fatal("a node without a grant epoch lost its working local generation")
+	}
+	heartbeat["nibrunner"].(map[string]any)["versions"].(map[string]any)["offlineGrantEpoch"] = strings.Repeat("a", 32)
+	if status, res := report(t, h, agent, heartbeat); status != 200 {
+		t.Fatal(status, res)
+	}
 	checkStorage(true)
+	promoted, _ := desired(t, h, agent)
+	a := promoted.Apps[0]
+	if a.Grant == nil || a.Grant.S3 <= 0 || a.Grant.Deployment != a.DeploymentID ||
+		a.Volume.VolumeID != repaired.GetString("volume_id") {
+		t.Fatalf("wrong storage promotion: %+v", a)
+	}
+	var grants int
+	if err := db.NewQuery("SELECT COUNT(*) FROM drop_offline_grants WHERE app={:a}").Bind(dbx.Params{"a": id}).Row(&grants); err != nil || grants != 1 {
+		t.Fatalf("storage grants after repeated desired pulls: %d, %v", grants, err)
+	}
 }
 
 func TestDeploymentRatesAndCounterBounds(t *testing.T) {

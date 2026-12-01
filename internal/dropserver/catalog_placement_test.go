@@ -229,7 +229,7 @@ func TestCatalogIndependentServicesAndStorageEntitlement(t *testing.T) {
 				t.Fatal(raw)
 			}
 			got := d.Apps[0]
-			if got.ManagedCrew != tc.storage || got.SignInEmailEnabled != tc.email || (got.CrewOwnerEmail != "" && !got.PrivateOwnerEmail) != tc.owner || got.ProxyOnly != tc.paid || got.LocalOnly != (tc.storage && !tc.paid) {
+			if got.ManagedCrew != tc.storage || got.SignInEmailEnabled != tc.email || (got.CrewOwnerEmail != "" && !got.PrivateOwnerEmail) != tc.owner || got.ProxyOnly || got.LocalOnly != tc.storage || tc.paid && got.DesiredState != "stopped" {
 				t.Fatal(raw)
 			}
 			if tc.storage && !tc.paid {
@@ -237,8 +237,8 @@ func TestCatalogIndependentServicesAndStorageEntitlement(t *testing.T) {
 					t.Fatal(r.Raw)
 				}
 				after, _ := desired(t, h, node)
-				if after.Apps[0].LocalOnly || !after.Apps[0].ProxyOnly || after.Apps[0].DeploymentID == got.DeploymentID {
-					t.Fatal("top-up did not switch this workspace to funded storage")
+				if !after.Apps[0].LocalOnly || after.Apps[0].ProxyOnly || after.Apps[0].DeploymentID == got.DeploymentID {
+					t.Fatal("top-up must keep using local storage until the deployment has a grant")
 				}
 			}
 		})

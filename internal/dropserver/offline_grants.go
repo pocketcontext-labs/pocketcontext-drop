@@ -152,6 +152,9 @@ func reconcileGrantReceipts(tx core.App, node string, rs []dropapi.GrantReceipt)
 // one node's share. Zero-balance trial generations retain their compute meter.
 func prepareGrantDelivery(tx core.App, node string, now time.Time, retention int64) error {
 	if retention <= 0 {
+		if err := repairMeteredCrewStorage(tx, node); err != nil {
+			return err
+		}
 		return markMeteredDeliveries(tx, node)
 	}
 	p := dbx.Params{"node": node}
@@ -160,45 +163,147 @@ func prepareGrantDelivery(tx core.App, node string, now time.Time, retention int
 		return err
 	}
 	for _, owner := range owners {
-		p["owner"] = owner
-		// A running metered VM started without a compute guard. Give every
-		// previously delivered metered deployment a new generation so the
-		// runner installs the guard before executing its replacement.
-		var started []string
-		if err := tx.DB().NewQuery(`SELECT a.id FROM apps a JOIN placements p ON p.app=a.id
-		JOIN drop_credit_executions e ON e.app=a.id AND e.deployment=a.nib_app_id||'-dep-'||CAST(a.deployment_seq AS INTEGER)
-		JOIN drop_credit_accounts c ON c.owner=a.owner WHERE a.owner={:owner} AND c.balance>0 AND e.offline_mode=0
-		AND a.archived=0 AND a.desired_state!='stopped' AND p.moving_to=''`).Bind(p).Column(&started); err != nil {
-			return err
-		}
-		for _, id := range started {
-			a, err := tx.FindRecordById("apps", id)
-			if err != nil {
-				return err
-			}
-			if err := bumpDeployment(tx, a); err != nil {
-				return err
-			}
-			if a.GetString("desired_state") == "on-request" {
-				a.Set("billing_deferred_seq", a.GetInt("deployment_seq"))
-			}
-			if err := tx.Save(a); err != nil {
-				return err
-			}
-		}
-		if _, err := tx.DB().NewQuery(`UPDATE drop_credit_executions AS e SET offline_mode=1
-		WHERE offline_mode=-1 AND EXISTS(SELECT 1 FROM apps a JOIN placements p ON p.app=a.id
-		JOIN drop_credit_accounts c ON c.owner=a.owner
-		WHERE a.owner={:owner} AND c.balance>0 AND a.id=e.app
-		AND e.deployment=a.nib_app_id||'-dep-'||CAST(a.deployment_seq AS INTEGER)
-		AND a.archived=0 AND a.desired_state!='stopped' AND p.moving_to='')`).Bind(p).Execute(); err != nil {
-			return err
-		}
-		if err := issueOwnerGrants(tx, owner, now, retention); err != nil {
+		if err := prepareOwnerGrants(tx, owner, now, retention); err != nil {
 			return err
 		}
 	}
 	return markMeteredDeliveries(tx, node)
+}
+
+// Try the ordinary roster allocation first. If an optional-storage Crew app
+// cannot get an S3 grant, discard its proposed promotion before publishing any
+// desired document. Recompute the roster so unrelated apps can still proceed.
+func prepareOwnerGrants(tx core.App, owner string, now time.Time, retention int64) error {
+	p := dbx.Params{"owner": owner, "deferred": "[]"}
+	deferred := []string{}
+	for {
+		if err := waitExec(tx, "SAVEPOINT crew_storage_promotion", nil); err != nil {
+			return err
+		}
+		var candidates []string
+		if err := tx.DB().NewQuery(`SELECT a.id FROM apps a JOIN placements p ON p.app=a.id
+			JOIN drop_credit_accounts c ON c.owner=a.owner
+			JOIN drop_credit_executions e ON e.app=a.id AND e.deployment=a.nib_app_id||'-dep-'||CAST(a.deployment_seq AS INTEGER)
+			WHERE a.owner={:owner} AND c.balance>0 AND e.offline_mode<>1
+			AND a.crew_enrollment<>'' AND NOT a.required_s3 AND NOT a.archived AND NOT a.deleting
+			AND a.desired_state!='stopped' AND p.moving_to=''
+			AND a.id NOT IN (SELECT value FROM json_each({:deferred}))`).Bind(p).Column(&candidates); err != nil {
+			return err
+		}
+		if err := allocateOwnerGrants(tx, p, owner, now, retention); err != nil {
+			return err
+		}
+		var waiting []string
+		for _, id := range candidates {
+			a, err := tx.FindRecordById("apps", id)
+			if err != nil {
+				return err
+			}
+			eligible, err := replicaEligible(tx, a)
+			if err != nil {
+				return err
+			}
+			if !eligible {
+				waiting = append(waiting, id)
+			}
+		}
+		if len(waiting) == 0 {
+			return waitExec(tx, "RELEASE crew_storage_promotion", nil)
+		}
+		if err := waitExec(tx, "ROLLBACK TO crew_storage_promotion", nil); err != nil {
+			return err
+		}
+		if err := waitExec(tx, "RELEASE crew_storage_promotion", nil); err != nil {
+			return err
+		}
+		deferred = append(deferred, waiting...)
+		encoded, err := json.Marshal(deferred)
+		if err != nil {
+			return err
+		}
+		p["deferred"] = string(encoded)
+	}
+}
+
+func allocateOwnerGrants(tx core.App, p dbx.Params, owner string, now time.Time, retention int64) error {
+	// A running metered VM started without a compute guard. Give every
+	// previously delivered metered deployment a new generation so the
+	// runner installs the guard before executing its replacement.
+	var started []string
+	if err := tx.DB().NewQuery(`SELECT a.id FROM apps a JOIN placements p ON p.app=a.id
+	JOIN drop_credit_executions e ON e.app=a.id AND e.deployment=a.nib_app_id||'-dep-'||CAST(a.deployment_seq AS INTEGER)
+	JOIN drop_credit_accounts c ON c.owner=a.owner WHERE a.owner={:owner} AND c.balance>0 AND e.offline_mode=0
+	AND a.archived=0 AND a.desired_state!='stopped' AND p.moving_to=''
+		AND a.id NOT IN (SELECT value FROM json_each({:deferred}))`).Bind(p).Column(&started); err != nil {
+		return err
+	}
+	for _, id := range started {
+		a, err := tx.FindRecordById("apps", id)
+		if err != nil {
+			return err
+		}
+		if err := bumpDeployment(tx, a); err != nil {
+			return err
+		}
+		if a.GetString("desired_state") == "on-request" {
+			a.Set("billing_deferred_seq", a.GetInt("deployment_seq"))
+		}
+		if err := tx.Save(a); err != nil {
+			return err
+		}
+	}
+	if _, err := tx.DB().NewQuery(`UPDATE drop_credit_executions AS e SET offline_mode=1
+	WHERE offline_mode=-1 AND EXISTS(SELECT 1 FROM apps a JOIN placements p ON p.app=a.id
+	JOIN drop_credit_accounts c ON c.owner=a.owner
+	WHERE a.owner={:owner} AND c.balance>0 AND a.id=e.app
+	AND e.deployment=a.nib_app_id||'-dep-'||CAST(a.deployment_seq AS INTEGER)
+	AND a.archived=0 AND a.desired_state!='stopped' AND p.moving_to=''
+		AND a.id NOT IN (SELECT value FROM json_each({:deferred})))`).Bind(p).Execute(); err != nil {
+		return err
+	}
+	if err := issueOwnerGrants(tx, owner, now, retention); err != nil {
+		return err
+	}
+	return nil
+}
+
+// Older control planes offered S3 to metered Crew generations after funding.
+// Give those generations a new ID so the runner reapplies local storage.
+func repairMeteredCrewStorage(tx core.App, node string) error {
+	if servicesOf(tx).CrewReplicaBucket == "" {
+		return nil
+	}
+	p := dbx.Params{"node": node}
+	var ids []string
+	if err := tx.DB().NewQuery(`SELECT a.id FROM apps a JOIN placements p ON p.app=a.id
+		JOIN drop_credit_accounts c ON c.owner=a.owner
+		JOIN drop_credit_executions e ON e.app=a.id AND e.deployment=a.nib_app_id||'-dep-'||CAST(a.deployment_seq AS INTEGER)
+		WHERE p.node={:node} AND p.moving_to='' AND a.crew_enrollment<>'' AND a.archived=0 AND NOT a.deleting
+		AND NOT a.required_s3 AND c.balance>0 AND e.offline_mode=0
+		AND NOT EXISTS(SELECT 1 FROM drop_credit_local_deploy l WHERE l.app=a.id AND l.seq=a.deployment_seq)`).
+		Bind(p).Column(&ids); err != nil {
+		return err
+	}
+	for _, id := range ids {
+		a, err := tx.FindRecordById("apps", id)
+		if err != nil {
+			return err
+		}
+		if err := bumpDeployment(tx, a); err != nil {
+			return err
+		}
+		if a.GetString("desired_state") == "on-request" {
+			a.Set("billing_deferred_seq", a.GetInt("deployment_seq"))
+		}
+		if err := tx.Save(a); err != nil {
+			return err
+		}
+	}
+	return waitExec(tx, `INSERT INTO drop_credit_local_deploy(app,seq)
+		SELECT a.id,a.deployment_seq FROM apps a JOIN placements p ON p.app=a.id
+		WHERE p.node={:node} AND p.moving_to='' AND a.crew_enrollment<>'' AND a.current_release<>'' AND NOT a.required_s3
+		AND NOT EXISTS(SELECT 1 FROM drop_credit_local_deploy l WHERE l.app=a.id AND l.seq=a.deployment_seq)
+		ON CONFLICT(app) DO UPDATE SET seq=excluded.seq`, p)
 }
 
 func markMeteredDeliveries(tx core.App, node string) error {

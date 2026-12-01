@@ -278,8 +278,19 @@ func nodeResources(node *core.Record, field string) (vcpu, memoryMib int) {
 // replicaEligible reports whether this deployment may use the replica bucket.
 // A funded account's last local-only deployment stays local until redeploy.
 func replicaEligible(app core.App, record *core.Record) (bool, error) {
+	if servicesOf(app).CrewReplicaBucket == "" {
+		return false, nil
+	}
 	var eligible bool
-	err := app.DB().NewQuery(`SELECT balance>0 AND NOT EXISTS(SELECT 1 FROM drop_credit_local_deploy WHERE app={:app} AND seq={:seq})
- FROM drop_credit_accounts WHERE owner={:owner}`).Bind(dbx.Params{"app": record.Id, "seq": record.GetInt("deployment_seq"), "owner": record.GetString("owner")}).Row(&eligible)
+	err := app.DB().NewQuery(`SELECT EXISTS(
+		SELECT 1 FROM drop_credit_accounts c JOIN placements p ON p.app={:app}
+		JOIN nodes n ON n.id=p.node JOIN drop_offline_grants g ON g.app=p.app AND g.node=p.node
+		JOIN drop_credit_executions e ON e.app=g.app AND e.deployment=g.deployment
+		WHERE c.owner={:owner} AND c.balance>0 AND e.offline_mode=1
+		  AND g.deployment={:deployment} AND g.closed=0 AND g.s3_cap>0
+		  AND g.epoch=json_extract(n.versions,'$.offlineGrantEpoch')
+		  AND NOT EXISTS(SELECT 1 FROM drop_credit_local_deploy WHERE app={:app} AND seq={:seq}))`).
+		Bind(dbx.Params{"app": record.Id, "owner": record.GetString("owner"), "deployment": deploymentID(record), "seq": record.GetInt("deployment_seq")}).
+		Row(&eligible)
 	return eligible, err
 }
