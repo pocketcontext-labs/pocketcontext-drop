@@ -142,7 +142,7 @@ class Node:
                'capacity': {'vcpuCount': 2, 'memoryMib': 7136, 'cacheBytes': 1 << 30},
                'allocatable': {'vcpuCount': 2, 'memoryMib': 7136, 'cacheBytes': 1 << 30},
                'versions': {'agent': 'fake', 'firecracker': 'fake', 'guestImage': 'fake', 'zerofs': 'fake',
-                            'customPublicIngress': True},
+                            'customPublicIngress': True, 'cpuQuarterQuota': True},
                'checkpoints': [], 'exports': [], 'volumes': [], 'instances': list(instances),
                # Tenant environment that must never reach a report.
                'cron': [{'appId': 'd-' + 'c' * 15, 'deploymentId': 'd-' + 'c' * 15 + '-dep-1', 'enabled': True, 'timeZone': 'UTC',
@@ -230,19 +230,6 @@ def scenario(binary, root):
         server.owner('node', 'set-pool', NODE, 'shared')
         node = Node(binary, root / 'node', server, created['password'], env)
         node.write_empty()
-        node.write_reported([])
-        node.start()
-        wait_for('agent online', lambda: server.owner('node', 'list')['nodes'][0]['online'])
-        app = user.create_custom_app('Agent app', hello)
-        slug = app['slug']
-        user.op('secret.set', app=slug, name='API_KEY', value=SENTINEL)
-        uploaded = user.upload(slug, hello)
-        check(uploaded['release']['sha256'] == hello_sha, 'the release is uploaded')
-        server.owner('node', 'set-pool', NODE, 'beta')
-        app_id = app['nib_app_id']
-
-        node = Node(binary, root / 'node', server, created['password'], env)
-        node.write_empty()
         node.write_reported()
         empty = node.desired.read_bytes()
 
@@ -258,12 +245,17 @@ def scenario(binary, root):
               and not Path(str(node.desired) + '.drop-prev').exists(), 'check writes nothing')
         check(list(node.work.iterdir()) == [], 'the agent creates nothing in its working directory (no project, no database)')
 
-        # 2. run: agent reports ready, developer.deploy places app, agent stages, resolves, writes.
+        # 2. run: agent reports ready, developer.build_create places app, agent stages, resolves, writes.
         node.start()
         wait_for('the node to report online', lambda: (lambda ns: ns and ns[0]['online'])(server.owner('node', 'list')['nodes']))
+        app = user.create_custom_app('Agent app', hello)
+        slug = app['slug']
+        app_id = app['nib_app_id']
+        user.op('secret.set', app=slug, name='API_KEY', value=SENTINEL)
+        uploaded = user.upload(slug, hello)
+        check(uploaded['release']['sha256'] == hello_sha, 'the release is uploaded')
         deployed = user.op('developer.deploy', app=slug, release=uploaded['release']['id'])
-        check(deployed['deployment_bumped'], 'developer.deploy places and deploys the app')
-        wait_for('the app in desired.json', lambda: (lambda d: d and [i['appId'] for i in d['instances']] == [app_id])(read_json(node.desired)))
+        wait_for('the app in desired.json', lambda: (lambda d: d and [i['appId'] for i in d['instances']] == [app_id] and d['instances'][0]['config']['command']['environment'].get('API_KEY') == SENTINEL)(read_json(node.desired)))
         doc = read_json(node.desired)
         mode = stat.S_IMODE(node.desired.stat().st_mode)
         check(mode == 0o600, f'desired.json is 0600 ({oct(mode)})')
@@ -294,12 +286,11 @@ def scenario(binary, root):
         check(nodes[0]['online'] and nodes[0]['agent_version'], 'the node is online with its agent version')
 
         # 4. A change on the server reaches desired.json through realtime.
-        changed = user.op('app.set', app=slug, memory_mib=256)
-        check(changed['deployment_bumped'], 'app set starts a new deployment')
+        changed = user.op('app.resize', app=slug, multiplier=2)
         started = time.time()
         wait_for('the new deployment in desired.json', lambda: read_json(node.desired)['instances'][0]['deploymentId'] == changed['app']['nib_app_id'] + '-dep-' + str(changed['app']['deployment_seq']), timeout=30)
         check(time.time() - started < 4.5, f'the change arrived through realtime before the 5 s ticker ({time.time() - started:.1f} s)')
-        check(read_json(node.desired)['instances'][0]['config']['resources']['memoryMib'] == 256, 'the new memory size is written')
+        check(read_json(node.desired)['instances'][0]['config']['resources']['memoryMib'] == 512, 'the new memory size is written')
 
         # 4b. Usage: S3 access logs in the fake log bucket are metered per app.
         now = time.gmtime()

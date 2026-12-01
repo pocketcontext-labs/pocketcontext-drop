@@ -262,7 +262,7 @@ class FakeAgent:
                 'state': 'ready', 'message': '', 'reportedAt': '2026-11-20T10:00:00Z',
                 'capacity': {'vcpuCount': 4, 'memoryMib': 8192, 'cacheBytes': 1 << 30},
                 'allocatable': {'vcpuCount': 4, 'memoryMib': 8192, 'cacheBytes': 1 << 30},
-                'versions': {'agent': 'fake', 'firecracker': 'fake', 'guestImage': 'fake', 'zerofs': 'fake', 'customPublicIngress': True},
+                'versions': {'agent': 'fake', 'firecracker': 'fake', 'guestImage': 'fake', 'zerofs': 'fake', 'customPublicIngress': True, 'cpuQuarterQuota': True},
             },
             'apps': apps,
         }

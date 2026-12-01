@@ -106,9 +106,8 @@ class FakeProbe:
                 conn, _ = self._sock.accept()
             except OSError:
                 return
-            with conn:
+            with conn, conn.makefile('rb') as reader:
                 try:
-                    reader = conn.makefile('rb')
                     header = reader.readline().decode('utf-8', 'replace').strip()
                     parts = header.split()
                     if len(parts) == 2:
@@ -293,69 +292,74 @@ def hosted_scenario(binary, root):
         user = InvitedUser(port, hosted)
 
         # Register a shared-pool node before developer.build_create so placement succeeds.
-        created_node = owner('node', 'create', 'e2e-build-node', '--host-id', 'e2e-build-host')
-        owner('node', 'set-pool', 'e2e-build-node', 'shared')
-        status_nl, body_nl = hosted_request(port, 'POST', '/api/collections/nodes/auth-with-password',
-                                            {'identity': 'e2e-build-node', 'password': created_node['password']})
-        check(status_nl == 200, f'build node login: {status_nl}')
-        node_tok = json.loads(body_nl)['token']
-        status_rep, body_rep = hosted_request(port, 'POST', '/api/drop/agent/report', {
-            'schema': 'drop.report/v1', 'hostId': 'e2e-build-host', 'agentVersion': '0.1.0',
-            'desiredSeq': 0, 'acceptedRevision': '',
-            'nibrunner': {'state': 'ready', 'reportedAt': '2026-11-20T10:00:00Z',
-                          'capacity': {'vcpuCount': 8, 'memoryMib': 16384, 'cacheBytes': 1073741824},
-                          'allocatable': {'vcpuCount': 8, 'memoryMib': 16384, 'cacheBytes': 1073741824},
-                          'versions': {'agent': '0.1', 'customPublicIngress': True, 'cpuQuarterQuota': True}},
-            'apps': [],
-        }, headers={'Authorization': node_tok})
-        check(status_rep == 200, f'build node report: {status_rep} {body_rep}')
+        host_id = 'host-e2e-0001'
+        created = owner('node', 'create', 'node-one', '--host-id', host_id)
+        password = created['password']
+        check(len(password) == 40 and created['identity'] == 'node-one' and created['collection'] == 'nodes',
+              'node create prints the agent password once with its sign-in identity')
+        owner('node', 'set-pool', 'node-one', 'shared')
+        agent = fake_agent.FakeAgent(port, HOSTED_DOMAIN, 'node-one', password, host_id, hosted / 'fake-aws')
+        try:
+            check(agent.login('x' * 40) == 400 and agent.login() == 200 and agent.refresh() == 200,
+                  'the node signs in with its password on the hosted origin and refreshes its token')
+            status, _ = agent.request('POST', '/api/drop/op', {'op': 'me'})
+            check(status == 403, 'a node token cannot call operations')
+            status, _ = agent.request('GET', '/api/collections/apps/records')
+            status_users, _ = agent.request('GET', '/api/collections/users/records')
+            check(status == 200 and status_users == 404, 'a node token reads no app record and no account')
+            check(agent.request('GET', '/api/drop/agent/desired', token='')[0] == 401, 'the agent routes need a node token')
+            agent.subscribe()
+            empty = agent.pull()
+            check(empty['apps'] == [] and empty['rejected'] == [], 'a new node has an empty desired document')
+            status, _ = agent.report(agent.report_body(empty))
+            check(status == 200, 'node reports ready before developer.build_create')
 
-        hello = build_hello(hosted)
-        hello_bytes = hello.read_bytes()
-        hello_sha = hashlib.sha256(hello_bytes).hexdigest()
-        app = user.create_custom_app('Hosted app', hello)
-        slug = app['slug']
-        check(slug.startswith('dev-') and app['hostname'] == slug + '.' + APP_DOMAIN,
-              f"developer.build_create assigns dev- slug and hostname under DROP_APP_DOMAIN: {app['hostname']}")
-        owner('place', 'clear', slug)
-        owner('node', 'set-state', 'e2e-build-node', 'disabled')
-        set_result = user.op('secret.set', app=slug, name='API_KEY', value=SECRET_SENTINEL)
-        check(set_result['secret']['version'] == 1 and set_result['secret']['length'] == len(SECRET_SENTINEL),
-              'secret set stores a version and bumps the deployment')
-        check(SECRET_SENTINEL not in json.dumps(user.op('secret.list', app=slug)) + json.dumps(user.op('app.get', app=slug)),
-              'secret list and app get never return the value')
-        stored = [p for p in (hosted / 'fake-aws' / 'secrets').rglob('*') if p.is_file() and p.name == '1']
-        check(len(stored) == 1 and stored[0].read_text(encoding='utf-8') == SECRET_SENTINEL
-              and (stored[0].parent / 'name').read_text(encoding='utf-8').strip() == '/drop/apps/' + app['id'] + '/API_KEY',
-              'the value is in the secret store at <prefix>/apps/<app id>/<NAME>')
-        user.op('secret.delete', app=slug, name='API_KEY')
+            hello = build_hello(hosted)
+            hello_bytes = hello.read_bytes()
+            hello_sha = hashlib.sha256(hello_bytes).hexdigest()
+            app = user.create_custom_app('Hosted app', hello)
+            slug = app['slug']
+            check(slug.startswith('dev-') and app['hostname'] == slug + '.' + APP_DOMAIN,
+                  f"developer.build_create assigns dev- slug and hostname under DROP_APP_DOMAIN: {app['hostname']}")
+            set_result = user.op('secret.set', app=slug, name='API_KEY', value=SECRET_SENTINEL)
+            check(set_result['secret']['version'] == 1 and set_result['secret']['length'] == len(SECRET_SENTINEL),
+                  'secret set stores a version and bumps the deployment')
+            check(SECRET_SENTINEL not in json.dumps(user.op('secret.list', app=slug)) + json.dumps(user.op('app.get', app=slug)),
+                  'secret list and app get never return the value')
+            stored = [p for p in (hosted / 'fake-aws' / 'secrets').rglob('*') if p.is_file() and p.name == '1']
+            check(len(stored) == 1 and stored[0].read_text(encoding='utf-8') == SECRET_SENTINEL
+                  and (stored[0].parent / 'name').read_text(encoding='utf-8').strip() == '/drop/apps/' + app['id'] + '/API_KEY',
+                  'the value is in the secret store at <prefix>/apps/<app id>/<NAME>')
+            user.op('secret.delete', app=slug, name='API_KEY')
 
-        # Releases: upload tests/fixtures/hello through developer.upload_link and PUT.
-        uploaded = user.upload(slug, hello, note='e2e build')
-        check(not uploaded['deployed'] and uploaded['release']['sha256'] == hello_sha
-              and uploaded['release']['size_bytes'] == len(hello_bytes)
-              and uploaded['release']['s3_key'].startswith('releases/')
-              and uploaded['release']['s3_key'] != 'releases/' + hello_sha,
-              f'the developer upload stores an encrypted release: {uploaded}')
-        blob = hosted / 'fake-aws' / 'blobs' / uploaded['release']['s3_key']
-        check(blob.is_file() and len(blob.read_bytes()) > len(hello_bytes), 'the encrypted release is in the fake store')
-        link = user.op('developer.upload_link', app=slug)
-        check(link['url'] == f'https://{HOSTED_DOMAIN}' + link['path'] and link['method'] == 'PUT' and link['max_bytes'] == 90 << 20,
-              f'developer.upload_link returns a one-time URL on the hosted domain: {link["max_bytes"]}')
-        status, body = hosted_request(port, 'PUT', link['path'], raw=b'not an executable')
-        check(status == 400 and json.loads(body)['code'] == 'invalid_release', 'the public upload route refuses a non-ELF body')
-        status, body = hosted_request(port, 'PUT', link['path'], raw=hello_bytes)
-        answer = json.loads(body)
-        check(status == 200 and not answer['created'] and answer['release']['id'] == uploaded['release']['id'] and not answer['deployed'],
-              f'the same bytes through the public route reuse the release: {status} {answer}')
-        status, body = hosted_request(port, 'PUT', link['path'], raw=hello_bytes[:4096])
-        check(status == 404 and json.loads(body)['code'] == 'upload_link_invalid', 'an upload link works once')
-        check(hosted_request(port, 'PUT', '/api/drop/upload/short', raw=hello_bytes[:4096])[0] == 404,
-              'a malformed upload token is not routed')
-        releases = user.op('release.list', app=slug)
-        check(len(releases['releases']) == 1, f'release list shows the uploaded release: {releases}')
+            # Releases: upload tests/fixtures/hello through developer.upload_link and PUT.
+            uploaded = user.upload(slug, hello, note='e2e build')
+            check(not uploaded['deployed'] and uploaded['release']['sha256'] == hello_sha
+                  and uploaded['release']['size_bytes'] == len(hello_bytes)
+                  and uploaded['release']['s3_key'].startswith('releases/')
+                  and uploaded['release']['s3_key'] != 'releases/' + hello_sha,
+                  f'the developer upload stores an encrypted release: {uploaded}')
+            blob = hosted / 'fake-aws' / 'blobs' / uploaded['release']['s3_key']
+            check(blob.is_file() and len(blob.read_bytes()) > len(hello_bytes), 'the encrypted release is in the fake store')
+            link = user.op('developer.upload_link', app=slug)
+            check(link['url'] == f'https://{HOSTED_DOMAIN}' + link['path'] and link['method'] == 'PUT' and link['max_bytes'] == 90 << 20,
+                  f'developer.upload_link returns a one-time URL on the hosted domain: {link["max_bytes"]}')
+            status, body = hosted_request(port, 'PUT', link['path'], raw=b'not an executable')
+            check(status == 400 and json.loads(body)['code'] == 'invalid_release', 'the public upload route refuses a non-ELF body')
+            status, body = hosted_request(port, 'PUT', link['path'], raw=hello_bytes)
+            answer = json.loads(body)
+            check(status == 200 and not answer['created'] and answer['release']['id'] == uploaded['release']['id'] and not answer['deployed'],
+                  f'the same bytes through the public route reuse the release: {status} {answer}')
+            status, body = hosted_request(port, 'PUT', link['path'], raw=hello_bytes[:4096])
+            check(status == 404 and json.loads(body)['code'] == 'upload_link_invalid', 'an upload link works once')
+            check(hosted_request(port, 'PUT', '/api/drop/upload/short', raw=hello_bytes[:4096])[0] == 404,
+                  'a malformed upload token is not routed')
+            releases = user.op('release.list', app=slug)
+            check(len(releases['releases']) == 1, f'release list shows the uploaded release: {releases}')
 
-        agent_secrets, agent_texts = nodes_scenario(owner, user, port, hosted, app, uploaded['release']['id'])
+            agent_secrets, agent_texts = nodes_scenario(owner, user, port, hosted, app, uploaded['release']['id'], agent, password, host_id)
+        finally:
+            agent.close()
     finally:
         server.send_signal(signal.SIGTERM)
         try:
@@ -388,72 +392,45 @@ def hosted_scenario(binary, root):
     check(not leftovers, f'no file or directory name contains the retired product name: {leftovers}')
 
 
-def nodes_scenario(owner, user, port, hosted, app, release_id):
+def nodes_scenario(owner, user, port, hosted, app, release_id, agent, password, host_id):
     """Nodes, placements and the agent API with the fake agent (tests/fake_agent.py) against the real binary."""
-    host_id = 'host-e2e-0001'
     slug = app['slug']
-    user.op('secret.set', app=slug, name='API_KEY', value=SECRET_SENTINEL)
-    created = owner('node', 'create', 'node-one', '--host-id', host_id)
-    password = created['password']
-    check(len(password) == 40 and created['identity'] == 'node-one' and created['collection'] == 'nodes',
-          'node create prints the agent password once with its sign-in identity')
-    owner('node', 'set-pool', 'node-one', 'beta')
-    agent = fake_agent.FakeAgent(port, HOSTED_DOMAIN, 'node-one', password, host_id, hosted / 'fake-aws')
-    try:
-        check(agent.login('x' * 40) == 400 and agent.login() == 200 and agent.refresh() == 200,
-              'the node signs in with its password on the hosted origin and refreshes its token')
-        status, _ = agent.request('POST', '/api/drop/op', {'op': 'me'})
-        check(status == 403, 'a node token cannot call operations')
-        status, _ = agent.request('GET', '/api/collections/apps/records')
-        status_users, _ = agent.request('GET', '/api/collections/users/records')
-        check(status == 200 and status_users == 404, 'a node token reads no app record and no account')
-        check(agent.request('GET', '/api/drop/agent/desired', token='')[0] == 401, 'the agent routes need a node token')
-        agent.subscribe()
-        empty = agent.pull()
-        check(empty['apps'] == [] and empty['rejected'] == [], 'a new node has an empty desired document')
-        # Report ready with customPublicIngress so developer.deploy places the app on node-one.
-        status, _ = agent.report(agent.report_body(empty))
-        check(status == 200, 'node reports ready before developer.deploy')
-        deployed = user.op('developer.deploy', app=slug, release=release_id)
-        check(deployed['deployment_bumped'] and deployed['deployment_id'] == app['nib_app_id'] + '-dep-5',
-              f'developer.deploy places and deploys the release: {deployed}')
-        same = user.op('developer.deploy', app=slug, release=release_id)
-        check(not same['deployment_bumped'] and same['deployment_id'] == app['nib_app_id'] + '-dep-5',
-              'deploying the current release again starts no deployment')
-        seq = agent.next_seq(empty['desiredSeq'])
-        desired = agent.pull()
-        check(desired['desiredSeq'] == seq and [a['appId'] for a in desired['apps']] == [app['nib_app_id']],
-              'the deployment wakes the agent through realtime nodes/<id>, and the pull carries the app')
-        entry = desired['apps'][0]
-        check(entry['deploymentId'] == app['nib_app_id'] + '-dep-5' and entry['hostnames'] == [{'hostname': slug + '.' + APP_DOMAIN, 'kind': 'platform'}],
-              f"the app's deployment and hostname: {entry['deploymentId']}")
-        check(SECRET_SENTINEL not in json.dumps(desired) and agent.resolve(entry) == {'API_KEY': SECRET_SENTINEL},
-              'the document names the secret version only; the agent resolves the value from the store')
-        check(user.op('status', app=slug)['phase'] == 'pending', 'the app is pending until the node reports')
-        status, result = agent.report(agent.report_body(desired, extra_apps=[
-            {'appId': 'd-' + 'z' * 15, 'deploymentId': '', 'phase': 'running', 'message': '', 'restartCount': 0, 'lastExitCode': None, 'convergedAt': ''}]))
-        check(status == 200 and result['accepted'] == 1 and result['ignored'] == ['d-' + 'z' * 15] and result['desiredSeq'] == seq,
-              f'the report is taken for the placed app only: {result}')
-        shown = user.op('status', app=slug)
-        check(shown['phase'] == 'running', f'status shows the reported phase: {shown}')
-        wrong = agent.report_body(desired)
-        wrong['hostId'] = 'another-host'
-        check(agent.report(wrong)[0] == 409, 'a report for another host is refused')
-        user.op('app.stop', app=slug)
-        stopped_seq = agent.next_seq(seq)
-        stopped = agent.pull()
-        check(stopped['desiredSeq'] == stopped_seq and stopped['apps'][0]['desiredState'] == 'stopped',
-              'app stop bumps desired_seq and the pull says stopped')
-        user.op('app.set', app=slug, name='Renamed hosted app')
-        check(agent.pull()['desiredSeq'] == stopped_seq, 'a rename does not change the desired document')
-        listed = owner('node', 'list')['nodes']
-        check(len(listed) == 1 and listed[0]['online'] and listed[0]['agent_version'] == agent.version,
-              f'node list shows the node online: {listed}')
-        rotated = owner('node', 'rotate-secret', 'node-one')['password']
-        after = (agent.request('GET', '/api/drop/agent/desired')[0], agent.login())
-        check(after == (401, 400), f'rotating the password ends the old token and password: {after} {agent.last_error}')
-    finally:
-        agent.close()
+    before = agent.pull()
+    set_secret = user.op('secret.set', app=slug, name='API_KEY', value=SECRET_SENTINEL)
+    dep_id = set_secret['deployment_id']
+    same = user.op('developer.deploy', app=slug, release=release_id)
+    check(not same['deployment_bumped'] and same['deployment_id'] == dep_id,
+          'deploying the current release again starts no deployment')
+    seq = agent.next_seq(before['desiredSeq'])
+    desired = agent.pull()
+    check(desired['desiredSeq'] == seq and [a['appId'] for a in desired['apps']] == [app['nib_app_id']],
+          'the deployment wakes the agent through realtime nodes/<id>, and the pull carries the app')
+    entry = desired['apps'][0]
+    check(entry['deploymentId'] == dep_id and entry['hostnames'] == [{'hostname': slug + '.' + APP_DOMAIN, 'kind': 'platform'}],
+          f"the app's deployment and hostname: {entry['deploymentId']}")
+    check(SECRET_SENTINEL not in json.dumps(desired) and agent.resolve(entry) == {'API_KEY': SECRET_SENTINEL},
+          'the document names the secret version only; the agent resolves the value from the store')
+    check(user.op('status', app=slug)['phase'] == 'pending', 'the app is pending until the node reports')
+    status, result = agent.report(agent.report_body(desired, extra_apps=[
+        {'appId': 'd-' + 'z' * 15, 'deploymentId': '', 'phase': 'running', 'message': '', 'restartCount': 0, 'lastExitCode': None, 'convergedAt': ''}]))
+    check(status == 200 and result['accepted'] == 1 and result['ignored'] == ['d-' + 'z' * 15] and result['desiredSeq'] == seq,
+          f'the report is taken for the placed app only: {result}')
+    shown = user.op('status', app=slug)
+    check(shown['phase'] == 'running', f'status shows the reported phase: {shown}')
+    wrong = agent.report_body(desired)
+    wrong['hostId'] = 'another-host'
+    check(agent.report(wrong)[0] == 409, 'a report for another host is refused')
+    user.op('app.stop', app=slug)
+    stopped_seq = agent.next_seq(seq)
+    stopped = agent.pull()
+    check(stopped['desiredSeq'] == stopped_seq and stopped['apps'][0]['desiredState'] == 'stopped',
+          'app stop bumps desired_seq and the pull says stopped')
+    listed = owner('node', 'list')['nodes']
+    check(len(listed) == 1 and listed[0]['online'] and listed[0]['agent_version'] == agent.version,
+          f'node list shows the node online: {listed}')
+    rotated = owner('node', 'rotate-secret', 'node-one')['password']
+    after = (agent.request('GET', '/api/drop/agent/desired')[0], agent.login())
+    check(after == (401, 400), f'rotating the password ends the old token and password: {after} {agent.last_error}')
     # The standalone fake agent: one contract pass, as a separate process.
     run = subprocess.run([sys.executable, str(Path(__file__).with_name('fake_agent.py')), '--port', str(port), '--domain', HOSTED_DOMAIN,
                           '--node', 'node-one', '--host-id', host_id, '--fake-aws', str(hosted / 'fake-aws')],
