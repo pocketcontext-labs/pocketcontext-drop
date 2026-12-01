@@ -150,79 +150,82 @@ func reconcileGrantReceipts(tx core.App, node string, rs []dropapi.GrantReceipt)
 
 // Convert funded deployments on the owner's whole roster before allocating any
 // one node's share. Zero-balance trial generations retain their compute meter.
-func prepareGrantDelivery(tx core.App, node string, now time.Time, retention int64) error {
-	if retention <= 0 {
-		if err := repairMeteredCrewStorage(tx, node); err != nil {
+func prepareGrantDelivery(app core.App, node string, now time.Time, retention int64) error {
+	// Retry a complete transaction when a promotion lacks a storage grant.
+	// Core owns transaction boundaries, including rollbacks.
+	deferred := map[string][]string{}
+	errDeferred := errors.New("retry grant allocation without deferred promotions")
+	for {
+		err := app.RunInTransaction(func(tx core.App) error {
+			if retention <= 0 {
+				if err := repairMeteredCrewStorage(tx, node); err != nil {
+					return err
+				}
+				return markMeteredDeliveries(tx, node)
+			}
+			var owners []string
+			if err := tx.DB().NewQuery(`SELECT DISTINCT a.owner FROM apps a JOIN placements p ON p.app=a.id WHERE p.node={:node}`).
+				Bind(dbx.Params{"node": node}).Column(&owners); err != nil {
+				return err
+			}
+			for _, owner := range owners {
+				waiting, err := prepareOwnerGrants(tx, owner, now, retention, deferred[owner])
+				if err != nil {
+					return err
+				}
+				if len(waiting) != 0 {
+					deferred[owner] = append(deferred[owner], waiting...)
+					return errDeferred
+				}
+			}
+			return markMeteredDeliveries(tx, node)
+		})
+		if !errors.Is(err, errDeferred) {
 			return err
 		}
-		return markMeteredDeliveries(tx, node)
 	}
-	p := dbx.Params{"node": node}
-	var owners []string
-	if err := tx.DB().NewQuery(`SELECT DISTINCT a.owner FROM apps a JOIN placements p ON p.app=a.id WHERE p.node={:node}`).Bind(p).Column(&owners); err != nil {
-		return err
-	}
-	for _, owner := range owners {
-		if err := prepareOwnerGrants(tx, owner, now, retention); err != nil {
-			return err
-		}
-	}
-	return markMeteredDeliveries(tx, node)
 }
 
-// Try the ordinary roster allocation first. If an optional-storage Crew app
-// cannot get an S3 grant, discard its proposed promotion before publishing any
-// desired document. Recompute the roster so unrelated apps can still proceed.
-func prepareOwnerGrants(tx core.App, owner string, now time.Time, retention int64) error {
-	p := dbx.Params{"owner": owner, "deferred": "[]"}
-	deferred := []string{}
-	for {
-		if err := waitExec(tx, "SAVEPOINT crew_storage_promotion", nil); err != nil {
-			return err
-		}
-		var candidates []string
-		if err := tx.DB().NewQuery(`SELECT a.id FROM apps a JOIN placements p ON p.app=a.id
-			JOIN drop_credit_accounts c ON c.owner=a.owner
-			JOIN drop_credit_executions e ON e.app=a.id AND e.deployment=a.nib_app_id||'-dep-'||CAST(a.deployment_seq AS INTEGER)
-			WHERE a.owner={:owner} AND c.balance>0 AND e.offline_mode<>1
-			AND a.crew_enrollment<>'' AND NOT a.required_s3 AND NOT a.archived AND NOT a.deleting
-			AND a.desired_state!='stopped' AND p.moving_to=''
-			AND a.id NOT IN (SELECT value FROM json_each({:deferred}))`).Bind(p).Column(&candidates); err != nil {
-			return err
-		}
-		if err := allocateOwnerGrants(tx, p, owner, now, retention); err != nil {
-			return err
-		}
-		var waiting []string
-		for _, id := range candidates {
-			a, err := tx.FindRecordById("apps", id)
-			if err != nil {
-				return err
-			}
-			eligible, err := replicaEligible(tx, a)
-			if err != nil {
-				return err
-			}
-			if !eligible {
-				waiting = append(waiting, id)
-			}
-		}
-		if len(waiting) == 0 {
-			return waitExec(tx, "RELEASE crew_storage_promotion", nil)
-		}
-		if err := waitExec(tx, "ROLLBACK TO crew_storage_promotion", nil); err != nil {
-			return err
-		}
-		if err := waitExec(tx, "RELEASE crew_storage_promotion", nil); err != nil {
-			return err
-		}
-		deferred = append(deferred, waiting...)
-		encoded, err := json.Marshal(deferred)
-		if err != nil {
-			return err
-		}
-		p["deferred"] = string(encoded)
+// A workspace remains on its metered local generation when the transaction
+// cannot grant S3 to its replacement. Other apps can still receive grants
+// when the caller retries with the waiting workspaces excluded.
+func prepareOwnerGrants(tx core.App, owner string, now time.Time, retention int64, deferred []string) ([]string, error) {
+	if deferred == nil {
+		deferred = []string{}
 	}
+	encoded, err := json.Marshal(deferred)
+	if err != nil {
+		return nil, err
+	}
+	p := dbx.Params{"owner": owner, "deferred": string(encoded)}
+	var candidates []string
+	if err := tx.DB().NewQuery(`SELECT a.id FROM apps a JOIN placements p ON p.app=a.id
+		JOIN drop_credit_accounts c ON c.owner=a.owner
+		JOIN drop_credit_executions e ON e.app=a.id AND e.deployment=a.nib_app_id||'-dep-'||CAST(a.deployment_seq AS INTEGER)
+		WHERE a.owner={:owner} AND c.balance>0 AND e.offline_mode<>1
+		AND a.crew_enrollment<>'' AND NOT a.required_s3 AND NOT a.archived AND NOT a.deleting
+		AND a.desired_state!='stopped' AND p.moving_to=''
+		AND a.id NOT IN (SELECT value FROM json_each({:deferred}))`).Bind(p).Column(&candidates); err != nil {
+		return nil, err
+	}
+	if err := allocateOwnerGrants(tx, p, owner, now, retention); err != nil {
+		return nil, err
+	}
+	var waiting []string
+	for _, id := range candidates {
+		a, err := tx.FindRecordById("apps", id)
+		if err != nil {
+			return nil, err
+		}
+		eligible, err := replicaEligible(tx, a)
+		if err != nil {
+			return nil, err
+		}
+		if !eligible {
+			waiting = append(waiting, id)
+		}
+	}
+	return waiting, nil
 }
 
 func allocateOwnerGrants(tx core.App, p dbx.Params, owner string, now time.Time, retention int64) error {

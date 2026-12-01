@@ -229,7 +229,7 @@ func TestCreditHostCounterDelta(t *testing.T) {
 }
 
 func TestExistingManagedCrewEntersTrial(t *testing.T) {
-	h := droptest.NewHosted(t, droptest.Options{})
+	h := droptest.NewHosted(t, droptest.Options{GuardedDB: true})
 	services := dropserver.Services{Releases: h.Releases, Secrets: h.Secrets, AppDomain: droptest.AppDomain, CrewReplicaBucket: "crew-replica-fixture", AWSRegion: "eu-north-1"}
 	dropserver.SetServices(h.App, services)
 	h.Invite("legacy-crew@example.test", "developer")

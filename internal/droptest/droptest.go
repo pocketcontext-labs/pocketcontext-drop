@@ -34,6 +34,7 @@ import (
 	"ganigeorgiev.com/pocketbase/pocketbase/tools/hook"
 
 	"github.com/pocketcontext-labs/pocketcontext-core/appserver"
+	"github.com/pocketcontext-labs/pocketcontext-core/database"
 
 	"github.com/pocketcontext-labs/pocketcontext-drop/internal/appconfig"
 	"github.com/pocketcontext-labs/pocketcontext-drop/internal/awsx"
@@ -56,6 +57,8 @@ type Mail struct {
 
 // Options select optional parts of the hosted server.
 type Options struct {
+	// GuardedDB uses the same SQLite transaction guard as hosted serve.
+	GuardedDB bool
 	ReaderDir string // optional built UI for browser tests
 	LegalDocs dropserver.LegalDocs
 	// MCPHandler builds the MCP adapter around the unfiltered router; nil
@@ -206,7 +209,15 @@ func NewHosted(t *testing.T, opts Options) *Hosted {
 		}
 		fromTemplate = true
 	}
-	app := core.NewBaseApp(core.BaseAppConfig{DataDir: dataDir})
+	config := core.BaseAppConfig{DataDir: dataDir}
+	if opts.GuardedDB {
+		controller, err := database.NewController(dataDir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		config.DBConnect = controller.Connect
+	}
+	app := core.NewBaseApp(config)
 	hooks := dropserver.Hooks()
 	// As the server does: before maintenance and the JS hooks, then Register.
 	if err := hooks.PreRegister(app, nil, appserver.ServeOptions{Hosted: true, HTTPSDomain: Domain, HostedConfig: HostedConfig()}); err != nil {
