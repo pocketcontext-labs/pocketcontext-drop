@@ -35,7 +35,7 @@ The service reads these variables from its environment (never from the project):
 | `DROP_OWNER_EMAIL` | the owner's plain address |
 | `DROP_OWNER_ID` | original owner’s account ID on the first 0.1.0 start of an existing multi-account database |
 | `DROP_SMTP_FROM` | the sender address of sign-in emails |
-| `DROP_SMTP_HOST`, `DROP_SMTP_PORT` | the SMTP server (Resend: `smtp.resend.com`, 465) |
+| `DROP_SMTP_HOST`, `DROP_SMTP_PORT` | the SMTP server (Resend: `smtp.resend.com`, port `2465` with implicit TLS) |
 | `DROP_SMTP_USERNAME`, `DROP_SMTP_PASSWORD` | SMTP credentials (Resend: `resend` and a send-only API key) |
 | `DROP_SMTP_TLS` | `tls` (default, implicit TLS) or `starttls` |
 | `DROP_KMS_KEY_ID` | optional: the KMS key (key ARN, alias ARN or `alias/NAME`) that new [platform credentials](#platform-credentials) are encrypted under; `--fake-aws DIR` defaults it to a local fake key |

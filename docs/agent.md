@@ -31,7 +31,7 @@ On nodes that deliver guest sign-in messages, give `drop-agent-host-services.ser
 LoadCredential=sign-in-email.toml:/etc/nibrunner/sign-in-email.toml
 ```
 
-The TOML contains `host`, `username`, `password` and `sender`. Set `port` when the implicit-TLS relay uses a port other than 465. An optional `ca_file` must be readable by the host-services process. Set NibRunner's `[host_services]` socket path to the agent listener. Install and start the upgraded host service first, then switch NibRunner. After verifying delivery, remove the SMTP credential assignment from the NibRunner unit and restart it; retain the credential file for Drop Agent. To roll back, restore the assignment to NibRunner before restarting the previous runner. Existing guest binaries and their owner sessions can be reused.
+The TOML contains `host`, `username`, `password` and `sender`. Set `port = 2465` explicitly for Drop guest sign-in email over implicit TLS. An optional `ca_file` must be readable by the host-services process. Set NibRunner's `[host_services]` socket path to the agent listener. Install and start the upgraded host service first, then switch NibRunner. After verifying delivery, remove the SMTP credential assignment from the NibRunner unit and restart it; retain the credential file for Drop Agent. To roll back, restore the assignment to NibRunner before restarting the previous runner. Existing guest binaries and their owner sessions can be reused.
 
 A disconnected node continues to use its last desired state. Fence the source before activating a destination when exclusive delivery is required.
 
