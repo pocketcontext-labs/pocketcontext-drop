@@ -127,9 +127,9 @@ export function CreateWorkspace({ catalog, loadError, releaseSelection = true, p
               const r = privateBuild
                 ? await op<{ app: App }>("developer.build_create", { ...settings, sha256: selected.sha256 }, key)
                 : await op<{ app: App }>("catalog.install", {
-                    ...settings, product,
-                    ...(releaseSelection && { sha256: selected.sha256 }),
-                    ...(release?.archived && { allow_archived: true }),
+                    name: settings.name, product,
+                    ...(releaseSelection && { multiplier: size, sha256: selected.sha256 }),
+                    ...(releaseSelection && release?.archived && { allow_archived: true }),
                   }, key);
               location.hash = appHash(r.app.id);
             } catch (err) {
@@ -159,7 +159,7 @@ export function CreateWorkspace({ catalog, loadError, releaseSelection = true, p
               }}
             />
           </label>
-          {privateBuild ? (build && <p role="status">{productName(build.product)} · {build.version}</p>) : <label>
+          {privateBuild ? (build && <p role="status">{productName(build.product)} · {build.version}</p>) : releaseSelection && <label>
             Release
             <select required value={selected?.sha256 ?? ""} onChange={(e) => {
               setDigest(e.target.value);
@@ -171,7 +171,7 @@ export function CreateWorkspace({ catalog, loadError, releaseSelection = true, p
               </option>)}
             </select>
           </label>}
-          {versions.some((r) => r.archived) && <label className="release-opt-in">
+          {releaseSelection && versions.some((r) => r.archived) && <label className="release-opt-in">
             <input type="checkbox" checked={showArchived} onChange={(e) => {
               setShowArchived(e.target.checked);
               if (!e.target.checked && release?.archived) setDigest(versions.find((r) => !r.archived)?.sha256 ?? "");
@@ -194,7 +194,7 @@ export function CreateWorkspace({ catalog, loadError, releaseSelection = true, p
               ))}
             </div>
             <small className="quiet">{size} {size === 1 ? "credit" : "credits"} per awake hour</small>
-          </fieldset> : <Size
+          </fieldset> : releaseSelection && <Size
             value={size}
             recommended={Math.max(4, release?.minimum_multiplier || 1)}
             onChange={(n) => {
@@ -230,7 +230,7 @@ export function CreateWorkspace({ catalog, loadError, releaseSelection = true, p
                   ? "Notes, tasks and human review."
                   : "Your knowledge base and project files."}
               </p>}
-              <small>{r.archived ? "Archived releases available" : "Version " + r.version}</small>
+              {releaseSelection && <small>{r.archived ? "Archived releases available" : "Version " + r.version}</small>}
               <button
                 className="primary"
                 onClick={() => {

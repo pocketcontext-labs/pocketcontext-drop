@@ -26,12 +26,14 @@ export function WorkspaceDetail({
   latest,
   loadError,
   children,
+  showSettings = true,
 }: {
   app: App;
   reload: () => void;
   latest?: Published;
   loadError?: string;
   children?: React.ReactNode;
+  showSettings?: boolean;
 }) {
   const [size, setSize] = useState(app.memory_mib / 256),
     [error, setError] = useState(""),
@@ -72,14 +74,14 @@ export function WorkspaceDetail({
           )}
         </header>
         <AppAddress hostname={app.hostname} />
-        {app.desired_state === "on-request" && !app.archived && (
+        {showSettings && app.desired_state === "on-request" && !app.archived && (
           <p className="quiet">
             HTTP traffic wakes this app automatically. Compute charges pause while it sleeps. Stored replicas can
             still use the app’s S3 allowance.
           </p>
         )}
       </section>
-      <section className="panel official-page">
+      {showSettings ? <section className="panel official-page">
         <h2>App settings</h2>
         <p>
           {app.current_release || app.product ? (
@@ -174,7 +176,11 @@ export function WorkspaceDetail({
             <DeleteApp app={app} />
           </div>
         )}
-      </section>
+      </section> : !resizing && (
+        <section className="panel">
+          <DeleteApp app={app} />
+        </section>
+      )}
       {children}
     </div>
   );

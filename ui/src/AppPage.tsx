@@ -810,7 +810,10 @@ function AppDetailPage({ id, tab, canDeployBinary }: { id: string; tab: AppTab; 
     setApp(next);
     setVersion((v) => v + 1);
   };
-  if(app?.product)return <OfficialWorkspace app={app} reload={()=>void load()}/>;
+  if (app && (app.product || app.developer_private) && !canDeployBinary) {
+    return <WorkspaceDetail app={app} reload={() => void load()} showSettings={false} />;
+  }
+  if (app?.product) return <OfficialWorkspace app={app} reload={() => void load()} />;
   if (app?.developer_private) return <WorkspaceDetail app={app} reload={() => void load()}>
     <details key={tab} className="panel workspace-tools" open={tab !== "overview"}>
       <summary>Developer tools</summary>

@@ -33,8 +33,8 @@ import (
 // expected once they are: TestMCPWriteOpsFollowTicket then asks for MCP: true
 // on their specs.
 var (
-	ticketUserWrites  = []string{"backup.configure", "backup.create", "backup.restore", "catalog.install", "app.resize", "app.upgrade", "app.set", "app.start", "app.stop", "secret.set", "secret.delete"}
-	ticketAdminWrites = []string{"invite.create", "invite.revoke", "user.set", "node.create", "node.rotate_secret", "node.set_state", "placement.set", "placement.clear"}
+	ticketUserWrites  = []string{"backup.configure", "backup.create", "backup.restore", "app.delete", "catalog.install", "app.resize", "app.upgrade", "app.set", "app.start", "app.stop", "secret.set", "secret.delete"}
+	ticketAdminWrites = []string{"app.delete", "invite.create", "invite.revoke", "user.set", "node.create", "node.rotate_secret", "node.set_state", "placement.set", "placement.clear"}
 	ticketUserReads   = []string{"me", "apps", "app", "releases", "secrets", "status", "usage", "events", "backups", "catalog"} // usage: owner decision 6 of S3 metering (Phase 1)
 	ticketAdminReads  = []string{"users", "invites", "nodes"}
 )
@@ -233,13 +233,15 @@ func TestMCPToolsByRole(t *testing.T) {
 			t.Errorf("%s drop_write hints %+v", name, write.Annotations)
 		}
 		wantWriteDesc := dropWriteDescription(wantOps)
-		if role != dropapi.RoleAdmin {
+		if role == dropapi.RoleUser {
+			wantWriteDesc = userWriteDescription + "\nBackup operations:\n" + dropWriteTable(userBackupWrites)
+		} else if role != dropapi.RoleAdmin {
 			wantWriteDesc = "Official apps suspend automatically and wake on HTTP requests. Read the catalog before creating or upgrading one. " + wantWriteDesc
 		}
 		if write.Description != wantWriteDesc || read.Description != dropReadDescription(role) {
 			t.Errorf("%s descriptions differ from the generated ones", name)
 		}
-		if !strings.Contains(write.Description, "passes through this conversation") || !strings.Contains(write.Description, "reader") {
+		if role != dropapi.RoleUser && (!strings.Contains(write.Description, "passes through this conversation") || !strings.Contains(write.Description, "reader")) {
 			t.Errorf("%s drop_write lacks the secret warning", name)
 		}
 		enums[name] = [2][]string{read.InputSchema.Properties["what"].Enum, write.InputSchema.Properties["op"].Enum}
@@ -330,7 +332,7 @@ func TestMCPWriteOpsFollowTicket(t *testing.T) {
 	for _, r := range dropReadsFor(dropapi.RoleAdmin) {
 		admin2 = append(admin2, r.What)
 	}
-	if !slices.Equal(user2, ticketUserReads) || !slices.Equal(admin2, append(append([]string(nil), ticketUserReads...), ticketAdminReads...)) {
+	if !slices.Equal(user2, []string{"me", "apps", "app", "status", "backups", "catalog"}) || !slices.Equal(admin2, append(append([]string(nil), ticketUserReads...), ticketAdminReads...)) {
 		t.Errorf("what values %v / %v", user2, admin2)
 	}
 }
@@ -861,16 +863,30 @@ func TestMCPDeveloperAccess(t *testing.T) {
 			if path, _ := dig(upload, "result", "path").(string); !strings.HasPrefix(path, dropapi.UploadRoutePrefix) {
 				t.Fatalf("missing one-time upload path for %s", role)
 			}
-			wantToolError(t, callTool(t, h, testerToken, "drop_read", map[string]any{"what": "releases", "app": app["id"]}), 404, "not_found")
+			wantToolError(t, callTool(t, h, testerToken, "drop_read", map[string]any{"what": "app", "app": app["id"]}), 404, "not_found")
 		}
 	}
 }
 
-func TestOfficialUserHasAutomaticLifecycle(t *testing.T) {
-	names := mcpWriteNames(dropapi.RoleUser)
-	for _, name := range names {
-		if name == "app.start" || name == "app.stop" {
-			t.Fatalf("official user offered %s", name)
-		}
+func TestOfficialUserAppControls(t *testing.T) {
+	h := hostedMCP(t)
+	_, session := h.User("catalog-user@example.test", "user")
+	bearer := h.OAuthToken(session)
+	if names := mcpWriteNames(dropapi.RoleUser); !slices.Equal(names, []string{"catalog.install", "app.delete", "backup.configure", "backup.create", "backup.restore"}) {
+		t.Fatalf("official user writes: %v", names)
+	}
+	for _, op := range []string{"app.resize", "app.upgrade"} {
+		wantToolError(t, callTool(t, h, bearer, "drop_write", map[string]any{"op": op}), 403, "forbidden")
+	}
+	for _, what := range []string{"releases", "secrets", "events", "usage"} {
+		wantToolError(t, callTool(t, h, bearer, "drop_read", map[string]any{"what": what}), 403, "forbidden")
+	}
+	for key, value := range map[string]any{"sha256": "digest", "multiplier": 1, "allow_archived": true} {
+		input := map[string]any{"product": "crew", "name": "My Crew", key: value}
+		wantToolError(t, callTool(t, h, bearer, "drop_write", map[string]any{"op": "catalog.install", "input": input}), 0, "invalid_arguments")
+	}
+	catalog := mustTool(t, h, bearer, "drop_read", map[string]any{"what": "catalog"})
+	if _, ok := catalog["products"].([]any); !ok || len(catalog) != 1 {
+		t.Fatalf("official user catalog: %v", catalog)
 	}
 }

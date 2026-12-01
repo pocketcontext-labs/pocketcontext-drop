@@ -48,6 +48,7 @@ it("lists the apps and links each to its page", async () => {
 });
 
 it("shows custom apps with their tier, product, copy action and direct app link", async () => {
+  vi.spyOn(dropApi, "me").mockResolvedValue({ ...member, role: "developer" });
   const custom = { ...app, developer_private: true, private_tiered: true, executable_name: "field-notes", current_release: "release1" };
   vi.spyOn(dropApi, "listApps").mockResolvedValue({ apps: [custom], quota: { used: 0, limit: 0, unlimited: true }, has_more: false });
   render(<App />);

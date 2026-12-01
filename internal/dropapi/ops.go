@@ -145,7 +145,7 @@ var specs = []Spec{
 	{Name: "app.stop", Role: RoleUser, MCP: true, Input: &AppStopInput{},
 		Summary: "Stop an app; its data stays."},
 	{Name: "app.deletions", Role: RoleUser, Read: true, Input: &AppDeletionsInput{}, Summary: "List your deletion receipts or read a receipt by immutable app ID."},
-	{Name: "app.delete", Role: RoleUser, Input: &AppDeleteInput{}, Summary: "Permanently delete an app after confirming its slug."},
+	{Name: "app.delete", Role: RoleUser, MCP: true, Input: &AppDeleteInput{}, Summary: "Permanently delete an app after confirming its slug."},
 	{Name: "app.archive", Role: RoleUser, Input: &AppArchiveInput{},
 		Summary: "Archive an app: it stops running and keeps its retained disk allocation. Its data, secrets and slug stay; app.restore brings it back."},
 	{Name: "app.restore", Role: RoleUser, Input: &AppRestoreInput{},

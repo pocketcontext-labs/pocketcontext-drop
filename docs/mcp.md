@@ -12,7 +12,9 @@ Each MCP request reads `GET /api/drop/me` with the caller’s token and selects 
 
 `drop_read {what, app?, all?, limit?, offset?}`, annotated `readOnlyHint`. Each `what` is one read operation (the table `dropReads` in `internal/client/drop_mcp.go`); `app` is an app's id or slug, `all: true` asks for admins' everyone-wide lists, and lists page with `limit` (1-500, default 100) and `offset` and answer `has_more`. An argument the operation does not take, or a missing required one, is refused before any call.
 
-| `what` | Role | Operation | Reads |
+The table describes developer and admin results. Users see catalog product names, app identity and address, current runtime state, their account and backups.
+
+| `what` | Operation access | Operation | Reads |
 | --- | --- | --- | --- |
 | `me` | user | `me` | the account: email, role, admin, owner |
 | `catalog` | user | `catalog.list` | published catalog releases |
@@ -36,9 +38,9 @@ A `what` whose operation is not registered yet stays listed, marked "(not availa
 
 The op enum and the op table in the tool description (name, role, input signature such as `{app, name?, env?: {set?, unset?}}` and summary) are generated from the registry in `internal/dropapi`: the operations whose `Spec` has `MCP: true`, filtered to the role and capabilities of the account. `TestMCPWriteTableMatchesRegistry` checks the enum and table against the registry, and `TestMCPWriteOpsFollowTicket` checks the set against decision 11's list:
 
-- users: manage their own published catalog apps with `catalog.install`, `app.resize` and `app.upgrade`;
-- developers: user operations plus custom apps, including build inspection, custom app creation and release submission;
-- admins: `invite.create`, `invite.revoke`, `user.set`, `node.create`, `node.rotate_secret`, `node.set_state`, `placement.set`, `placement.clear`.
+- users: create a catalog app with `catalog.install {product,name}` and permanently delete their own app with `app.delete {app,confirm_slug}` after explicit confirmation, or manage Crew backups with `backup.configure`, `backup.create` and `backup.restore`;
+- developers: user operations, release selection, resizing, upgrades and custom apps, including build inspection, custom app creation and release submission;
+- admins: `app.delete`, `invite.create`, `invite.revoke`, `user.set`, `node.create`, `node.rotate_secret`, `node.set_state`, `placement.set`, `placement.clear`.
 
 Every operation on these lists is registered (`node.create` and `node.rotate_secret` return a node's agent password once: it passes through the conversation, so the instructions ask admins to hand it only to whoever installs the agent). Reads sent to `drop_write` are refused (use `drop_read`), and so are operations not offered through MCP (`app.archive`, `app.restore`).
 
@@ -79,10 +81,6 @@ Native clients can register HTTP callbacks on literal `127.0.0.1`, `[::1]` or ex
 
 OAuth state is machine-local in the private cache, separate from the database. The reader's Connect page lists the account's connected apps and disconnects one (its tokens stop working at once); a browser visit to `/oauth/connections` leads there.
 
-On an installation with the official catalog enabled, read `what: "catalog"`
-to see the published releases. Customer writes offer
-`catalog.install`, `app.resize` and `app.upgrade`. Creating an app needs a product, a name and a 1–8
-multiplier. Upgrading requires the app ID and the exact reviewed digest. Use a
-stable idempotency key when retrying an operation.
+Read `what: "catalog"` to discover products. Drop chooses the current release and the recommended resources for an ordinary user's install. Developers can supply a release digest and a 1–8 multiplier, resize an app, or install a reviewed upgrade. Use a stable idempotency key when retrying an operation.
 
-Use `drop_read` with `what: "backups"` to list your portable Crew archives, schedules and recent jobs. `drop_write` offers `backup.configure`, `backup.create` and `backup.restore` to customer accounts. Follow a restore job until it reports completion. The authenticated download route delivers archive bytes directly to the owner.
+Use `drop_read` with `what: "backups"` to list your portable Crew archives, schedules and recent jobs. The authenticated download route delivers archive bytes directly to the owner.

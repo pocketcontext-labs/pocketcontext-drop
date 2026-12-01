@@ -138,7 +138,7 @@ export default function Apps({ developer = false }: { developer?: boolean }) {
                 <div className="dashboard-meta">
                   {app.archived ? <span className="dashboard-state">Archived</span> :
                     <RuntimeState id={app.id} />}
-                  {(app.product || app.private_tiered) && <span className="dashboard-tier">{app.memory_mib / 256}×</span>}
+                  {developer && (app.product || app.private_tiered) && <span className="dashboard-tier">{app.memory_mib / 256}×</span>}
                   {product && <span>{productName(product)}</span>}
                   {app.developer_private && <span className="dashboard-tier">Custom</span>}
                   {!product && app.kind === "crew" && <span>Crew · {app.crew_owner_email}</span>}

@@ -24,7 +24,7 @@ type CatalogInstall struct {
 	AllowArchived bool   `json:"allow_archived,omitempty"`
 	Product       string `json:"product"`
 	Name          string `json:"name"`
-	Multiplier    int    `json:"multiplier"`
+	Multiplier    *int   `json:"multiplier,omitempty"`
 }
 type AppResize struct {
 	App        string `json:"app"`

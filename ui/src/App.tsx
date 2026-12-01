@@ -158,7 +158,7 @@ function Workspace({
   } else if (view === "connect") {
     page = <Connect />;
   } else if (view === "catalog") {
-    page = <OfficialCatalog releaseSelection />;
+    page = <OfficialCatalog releaseSelection={developer} />;
   } else if (app) {
     page = <AppPage key={app.id} id={app.id} tab={app.tab} canDeployBinary={developer} />;
   } else {

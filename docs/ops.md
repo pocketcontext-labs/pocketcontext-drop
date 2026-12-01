@@ -285,7 +285,7 @@ With `catalog.list {all_versions:true}`, customers and administrators see every 
 
 Official apps suspend automatically and wake on HTTP requests. Manual `app.start` and `app.stop` return 403 for an official app.
 
-Customers use `catalog.list`, `catalog.install {product,name,multiplier}`,
+Customers use `catalog.list`, `catalog.install {product,name,multiplier?}` (defaults to the current release’s recommended size when omitted),
 `app.resize {app,multiplier}` and `app.upgrade {app,sha256}`.
 Every catalog release supports 1×–8× compute. Manifest resource values guide the recommendation. Creating, resizing and upgrading an app accept any of the eight tiers, subject to node capacity and safe disk resizing. Each unit provides
 256 MiB memory and a quarter vCPU. New catalog apps reserve 2 GiB of persistent disk per unit, independently of the legacy per-account disk quota. On a node reporting `localVolumeResize`, a change of disk size creates a durable resize request. Drop reserves the target resources on that placement while serving and metering the current allocation. The node fences traffic during maintenance. A matching successful receipt applies the new allocation; a refusal keeps the original disk and allocation. Older nodes support compute-only upgrades and refuse a downgrade that needs a smaller disk. A fresh guest filesystem measurement can explain when the data already exceeds the selected tier. Publication affects

@@ -214,7 +214,7 @@ func selectedCatalogRelease(app core.App, in *dropapi.CatalogInstall) (catalogRe
 }
 
 func catalogInstall(c *Ctx, in *dropapi.CatalogInstall) (any, error) {
-	if !slices.Contains(resourceMultipliers, in.Multiplier) {
+	if in.Multiplier != nil && !slices.Contains(resourceMultipliers, *in.Multiplier) {
 		return nil, Invalid("multiplier", "Choose a resource multiplier from 1 to 8.")
 	}
 	r, err := selectedCatalogRelease(c.App, in)
@@ -229,7 +229,11 @@ func catalogInstall(c *Ctx, in *dropapi.CatalogInstall) (any, error) {
 		return nil, Conflict("candidate_invalid", "The release did not pass manifest checks.")
 	}
 	port, hook := m.HTTPPort, m.HookPort
-	cpu, mem, disk := (in.Multiplier+3)/4, in.Multiplier*256, in.Multiplier*2048
+	multiplier := max(4, r.Minimum)
+	if in.Multiplier != nil {
+		multiplier = *in.Multiplier
+	}
+	cpu, mem, disk := (multiplier+3)/4, multiplier*256, multiplier*2048
 	if err := allowRequiredStorage(c.App, c.Auth.Id, m); err != nil {
 		return nil, err
 	}

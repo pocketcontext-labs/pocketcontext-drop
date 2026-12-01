@@ -106,9 +106,9 @@ try {
     () => document.documentElement.scrollWidth <= innerWidth,
   );
   assert.equal(fits, true, "Users table must scroll inside its own container");
-  for (const [mobile, product, size] of [
-    [false, "Crew", 2],
-    [true, "Atlas", 8],
+  for (const [mobile, product] of [
+    [false, "Crew"],
+    [true, "Atlas"],
   ]) {
     const page = await session("customer", mobile);
     await page.goto(origin + "/#/apps/" + fixture.legacy);
@@ -120,11 +120,12 @@ try {
     await page.getByRole("heading", { name: "Saved backups", exact: true }).waitFor();
     assert.equal(await page.locator("dialog[open]").count(), 0);
     await page.goto(origin + "/#/catalog");
-    await page.getByRole("button", { name: "Choose " + product }).click();
-    const resources = page.getByRole("combobox", { name: "Resources", exact: true });
-    assert.equal(await resources.inputValue(), "4");
-    assert.equal(await resources.getByRole("option").count(), 8);
-    await resources.selectOption(String(size));
+    const choose = page.getByRole("button", { name: "Choose " + product });
+    await choose.waitFor();
+    assert.equal(await page.getByText(/^Version /).count(), 0);
+    await choose.click();
+    assert.equal(await page.getByLabel("Release", { exact: true }).count(), 0);
+    assert.equal(await page.getByLabel("Resources", { exact: true }).count(), 0);
     await page.getByLabel("App name").fill("Hosted " + product);
     const creation = page.waitForResponse(
       (r) =>
@@ -135,10 +136,14 @@ try {
     const result = await (await creation).json();
     assert.equal(
       result.result?.app?.memory_mib,
-      256 * size,
+      256 * 4,
       JSON.stringify(result),
     );
-    await page.getByRole("button", { name: "Delete app permanently" }).click();
+    const remove = page.getByRole("button", { name: "Delete app permanently" });
+    await remove.waitFor();
+    assert.equal(await page.getByRole("heading", { name: "App settings" }).count(), 0);
+    assert.equal(await page.getByText(/^Installed ·/).count(), 0);
+    await remove.click();
     const slider = page.getByRole("slider");
     await page.locator("[role=slider][aria-disabled=false]").waitFor();
     await slider.scrollIntoViewIfNeeded();
