@@ -1,6 +1,6 @@
 # Data model
 
-Drop stores accounts with roles (`users`), `invites`, `apps`, the names of their secrets (`app_secret_names`; values live only in SSM), their `releases` (the executables live in S3), one-time `upload_links`, `events` and the private idempotency keys of its operations (`op_keys`). A hosted Drop holds several accounts (the owner and the people an admin invited; see [Hosting](hosting.md)); users see and change only their own apps, and admins read app metadata across accounts. A local project, for developing the reader, keeps exactly one hidden account, an admin. Every request must prove which account it is. The schema lives in `pb_migrations/`; the rules below are enforced by PocketBase collection rules, by `pb_hooks/`, by Go hooks and operations in `internal/dropserver` and by the SQL and search configuration in `server.json`. Drop writes through its operation route, release uploads, node reports, account hooks and maintenance jobs. Collection write rules are closed. See [Operations](ops.md).
+Drop stores accounts with roles (`users`), `invites`, `apps`, the names of their secrets (`app_secret_names`; values live only in SSM), their `releases` (the executables live in S3), one-time `upload_links`, `events` and the private idempotency keys of its operations (`op_keys`). Drop runs in hosted multi-account mode (the owner and the people an admin invited; see [Hosting](hosting.md)); users see and change only their own apps, and admins read app metadata across accounts. Every request must prove which account it is. The schema lives in `pb_migrations/`; the rules below are enforced by PocketBase collection rules, by `pb_hooks/` and by Go hooks and operations in `internal/dropserver`. Drop writes through its operation route, release uploads, node reports, account hooks and maintenance jobs. Collection write rules are closed. See [Operations](ops.md).
 
 `1820000200_apps.js` replaced the unreleased placeholder `1810000100_apps.js` (an owner, a name and a slug) before any database had shipped. Migration `1820001300_secret_cleanup.js` adds the private SQLite table `drop_secret_deletions` for outstanding SSM deletions and removes the shared object store’s deduplication flag from historical upload events. The queue holds parameter names only, and Drop exposes it through neither the collection API nor the SQL reader. Back up the project before upgrading. To roll back, restore the pre-upgrade backup and account for external parameter changes made since the backup.
 
@@ -192,9 +192,11 @@ To add a collection:
 
 Then run `make ui build test names identity e2e`.
 
-## Beta catalog and inspected releases
+## Catalog and inspected releases
 
-Migration `1820002000_beta.js` adds the private tables `drop_beta_catalog` (digest and current approval) and `drop_beta_probes` (digest and probe contract primary key, state, short-lived attempt and expiry, validated manifest). They are absent from the SQL reader, PocketBase collection API and realtime. Approval and inspection are checked independently on each new deployment. `apps.beta_digest` is a hidden pin set by `beta.prepare` and advanced atomically when an existing generic app deploys another inspected generic release. Earlier apps have an empty pin. Their release operations stay compatible. The account-facing API exposes a `beta_managed` flag for managed apps.
+Migration `1820002000_beta.js` adds the private tables `drop_beta_catalog` (digest and current approval, managed by `catalog.approve`/`catalog.revoke`) and `drop_beta_probes` (digest and probe contract primary key, state, short-lived attempt and expiry, validated manifest). They are absent from the PocketBase collection API and realtime. Approval and inspection are checked independently on each deployment.
+
+Migration `1820002970_catalog_cleanup.js` renames the node placement pool value `"beta"` to `"shared"` (`nodes.pool` values: `["shared", "owner"]`) and drops the retired tables `drop_official_config`, `drop_manifest_uploads` and `drop_legacy_catalog_releases`.
 
 Migration `1820002870_node_probe_jobs.js` adds the private table `drop_probe_jobs`: one row per manifest probe handed to a node (job id, node, plaintext digest and size, the probe object's key, the job's own encryption key, state, manifest, message). A row lives only while one server request waits for the node's answer; that request deletes it, and every server start deletes all rows. It is absent from the SQL reader, PocketBase collection API and realtime; the node sees its own jobs only in its desired document ([agent API](agent-api.md#manifest-probes)).
 
@@ -212,14 +214,13 @@ The shared buffer migration preserves exhausted billing holds and initializes al
 
 ### Official app releases
 
-Private tables `drop_official_releases`, `drop_official_uploads`,
-`drop_upgrade_sources` and `drop_official_config` hold the immutable
-product/version-to-digest mapping, short-lived hashed admin upload links,
-per-baseline upgrade permissions and the cutover flag. Ordinary app
-release records share content-addressed bytes with the catalog. Per-app
-deletion retains every catalog digest. The app's `official_product` marks an
-official app, `official_target` pins its desired binary, and
-`official_installed` and `official_version` track the most recent healthy
+Private tables `drop_official_releases`, `drop_official_uploads` and
+`drop_upgrade_sources` hold the immutable product/version-to-digest mapping,
+short-lived hashed admin upload links and per-baseline upgrade permissions.
+Per-app deletion retains every catalog digest. The app's internal
+`official_product` column (exposed on the API as `product`) marks a catalog
+app, `official_target` (exposed as `target_sha256`) pins its desired binary,
+and `official_installed` and `official_version` track the most recent healthy
 target confirmed by the node. Hosted restore invalidates outstanding admin
 upload links alongside customer links.
 

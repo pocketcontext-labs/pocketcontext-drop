@@ -284,35 +284,3 @@ func settleWalletChange(tx core.App, owner string, before creditAccount) error {
 	}
 	return nil
 }
-
-// releaseRetiredStorageHolds finishes the upgrade for wallets whose legacy S3
-// holds delayed compute accounting. The migration recorded one entry per wallet.
-// Removing that entry and settling deferred compute commit together.
-func releaseRetiredStorageHolds(app core.App) error {
-	const prefix = "retired-s3-hold:"
-	return app.RunInTransaction(func(tx core.App) error {
-		var holds []struct {
-			Name string `db:"name"`
-			Held int64  `db:"held"`
-		}
-		err := tx.DB().NewQuery("SELECT name,CAST(value AS INTEGER) AS held FROM drop_usage_state WHERE name GLOB 'retired-s3-hold:*'").All(&holds)
-		if err != nil {
-			return err
-		}
-		for _, h := range holds {
-			owner := strings.TrimPrefix(h.Name, prefix)
-			before, err := balanceOf(tx, owner)
-			if err != nil {
-				return err
-			}
-			before.Reserved += h.Held
-			if err := settleWalletChange(tx, owner, before); err != nil {
-				return err
-			}
-			if _, err := tx.DB().Delete("drop_usage_state", dbx.HashExp{"name": h.Name}).Execute(); err != nil {
-				return err
-			}
-		}
-		return nil
-	})
-}

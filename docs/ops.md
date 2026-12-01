@@ -37,41 +37,44 @@ The upload route has its own answers ([Releases](#releases)).
 
 ### Idempotency keys
 
-A key is 1-128 letters, digits, `.`, `_`, `:` or `-`, and belongs to the calling account. The first successful call stores the key with a hash of the operation and its input, and the result. A retry with the same key and input within 24 hours replays that result without acting again (no second change, no second event). The same key with another operation or input answers 409 `idempotency_conflict`. A failed call stores nothing, so the key stays usable. An operation whose result is shown only once (`release.upload_link`, whose URL carries a credential, and `node.create` and `node.rotate_secret`, which return a node's password) stores no result: its replay answers 409 `idempotency_result_unavailable`. Read operations ignore keys, and so do `secret.set` and `platform_credential.set` (`Spec.SecretInput`): not even a hash of a secret value is stored, and setting a secret again is safe (a new version). Keys live in the private `op_keys` collection (hashes only; every rule closed) and are pruned hourly.
+A key is 1-128 letters, digits, `.`, `_`, `:` or `-`, and belongs to the calling account. The first successful call stores the key with a hash of the operation and its input, and the result. A retry with the same key and input within 24 hours replays that result without acting again (no second change, no second event). The same key with another operation or input answers 409 `idempotency_conflict`. A failed call stores nothing, so the key stays usable. An operation whose result is shown only once (`developer.upload_link`, `developer.build_upload`, `catalog.upload`, whose URL carries a credential, and `node.create` and `node.rotate_secret`, which return a node's password) stores no result: its replay answers 409 `idempotency_result_unavailable`. Read operations ignore keys, and so do `secret.set` and `platform_credential.set` (`Spec.SecretInput`): not even a hash of a secret value is stored, and setting a secret again is safe (a new version). Keys live in the private `op_keys` collection (hashes only; every rule closed) and are pruned hourly.
 
 ## Roles
 
-Each hosted account has one role. Users deploy approved catalog releases and manage their own apps. Developers can also upload and deploy compatible private binaries. Admins manage invitations, accounts, nodes, placement, the official catalog and metering. A person who administers Drop and deploys apps signs in with a separate email address for each responsibility. The owner (`DROP_OWNER_EMAIL`, or the local account of a local project) is always an admin: it gets the role at creation and again at every start. An invited account takes its invite's role.
+Each hosted account has one role. Users deploy approved catalog releases and manage their own apps. Developers can also upload and deploy compatible custom binaries that implement `--drop-manifest`. Admins manage invitations, accounts, nodes, placement, the official catalog and metering. A person who administers Drop and deploys apps signs in with a separate email address for each responsibility. The owner (`DROP_OWNER_EMAIL`) is always an admin: it gets the role at creation and again at every start. An invited account takes its invite's role.
 
 ## Operations
 
 | Operation | Role | Input | Result |
 | --- | --- | --- | --- |
-| `me` | user | `{}` | `{id, email, role, admin, owner, app_quota}` |
+| `me` | user | `{}` | `{id, email, role, admin, owner}` |
 | `event.list` | user | `{app?, all?, limit?, offset?}` | `{events, has_more}`, newest first |
 | `user.list` | admin | `{limit?, offset?}` | `{users, has_more}`, newest first |
-| `user.set` | admin | `{user, role?, app_quota?, suspended?}` | `{user}` |
-| `invite.create` | admin | `{email, role?, app_quota?, expires_days?}` | `{invite, sign_in_url}` |
+| `user.set` | admin | `{user, role?, suspended?}` | `{user}` |
+| `invite.create` | admin | `{email, role?, expires_days?}` | `{invite, sign_in_url}` |
 | `invite.list` | admin | `{state?, limit?, offset?}` | `{invites, has_more}`, newest first |
 | `invite.revoke` | admin | `{invite}` | `{invite}` |
 | `app.list` | user | `{all?, archived?, include_archived?, limit?, offset?}` | `{apps, has_more, quota}`, newest first |
 | `app.get` | user | `{app}` | `{app, secrets}` |
-| `app.create` | developer | `{name, slug, kind?, desired_state?, idle_timeout_ms?, vcpu?, memory_mib?, disk_mib?, http_port?, hook_port?, executable_name?, args?, env?, health_kind?, health_path?}` | `{app}` |
-| `app.set` | user | `{app, name?, finish_enrollment?, sign_in_email_enabled?, replica_sync_interval?, desired_state?, idle_timeout_ms?, vcpu?, memory_mib?, disk_mib?, http_port?, hook_port?, executable_name?, args?, env?: {set?, unset?}, health_kind?, health_path?}` | `{app, deployment_bumped}` |
+| `app.set` | user | `{app, name?, sign_in_email_enabled?, replica_sync_interval?, desired_state?, idle_timeout_ms?, vcpu?, memory_mib?, disk_mib?, http_port?, hook_port?, executable_name?, args?, env?: {set?, unset?}, health_kind?, health_path?}` | `{app, deployment_bumped}` |
 | `app.start`, `app.stop` | user | `{app}` | `{app}` |
 | `app.archive`, `app.restore` | user | `{app}` | `{app}` |
 | `secret.list` | user | `{app}` | `{secrets}` |
 | `secret.set` | user | `{app, name, value}` | `{secret, deployment_bumped, deployment_id}` |
 | `secret.delete` | user | `{app, name}` | `{deleted, deployment_bumped, deployment_id}` |
 | `release.list` | user | `{app, limit?, offset?}` | `{releases, has_more, current_release}`, newest first |
-| `release.upload_link` | developer | `{app, note?, activate?}` | `{url, path, method, max_bytes, expires_at, activate, example}`, shown once |
-| `release.deploy` | developer | `{app, release}` | `{app, release, deployment_bumped, deployment_id}` |
+| `developer.build_upload` | developer | `{}` | `{path, method, max_bytes, expires_at}`, shown once |
+| `developer.build_import` | developer | `{url, sha256?}` | `{product, version, sha256, size_bytes, minimum_multiplier}` |
+| `developer.build_create` | developer | `{sha256, name, multiplier}` | `{app}` |
+| `developer.upload_link` | developer | `{app, note?, activate?}` | `{url, path, method, max_bytes, expires_at, activate, example}`, shown once |
+| `developer.deploy` | developer | `{app, release}` | `{app, release, deployment_bumped, deployment_id}` |
+| `developer.submit` | developer | `{commit_url}` | `{commit_url}` |
 | `status` | user | `{app}` | `{app, phase, message, desired_state, deployment_id, reported_deployment_id, hostname, placed, node?, restart_count, last_exit_code, last_hook?, converged_at, observed_at, last_seen}` |
 | `node.list` | admin | `{limit?, offset?}` | `{nodes, has_more}`, by name |
 | `node.create` | admin | `{name, host_id, ec2_instance_id?, private_ip?}` | `{node, password, identity, collection}`, shown once |
 | `node.rotate_secret` | admin | `{node}` | `{node, password, identity, collection}`, shown once |
 | `node.set_state` | admin | `{node, state}` | `{node}` |
-| `node.set_pool` | admin | `{node, pool}` | `{node}` |
+| `node.set_pool` | admin | `{node, pool}` | `{node}` (`pool`: `""`, `"shared"` or `"owner"`) |
 | `placement.set` | admin | `{app, node}` | `{placement, moved, moving?, previous_node?}` |
 | `placement.clear` | admin | `{app}` | `{app, cleared_node}` |
 | `usage.get` | user | `{app}` | `{app, nib_app_id, month, hourly, month_to_date, stored, limits, limits_override, estimate, estimate_note, exceeded, metered}` |
@@ -83,10 +86,10 @@ Each hosted account has one role. Users deploy approved catalog releases and man
 | `platform_credential.delete` | admin | `{name}` | `{deleted, in_use}` |
 
 - **Lists**: `limit` 1-500 (default 100), `offset` 0-10000; `has_more` says more follow.
-- **An account** (`user`): `id`, `email`, `role`, `developer`, `app_quota`, `suspended`, `owner`, `signed_in` (false until its first sign-in; core prunes such accounts after 15 minutes), `invited_by`, `created`.
-- **`user.set`** names the account by id or email and needs at least one change. An admin may switch customer accounts between user and developer. Administrative identities are created separately by invitation. The response also includes a compatibility `developer` boolean derived from `role`. The legacy `app_quota` input is 0-100 and is retained for API compatibility. The allocated volume sizes determine the enforced limit. Nobody changes their own role or suspension, and the owner's role and suspension cannot change (403 `forbidden`). Suspending ends every session of the account at once (its token key changes) and restoration requires fresh email sign-in. A suspended account cannot sign in (the users auth rule is `suspended = false`).
-- **An invite**: `id`, `email`, `role`, `app_quota`, `state` (`open`, `used`, `revoked` or `expired`), `invited_by`, `expires_at`, `used_at`, `used_by`, `revoked_at`, `created`.
-- **`invite.create`** takes one plain ASCII address (at most 254 characters, lower-cased), role `user` by default, `app_quota` 3 by default (0-100) and `expires_days` 7 by default (1-30). An address with an account answers 409 `account_exists`, one with an open unexpired invite 409 `invite_exists`; an expired open invite is closed and replaced. The result's `sign_in_url` is `https://HOST/#/invite?email=…`: the reader's sign-in page with the address filled in. It carries no credential. Drop queues a direct admin invitation email. For direct customer invitations the admin shares the link; the invitee's first sign-in sends the ordinary sign-in code email, which creates the account with the invite's role and quota and marks the invite used.
+- **An account** (`user`): `id`, `email`, `role`, `suspended`, `owner`, `signed_in` (false until its first sign-in; core prunes such accounts after 15 minutes), `invited_by`, `created`.
+- **`user.set`** names the account by id or email and needs at least one change. An admin may switch customer accounts between user and developer. Administrative identities are created separately by invitation. The allocated volume sizes determine the enforced limit. Nobody changes their own role or suspension, and the owner's role and suspension cannot change (403 `forbidden`). Suspending ends every session of the account at once (its token key changes) and restoration requires fresh email sign-in. A suspended account cannot sign in (the users auth rule is `suspended = false`).
+- **An invite**: `id`, `email`, `role`, `state` (`open`, `used`, `revoked` or `expired`), `invited_by`, `expires_at`, `used_at`, `used_by`, `revoked_at`, `created`.
+- **`invite.create`** takes one plain ASCII address (at most 254 characters, lower-cased), role `user` by default and `expires_days` 7 by default (1-30). An address with an account answers 409 `account_exists`, one with an open unexpired invite 409 `invite_exists`; an expired open invite is closed and replaced. The result's `sign_in_url` is `https://HOST/#/invite?email=…`: the reader's sign-in page with the address filled in. It carries no credential. Drop queues a direct admin invitation email. For direct customer invitations the admin shares the link; the invitee's first sign-in sends the ordinary sign-in code email, which creates the account with the invite's role and marks the invite used.
 - **`invite.list`** takes `state` `all` (default) or `open` (unused, unrevoked and unexpired).
 - **`invite.revoke`** closes an open invite (expired or not); a used or revoked one answers 409 `invite_closed` (suspend the account instead).
 
@@ -96,10 +99,9 @@ Each hosted account has one role. Users deploy approved catalog releases and man
 - **An app**: `id`, `name`, `slug`, `owner`, `owner_email` (current Drop account address), `kind`, `crew_owner_email` (Crew only), `sign_in_email_enabled`, `nib_app_id` (`d-<id>`), `volume_id` (`d-<id>-vol`), `hostname` (`<slug>.<DROP_APP_DOMAIN>`, empty when the server has no app domain), `desired_state`, `idle_timeout_ms`, `vcpu`, `memory_mib`, `disk_mib`, `http_port`, `hook_port`, `executable_name`, `args`, `env` (plain values only), `health_kind`, `health_path`, `deployment_seq`, `deployment_id` (`<nib_app_id>-dep-<deployment_seq>`), `archived`, `archived_at`, `created`, `updated`.
 - **Validation** follows `internal/appspec`, the rules the node's renderer (`internal/render`) applies again before writing nibrunner's `desired.json` (plan 7.3), so the server refuses up front what the node would reject: name 1-80 characters of text; slug `^[a-z][a-z0-9-]{1,30}[a-z0-9]$`, not `drop`, `drop-dev`, `crew-dev`, `www`, `api`, `mail` or `canary`, unique (409 `slug_taken`) and immutable; `desired_state` `running`, `on-request` or `stopped`; `idle_timeout_ms` 60000-86400000; `vcpu` 1-2; `memory_mib` 128-4096; `disk_mib` 256-16384; `http_port` 1-65535; `executable_name` `^[a-z][a-z0-9-]{0,31}$`; at most 64 `args` of at most 4096 bytes each and 4096 in all, no NUL; `health_kind` `tcp` (no path) or `http` (a path `/…` of printable characters, at most 1024; `/` by default); environment and secret names `^[A-Z][A-Z0-9_]{0,63}$`, not `HOME`, `PATH`, `NIBRUN_*` or `DROP_*`, a name either plain or secret, at most 64 together; values at most 4096 bytes, no NUL, and no `${NIBRUN_…}` reference other than `${NIBRUN_HOSTNAME}` and `${NIBRUN_HTTP_PORT}`; the plain environment at most 32 KiB as JSON. `data.field` names the input field.
 - `http_port` is the port the executable listens on inside its microVM. Ports below 1024 require a guest image that permits the app user to bind them. Upgrade the Drop node agents before assigning low ports to apps.
-- **`app.create`** defaults: `on-request`, 300000 ms, 1 vCPU, 512 MiB, 1024 MiB disk, port 8080, executable `server`, no arguments or environment, a `tcp` health check; deployment 1. A new volume must fit the 10 GiB allowance across all of the caller’s retained volumes. Concurrent creates check the allowance in the same transaction that allocates disk.
-- `hook_port` (CLI `--hook-port`) is 0 for no lifecycle listener or a guest port from 1 through 65535 distinct from the app HTTP listener. A change starts a new deployment.
-- A fresh Crew enrollment defaults to executable `crew`, TCP health, HTTP 8080 and lifecycle hooks 8081. Drop supplies the hostname, owner email, app ID, region, replica bucket, role session name and asynchronous workload identity. After verifying the owner sign-in and the replica, run `drop app set APP --finish-enrollment` (or `finish_enrollment: true` on `app.set`); this permanently clears the fresh enrollment permission and starts a new deployment.
-- **Crew sign-in.** Create a Crew app with `kind: "crew"` (CLI `--kind crew` or select **PocketContext Crew** in the reader). Drop requires a verified hosted account and copies its current email to the immutable `crew_owner_email` property in the creation transaction. Later account changes affect only new apps. Omit `kind` or use `ordinary` for any other app. Earlier apps retain ordinary behavior. The creating account supplies no mail settings. A Crew owner can switch delivery off or back on with `app.set` and the boolean `sign_in_email_enabled` (CLI `--sign-in-email disabled|enabled`).
+- **Apps** are created either from published catalog releases (`catalog.install`) or by developers from inspected `--drop-manifest` executables (`developer.build_create`).
+- `hook_port` is 0 for no lifecycle listener or a guest port from 1 through 65535 distinct from the app HTTP listener. A change starts a new deployment.
+- **Crew sign-in.** When creating a catalog Crew app, Drop requires a verified hosted account and copies its current email to the immutable `crew_owner_email` property in the creation transaction. Later account changes affect only new apps. The creating account supplies no mail settings. A Crew owner can switch delivery off or back on with `app.set` and the boolean `sign_in_email_enabled` (CLI `--sign-in-email disabled|enabled`).
 - **`app.set`** changes the given fields (`args` replaces the list; `env` sets and unsets names, a name in both is refused). The slug is not an input (unknown field, 400). A change to the instance configuration bumps the deployment (below) and answers `deployment_bumped: true`. The disk is refused (409 `disk_locked`) once the app has been placed on a node (even after the placement is cleared: the volume exists there); `disk_locked` in the app says so.
 - **Replica sync interval.** A Crew app's Litestream sync interval, `replica_sync_interval` on `app.set` (CLI `--replica-sync-interval`), is a Go duration of whole seconds from `1s` to `300s`; new Crew apps start at `10s` (pre-0.3.0 Crew apps have none and keep the guest's default until it is set). The node hands it to the guest as `DROP_REPLICA_SYNC_INTERVAL` (`10s`). A change starts a new deployment; ordinary apps refuse it (400).
 - **`app.start`** sets `desired_state` back to the state the app had before it stopped (`running` or `on-request`, kept as `start_state`); **`app.stop`** sets `stopped`. Neither bumps the deployment.
@@ -113,7 +115,7 @@ nibrunner acts on an instance only when its `deploymentId` changes: a changed co
 
 - `app.set`, when one of the instance fields changes value: the run mode (`running` versus `on-request`, which decides the activation block), `idle_timeout_ms`, `vcpu`, `memory_mib`, `http_port`, `hook_port`, `executable_name`, `args`, `env`, `health_kind`, `health_path`, `sign_in_email_enabled`, `replica_sync_seconds`. Values are compared normalized (JSON re-encoded, an empty list or object the same as none), so setting a field to its current value bumps nothing.
 - `secret.set` and `secret.delete`, always (a new version or a removed name changes the instance environment).
-- `release.deploy`, and an upload link with `activate`, when the current release changes.
+- `developer.deploy`, `app.upgrade`, and a developer upload link with `activate`, when the current release changes.
 
 The name, `app.start`/`app.stop` (only the desired state, which nibrunner applies to the current deployment), the disk (the volume, fixed once placed) and archive/restore do not bump it. The node's `desired_seq` is a separate counter that goes up on every change to a node's desired document, these included ([Nodes](#nodes-and-placements)). A deployment number past 999999999 answers 409 `deployment_limit`.
 
@@ -133,10 +135,10 @@ A secret is an environment variable whose value lives only in SSM, at `<prefix>/
 
 A release is one executable of an app: a static linux/amd64 ELF file of at most 90 MiB (decision 2: under Cloudflare's 100 MB body limit). Its bytes live in the release store (S3, or the `--fake-aws` directory) once per content, at `releases/<sha256>` (`awsx.ReleaseKey`); the database keeps a `releases` row per app and content ([Data model](data-model.md#releases)). The server holds the store as an `awsx.BlobWriter` (put-if-absent and head; `dropserver.Services.Releases`, handed over by `serve`).
 
-- **A release**: `id`, `app`, `sha256`, `size_bytes`, `s3_key` (`releases/<sha256>`), `note`, `created_by`, `created`, `current` (it is the app's `current_release`).
-- **`release.upload_link`** (the owner of an app that is not archived) creates a one-time upload link: a 32-character random token whose SHA-256 alone is stored, valid for 15 minutes and for one successful upload. The result is shown once (`OnceResult`: a replayed idempotency key answers 409 `idempotency_result_unavailable`): `url` (`https://HOST/api/drop/upload/<token>`), `path` (the same without the origin), `method` `PUT`, `max_bytes`, `expires_at` (RFC 3339), `activate` and `example` (`curl -fT FILE 'URL'`). `note` (at most 500 characters, one line) is kept with the release; `activate: true` deploys it once uploaded. Its event holds the link id, expiry and `activate`, never the token. A server without a release store answers 503 `releases_unavailable`.
+- **A release**: `id`, `app`, `sha256`, `size_bytes`, `s3_key` (`releases/<sha256>` or encrypted custom key), `note`, `created_by`, `created`, `current` (it is the app's `current_release`).
+- **`developer.upload_link`** (the owner of a custom developer app that is not archived) creates a one-time upload link: a 32-character random token whose SHA-256 alone is stored, valid for 15 minutes and for one successful upload. The result is shown once (`OnceResult`: a replayed idempotency key answers 409 `idempotency_result_unavailable`): `url` (`https://HOST/api/drop/upload/<token>`), `path` (the same without the origin), `method` `PUT`, `max_bytes`, `expires_at` (RFC 3339), `activate` and `example` (`curl -fT FILE 'URL'`). `note` (at most 500 characters, one line) is kept with the release; `activate: true` deploys it once uploaded. Its event holds the link id, expiry and `activate`, never the token. A server without a release store answers 503 `releases_unavailable`.
 - **`release.list`** shows an app's releases newest first (to its owner and admins) with `current_release`.
-- **`release.deploy`** makes one of the app's releases (by id; another app's release is 404) its current release and bumps the deployment; the current release again changes nothing (`deployment_bumped: false`).
+- **`developer.deploy`** makes one of a custom app's releases (by id; another app's release is 404) its current release and bumps the deployment; the current release again changes nothing (`deployment_bumped: false`).
 
 ### The upload route
 
@@ -214,30 +216,14 @@ Each successful mutating operation writes one `events` row in its transaction: `
 6. **Clients.** Add the name to `OPS` in `ui/src/dropApi.ts` (`TestReaderKnowsEveryOperation` compares the lists), a CLI command if people need one (`internal/client`, building the request with `dropapi.Build`), and the operation to this page, [MCP](mcp.md) and the skill. A write for assistants sets `MCP: true` (`TestMCPWriteOpsFollowTicket` lists the operations decision 11 expects there); a new read for assistants gets a row in `dropReads` (`internal/client/drop_mcp.go`), never a new tool.
 7. **Tests.** Cover the role (a user calling an admin operation gets 403), ownership (another account's record is 404), validation, the event and isolation with the `internal/droptest` helpers (`h.User`, `h.Invite`, `h.Op`, `h.MustOp`).
 
-## Beta release admission and deployment
+## Manifest inspection and release admission
 
-Developers may submit static Linux amd64 executables up to 90 MiB. Drop inspects the bytes in an isolated NibRunner microVM and caches the outcome by SHA-256. An administrator can revoke a specific digest.
+Static Linux amd64 executables up to 90 MiB are inspected in an isolated NibRunner microVM and cached by SHA-256. An administrator can revoke or re-approve a specific digest across catalog and custom apps.
 
 | Operation | Input | Result |
 |---|---|---|
-| `beta.approve` (admin) | `{sha256}` | Re-enables a revoked digest. |
-| `beta.claim` (admin) | `{sha256}` | Returns `attempt` and `expires_at` for a five-minute inspection lease, or `{cached:true,state}` after completed inspection. An overlapping claim returns `probe_busy`. |
-| `beta.complete` (admin) | `{sha256,attempt,outcome,manifest?}` | Records `success` with a validated manifest, `invalid` for a definitively incompatible binary, or `retry` after a temporary failure. Expiration or revocation fences earlier attempts. |
-| `beta.revoke` (admin) | `{sha256}` | Revokes the admission and stops its Beta apps in the same transaction. Reapproval does not automatically restart them. |
-| `beta.inspect` | `{sha256}` | Returns product name, version, `multipliers` and `suggested_multiplier`. A completed incompatible probe yields a generic profile. A cache miss returns `probe_pending`. |
-| `beta.probe_upload` | `{sha256}` | Returns a one-time PUT path for a digest-bound probe upload. The server revalidates the ELF and digest before starting inspection. |
-| `beta.prepare` | `{sha256,multiplier,http_port?,name?}` | Creates one quota-counted managed app. Reuse the same operation idempotency key when retrying a request with an uncertain result. |
-| `beta.deploy` | `{app,release}` | Validates the app's recorded digest, revocation status, inspection, size and quota. Places the app on an eligible node and starts the selected release in one transaction. |
-
-Crew is the first supported runtime. Its manifest requires HTTP 8080, TCP health checks, hooks on 8081 for suspend, resume and terminate, persistent volume and replica storage, a verified owner address and managed sign-in email. Each Beta size unit allocates 256 MiB, one quarter vCPU and 2 GiB. Crew offers sizes 1× through 8×. Drop suggests the smallest size that satisfies all three resource values in the manifest, up to 8×. The released Crew profile suggests 4×. Owners can choose a smaller or larger allocation. A fractional size reserves the next whole number of guest vCPUs and applies an exact quarter-core host CPU quota. Placement for those sizes requires a node reporting support for quarter-core quotas. Normal users cannot override a managed app's runtime settings.
-
-After preparation, request an ordinary `release.upload_link` with `activate:false`. The first Beta upload and every manifest-managed upload must hash to the app's pinned digest, checked before object storage and again when committing its release. Use `beta.deploy` after the upload returns its release ID. If capacity is unavailable, reuse the existing app and release. A retry never moves an already placed volume. Retrying a failed reported deployment of the current release advances its deployment number once. For the current phase, poll `status`; the optional `verify_url:true` asks Drop to check the advertised HTTPS endpoint and report `url_ready`.
-
-The reader imports ZIP and tar.gz archives of up to 90 MiB, verifies a supplied SHA-256, and lists compatible static Linux amd64 members. It accepts up to 4,096 entries and 384 MiB expanded. Owners select a program, an argument array, non-secret environment settings, packaged assets and an optional seed directory. The reader packages these into a single executable for the usual inspection and upload path. The guest verifies the member digest and ELF, runs from the extracted release root and points `./data` to `/app/data`. A seed directory is copied under its own name on the first start with empty application storage. A new generic release can replace a deployed generic app’s executable and assets on the existing node and volume. The generic runtime keeps its configured port and resource allocation.
-
-For imported archives Drop checks the assigned public HTTPS origin after the process starts. PocketBase serves its health response at `/api/health`; other imported apps are checked at `/`. A timeout, missing route or upstream error keeps the HTTP check pending. The deployment page keeps the verified release and startup stages visible.
-
-The status of a generic app can include a private, expiring `first_run` action for the current deployment. Its owner can open the PocketBase installer at the assigned HTTPS hostname or copy the ZeroClaw pairing code into the dashboard. Only the matching app owner can read the action and startup output.
+| `catalog.approve` (admin) | `{sha256}` | Re-enables a revoked digest. |
+| `catalog.revoke` (admin) | `{sha256}` | Revokes the admission and stops apps running that digest in the same transaction. Reapproval does not automatically restart them. |
 
 Developers can inspect a custom binary with `developer.build_upload` (one-time file PUT) or `developer.build_import` (public HTTPS URL), then create an instance with `developer.build_create {sha256,name,multiplier}`. Both sources accept a raw Linux amd64 executable or a tar.gz archive containing a single compatible executable. The extracted executable must implement `--drop-manifest`. The server binds the executable digest to the developer account and generates a `dev-` hostname whose HTTPS root opens directly. Guest applications handle their own sign-in. Users create apps from published catalog releases. Catalog and probe records stay out of account queries and the public route table.
 
@@ -255,9 +241,7 @@ When invoked with `--drop-manifest`, print one JSON object of at most 16 KiB to 
 
 Use a lowercase app slug (3–32 characters), an alphanumeric release version that may include periods, hyphens and plus signs, a TCP port from 1 through 65535, and positive resource minima. Declare all three lifecycle hooks (`suspend`, `resume`, `terminate`) when a distinct hook port is supplied. Runtime features are `persistent_volume`, `verified_owner_email`, `sign_in_email` and `s3_replica`. Each service can be declared independently. The host uses the verified account address to deliver sign-in email. Only the verified-owner-email declaration exposes that address in the guest environment. Required S3 blocks deployment until the account has credits. Declare optional replication when the binary can start without S3. Drop grants platform S3 through the metered host proxy. The local volume is an unguaranteed cache.
 
-Executables without a compatible manifest use the advanced form, with an explicit port and size, `PORT` and NibRunner's guest environment. The owner can read up to 1 KiB of the current deployment's stdout and stderr in the app view. They receive no email or platform S3. A completed negative probe is cached. Rejected ELF headers and oversized files are refused before inspection.
-
-For a pending Beta invitation, both the six-digit code and emailed-link redemption requests carry `X-Drop-Accept-Terms` with the current immutable version after the user explicitly accepts the terms. Sending an email address or opening a link creates no receipt. A valid credential without the current acceptance receives `428 terms_required`; unpublished or incomplete operator legal configuration receives `409 beta_activation_closed`. Neither response issues a session. The user may request another code after reviewing the documents. Managed app results include `beta_sha256`, allowing a returning owner to resume a prepared upload with the original bytes and selected size.
+For a pending invitation, both the six-digit code and emailed-link redemption requests carry `X-Drop-Accept-Terms` with the current immutable version after the user explicitly accepts the terms. Sending an email address or opening a link creates no receipt. A valid credential without the current acceptance receives `428 terms_required`; unpublished or incomplete operator legal configuration receives `409 activation_closed`. Neither response issues a session. The user may request another code after reviewing the documents. Catalog app results include `product` and `target_sha256`.
 
 ### Verified waitlist
 
@@ -283,26 +267,9 @@ The Credits page and these operations use integer microcredits (1,000,000 per cr
 
 Retained disk includes every app volume owned by the account, including archived volumes. The app listing's `quota.used` and `quota.limit` are MiB. A volume increase and a new app share the same 10 GiB check. At buffer exhaustion Drop places a billing stop on running apps and retains their volumes. A top-up clears the billing hold and restores any app archived by the pre-upgrade trial. An on-request app stays asleep until its next HTTP request. That wake uses the funded storage configuration. A node awaiting support for deferred activation retains the app stopped until its runner and agent are updated. Funded and local-only transitions reuse the existing release and volume. Manually archived apps stay archived.
 
-### Linked release imports
-
-A public GET to `/deploy` forwards the supplied query to the reader. The link can
-specify `name`, an HTTPS `binary` URL (including ZIP or tar.gz), an archive
-`sha256`, an HTTP `port`, a JSON array of literal arguments in `arg`, and
-`minimal=true`. Opening the link does not reserve a slug, download code or spend
-an invitation. The signed-in deployment form reviews the release and settings.
-
-The reader uses `beta.import_url` to download the selected release once.
-It accepts a public IPv4 HTTPS origin on port 443, follows up to five HTTPS
-redirects and checks the optional SHA-256 against the exact downloaded bytes.
-The response contains the digest and base64 content. The control plane limits
-downloads to 90 MiB, two concurrent imports, and two minutes per download.
-
 ## Official Crew and Atlas apps
 
-An administrator can enable the official catalog (`catalog.activate`) before
-publishing the first release; on an existing installation with active users,
-stage and publish the initial releases first. Use **Releases** in the hosted
-admin reader. All transitions also use the authenticated operation endpoint.
+The official catalog is always active. Use **Releases** in the hosted admin reader to stage, publish and archive releases. All transitions also use the authenticated operation endpoint.
 
 Developers submit one full GitHub commit URL with `developer.submit {commit_url}`. They can submit before creating a private app. The administrator sees pending commits through `catalog.submissions {}`. An administrator can also enter a commit directly.
 

@@ -402,6 +402,7 @@ func TestHostServicesEndToEnd(t *testing.T) {
 	// the per-app connection cap, so the token bucket answers).
 	var slow, ok atomic.Int32
 	var wg sync.WaitGroup
+	floodStart := time.Now()
 	jobs := make(chan struct{}, 300)
 	for i := 0; i < 300; i++ {
 		jobs <- struct{}{}
@@ -423,8 +424,9 @@ func TestHostServicesEndToEnd(t *testing.T) {
 		}()
 	}
 	wg.Wait()
-	if slow.Load() == 0 || ok.Load() < 150 || ok.Load() > 230 {
-		t.Fatalf("flood: %d ok, %d slowed down", ok.Load(), slow.Load())
+	maxOK := int32(220) + int32(time.Since(floodStart).Seconds()*25)
+	if slow.Load() == 0 || ok.Load() < 150 || ok.Load() > maxOK {
+		t.Fatalf("flood: %d ok, %d slowed down (max %d)", ok.Load(), slow.Load(), maxOK)
 	}
 
 	cancel()

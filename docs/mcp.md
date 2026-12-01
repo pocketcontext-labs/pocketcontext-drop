@@ -6,7 +6,7 @@ Hosted Drop offers a remote Model Context Protocol (MCP) endpoint at `https://HO
 
 Drop has exactly two tools, `drop_read` and `drop_write` (decision 11). Both act with the account that approved the connection and reach Drop only through its operation route, `POST /api/drop/op` ([Operations](ops.md)), in-process: the server checks the account, its role and ownership on every call, exactly as for the reader and the CLI. No tool runs shell commands, reads host files or administers the server. Future features add operations or `what` values, not tools; a new tool needs the owner's approval.
 
-Each MCP request reads `GET /api/drop/me` with the caller’s token and selects the tool descriptions and schemas for the account role and the official catalog setting. Private deployment requires the developer role. An existing OAuth connection picks up a grant or revocation on its next request. The API checks the current account again when executing the operation.
+Each MCP request reads `GET /api/drop/me` with the caller’s token and selects the tool descriptions and schemas for the account role. Custom app deployment requires the developer role. An existing OAuth connection picks up a grant or revocation on its next request. The API checks the current account again when executing the operation.
 
 ### drop_read
 
@@ -14,11 +14,13 @@ Each MCP request reads `GET /api/drop/me` with the caller’s token and selects 
 
 | `what` | Role | Operation | Reads |
 | --- | --- | --- | --- |
-| `me` | user | `me` | the account: email, role, developer access, app quota, admin, owner |
-| `apps` | user | `app.list` | the caller's apps and quota; `all` (admins) everyone's |
+| `me` | user | `me` | the account: email, role, admin, owner |
+| `catalog` | user | `catalog.list` | published catalog releases |
+| `apps` | user | `app.list` | the caller's apps and disk quota; `all` (admins) everyone's |
 | `app` | user | `app.get` | one app (`app`) with its secret names |
-| `releases` | user | `release.list` | an app's releases (`app`); not available until releases exist |
+| `releases` | user | `release.list` | an app's releases (`app`) |
 | `secrets` | user | `secret.list` | an app's secrets (`app`): `name`, `length`, `updated`, `set_via` only |
+| `backups` | user | `backup.list` | portable Crew backup schedules, archives and jobs |
 | `usage` | user | `usage.get` | an app's S3 usage (`app`): the last 24 hours by hour, the month to date against its soft and hard limits, stored bytes and an estimated cost |
 | `status` | user | `status` | an app's runtime status (`app`): phase, message, deployment, restarts; the node's name for admins |
 | `events` | user | `event.list` | events of the caller's apps or of one app (`app`); `all` (admins) every event |
