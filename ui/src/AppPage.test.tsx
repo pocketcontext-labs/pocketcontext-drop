@@ -361,6 +361,7 @@ it("shows the workspace overview and resizes a custom app without opening its ru
   const size = screen.getByLabelText("Resources");
   expect(size.querySelectorAll("option")).toHaveLength(8);
   fireEvent.change(size, {target: {value: "1"}});
+  await vi.waitFor(() => expect(size).toHaveValue("1"));
   fireEvent.click(screen.getByRole("button", {name: "Save resources"}));
   await vi.waitFor(() => expect(call).toHaveBeenCalledWith("app.resize", {app: id, multiplier: 1}));
   expect(call).toHaveBeenCalledTimes(1);
