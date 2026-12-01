@@ -87,7 +87,7 @@ func TestCatalogBrowser(t *testing.T) {
 				if !ok {
 					return
 				}
-				m := strings.NewReplacer(`"app":"crew"`, `"app":"`+p+`"`, `"version":"0.45.4-drop.4"`, `"version":"1.0.0"`, `"s3_replica",`, ``, `"minimum":`, `"optional":["s3_replica"],"minimum":`, `"memory_mib":512`, `"memory_mib":256`, `"cpu_quarters":4`, `"cpu_quarters":1`).Replace(validCrewManifest)
+				m := strings.NewReplacer(`"app":"crew"`, `"app":"`+p+`"`, `"version":"0.45.4-drop.4"`, `"version":"1.0.0"`, `"s3_replica",`, ``, `"minimum":`, `"optional":["s3_replica"],"minimum":`, `"cpu_quarters":4`, `"cpu_quarters":1`).Replace(validCrewManifest)
 				_ = json.NewEncoder(c).Encode(map[string]any{"outcome": "success", "manifest": json.RawMessage(m)})
 			}()
 		}

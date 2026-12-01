@@ -136,7 +136,7 @@ try {
     const result = await (await creation).json();
     assert.equal(
       result.result?.app?.memory_mib,
-      256 * 4,
+      256 * 2,
       JSON.stringify(result),
     );
     const remove = page.getByRole("button", { name: "Delete app permanently" });

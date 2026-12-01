@@ -163,6 +163,7 @@ export function CreateWorkspace({ catalog, loadError, releaseSelection = true, p
             Release
             <select required value={selected?.sha256 ?? ""} onChange={(e) => {
               setDigest(e.target.value);
+              setSize(choices.find((r) => r.sha256 === e.target.value)?.minimum_multiplier || 1);
               resetKey();
             }}>
               {!selected && <option value="" disabled>Choose a release</option>}
@@ -174,7 +175,11 @@ export function CreateWorkspace({ catalog, loadError, releaseSelection = true, p
           {releaseSelection && versions.some((r) => r.archived) && <label className="release-opt-in">
             <input type="checkbox" checked={showArchived} onChange={(e) => {
               setShowArchived(e.target.checked);
-              if (!e.target.checked && release?.archived) setDigest(versions.find((r) => !r.archived)?.sha256 ?? "");
+              if (!e.target.checked && release?.archived) {
+                const current = versions.find((r) => !r.archived);
+                setDigest(current?.sha256 ?? "");
+                setSize(current?.minimum_multiplier || 1);
+              }
               resetKey();
             }} />
             Include archived releases
@@ -196,7 +201,7 @@ export function CreateWorkspace({ catalog, loadError, releaseSelection = true, p
             <small className="quiet">{size} {size === 1 ? "credit" : "credits"} per awake hour</small>
           </fieldset> : releaseSelection && <Size
             value={size}
-            recommended={Math.max(4, release?.minimum_multiplier || 1)}
+            recommended={release?.minimum_multiplier || 1}
             onChange={(n) => {
               setSize(n);
               resetKey();
@@ -238,7 +243,7 @@ export function CreateWorkspace({ catalog, loadError, releaseSelection = true, p
                   setShowArchived(false);
                   setDigest(r.archived ? "" : r.sha256);
                   setName("My " + productName(r.product));
-                  setSize(Math.max(4, r.minimum_multiplier || 1));
+                  setSize(r.minimum_multiplier || 1);
                   resetKey();
                 }}
               >

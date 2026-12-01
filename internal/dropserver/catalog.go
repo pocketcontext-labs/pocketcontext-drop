@@ -229,7 +229,7 @@ func catalogInstall(c *Ctx, in *dropapi.CatalogInstall) (any, error) {
 		return nil, Conflict("candidate_invalid", "The release did not pass manifest checks.")
 	}
 	port, hook := m.HTTPPort, m.HookPort
-	multiplier := max(4, r.Minimum)
+	multiplier := r.Minimum
 	if in.Multiplier != nil {
 		multiplier = *in.Multiplier
 	}

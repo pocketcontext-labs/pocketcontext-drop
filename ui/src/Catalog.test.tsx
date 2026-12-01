@@ -22,14 +22,14 @@ it("offers the same resource units for Atlas and creates the named app", async (
     .mockResolvedValueOnce({
       enabled: true,
       releases: [
-        { product: "atlas", version: "1.2", sha256: "abc", published: 1 },
+        { product: "atlas", version: "1.2", sha256: "abc", published: 1, minimum_multiplier: 2 },
       ],
     })
     .mockResolvedValueOnce({ app: { id: "workspace000001" } });
   render(<OfficialCatalog />);
   fireEvent.click(await screen.findByRole("button", { name: "Choose Atlas" }));
   const size = screen.getByLabelText("Resources");
-  expect(size).toHaveValue("4");
+  expect(size).toHaveValue("2");
   expect(size.querySelectorAll("option")).toHaveLength(8);
   expect(screen.getByRole("option", { name: "1× · 0.25 vCPU · 256 MiB RAM · 2 GiB disk" })).toBeInTheDocument();
   expect(screen.getByRole("option", { name: "8× · 2 vCPU · 2048 MiB RAM · 16 GiB disk" })).toBeInTheDocument();
@@ -166,6 +166,7 @@ it("deploys an archived version only after the user enables and selects it", asy
   fireEvent.click(screen.getByLabelText("Include archived releases"));
   fireEvent.change(release, { target: { value: "older" } });
   const resources = screen.getByLabelText("Resources");
+  expect(resources).toHaveValue("6");
   expect(resources.querySelectorAll("option")).toHaveLength(8);
   fireEvent.change(resources, {target: {value: "1"}});
   fireEvent.click(screen.getByRole("button", { name: "Create app" }));
