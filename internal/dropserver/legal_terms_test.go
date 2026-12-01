@@ -29,8 +29,15 @@ func TestLegalActivationRequiresVerifiedConsent(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			h := droptest.NewHosted(t, droptest.Options{LegalDocs: tc.legal})
+			admin := h.Token(h.Owner())
+			if paused := h.MustOp(admin, "user.directory", nil)["activation_paused"]; paused != false {
+				t.Fatalf("unexpected activation status before enrollment: %v", paused)
+			}
 			h.Node("demo-node", "demo-host")
-			h.MustOp(h.Token(h.Owner()), "node.set_pool", map[string]any{"node": "demo-node", "pool": "shared"})
+			h.MustOp(admin, "node.set_pool", map[string]any{"node": "demo-node", "pool": "shared"})
+			if paused := h.MustOp(admin, "user.directory", nil)["activation_paused"]; paused != (tc.want == http.StatusConflict) {
+				t.Fatalf("incorrect invitation activation status: %v", paused)
+			}
 			email := "new@example.test"
 			h.Invite(email, "user")
 			id := h.RequestOTP(email)

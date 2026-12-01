@@ -134,13 +134,14 @@ it("shows admins the Users directory and everyone else Not found there", async (
   expect(screen.queryByRole("link", { name: "Users" })).not.toBeInTheDocument();
   cleanup();
   vi.spyOn(dropApi, "me").mockResolvedValue({ ...member, role: "admin", admin: true, owner: true });
-  vi.spyOn(apiModule, "op").mockResolvedValue({ users: [], total: 0 });
+  vi.spyOn(apiModule, "op").mockResolvedValue({ users: [], total: 0, activation_paused: true });
   const create = vi.spyOn(dropApi, "createInvite").mockResolvedValue({
     invite: { id: "inv000000000001", email: "friend@example.test", role: "user", state: "open", invited_by: user.id, expires_at: "2026-11-26 10:00:00.000Z", used_at: "", used_by: "", revoked_at: "", created: "2026-11-19 10:00:00.000Z" },
     sign_in_url: "https://drop.example.test/#/invite?email=friend%40example.test",
   });
   render(<App />);
   expect(await screen.findByRole("heading", { name: "Users" })).toBeInTheDocument();
+  expect(await screen.findByText(/New account activation is paused/)).toBeInTheDocument();
   expect(screen.getByRole("link", { name: "Users" })).toBeInTheDocument();
   fireEvent.click(screen.getByRole("button", { name: "Invite someone" }));
   fireEvent.change(screen.getByLabelText("Email"), { target: { value: "friend@example.test" } });

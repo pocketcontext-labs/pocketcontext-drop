@@ -298,6 +298,7 @@ Hosted admins use `user.directory` to page a combined directory of signed-in
 accounts, verified waitlist entries and invitations. Search accepts an email
 substring or account ID. Filters cover account status, role, presence of
 apps, and positive credit balance. Waiting is a directory status.
+The response includes `activation_paused`. When enrollment requires terms and the legal settings are incomplete, the Users page warns admins that invitees cannot activate their accounts.
 
 ## Crew workspace backups
 

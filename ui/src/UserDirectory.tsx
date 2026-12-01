@@ -65,6 +65,8 @@ function CreditCell({ user, editable, refresh }: { user: DirectoryUser; editable
   </form>;
 }
 
+type DirectoryResult = { users: DirectoryUser[]; total: number; activation_paused: boolean };
+
 export default function UserDirectory({
   me,
   waiting = false,
@@ -77,10 +79,7 @@ export default function UserDirectory({
     status: waiting ? "waiting" : "",
   });
   const [offset, setOffset] = useState(0);
-  const [results, setResults] = useState<{
-    users: DirectoryUser[];
-    total: number;
-  }>();
+  const [results, setResults] = useState<DirectoryResult>();
   const [revision, setRevision] = useState(0);
   const [detail, setDetail] = useState<DirectoryUser>();
   const [error, setError] = useState("");
@@ -95,7 +94,7 @@ export default function UserDirectory({
     setError("");
     const timer = setTimeout(
       () =>
-        op<{ users: DirectoryUser[]; total: number }>("user.directory", {
+        op<DirectoryResult>("user.directory", {
           ...filters,
           offset,
           limit: pageSize,
@@ -142,6 +141,10 @@ export default function UserDirectory({
           Invite someone
         </button>
       </div>
+      {results?.activation_paused && (
+        <p role="status">New account activation is paused. Invitees can sign in once the server
+          is configured with the Terms of Service URL, Privacy Policy URL, and terms version.</p>
+      )}
       {invite && (
         <form
           className="directory-filters"

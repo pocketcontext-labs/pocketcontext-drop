@@ -55,9 +55,19 @@ func userDirectory(c *Ctx, in *dropapi.DirectoryInput) (any, error) {
 	AND (status={:status} OR {:status}='') AND (role={:role} OR {:role}='')
 	AND ({:spaces}='' OR (spaces>0)=({:spaces}='yes')) AND ({:funds}='' OR (credits>0)=({:funds}='yes'))
 	ORDER BY joined,email LIMIT {:limit} OFFSET {:offset}`).Bind(dbx.Params{"viewer": c.Auth.Id, "ownerEmail": accountsOf(c.App).owner, "search": strings.ToLower(strings.TrimSpace(in.Search)), "status": in.Status, "role": in.Role, "spaces": in.Apps, "funds": in.Credits, "limit": limit, "offset": in.Offset}).All(&rows)
+	if err != nil {
+		return nil, err
+	}
+	activationPaused := false
+	if !servicesOf(c.App).LegalDocs.ready() {
+		activationPaused, err = legalEnrollmentEnabled(c.App)
+		if err != nil {
+			return nil, err
+		}
+	}
 	total := 0
 	if len(rows) > 0 {
 		total = rows[0].Total
 	}
-	return map[string]any{"users": rows, "total": total}, err
+	return map[string]any{"users": rows, "total": total, "activation_paused": activationPaused}, nil
 }
