@@ -1,12 +1,18 @@
 name: Official workspaces on Firecracker
 on:
   workflow_dispatch:
+    inputs:
+      guest_pins:
+        description: 'Optional: Crew version and SHA-256, then Atlas version and SHA-256 (four space-separated values)'
+        type: string
 permissions:
   contents: read
 jobs:
   two-accounts:
     runs-on: ubuntu-24.04
     timeout-minutes: 30
+    env:
+      GUEST_PINS: ${{ inputs.guest_pins }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -54,14 +60,40 @@ jobs:
           SUMS
           tar -xzf firecracker.tgz release-v1.16.1-x86_64/firecracker-v1.16.1-x86_64
           chmod 0755 assets/{baseline,crew,atlas}
+          if [[ -n "$GUEST_PINS" ]]; then
+            read -ra pins <<< "$GUEST_PINS"
+            [[ ${#pins[@]} == 4 ]]
+            for index in 0 2; do
+              version=${pins[index]}
+              digest=${pins[index+1]}
+              [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+-drop\.[0-9]+$ ]]
+              [[ "$digest" =~ ^[a-f0-9]{64}$ ]]
+              product=crew
+              [[ "$index" == 0 ]] || product=atlas
+              asset="assets/$product-default"
+              get "$base/pocketcontext-$product-drop/releases/download/v$version/pocketcontext-$product-drop-linux-amd64" "$asset"
+              printf '%s  %s\n' "$digest" "$asset" | sha256sum -c
+              chmod 0755 "$asset"
+            done
+          fi
       - name: Rehearse invitations, initial provisioning, resize and owner-selected upgrade
         run: |
           test -c /dev/kvm
+          extra=()
+          if [[ -n "$GUEST_PINS" ]]; then
+            read -ra pins <<< "$GUEST_PINS"
+            extra=(--crew-default "${pins[0]}" "${pins[1]}" --atlas-default "${pins[2]}" "${pins[3]}")
+          fi
           sudo -n unshare --mount --propagation private sh -ec '
             mount -t tmpfs -o mode=1777 tmpfs /run
             touch /run/official-test-namespace
-            exec setpriv --reuid="$1" --regid="$2" --groups="$3" --no-new-privs "$4/mail/bin/python" tests/official_workspaces.py               --drop bin/drop --assets "$4/assets" --relay "$4/relay" --firecracker "$4/release-v1.16.1-x86_64/firecracker-v1.16.1-x86_64"               --nib "$4/nib" --report "$4/official-workspaces.json"
-          ' sh "$(id -u)" "$(id -g)" "$(stat -c %g /dev/kvm)" "$RUNNER_TEMP"
+            uid=$1 gid=$2 groups=$3 temp=$4
+            shift 4
+            exec setpriv --reuid="$uid" --regid="$gid" --groups="$groups" --no-new-privs \
+              "$temp/mail/bin/python" tests/official_workspaces.py --drop bin/drop --assets "$temp/assets" \
+              --relay "$temp/relay" --firecracker "$temp/release-v1.16.1-x86_64/firecracker-v1.16.1-x86_64" \
+              --nib "$temp/nib" --report "$temp/official-workspaces.json" "$@"
+          ' sh "$(id -u)" "$(id -g)" "$(stat -c %g /dev/kvm)" "$RUNNER_TEMP" "${extra[@]}"
           cat "$RUNNER_TEMP/official-workspaces.json" >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:

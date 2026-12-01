@@ -2,7 +2,7 @@
 """Exercise two admitted people on actual Drop/agent/Firecracker guests in a private mount namespace.
 
 The namespace must supply an EMPTY, caller-writable tmpfs /run. The test uses
-fake AWS and node reports, and accepts only the exact three published artifacts.
+fake AWS and node reports, and checks the hashes of the published artifacts.
 Never supply a live node runtime, credential directory or SMTP endpoint.
 """
 
@@ -107,8 +107,9 @@ def operation(server, token, operation_name, expected=200, key="", **fields):
 def publish(server, assets, release, baseline=""):
     name, product, version, expected, report_hash, receipt_name = release
     artifact = assets / name
-    receipt = assets / receipt_name
-    assert filehash(artifact) == expected and filehash(receipt) == report_hash
+    assert filehash(artifact) == expected
+    if receipt_name:
+        assert filehash(assets / receipt_name) == report_hash
     # The receipt importer is exercised separately from the isolation properties of the KVM inspector.
     manifest = json.loads(
         subprocess.check_output([artifact, "--drop-manifest"], timeout=10)
@@ -255,31 +256,30 @@ def run(args, root):
         wait_for(
             "agent online", lambda: server.owner("node", "list")["nodes"][0]["online"]
         )
-        for release in RELEASES[:2]:
+        default_sizes = args.crew_default is not None
+        releases = [
+            ("crew-default", "crew", *args.crew_default, None, None),
+            ("atlas-default", "atlas", *args.atlas_default, None, None),
+        ] if default_sizes else RELEASES
+        apps = []
+        for user, release, size in zip(users, releases[:2], [4, 1]):
             publish(server, args.assets, release)
-        apps = [
-            operation(
-                server,
-                user,
-                "catalog.install",
-                product=r[1],
-                name="Disposable " + r[1],
-                multiplier=size,
-            )["app"]
-            for user, r, size in zip(users, RELEASES, [4, 1])
-        ]
+            resources = {} if default_sizes else {"multiplier": size}
+            app = operation(server, user, "catalog.install", product=release[1],
+                            name="Disposable " + release[1], **resources)["app"]
+            if default_sizes:
+                assert app["memory_mib"] == 512 and app["disk_mib"] == 4096, app
+            apps.append(app)
         assert (
             apps[0]["hostname"] != apps[1]["hostname"]
             and apps[0]["volume_id"] != apps[1]["volume_id"]
         )
         operation(server, users[1], "app.get", expected=404, app=apps[0]["id"])
         sessions, records, before = {}, {}, {}
-        for phase, index, release in [
-            ("original-crew", 0, RELEASES[0]),
-            ("original-atlas", 1, RELEASES[1]),
-            ("resized-atlas", 1, RELEASES[1]),
-            ("upgraded-crew", 0, RELEASES[2]),
-        ]:
+        phases = [("original-crew", 0, releases[0]), ("original-atlas", 1, releases[1])]
+        if not default_sizes:
+            phases += [("resized-atlas", 1, releases[1]), ("upgraded-crew", 0, releases[2])]
+        for phase, index, release in phases:
             app = apps[index]
             if phase == "upgraded-crew":
                 publish(server, args.assets, release, RELEASES[0][3])
@@ -316,6 +316,9 @@ def run(args, root):
                 )
 
             inst = wait_for(phase + " staged", staged)
+            if default_sizes:
+                resources = inst["config"]["resources"]
+                assert resources["memoryMib"] == 512 and resources["cpuQuarters"] == 2, resources
             host = inst["hostnames"][0]["hostname"]
             assert host == app["hostname"] and inst["volumeId"] == app["volume_id"]
             artifact = node.artifacts / inst["layers"][0]["objectKey"]
@@ -353,6 +356,7 @@ def run(args, root):
                     "sha256": release[3],
                     "address": host,
                     "volume": inst["volumeId"],
+                    "resources": inst["config"]["resources"],
                     **sample_hash,
                 }
                 reports[index] = {
@@ -413,8 +417,13 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     for key in ("drop", "assets", "firecracker", "nib", "relay", "report"):
         parser.add_argument("--" + key, type=Path, required=True)
+    parser.add_argument("--crew-default", nargs=2, metavar=("VERSION", "SHA256"))
+    parser.add_argument("--atlas-default", nargs=2, metavar=("VERSION", "SHA256"))
     args = parser.parse_args()
+    if (args.crew_default is None) != (args.atlas_default is None):
+        parser.error("Provide both manifest-default release pins")
     for key, value in vars(args).items():
-        setattr(args, key, value.resolve())
+        if isinstance(value, Path):
+            setattr(args, key, value.resolve())
     with tempfile.TemporaryDirectory(prefix="drop-kvm-") as tmp:
         run(args, Path(tmp))
