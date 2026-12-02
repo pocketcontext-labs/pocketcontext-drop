@@ -1,6 +1,7 @@
 package dropserver
 
 import (
+	"context"
 	"database/sql"
 	"errors"
 	"slices"
@@ -16,6 +17,11 @@ func init() {
 	register("backup.configure", backupConfigure)
 	register("backup.create", backupCreate)
 	register("backup.restore", backupRestore)
+	register("backup.delete", backupDelete)
+}
+
+type backupPurgeTarget struct {
+	ID, Owner string
 }
 
 type backupInfo struct {
@@ -53,7 +59,7 @@ func backupList(c *Ctx, _ *dropapi.MeInput) (any, error) {
 	backups := []backupInfo{}
 	if err := c.App.DB().NewQuery(`SELECT b.id,b.app,b.name,b.state,b.created,b.sha256,b.bytes,COALESCE(m.ready_at,0) AS ready_at,
       COALESCE(m.markup,0) AS markup, COALESCE(m.exchange,0) AS exchange, COALESCE(m.price,0) AS price
-      FROM drop_backups b LEFT JOIN drop_backup_meter m ON m.backup=b.id WHERE b.owner={:o} ORDER BY b.created DESC,b.id DESC LIMIT 500`).Bind(p).All(&backups); err != nil {
+      FROM drop_backups b LEFT JOIN drop_backup_meter m ON m.backup=b.id WHERE b.owner={:o} AND b.state!='expiring' ORDER BY b.created DESC,b.id DESC LIMIT 500`).Bind(p).All(&backups); err != nil {
 		return nil, err
 	}
 	for i := range backups {
@@ -67,7 +73,7 @@ func backupList(c *Ctx, _ *dropapi.MeInput) (any, error) {
 		return nil, err
 	}
 	jobs := []backupActivity{}
-	if err := c.App.DB().NewQuery("SELECT j.id,j.backup_id,j.target,j.kind,j.state,j.error FROM drop_backup_jobs j JOIN drop_backups b ON b.id=j.backup_id WHERE b.owner={:o} ORDER BY j.created DESC,j.id DESC LIMIT 500").Bind(p).All(&jobs); err != nil {
+	if err := c.App.DB().NewQuery("SELECT j.id,j.backup_id,j.target,j.kind,j.state,j.error FROM drop_backup_jobs j JOIN drop_backups b ON b.id=j.backup_id WHERE b.owner={:o} AND b.state!='expiring' ORDER BY j.created DESC,j.id DESC LIMIT 500").Bind(p).All(&jobs); err != nil {
 		return nil, err
 	}
 	type eligibleApp struct {
@@ -237,4 +243,80 @@ func backupRestore(c *Ctx, in *dropapi.BackupRestoreInput) (any, error) {
 	}
 	c.Event(Event{App: a.Id, Detail: map[string]any{"backup": in.Backup}})
 	return queueBackupJob(c.App, a, in.Backup, "restore")
+}
+
+func backupDelete(c *Ctx, in *dropapi.BackupDeleteInput) (any, error) {
+	if in.Backup == "" {
+		return nil, Invalid("backup", "Choose a backup to delete.")
+	}
+	if servicesOf(c.App).Backups == nil {
+		return nil, Conflict("backups_unavailable", "Backup storage is unavailable.")
+	}
+	var b struct {
+		App   string `db:"app"`
+		Name  string `db:"name"`
+		State string `db:"state"`
+	}
+	p := dbx.Params{"b": in.Backup, "o": c.Auth.Id}
+	err := c.App.DB().NewQuery("SELECT app,name,state FROM drop_backups WHERE id={:b} AND owner={:o} AND state!='expiring'").Bind(p).One(&b)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, NotFound("Backup")
+	}
+	if err != nil {
+		return nil, err
+	}
+	if b.State == "pending" {
+		return nil, Conflict("backup_busy", "Wait for this backup to finish before deleting it.")
+	}
+	var pendingJobs int
+	if err := c.App.DB().NewQuery("SELECT COUNT(*) FROM drop_backup_jobs WHERE backup_id={:b} AND state='pending'").Bind(p).Row(&pendingJobs); err != nil {
+		return nil, err
+	}
+	if pendingJobs > 0 {
+		return nil, Conflict("backup_busy", "Wait for the active restore of this backup to finish before deleting it.")
+	}
+	if b.State == "ready" {
+		if err := billBackup(c.App, in.Backup, agentStateOf(c.App).clock().Unix()); err != nil {
+			return nil, err
+		}
+	}
+	r, err := c.App.DB().NewQuery("UPDATE drop_backups SET state='expiring' WHERE id={:b} AND owner={:o} AND state IN ('ready','failed')").Bind(p).Execute()
+	if err != nil {
+		return nil, err
+	}
+	changed, err := r.RowsAffected()
+	if err != nil {
+		return nil, err
+	}
+	if changed == 0 {
+		return nil, NotFound("Backup")
+	}
+	eventApp := ""
+	if b.App != "" {
+		if _, err := c.App.FindRecordById("apps", b.App); err == nil {
+			eventApp = b.App
+		} else if !errors.Is(err, sql.ErrNoRows) {
+			return nil, err
+		}
+	}
+	c.Event(Event{App: eventApp, Detail: map[string]any{"backup": in.Backup, "name": b.Name}})
+	c.deleteBackup = &backupPurgeTarget{ID: in.Backup, Owner: c.Auth.Id}
+	c.AnswerAfterReplica()
+	return map[string]any{"deleted": in.Backup}, nil
+}
+
+func finishBackupPurge(ctx context.Context, app core.App, target backupPurgeTarget) {
+	store := servicesOf(app).Backups
+	if store == nil {
+		return
+	}
+	purgeCtx, cancel := context.WithTimeout(ctx, secretStoreTimeout)
+	defer cancel()
+	if err := store.PurgeBackup(purgeCtx, backupKey(target.Owner, target.ID)); err != nil {
+		app.Logger().Warn("Drop backup purge deferred", "backup", target.ID, "error", err)
+		return
+	}
+	if err := waitExec(app, "DELETE FROM drop_backups WHERE id={:b} AND state='expiring'", dbx.Params{"b": target.ID}); err != nil {
+		app.Logger().Warn("Drop backup row cleanup deferred", "backup", target.ID, "error", err)
+	}
 }

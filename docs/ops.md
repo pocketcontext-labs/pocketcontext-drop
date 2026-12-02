@@ -312,5 +312,6 @@ Owners can enable daily backups for a published Crew build whose manifest includ
 | `backup.create` | `app` | Queues an immediate capture for an enrolled app. |
 | `backup.restore` | `backup`, `new_name` | Creates a new app at the captured release and compute size, then queues import. |
 | `backup.restore` | `backup`, `same_app` | Replaces the contents of the original Crew workspace. Supply the original app’s exact slug as confirmation. The installed target release must match the captured release. |
+| `backup.delete` | `backup` | Permanently deletes a ready or failed backup owned by the caller (refused while a capture or restore job is pending), settles accrued storage billing and purges the stored archive. |
 
 For a queued capture or restore, the response includes `app`, `backup` and `job`. Supply an idempotency key when retrying these operations. Follow the job in `backup.list`; restoration completes after the guest confirms the restored data is live. To export a ready copy, GET `/api/drop/backups/{backup}/download` with the owning account's authorization header. The response is a ZIP attachment. A failed capture never becomes downloadable.

@@ -95,6 +95,7 @@ var specs = []Spec{
 	{Name: "backup.configure", Role: RoleUser, MCP: true, Input: &BackupPolicyInput{}, Summary: "Enable or disable daily Crew backups."},
 	{Name: "backup.create", Role: RoleUser, MCP: true, Input: &BackupAppInput{}, Summary: "Capture a Crew workspace backup."},
 	{Name: "backup.restore", Role: RoleUser, MCP: true, Input: &BackupRestoreInput{}, Summary: "Restore a backup into its original or a new Crew app."},
+	{Name: "backup.delete", Role: RoleUser, Input: &BackupDeleteInput{}, Summary: "Permanently delete a Crew backup."},
 	{Name: "identity.authorize", Role: RoleUser, Input: &IdentityAuthorizeInput{}, OnceResult: true, Summary: "Authorize sign-in to an official workspace you own."},
 	{Name: "catalog.list", Role: RoleUser, Input: &CatalogListInput{}, Read: true, Summary: "List current official app releases."},
 	{Name: "catalog.upload", Role: RoleAdmin, Input: &CatalogUpload{}, OnceResult: true, Summary: "Upload a candidate for product and version checks."},

@@ -121,14 +121,18 @@ code {
 }
 .stack {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 14px;
   margin-bottom: 8px;
+  min-width: 0;
 }
 label {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 4px;
   font-weight: 600;
   font-size: 14px;
+  min-width: 0;
 }
 .hint,
 .quiet {
@@ -169,6 +173,9 @@ label {
   gap: 24px;
   align-items: start;
 }
+.content > * {
+  min-width: 0;
+}
 .panel {
   background: var(--panel);
   border: 1px solid var(--border);
@@ -182,7 +189,9 @@ label {
 }
 .add {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 6px;
+  min-width: 0;
 }
 .row {
   display: flex;
@@ -198,12 +207,15 @@ label {
   padding: 0;
   margin: 12px 0;
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 8px;
+  min-width: 0;
 }
 .apps li {
   border: 1px solid var(--border);
   border-radius: 8px;
   padding: 10px 12px;
+  min-width: 0;
 }
 .apps p {
   margin: 0 0 4px;
@@ -279,6 +291,8 @@ label input {
 select {
   font: inherit;
   color: inherit;
+  max-width: 100%;
+  min-width: 0;
   padding: 8px 10px;
   background: var(--field);
   border: 1px solid var(--border);
@@ -301,7 +315,7 @@ select {
   width: 88px;
 }
 /* Admin node inventory and management forms share the page shell. */
-.nodes-page { display: grid; gap: 16px; min-width: 0; }
+.nodes-page { display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; min-width: 0; }
 .nodes-page h2, .nodes-page h3, .node-list { margin: 0; }
 .node-surface { background: var(--panel); border: 1px solid var(--border); border-radius: 12px; padding: 20px; min-width: 0; }
 @media (prefers-color-scheme: light) { .node-surface { background: #fff; } }
@@ -315,7 +329,7 @@ select {
 .node-memory-history caption { text-align: left; color: var(--muted); padding-block: 4px; }
 .node-memory-history th, .node-memory-history td { padding: 5px; text-align: end; border-bottom: 1px solid var(--border); }
 .node-memory-history :is(th, td):first-child { text-align: start; }
-.node-details { display: grid; gap: 4px; min-width: 0; overflow-wrap: anywhere; }
+.node-details { display: grid; grid-template-columns: minmax(0, 1fr); gap: 4px; min-width: 0; overflow-wrap: anywhere; }
 .node-identity, .node-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; }
 .node-status { display: inline-flex; align-items: center; gap: 5px; font-size: 12px; border-radius: 999px; padding: 2px 8px; color: var(--muted); background: var(--bg); }
 .node-status.online { background: var(--accent-soft); color: var(--accent); }
@@ -417,6 +431,7 @@ fieldset {
   padding: 0;
   min-width: 0;
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 8px;
 }
 .tabs {
@@ -425,7 +440,7 @@ fieldset {
 }
 .facts {
   display: grid;
-  grid-template-columns: max-content 1fr;
+  grid-template-columns: max-content minmax(0, 1fr);
   gap: 6px 16px;
   margin: 0 0 12px;
 }
@@ -519,7 +534,9 @@ section > h3 {
   padding: 0;
   margin: 0 0 12px;
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 12px;
+  min-width: 0;
 }
 .limit-head {
   display: flex;
@@ -702,7 +719,7 @@ section > h3 {
 .delete-identifiers dd { margin: 0; }
 .delete-app-dialog ul { padding-inline-start: 1.25rem; }
 .delete-app-dialog li + li { margin-top: .45rem; }
-.delete-app-dialog form { display: grid; gap: .75rem; border-top: 1px solid var(--border); padding-top: 1rem; }
+.delete-app-dialog form { display: grid; grid-template-columns: minmax(0, 1fr); gap: .75rem; border-top: 1px solid var(--border); padding-top: 1rem; }
 .delete-app-dialog form p { margin: 0; }
 .delete-app-dialog .row { justify-content: flex-end; flex-wrap: wrap; gap: .5rem; }
 .delete-app-dialog input, .delete-app-dialog button { max-width: 100%; }
@@ -746,7 +763,7 @@ section > h3 {
 .directory-scroll th {background:var(--bg);font-size:13px}.directory-scroll small {color:var(--muted);margin:0}
 .directory-state {text-transform:capitalize}.directory-state:before{content:"";display:inline-block;margin-right:6px;width:8px;height:8px;border-radius:50%;background:var(--muted)}
 .directory-state.waiting:before {background:#ae771c}.directory-state.active:before {background:#43856a}
-.delete-slider {position:relative;display:grid;place-items:center;max-width:26rem;height:50px;border:1px solid var(--border);border-radius:8px;color:var(--danger);direction:ltr;user-select:none;touch-action:none;font-weight:bold}
+.delete-slider {position:relative;display:grid;place-items:center;width:100%;max-width:26rem;min-width:0;height:50px;padding-inline:54px;border:1px solid var(--border);border-radius:8px;color:var(--danger);direction:ltr;text-align:center;user-select:none;-webkit-user-select:none;touch-action:none;font-weight:bold}
 .delete-slider span {position:absolute;top:0;height:100%;width:48px;display:grid;place-items:center;background:var(--danger);color:var(--bg);border-radius:6px;cursor:grab}
 .delete-slider[aria-disabled=true]{opacity:.55}
 
@@ -926,6 +943,7 @@ button.help-tip {
 
 .workspace-detail {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 16px;
   width: 100%;
   min-width: 0;
@@ -1003,6 +1021,7 @@ html { scrollbar-gutter: stable; }
 .dashboard-state[data-running]::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: #438565; }
 .app-dashboard progress { display: block; width: min(100%, 240px); appearance: none; border: 0; height: 6px; border-radius: 6px; overflow: hidden; background: var(--border); margin-bottom: 20px; }
 .app-dashboard .dashboard-row { position: relative; display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; padding: 16px; background: var(--panel); }
+.dashboard-row > div { min-width: 0; }
 .dashboard-row:hover, .dashboard-row:focus-within { border-color: var(--muted); }
 .dashboard-identity, .dashboard-meta, .dashboard-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .dashboard-title { font-size: 18px; font-weight: 700; text-decoration: none; overflow-wrap: anywhere; }
@@ -1080,7 +1099,7 @@ html { scrollbar-gutter: stable; }
 .directory-detail h3 { margin-block: 0; overflow-wrap: anywhere; }
 .directory-detail { margin-bottom: 16px; }
 
-.new-app-page { min-width: 0; display: grid; gap: 16px; }
+.new-app-page { min-width: 0; display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; }
 .new-app-back { color: var(--muted); text-decoration: none; font-size: 14px; }
 .new-app-back:hover { color: var(--accent); }
 .new-app-page header h2 { margin: 12px 0 4px; font-size: 24px; }

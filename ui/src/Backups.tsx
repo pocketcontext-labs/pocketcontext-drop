@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { pb } from "./api";
+import DeleteSlider from "./DeleteSlider";
 import { op } from "./dropApi";
 import { closeOnBackdropClick } from "./dialog";
 import { appHash } from "./routes";
@@ -243,6 +244,7 @@ function RestoreDialog({
   return (
     <dialog
       ref={dialog}
+      className="backup-dialog"
       aria-labelledby="backup-restore-title"
       onClose={close}
       onClick={busy ? undefined : closeOnBackdropClick}
@@ -321,10 +323,91 @@ function RestoreDialog({
   );
 }
 
+function DeleteBackupDialog({
+  backup,
+  close,
+  onDeleted,
+}: {
+  backup: Backup;
+  close: () => void;
+  onDeleted: () => void;
+}) {
+  const dialog = useRef<HTMLDialogElement>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const attempt = useRef({ id: "", key: "" });
+  useEffect(() => {
+    dialog.current?.showModal();
+  }, []);
+  async function remove() {
+    if (busy) return;
+    if (attempt.current.id !== backup.id)
+      attempt.current = { id: backup.id, key: crypto.randomUUID() };
+    setBusy(true);
+    setError("");
+    try {
+      await op("backup.delete", { backup: backup.id }, attempt.current.key);
+      window.dispatchEvent(new Event("drop-credits-changed"));
+      onDeleted();
+      dialog.current?.close();
+    } catch (e) {
+      setError(message(e));
+    } finally {
+      setBusy(false);
+    }
+  }
+  return (
+    <dialog
+      ref={dialog}
+      className="backup-dialog"
+      aria-labelledby="backup-delete-title"
+      onClose={close}
+      onClick={busy ? undefined : closeOnBackdropClick}
+      onCancel={(event) => {
+        if (busy) event.preventDefault();
+      }}
+    >
+      <h2 id="backup-delete-title">Delete backup of {backup.name}?</h2>
+      <p className="quiet">
+        Backup from {date(backup.created)}
+        {backup.state === "ready" && ` · ${size(backup.bytes)}`}
+      </p>
+      <p>
+        {backup.state === "ready"
+          ? "This permanently removes the backup archive and stops future storage charges for it."
+          : "This removes the failed backup record."}
+      </p>
+      <form
+        className="backup-delete-form"
+        onSubmit={(event) => event.preventDefault()}
+      >
+        <DeleteSlider
+          disabled={busy}
+          ariaLabel="Slide to delete backup"
+          onConfirm={() => void remove()}
+        />
+        {error && <p role="alert">{error}</p>}
+        <div className="backup-actions">
+          <button
+            autoFocus
+            type="button"
+            className="secondary"
+            disabled={busy}
+            onClick={() => dialog.current?.close()}
+          >
+            Keep backup
+          </button>
+        </div>
+      </form>
+    </dialog>
+  );
+}
+
 export default function Backups({ initialApp = "" }: { initialApp?: string }) {
   const { data, error, refresh } = useBackups();
   const [selected, setSelected] = useState(initialApp);
   const [restore, setRestore] = useState<Backup | null>(null);
+  const [deleting, setDeleting] = useState<Backup | null>(null);
   const [busy, setBusy] = useState(false);
   const [feedback, setFeedback] = useState("");
   const [failure, setFailure] = useState("");
@@ -457,27 +540,47 @@ export default function Backups({ initialApp = "" }: { initialApp?: string }) {
                     </p>
                   )}
                 </div>
-                {b.state === "ready" && (
+                {(b.state === "ready" || b.state === "failed") && (
                   <div className="backup-actions">
+                    {b.state === "ready" && (
+                      <>
+                        <button
+                          className="secondary"
+                          disabled={busy}
+                          onClick={async () => {
+                            setBusy(true);
+                            setFailure("");
+                            try {
+                              await download(b);
+                            } catch (e) {
+                              setFailure(message(e));
+                            } finally {
+                              setBusy(false);
+                            }
+                          }}
+                        >
+                          Download ZIP
+                        </button>
+                        <button
+                          className="secondary"
+                          onClick={() => setRestore(b)}
+                        >
+                          Restore
+                        </button>
+                      </>
+                    )}
                     <button
-                      className="secondary"
-                      disabled={busy}
-                      onClick={async () => {
-                        setBusy(true);
-                        setFailure("");
-                        try {
-                          await download(b);
-                        } catch (e) {
-                          setFailure(message(e));
-                        } finally {
-                          setBusy(false);
-                        }
-                      }}
+                      type="button"
+                      className="secondary backup-delete"
+                      disabled={
+                        busy ||
+                        data.jobs.some(
+                          (j) => j.backup === b.id && j.state === "pending",
+                        )
+                      }
+                      onClick={() => setDeleting(b)}
                     >
-                      Download ZIP
-                    </button>
-                    <button className="secondary" onClick={() => setRestore(b)}>
-                      Restore
+                      Delete
                     </button>
                   </div>
                 )}
@@ -512,6 +615,17 @@ export default function Backups({ initialApp = "" }: { initialApp?: string }) {
           close={() => setRestore(null)}
           onQueued={() => {
             setFeedback("Restore queued.");
+            setFailure("");
+            void refresh();
+          }}
+        />
+      )}
+      {deleting && (
+        <DeleteBackupDialog
+          backup={deleting}
+          close={() => setDeleting(null)}
+          onDeleted={() => {
+            setFeedback("Backup deleted.");
             setFailure("");
             void refresh();
           }}

@@ -4,7 +4,7 @@
 .private-create h2 { margin: .8rem 0 1.1rem; }
 .private-create-card {
   background: light-dark(white, var(--panel)); border: 1px solid var(--border);
-  border-radius: 12px; padding: clamp(16px, 3vw, 28px);
+  border-radius: 12px; padding: clamp(16px, 3vw, 28px); min-width: 0;
 }
 .private-create-card h3, .private-size legend { margin: 0; font-size: 1.05rem; font-weight: 700; }
 .private-create-card fieldset { margin: 0; border: 0; padding: 0; min-width: 0; }
@@ -29,4 +29,4 @@
 .tier-option small { background: var(--accent-soft); color: var(--accent); border-radius: 1rem; padding: .12em .55em; }
 .tier-spec { font-size: .8rem; font-weight: 400; }
 .private-create-footer { display: flex; align-items: center; gap: 1rem; border-top: 1px solid var(--border); padding-top: 1rem; margin-top: 1rem; }
-@media (max-width: 580px) { .tier-grid { grid-template-columns: 1fr; } }
+@media (max-width: 580px) { .tier-grid { grid-template-columns: minmax(0, 1fr); } }

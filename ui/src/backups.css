@@ -1,6 +1,8 @@
 .backups-page {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 1rem;
+  min-width: 0;
 }
 .backups-page h1,
 .backup-panel h2,
@@ -8,20 +10,33 @@
   margin: 0;
 }
 .backup-panel,
-.backup-restore-form {
+.backup-restore-form,
+.backup-delete-form {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 0.75rem;
+  min-width: 0;
 }
 .backup-panel > button,
 .backup-panel > label {
   justify-self: start;
   max-width: 100%;
+  min-width: 0;
 }
-.backup-panel > label select {
+.backup-panel > label {
+  width: min(100%, 32rem);
+  grid-template-columns: minmax(0, 1fr);
+}
+.backup-panel > label select,
+.backup-restore-form select {
   width: 100%;
+  max-width: 100%;
+  min-width: 0;
+  text-overflow: ellipsis;
 }
 .backup-panel p {
   margin: 0;
+  overflow-wrap: anywhere;
 }
 .backup-toggle {
   display: flex;
@@ -38,26 +53,68 @@
 .backup-actions {
   display: flex;
   align-items: center;
-  justify-content: space-between;
   gap: 0.75rem;
   flex-wrap: wrap;
+  min-width: 0;
 }
 .backup-record {
+  justify-content: space-between;
   border-top: 1px solid var(--border);
   padding-block: 1rem 0.25rem;
 }
-.backup-record > div {
+.backup-record > * {
   min-width: 0;
   overflow-wrap: anywhere;
+}
+.backup-actions {
+  justify-content: flex-start;
+  gap: 0.5rem;
+  max-width: 100%;
+}
+.backup-delete {
+  color: var(--danger);
+  border-color: color-mix(in srgb, var(--danger) 45%, var(--border));
+}
+.backup-delete:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--danger) 10%, var(--panel));
 }
 .app-backup-setting {
   border-top: 1px solid var(--border);
   margin-top: 1rem;
   padding-top: 1rem;
+  min-width: 0;
 }
 .app-backup-setting h3 {
   margin: 0 0 0.6rem;
 }
-.backup-restore-form .backup-actions {
+.backup-dialog {
+  width: min(34rem, calc(100% - 2rem));
+  box-sizing: border-box;
+  max-height: calc(100dvh - 2rem);
+  overflow-y: auto;
+  overflow-wrap: anywhere;
+  border-radius: 0.75rem;
+  padding: clamp(1rem, 4vw, 1.75rem);
+  color: inherit;
+  background: var(--panel);
+  border: 1px solid var(--border);
+}
+.backup-dialog::backdrop {
+  background: rgb(0 0 0 / 55%);
+}
+.backup-dialog h2 {
+  margin: 0 0 0.75rem;
+  line-height: 1.2;
+}
+.backup-dialog .delete-slider {
+  max-width: none;
+}
+.backup-restore-form .backup-actions,
+.backup-delete-form .backup-actions {
   justify-content: end;
+}
+@media (max-width: 420px) {
+  .backup-dialog .backup-actions > button {
+    flex: 1 1 100%;
+  }
 }

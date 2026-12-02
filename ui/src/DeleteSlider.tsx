@@ -5,9 +5,13 @@ import { useRef, useState, type PointerEvent } from "react";
 export default function DeleteSlider({
   disabled,
   onConfirm,
+  ariaLabel = "Slide to delete app",
+  label = "Slide to delete",
 }: {
   disabled: boolean;
   onConfirm: () => void;
+  ariaLabel?: string;
+  label?: string;
 }) {
   const [position, setPosition] = useState(0);
   const start = useRef<{ id: number; x: number } | null>(null);
@@ -33,7 +37,7 @@ export default function DeleteSlider({
       <div
         className="delete-slider"
         role="slider"
-        aria-label="Slide to delete app"
+        aria-label={ariaLabel}
         aria-valuemin={0}
         aria-valuemax={100}
         aria-valuenow={Math.round(position)}
@@ -76,7 +80,7 @@ export default function DeleteSlider({
           e.preventDefault();
         }}
       >
-        Slide to delete
+        {label}
         <span
           aria-hidden="true"
           ref={handle}

@@ -84,3 +84,41 @@ func TestRetainedBackupBilling(t *testing.T) {
 		t.Fatal("charged beyond expiry", through, err)
 	}
 }
+
+func TestDeleteBackupSettlesBillingAndHandlesDeletedApp(t *testing.T) {
+	h := droptest.NewHosted(t, droptest.Options{})
+	owner, token := h.User("delete-billing@example.test", "user")
+	if r := h.Op(token, "credits.buy", nil, "delete-billing-pack"); r.Status != 200 {
+		t.Fatal(r.Raw)
+	}
+	start := time.Date(2030, 1, 31, 12, 0, 0, 0, time.UTC)
+	backupID := "bak000000000001"
+	p := dbx.Params{"id": backupID, "o": owner.Id, "t": start.Unix(), "n": int64(1 << 30)}
+	for _, query := range []string{
+		"INSERT INTO drop_backups(id,owner,app,source_app,name,release_sha,multiplier,state,created) VALUES({:id},{:o},'deleted-app','source','Deleted Crew','sha',1,'pending',{:t})",
+		"UPDATE drop_backups SET state='ready',bytes={:n} WHERE id={:id}",
+		"UPDATE drop_backup_meter SET through={:t} WHERE backup={:id}",
+	} {
+		if _, err := h.App.DB().NewQuery(query).Bind(p).Execute(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	deletedAt := start.Add(24 * time.Hour)
+	dropserver.SetAgentClock(h.App, func() time.Time { return deletedAt })
+	res := h.Op(token, "backup.delete", map[string]any{"backup": backupID}, "delete-orphaned-backup")
+	if res.Status != 200 || res.Result["deleted"] != backupID {
+		t.Fatalf("backup.delete: %d %s", res.Status, res.Raw)
+	}
+	// Accrued storage up to deletion was settled, and later maintenance adds no further charge.
+	if err := dropserver.MaintainBackupBillingForTest(context.Background(), h.App, start.Add(7*24*time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	view := h.MustOp(token, "credits.get", map[string]any{"kind": "backup_storage"})
+	entries := view["entries"].([]any)
+	if len(entries) != 1 || num(entries[0].(map[string]any)["delta"]) != -97710 {
+		t.Fatalf("expected one settled debit at deletion, got %v", entries)
+	}
+	if list := h.MustOp(token, "backup.list", nil); len(list["backups"].([]any)) != 0 {
+		t.Fatalf("deleted backup still listed: %v", list)
+	}
+}

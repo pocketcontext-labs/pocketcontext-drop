@@ -95,6 +95,8 @@ import (
 //	             403 for users and developers; values only in KMS envelopes
 //	             and memory, never records, answers, events or logs; another
 //	             instance's or version's envelope never opens                TestPlatformCredentialsAtStart
+//	Backups      backup.list/create/restore/delete and archive download are   TestOfficialWorkspaceLifecycle (backups_test.go),
+//	             owner-scoped (404 for another account, 403 for admins)       TestDeleteBackupSettlesBillingAndHandlesDeletedApp
 //	Browser      #/apps/<not yours> and #/admin/users as a non-admin show      TestTenantReader (tests, CI)
 //	             Not found
 

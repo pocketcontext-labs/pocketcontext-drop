@@ -39,3 +39,7 @@ type BackupRestoreInput struct {
 	SameApp string `json:"same_app,omitempty"`
 	NewName string `json:"new_name,omitempty"`
 }
+
+type BackupDeleteInput struct {
+	Backup string `json:"backup"`
+}

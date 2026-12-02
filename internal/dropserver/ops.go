@@ -51,6 +51,7 @@ type Ctx struct {
 	creditKey       string
 	event           *Event
 	deleteParameter string               // parameter queued for cleanup after commit
+	deleteBackup    *backupPurgeTarget   // backup queued for purge after commit
 	metricsFilter   *metricsFilterAction // per-app metrics filter to apply after commit
 	// answerAfterReplica holds the answer and the after-commit effects until
 	// the control-plane replica has the commit (AnswerAfterReplica).
@@ -295,6 +296,9 @@ func serveOp(re *core.RequestEvent, keys *sync.Map) error {
 	}
 	if c.deleteParameter != "" {
 		_ = finishSecretDeletion(re.Request.Context(), re.App, c.deleteParameter) // queued for retry on failure
+	}
+	if c.deleteBackup != nil && !replayed {
+		finishBackupPurge(re.Request.Context(), re.App, *c.deleteBackup) // queued for retry by maintenance on failure
 	}
 	if c.metricsFilter != nil {
 		applyMetricsFilter(re.Request.Context(), re.App, c.Auth.Id, *c.metricsFilter) // best effort; the collector reconciles

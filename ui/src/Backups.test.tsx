@@ -186,3 +186,72 @@ it("links from settings to the selected app and hides the toggle for unsupported
   rerender(<AppBackupSetting app="other" />);
   expect(screen.queryByLabelText("Daily backups")).toBeNull();
 });
+
+it("requires sliding all the way right to delete a backup and refreshes the list", async () => {
+  const data = snapshot();
+  const op = vi
+    .spyOn(operations, "op")
+    .mockImplementation(async (name, input) => {
+      if (name === "backup.delete") {
+        expect(input).toEqual({ backup: ready.id });
+        data.backups = [];
+        return { deleted: ready.id };
+      }
+      return name === "backup.list" ? structuredClone(data) : {};
+    });
+  render(<Backups />);
+  fireEvent.click(await screen.findByRole("button", { name: "Delete" }));
+  const dialog = within(screen.getByRole("dialog"));
+  const slider = dialog.getByRole("slider", { name: "Slide to delete backup" });
+  fireEvent.click(slider);
+  fireEvent.keyDown(slider, { key: "ArrowRight" });
+  fireEvent.keyDown(slider, { key: "Enter" });
+  expect(op).not.toHaveBeenCalledWith(
+    "backup.delete",
+    expect.anything(),
+    expect.anything(),
+  );
+  for (let i = 1; i < 10; i++) fireEvent.keyDown(slider, { key: "ArrowRight" });
+  fireEvent.keyDown(slider, { key: "Enter" });
+  await waitFor(() =>
+    expect(op).toHaveBeenCalledWith(
+      "backup.delete",
+      { backup: ready.id },
+      expect.any(String),
+    ),
+  );
+  expect(await screen.findByText("Backup deleted.")).toBeVisible();
+  expect(await screen.findByText("No backups yet.")).toBeVisible();
+});
+
+it("disables backup deletion while a restore is pending and lets owners cancel", async () => {
+  const data = snapshot();
+  data.jobs.push({
+    id: "job000000000001",
+    backup: ready.id,
+    app: workspace.id,
+    kind: "restore",
+    state: "pending",
+  });
+  data.backups.push({
+    ...ready,
+    id: "backup000000002",
+    name: "Failed Crew",
+    state: "failed",
+    bytes: 0,
+  });
+  const op = vi.spyOn(operations, "op").mockResolvedValue(data);
+  render(<Backups />);
+  const buttons = await screen.findAllByRole("button", { name: "Delete" });
+  expect(buttons[0]).toBeDisabled();
+  expect(buttons[1]).toBeEnabled();
+  fireEvent.click(buttons[1]);
+  const dialog = within(screen.getByRole("dialog"));
+  fireEvent.click(dialog.getByRole("button", { name: "Keep backup" }));
+  expect(screen.queryByRole("dialog")).toBeNull();
+  expect(op).not.toHaveBeenCalledWith(
+    "backup.delete",
+    expect.anything(),
+    expect.anything(),
+  );
+});
