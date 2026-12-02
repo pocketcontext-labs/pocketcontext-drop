@@ -119,6 +119,82 @@ try {
     await page.getByRole("link", { name: "Backups", exact: true }).click();
     await page.getByRole("heading", { name: "Saved backups", exact: true }).waitFor();
     assert.equal(await page.locator("dialog[open]").count(), 0);
+    if (mobile) {
+      const longBackups = await session("customer", true);
+      await longBackups.route("**/api/drop/op", async (route) => {
+        if (route.request().postDataJSON()?.op !== "backup.list")
+          return route.fallback();
+        return route.fulfill({
+          json: {
+            result: {
+              eligible_apps: [
+                {
+                  id: "longapp00000001",
+                  name: "Backup verification 20261128 with an extra long workspace name",
+                  slug: "crew-chvdlkwlxl8xs0u",
+                },
+              ],
+              backups: [
+                {
+                  id: "longbak00000001",
+                  app: "longapp00000001",
+                  name: "SuperLongUnbrokenApplicationNameWithoutSpaces2026112899999999",
+                  state: "ready",
+                  created: 1796195086,
+                  bytes: 53382,
+                  microcredits_per_gib_month: 2875000,
+                },
+              ],
+              policies: [],
+              jobs: [],
+              pricing: {
+                microcredits_per_gib_month: 2875000,
+                available_microcredits: 10000000,
+              },
+            },
+          },
+        });
+      });
+      await longBackups.goto(origin + "/#/backups");
+      await longBackups.locator(".backup-panel select").waitFor();
+      const layout = await longBackups.evaluate(() => {
+        const panel = document.querySelector(".backup-panel");
+        const select = document.querySelector(".backup-panel select");
+        const record = document.querySelector(".backup-record");
+        const app = document.querySelector(".app");
+        const selStyle = getComputedStyle(select);
+        return {
+          fits: document.documentElement.scrollWidth <= innerWidth,
+          htmlOverflowX: getComputedStyle(document.documentElement).overflowX,
+          bodyOverflowX: getComputedStyle(document.body).overflowX,
+          appOverflowX: getComputedStyle(app).overflowX,
+          panelOverflowX: getComputedStyle(panel).overflowX,
+          selectOverflowX: selStyle.overflowX,
+          selectTextOverflow: selStyle.textOverflow,
+          selectInsidePanel:
+            select.getBoundingClientRect().right <=
+            panel.getBoundingClientRect().right + 0.5,
+          panelInsideViewport:
+            panel.getBoundingClientRect().right <= innerWidth + 0.5,
+          recordInsideViewport:
+            record.getBoundingClientRect().right <= innerWidth + 0.5,
+        };
+      });
+      assert.equal(layout.fits, true, JSON.stringify(layout));
+      assert.equal(layout.htmlOverflowX, "clip", JSON.stringify(layout));
+      assert.equal(layout.bodyOverflowX, "clip", JSON.stringify(layout));
+      assert.equal(layout.appOverflowX, "clip", JSON.stringify(layout));
+      assert.equal(layout.panelOverflowX, "clip", JSON.stringify(layout));
+      assert.ok(
+        ["hidden", "clip"].includes(layout.selectOverflowX),
+        JSON.stringify(layout),
+      );
+      assert.equal(layout.selectTextOverflow, "ellipsis", JSON.stringify(layout));
+      assert.equal(layout.selectInsidePanel, true, JSON.stringify(layout));
+      assert.equal(layout.panelInsideViewport, true, JSON.stringify(layout));
+      assert.equal(layout.recordInsideViewport, true, JSON.stringify(layout));
+      await longBackups.context().close();
+    }
     await page.goto(origin + "/#/catalog");
     const choose = page.getByRole("button", { name: "Choose " + product });
     await choose.waitFor();

@@ -30,6 +30,10 @@
 * {
   box-sizing: border-box;
 }
+html,
+body {
+  overflow-x: clip;
+}
 body {
   margin: 0;
   background: var(--bg);
@@ -37,6 +41,9 @@ body {
   font-family: Plex, Arial, sans-serif;
   font-size: 15px;
   line-height: 1.5;
+}
+.app {
+  overflow-x: clip;
 }
 button,
 input {
@@ -293,6 +300,9 @@ select {
   color: inherit;
   max-width: 100%;
   min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
   padding: 8px 10px;
   background: var(--field);
   border: 1px solid var(--border);
