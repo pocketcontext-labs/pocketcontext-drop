@@ -825,6 +825,13 @@ section > h3 {
   .nav-icon { display: block; width: 20px; height: 20px; }
   .app > .content { padding-bottom: calc(86px + env(safe-area-inset-bottom, 0px)); }
 }
+@media (max-width: 350px) {
+  .topbar > .nav a,
+  .topbar > .nav .mobile-more {
+    min-width: 48px;
+    padding: 4px 6px;
+  }
+}
 
 
 .mobile-more { display: none; }

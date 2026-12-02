@@ -201,7 +201,9 @@ function Workspace({
             </a>
           )}
           <a href={viewHashes.credits} aria-current={view === "credits" ? "page" : undefined}><NavIcon path="M3 5h18v14H3z M3 10h18 M6 15h4" />Credits</a>
-          {!mobile && !me.admin && <a href={viewHashes.backups} aria-current={view === "backups" ? "page" : undefined}>Backups</a>}
+          {!me.admin && (
+            <a href={viewHashes.backups} aria-current={view === "backups" ? "page" : undefined}><NavIcon path="M3 4h18v4H3z M5 8v12h14V8 M10 12h4" />Backups</a>
+          )}
           {!mobile && !me.admin && <a
             href={viewHashes.connect}
             aria-current={view === "connect" ? "page" : undefined}
@@ -225,7 +227,6 @@ function Workspace({
               <h2 id="more-title" tabIndex={-1}>More</h2>
               <button type="button" className="primary" onClick={() => moreSheet.current?.close()}>Done</button>
             </div>
-            {!me.admin && <a href={viewHashes.backups} onClick={() => moreSheet.current?.close()}>Backups</a>}
             {!me.admin && <a href={viewHashes.connect} aria-current={view === "connect" ? "page" : undefined} onClick={() => moreSheet.current?.close()}>Connect an assistant</a>}
             <button className="secondary" type="button" onClick={() => api.logout()}>Sign out</button>
             {email && <p>{email}</p>}

@@ -115,11 +115,24 @@ try {
     await page
       .getByRole("heading", { name: "Retained workspace", exact: true })
       .waitFor();
-    if (mobile) await page.getByRole("button", { name: "More" }).click();
     await page.getByRole("link", { name: "Backups", exact: true }).click();
     await page.getByRole("heading", { name: "Saved backups", exact: true }).waitFor();
+    assert.equal(
+      await page.getByRole("link", { name: "Backups", exact: true }).getAttribute("aria-current"),
+      "page",
+    );
     assert.equal(await page.locator("dialog[open]").count(), 0);
     if (mobile) {
+      const navFits = await page.evaluate(() => {
+        const nav = document.querySelector(".topbar > .nav");
+        return nav && nav.scrollWidth <= nav.clientWidth && nav.getBoundingClientRect().right <= innerWidth;
+      });
+      assert.equal(navFits, true, "Mobile floating bar with Backups must fit without overflow");
+      await page.getByRole("button", { name: "More" }).click();
+      await page.getByRole("link", { name: "Connect an assistant", exact: true }).waitFor();
+      assert.equal(await page.locator("#mobile-account a[href='#/backups']").count(), 0);
+      await page.getByRole("button", { name: "Done", exact: true }).click();
+      assert.equal(await page.locator("dialog[open]").count(), 0);
       const longBackups = await session("customer", true);
       await longBackups.route("**/api/drop/op", async (route) => {
         if (route.request().postDataJSON()?.op !== "backup.list")
