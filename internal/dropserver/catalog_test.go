@@ -83,21 +83,17 @@ func TestCatalogWorkspaceLifecycle(t *testing.T) {
 		}
 		return digest
 	}
-	publish := func(d, b string) {
-		ref := map[string]any{"sha256": d}
-		if b != "" {
-			ref["upgrade_from"] = []string{b}
-		}
-		h.MustOp(admin, "catalog.publish", ref)
+	publish := func(d string) {
+		h.MustOp(admin, "catalog.publish", map[string]any{"sha256": d})
 	}
 	crew := stage("crew", "1.0.0", 1)
 	if rows := h.MustOp(alice, "catalog.list", nil)["releases"].([]any); len(rows) != 0 {
 		t.Fatal(rows)
 	}
 	wantError(t, h.Op(alice, "catalog.install", map[string]any{"product": "crew", "name": "Unpublished", "multiplier": 1}), 409, "release_unavailable")
-	publish(crew, "")
+	publish(crew)
 	atlas := stage("atlas", "1.0.0", 2)
-	publish(atlas, "")
+	publish(atlas)
 	wantError(t, h.Op(alice, "app.create", map[string]any{"name": "Legacy", "slug": "legacy"}), 400, dropapi.CodeUnknownOp)
 	wantError(t, h.Op(alice, "developer.create", map[string]any{"name": "Legacy", "slug": "legacy"}), 400, dropapi.CodeUnknownOp)
 	create := func(user, product, name string) map[string]any {
@@ -141,7 +137,8 @@ func TestCatalogWorkspaceLifecycle(t *testing.T) {
 	a1 := appOf(t, h.MustOp(alice, "app.resize", map[string]any{"app": a["id"], "multiplier": 1}))
 	reportApp(a1, "running")
 	newVersion := stage("atlas", "1.1.0", 3)
-	publish(newVersion, atlas)
+	publish(newVersion)
+	// Publishing 1.1.0 automatically superseded 1.0.0 and enabled forward-only upgrades from any prior version.
 	up := map[string]any{"app": a["id"], "sha256": newVersion}
 	wantError(t, h.Op(bob, "app.upgrade", up), 404, dropapi.CodeNotFound)
 	r := h.Op(alice, "app.upgrade", up, "upgrade-atlas")
@@ -176,8 +173,8 @@ func TestCatalogWorkspaceLifecycle(t *testing.T) {
 		t.Fatal("archive changed an installed executable", actual)
 	}
 	for _, rr := range h.MustOp(alice, "catalog.list", nil)["releases"].([]any) {
-		if rr.(map[string]any)["sha256"] == newVersion {
-			t.Fatal("customer saw archived release")
+		if rr.(map[string]any)["product"] == "atlas" {
+			t.Fatal("customer saw retired atlas release without a newer forward release")
 		}
 	}
 	_, eve := h.User("eve@example.test", "user")
@@ -192,7 +189,7 @@ func TestCatalogWorkspaceLifecycle(t *testing.T) {
 			t.Fatalf("version listing: %v", results)
 		}
 		options["include_archived"] = false
-		if got := h.MustOp(token, "catalog.list", options)["releases"].([]any); len(got) != 2 {
+		if got := h.MustOp(token, "catalog.list", options)["releases"].([]any); len(got) != 1 || got[0].(map[string]any)["product"] != "crew" {
 			t.Fatal(got)
 		}
 	}
@@ -200,8 +197,15 @@ func TestCatalogWorkspaceLifecycle(t *testing.T) {
 	if pinned := appOf(t, h.MustOp(eve, "catalog.install", choose)); pinned["target_sha256"] != newVersion {
 		t.Fatal(pinned)
 	}
-	if fallback := create(eve, "atlas", "Default version"); fallback["target_sha256"] != atlas {
-		t.Fatal(fallback)
+	// Retiring the current release never silently falls back to an older version.
+	wantError(t, h.Op(eve, "catalog.install", map[string]any{"product": "atlas", "name": "Retired default", "multiplier": 1}), 409, "release_unavailable")
+	// Publishing a newer forward release (1.2.0) reopens atlas and lets apps on 1.0.0 jump straight to 1.2.0.
+	atlas12 := stage("atlas", "1.2.0", 4)
+	publish(atlas12)
+	reportApp(b, "running")
+	jumped := appOf(t, h.MustOp(bob, "app.upgrade", map[string]any{"app": b["id"]}))
+	if jumped["target_sha256"] != atlas12 {
+		t.Fatalf("expected direct multi-version jump from 1.0.0 to 1.2.0, got %v", jumped)
 	}
 	thirdProduct := "a-completely-new-app"
 	thirdDigest := stage(thirdProduct, "1.0.0", 99)
@@ -223,12 +227,15 @@ func TestCatalogWorkspaceLifecycle(t *testing.T) {
 	if !strings.HasPrefix(thirdApp["slug"].(string), "notes-") || thirdApp["product"] != thirdProduct {
 		t.Fatal(thirdApp)
 	}
-	// A release with no selected upgrade sources is available for new apps only.
+	// Every newly published compatible release is immediately upgradeable from any prior release.
 	reportApp(thirdApp, "running")
 	next := stage(thirdProduct, "1.1.0", 100)
 	wantError(t, h.Op(admin, "catalog.publish", map[string]any{"sha256": next, "upgrade_from": []string{crew}}), 400, dropapi.CodeInvalidInput)
-	publish(next, "")
-	wantError(t, h.Op(bob, "app.upgrade", map[string]any{"app": thirdApp["id"], "sha256": next}), 409, "upgrade_unavailable")
+	publish(next)
+	upgradedThird := appOf(t, h.MustOp(bob, "app.upgrade", map[string]any{"app": thirdApp["id"], "sha256": next}))
+	if upgradedThird["target_sha256"] != next {
+		t.Fatal(upgradedThird)
+	}
 	wantError(t, h.Op(alice, "user.directory", nil), 403, dropapi.CodeForbidden)
 	if users := h.MustOp(admin, "user.directory", map[string]any{"search": "alice", "status": "active", "apps": "yes", "credits": "no"})["users"].([]any); len(users) != 1 {
 		t.Fatal(users)

@@ -27,45 +27,66 @@ func init() {
 }
 
 type catalogRelease struct {
-	Baselines   string   `db:"baselines" json:"-"`
-	UpgradeFrom []string `db:"-" json:"upgrade_from,omitempty"`
-	Prefix      string   `db:"prefix" json:"prefix,omitempty"`
-	Archived    bool     `db:"archived" json:"archived"`
-	Minimum     int      `db:"min_size" json:"minimum_multiplier"`
-	CommitURL   string   `db:"commit_url" json:"commit_url,omitempty"`
-	BuiltBy     string   `db:"built_by" json:"built_by,omitempty"`
-	Product     string   `db:"product" json:"product"`
-	Version     string   `db:"version" json:"version"`
-	Digest      string   `db:"digest" json:"sha256"`
-	Size        int64    `db:"size" json:"size_bytes"`
-	Published   int64    `db:"published" json:"published"`
+	Prefix    string `db:"prefix" json:"prefix,omitempty"`
+	Archived  bool   `db:"archived" json:"archived"`
+	Minimum   int    `db:"min_size" json:"minimum_multiplier"`
+	CommitURL string `db:"commit_url" json:"commit_url,omitempty"`
+	BuiltBy   string `db:"built_by" json:"built_by,omitempty"`
+	Product   string `db:"product" json:"product"`
+	Version   string `db:"version" json:"version"`
+	Digest    string `db:"digest" json:"sha256"`
+	Size      int64  `db:"size" json:"size_bytes"`
+	Published int64  `db:"published" json:"published"`
 }
 
 func catalogList(c *Ctx, in *dropapi.CatalogListInput) (any, error) {
-	rows := []catalogRelease{}
-	// Only current published releases are public to customers. Operators also
-	// see the last 50 candidate and superseded versions.
-	const columns = "r.*,COALESCE((SELECT group_concat(baseline) FROM drop_upgrade_sources WHERE candidate=r.digest),'') AS baselines,COALESCE((SELECT prefix FROM drop_official_products WHERE product=r.product),'') AS prefix"
-	query := "SELECT " + columns + ` FROM drop_official_releases r WHERE archived=0 AND published>0 AND NOT EXISTS
-	(SELECT 1 FROM drop_official_releases n WHERE n.product=r.product AND n.archived=0 AND n.published>r.published) ORDER BY product`
-	if c.Admin {
-		query = "SELECT " + columns + ` FROM drop_official_releases r WHERE r.digest IN (SELECT digest FROM drop_official_releases ORDER BY rowid DESC LIMIT 50)
-	    OR (r.published>0 AND NOT EXISTS(SELECT 1 FROM drop_official_releases n WHERE n.product=r.product AND n.archived=0 AND n.published>r.published)) ORDER BY r.rowid DESC`
+	if in.Offset < 0 || in.Offset > 10_000_000 || len(in.Search) > 254 || len(in.Product) > 64 {
+		return nil, Invalid("filters", "Choose a supported catalog filter.")
 	}
+	limit := in.Limit
+	if limit != 0 {
+		var err error
+		if limit, _, err = page(limit, 0); err != nil {
+			return nil, err
+		}
+	}
+	rows := []catalogRelease{}
+	const columns = "r.*,COALESCE((SELECT prefix FROM drop_official_products WHERE product=r.product),'') AS prefix"
+	product := strings.TrimSpace(in.Product)
+	search := strings.ToLower(strings.TrimSpace(in.Search))
+	params := dbx.Params{
+		"product":          product,
+		"search":           search,
+		"all_versions":     in.AllVersions,
+		"include_archived": in.IncludeArchived,
+	}
+	var query string
 	if in.AllVersions || in.IncludeArchived {
-		query = "SELECT " + columns + ` FROM drop_official_releases r WHERE published>0
-		AND (archived=0 OR {:include_archived})
+		query = "SELECT " + columns + ` FROM drop_official_releases r WHERE r.published>0
+		AND ({:product}='' OR r.product={:product})
+		AND ({:search}='' OR instr(lower(r.product),{:search})>0 OR instr(lower(r.version),{:search})>0 OR instr(lower(r.digest),{:search})>0)
+		AND (r.archived=0 OR {:include_archived})
 		AND ({:all_versions} OR NOT EXISTS (SELECT 1 FROM drop_official_releases n
 		  WHERE n.product=r.product AND n.published>r.published AND (n.archived=0 OR {:include_archived})))
-		ORDER BY product,published DESC`
+		ORDER BY r.product,r.published DESC`
+	} else if c.Admin && product == "" && search == "" {
+		query = "SELECT " + columns + ` FROM drop_official_releases r WHERE r.digest IN (SELECT digest FROM drop_official_releases ORDER BY rowid DESC LIMIT 50)
+	    OR (r.published>0 AND r.archived=0) ORDER BY r.rowid DESC`
+	} else {
+		query = "SELECT " + columns + ` FROM drop_official_releases r WHERE r.archived=0 AND r.published>0
+		AND ({:product}='' OR r.product={:product})
+		AND ({:search}='' OR instr(lower(r.product),{:search})>0 OR instr(lower(r.version),{:search})>0)
+		ORDER BY r.product`
 	}
-	if err := c.App.DB().NewQuery(query).Bind(dbx.Params{"all_versions": in.AllVersions, "include_archived": in.IncludeArchived}).All(&rows); err != nil {
+	if limit > 0 {
+		query += " LIMIT {:limit} OFFSET {:offset}"
+		params["limit"] = limit
+		params["offset"] = in.Offset
+	}
+	if err := c.App.DB().NewQuery(query).Bind(params).All(&rows); err != nil {
 		return nil, err
 	}
 	for i := range rows {
-		if rows[i].Baselines != "" {
-			rows[i].UpgradeFrom = strings.Split(rows[i].Baselines, ",")
-		}
 		if !c.Admin {
 			rows[i].CommitURL = ""
 			rows[i].BuiltBy = ""
@@ -129,6 +150,31 @@ func assignCatalogPrefix(app core.App, product, prefix string) error {
 	return err
 }
 
+func checkReleaseRuntimeCompatibility(app core.App, product string, candidate dropapi.AppManifest) error {
+	var prevDigest string
+	err := app.DB().NewQuery("SELECT digest FROM drop_official_releases WHERE product={:p} AND published>0 ORDER BY published DESC LIMIT 1").
+		Bind(dbx.Params{"p": product}).Row(&prevDigest)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	prevM, err := approvedManifest(app, prevDigest)
+	if err != nil {
+		return nil
+	}
+	_, prevFeatures := manifestWorkspaceRuntime(prevM)
+	_, nextFeatures := manifestWorkspaceRuntime(candidate)
+	if candidate.HTTPPort != prevM.HTTPPort || candidate.HookPort != prevM.HookPort ||
+		nextFeatures.storage != prevFeatures.storage ||
+		nextFeatures.signInEmail != prevFeatures.signInEmail ||
+		nextFeatures.ownerEmail != prevFeatures.ownerEmail {
+		return Conflict("incompatible_release", "This release changes ports or managed services from prior releases of "+product+". Publish breaking changes as a new catalog app instead (for example, "+product+"-v2).")
+	}
+	return nil
+}
+
 func catalogPublish(c *Ctx, in *dropapi.CatalogPublish) (any, error) {
 	p := dbx.Params{"digest": in.SHA256}
 	var r catalogRelease
@@ -141,30 +187,29 @@ func catalogPublish(c *Ctx, in *dropapi.CatalogPublish) (any, error) {
 	if r.Archived {
 		return nil, Conflict("release_archived", "This release is archived.")
 	}
-	if _, err := approvedManifest(c.App, r.Digest); err != nil {
+	m, err := approvedManifest(c.App, r.Digest)
+	if err != nil {
 		return nil, err
 	}
 	if err := assignCatalogPrefix(c.App, r.Product, in.Prefix); err != nil {
 		return nil, err
 	}
-	// A repeated publish of an older version never moves it ahead of newer releases.
+	// A repeated publish of the already-current release is a no-op; older
+	// superseded releases are archived and rejected above (forward-only).
 	if r.Published == 0 {
 		if r.CommitURL == "" || r.BuiltBy == "" {
 			return nil, Conflict("source_required", "Upload an admin build of the reviewed commit.")
 		}
-		for _, baseline := range in.UpgradeFrom {
-			var allowed bool
-			if err := c.App.DB().NewQuery("SELECT EXISTS(SELECT 1 FROM drop_official_releases WHERE digest={:b} AND product={:p} AND published>0)").Bind(dbx.Params{"b": baseline, "p": r.Product}).Row(&allowed); err != nil {
-				return nil, err
-			}
-			if !allowed {
-				return nil, Invalid("upgrade_from", "Select published releases of this product.")
-			}
-			if err := waitExec(c.App, "INSERT OR IGNORE INTO drop_upgrade_sources VALUES({:d},{:b})", dbx.Params{"d": r.Digest, "b": baseline}); err != nil {
-				return nil, err
-			}
+		if err := checkReleaseRuntimeCompatibility(c.App, r.Product, m); err != nil {
+			return nil, err
 		}
-		if err := waitExec(c.App, `UPDATE drop_official_releases SET published=(SELECT MAX(COALESCE(MAX(published),0)+1,unixepoch()) FROM drop_official_releases) WHERE digest={:digest}`, p); err != nil {
+		// Automatically supersede any previous current release of this product
+		// so each product has at most one active current release and retiring
+		// it never silently rolls back to an older version.
+		if err := waitExec(c.App, "UPDATE drop_official_releases SET archived=1 WHERE product={:p} AND digest!={:digest} AND published>0 AND archived=0", dbx.Params{"p": r.Product, "digest": r.Digest}); err != nil {
+			return nil, err
+		}
+		if err := waitExec(c.App, `UPDATE drop_official_releases SET published=(SELECT MAX(COALESCE(MAX(published),0)+1,unixepoch()) FROM drop_official_releases), archived=0 WHERE digest={:digest}`, p); err != nil {
 			return nil, err
 		}
 	}
@@ -381,7 +426,7 @@ func appUpgrade(c *Ctx, in *dropapi.AppUpgrade) (any, error) {
 	}
 	desired := a.GetString("official_target")
 	var r catalogRelease
-	if in.SHA256 == desired {
+	if in.SHA256 != "" && in.SHA256 == desired {
 		err = c.App.DB().NewQuery("SELECT * FROM drop_official_releases WHERE digest={:d} AND product={:p} AND published>0").Bind(dbx.Params{"d": desired, "p": product}).One(&r)
 	} else {
 		r, err = currentCatalogRelease(c.App, product)
@@ -389,19 +434,24 @@ func appUpgrade(c *Ctx, in *dropapi.AppUpgrade) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	if in.SHA256 != r.Digest {
+	if in.SHA256 != "" && in.SHA256 != r.Digest {
 		return nil, Conflict("release_changed", "Review the current release before installing.")
 	}
 	if r.Digest != desired {
 		if a.GetString("official_installed") != desired {
 			return nil, Conflict("upgrade_pending", "The current deployment must be healthy before another release can be installed.")
 		}
-		var allowed bool
-		if err := c.App.DB().NewQuery("SELECT EXISTS(SELECT 1 FROM drop_upgrade_sources WHERE candidate={:d} AND baseline={:b})").Bind(dbx.Params{"d": r.Digest, "b": desired}).Row(&allowed); err != nil {
+		// Forward-only universal upgrades: any prior published release of the
+		// same product can upgrade directly to the current release, and
+		// downgrading to an older release is always refused.
+		var desiredPublished int64
+		err := c.App.DB().NewQuery("SELECT published FROM drop_official_releases WHERE digest={:b} AND product={:p} AND published>0").
+			Bind(dbx.Params{"b": desired, "p": product}).Row(&desiredPublished)
+		if err != nil && !errors.Is(err, sql.ErrNoRows) {
 			return nil, err
 		}
-		if !allowed {
-			return nil, Conflict("upgrade_unavailable", "The administrator has not enabled this upgrade.")
+		if err == nil && r.Published <= desiredPublished {
+			return nil, Conflict("downgrade_forbidden", "Upgrades move forward only; downgrading to an older release is not allowed.")
 		}
 	}
 	m, err := approvedManifest(c.App, r.Digest)

@@ -61,23 +61,33 @@ try {
   await admin.goto(origin + "/#/admin/releases");
   await admin.getByRole("heading", { name: "Releases" }).waitFor();
   for (const product of ["crew", "atlas"]) {
-    await admin.getByLabel("App", { exact: true }).fill(product);
-    await admin.getByLabel("Reviewed GitHub commit").fill("https://github.com/example/"+product+"/commit/"+"a".repeat(40));
-    await admin.getByLabel("Version", { exact: true }).fill("1.0.0");
-    await admin
+    await admin.getByRole("button", { name: "+ Stage release" }).click();
+    const stageDialog = admin.getByRole("dialog");
+    await stageDialog.getByLabel("App", { exact: true }).fill(product);
+    await stageDialog
+      .getByLabel("Reviewed GitHub commit")
+      .fill("https://github.com/example/" + product + "/commit/" + "a".repeat(40));
+    await stageDialog.getByLabel("Version", { exact: true }).fill("1.0.0");
+    await stageDialog
       .getByLabel("Linux executable")
       .setInputFiles(fixture.files[product]);
-    await admin.getByRole("button", { name: "Upload reviewed build" }).click();
-    const row = admin.getByRole("listitem").filter({
-      has: admin.getByRole("heading", {
-        name: new RegExp(product + " 1.0.0", "i"),
-      }),
-    });
-    const publish = row.getByRole("button", { name: "Publish release" });
-    await publish.waitFor();
-    await publish.click();
-    await row.getByText(/Published/).waitFor();
+    await stageDialog.getByRole("button", { name: "Upload reviewed build" }).click();
+    await stageDialog.waitFor({ state: "hidden" });
+    await admin.getByRole("heading", { name: new RegExp("^" + product + "$", "i") }).waitFor();
+    await admin.getByRole("button", { name: "Publish release" }).first().click();
+    const publishDialog = admin.getByRole("dialog");
+    await publishDialog.getByRole("button", { name: "Publish release" }).click();
+    await publishDialog.waitFor({ state: "hidden" });
+    await admin.getByText("Current release (new installs & upgrades)").waitFor();
+    await admin.getByRole("button", { name: /^← All apps/ }).click();
+    await admin.getByRole("heading", { name: "Releases" }).waitFor();
   }
+  await admin.setViewportSize({ width: 390, height: 844 });
+  const releasesFit = await admin.evaluate(
+    () => document.documentElement.scrollWidth <= innerWidth,
+  );
+  assert.equal(releasesFit, true, "Releases page must fit mobile viewport without overflow");
+  await admin.setViewportSize({ width: 1440, height: 960 });
   await admin.getByRole("link", { name: "Users", exact: true }).click();
   await admin
     .getByRole("combobox", { name: /^Status/ })

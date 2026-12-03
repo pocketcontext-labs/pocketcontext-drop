@@ -12,6 +12,8 @@ export const OPS = [
   "backup.delete",
   "identity.authorize",
   "catalog.list",
+  "catalog.apps",
+  "catalog.releases",
   "catalog.upload",
   "catalog.archive",
   "catalog.submissions",

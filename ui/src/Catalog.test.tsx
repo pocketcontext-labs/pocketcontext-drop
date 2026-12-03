@@ -6,7 +6,7 @@ import {
   waitFor,
 } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
-import { CreateWorkspace, OfficialCatalog, OfficialReleases } from "./Catalog";
+import { CreateWorkspace, OfficialCatalog, OfficialReleases, WorkspaceDetail } from "./Catalog";
 import UserDirectory from "./UserDirectory";
 import DeleteSlider from "./DeleteSlider";
 import * as api from "./dropApi";
@@ -47,23 +47,76 @@ it("offers the same resource units for Atlas and creates the named app", async (
   );
 });
 it("requires source provenance before showing a usable publish action", async () => {
-  vi.spyOn(api, "op").mockResolvedValue({
-    enabled: true,
-    releases: [
-      {
-        product: "crew",
-        version: "1.2",
-        sha256: "abc",
-        published: 0,
-        size_bytes: 100,
-      },
-    ],
+  vi.spyOn(api, "op").mockImplementation(async (name) => {
+    if (name === "catalog.apps") {
+      return {
+        apps: [
+          {
+            product: "crew",
+            prefix: "crew",
+            retired: true,
+            staged_count: 1,
+            staged_version: "1.2",
+            total_releases: 1,
+            active_installs: 0,
+            behind_count: 0,
+          },
+        ],
+        total: 1,
+        summary: {
+          total_apps: 1,
+          active_apps: 0,
+          staged_apps: 1,
+          retired_apps: 1,
+          total_releases: 1,
+          staged_releases: 1,
+          pending_submissions: 0,
+        },
+      };
+    }
+    if (name === "catalog.releases") {
+      return {
+        releases: [
+          {
+            product: "crew",
+            prefix: "crew",
+            version: "1.2",
+            sha256: "abc",
+            published: 0,
+            archived: false,
+            state: "staged",
+            size_bytes: 100,
+            minimum_multiplier: 1,
+            installs: 0,
+          },
+        ],
+        total: 1,
+        counts: { in_use: 1, staged: 1, current: 0, previous: 0, all: 1 },
+        app: { product: "crew", prefix: "crew", active_installs: 0, behind_count: 0, retired: true },
+        current: null,
+        staged: [
+          {
+            product: "crew",
+            prefix: "crew",
+            version: "1.2",
+            sha256: "abc",
+            published: 0,
+            archived: false,
+            state: "staged",
+            size_bytes: 100,
+            minimum_multiplier: 1,
+            installs: 0,
+          },
+        ],
+      };
+    }
+    return { submissions: [], total: 0 };
   });
   render(<OfficialReleases />);
-  expect(
-    await screen.findByRole("button", { name: "Publish release" }),
-  ).toBeDisabled();
-  expect(screen.getByRole("heading", { name: "Releases" })).toBeVisible();
+  expect(await screen.findByRole("heading", { name: "Releases" })).toBeVisible();
+  fireEvent.click((await screen.findAllByRole("button", { name: "Open →" }))[0]);
+  const publishButtons = await screen.findAllByRole("button", { name: "Publish release" });
+  expect(publishButtons[0]).toBeDisabled();
 });
 it("keeps the combined directory paginated and sends selected filters to the server", async () => {
   const ops = vi
@@ -133,21 +186,86 @@ it("requires completion before keyboard confirmation and ignores track clicks", 
   expect(confirm).toHaveBeenCalledTimes(1);
 });
 
-it("lets administrators copy the full digest and archive a published release", async () => {
+it("lets administrators copy the full digest and retire a product's current release", async () => {
   const digest = "12345678" + "a".repeat(49) + "abcdef0";
-  const ops = vi.spyOn(api, "op").mockResolvedValue({ enabled: true, releases: [
-    {product: "atlas", version: "1.0", sha256: digest, published: 1, size_bytes: 1048576},
-  ] });
+  const ops = vi.spyOn(api, "op").mockImplementation(async (name) => {
+    if (name === "catalog.apps") {
+      return {
+        apps: [
+          {
+            product: "atlas",
+            prefix: "atlas",
+            current_version: "1.0",
+            current_sha256: digest,
+            current_size_bytes: 1048576,
+            current_published: 1700000001,
+            retired: false,
+            staged_count: 0,
+            total_releases: 1000,
+            active_installs: 12,
+            behind_count: 3,
+          },
+        ],
+        total: 1000,
+        summary: {
+          total_apps: 1000,
+          active_apps: 990,
+          staged_apps: 5,
+          retired_apps: 10,
+          total_releases: 1000000,
+          staged_releases: 5,
+          pending_submissions: 0,
+        },
+      };
+    }
+    if (name === "catalog.releases") {
+      return {
+        releases: [
+          {
+            product: "atlas",
+            prefix: "atlas",
+            version: "1.0",
+            sha256: digest,
+            published: 1700000001,
+            archived: false,
+            state: "current",
+            size_bytes: 1048576,
+            minimum_multiplier: 1,
+            installs: 9,
+          },
+        ],
+        total: 1,
+        counts: { in_use: 1, staged: 0, current: 1, previous: 999, all: 1000 },
+        app: { product: "atlas", prefix: "atlas", active_installs: 12, behind_count: 3, retired: false },
+        current: {
+          product: "atlas",
+          prefix: "atlas",
+          version: "1.0",
+          sha256: digest,
+          published: 1700000001,
+          archived: false,
+          state: "current",
+          size_bytes: 1048576,
+          minimum_multiplier: 1,
+          installs: 9,
+        },
+        staged: [],
+      };
+    }
+    return { archived: true };
+  });
   const write = vi.fn().mockResolvedValue(undefined);
-  vi.stubGlobal("navigator", Object.assign(Object.create(navigator), { clipboard: {writeText:write} }));
+  vi.stubGlobal("navigator", Object.assign(Object.create(navigator), { clipboard: { writeText: write } }));
   vi.spyOn(window, "confirm").mockReturnValue(true);
   try {
     render(<OfficialReleases />);
-    expect(await screen.findByText("sha256: 12345678…abcdef0")).toHaveAttribute("title", digest);
-    fireEvent.click(screen.getByRole("button", {name: "Copy SHA-256 for Atlas 1.0"}));
+    fireEvent.click((await screen.findAllByRole("button", { name: "Open →" }))[0]);
+    const digestNodes = await screen.findAllByText("sha256: 12345678…abcdef0");
+    expect(digestNodes[0]).toHaveAttribute("title", digest);
+    fireEvent.click(screen.getAllByRole("button", { name: "Copy SHA-256 for Atlas 1.0" })[0]);
     expect(write).toHaveBeenCalledWith(digest);
-    fireEvent.click(screen.getByRole("button", {name:"Archive release"}));
-    await waitFor(() => expect(ops).toHaveBeenCalledWith("catalog.archive", {sha256:digest}));
+    fireEvent.click(screen.getByRole("button", { name: "Retire app" }));
+    await waitFor(() => expect(ops).toHaveBeenCalledWith("catalog.archive", { sha256: digest }));
   } finally {
     vi.unstubAllGlobals();
   }
@@ -190,11 +308,24 @@ it("offers both active Crew versions and pins the older selection", async () => 
     expect.objectContaining({ sha256: "older" }), expect.any(String)));
 });
 
-it("selects the submitted revision for an admin build", async () => {
-  const commit_url="https://github.com/example/tool/commit/"+"a".repeat(40);
-  vi.spyOn(api,"op").mockImplementation(async name => name==="catalog.submissions" ? {submissions:[{commit_url,submitted_by:"developer"}]} : {releases:[]});
-  render(<OfficialReleases/>);
-  fireEvent.click(await screen.findByRole("button",{name:"Use reviewed commit"}));
+it("selects the submitted revision from the review queue into the stage dialog", async () => {
+  const commit_url = "https://github.com/example/tool/commit/" + "a".repeat(40);
+  vi.spyOn(api, "op").mockImplementation(async (name) => {
+    if (name === "catalog.submissions") {
+      return { submissions: [{ commit_url, submitted_by: "developer", submitted_by_email: "dev@example.test" }], total: 1 };
+    }
+    if (name === "catalog.apps") {
+      return {
+        apps: [],
+        total: 0,
+        summary: { total_apps: 0, active_apps: 0, staged_apps: 0, retired_apps: 0, total_releases: 0, staged_releases: 0, pending_submissions: 1 },
+      };
+    }
+    return { releases: [], total: 0 };
+  });
+  render(<OfficialReleases />);
+  fireEvent.click(await screen.findByRole("tab", { name: /Queue/i }));
+  fireEvent.click(await screen.findByRole("button", { name: "Use reviewed commit" }));
   expect(screen.getByLabelText("Reviewed GitHub commit")).toHaveValue(commit_url);
 });
 
@@ -229,18 +360,125 @@ it("checks an uploaded executable before enabling private creation", async () =>
   expect(screen.getByRole("button", {name:"Create app"})).toBeDisabled();
 });
 
-it("lets the admin assign a new product's prefix at publication", async () => {
-  const ops = vi.spyOn(api, "op").mockImplementation(async name => name === "catalog.list" ? {
-    releases: [{product: "my-tool", version: "1", size_bytes: 100, sha256: "abc", commit_url: "https://github.com/example/tool/commit/"+"a".repeat(40)}],
-  } : {submissions: []});
+it("lets the admin assign a new product's prefix at publication without upgrade_from", async () => {
+  const commit = "https://github.com/example/tool/commit/" + "a".repeat(40);
+  const ops = vi.spyOn(api, "op").mockImplementation(async (name) => {
+    if (name === "catalog.apps") {
+      return {
+        apps: [
+          {
+            product: "my-tool",
+            retired: true,
+            staged_count: 1,
+            staged_version: "1",
+            total_releases: 1,
+            active_installs: 0,
+            behind_count: 0,
+          },
+        ],
+        total: 1,
+        summary: { total_apps: 1, active_apps: 0, staged_apps: 1, retired_apps: 1, total_releases: 1, staged_releases: 1, pending_submissions: 0 },
+      };
+    }
+    if (name === "catalog.releases") {
+      const staged = {
+        product: "my-tool",
+        version: "1",
+        size_bytes: 100,
+        sha256: "abc",
+        published: 0,
+        archived: false,
+        state: "staged",
+        minimum_multiplier: 1,
+        installs: 0,
+        commit_url: commit,
+      };
+      return {
+        releases: [staged],
+        total: 1,
+        counts: { in_use: 1, staged: 1, current: 0, previous: 0, all: 1 },
+        app: { product: "my-tool", prefix: "", active_installs: 0, behind_count: 0, retired: true },
+        current: null,
+        staged: [staged],
+      };
+    }
+    return { published: true };
+  });
   render(<OfficialReleases />);
-  const prefix = await screen.findByLabelText("Catalog prefix");
-  const publish = screen.getByRole("button", {name:"Publish release"});
-  fireEvent.change(prefix, {target: {value: "dev-labs"}});
-  expect(publish).toBeDisabled();
-  fireEvent.change(prefix, {target: {value: "tool"}});
-  fireEvent.click(publish);
-  await waitFor(() => expect(ops).toHaveBeenCalledWith("catalog.publish", {sha256: "abc", prefix: "tool", upgrade_from: []}));
+  fireEvent.click((await screen.findAllByRole("button", { name: "Open →" }))[0]);
+  fireEvent.click((await screen.findAllByRole("button", { name: "Publish release" }))[0]);
+  const dialog = await screen.findByRole("dialog");
+  const prefix = screen.getByLabelText("Catalog prefix");
+  const confirmPublish = dialog.querySelector("button.primary") as HTMLButtonElement;
+  fireEvent.change(prefix, { target: { value: "dev-labs" } });
+  expect(confirmPublish).toBeDisabled();
+  fireEvent.change(prefix, { target: { value: "tool" } });
+  fireEvent.click(confirmPublish);
+  await waitFor(() => expect(ops).toHaveBeenCalledWith("catalog.publish", { sha256: "abc", prefix: "tool" }));
+});
+
+it("shows a single forward-only Upgrade button for any prior release without upgrade_from", async () => {
+  const ops = vi.spyOn(api, "op").mockImplementation(async (name) => {
+    if (name === "status") {
+      return { phase: "running", deployment_id: "d-1-dep-1", reported_deployment_id: "d-1-dep-1", placed: true };
+    }
+    return { app: { id: "app1" } };
+  });
+  const reload = vi.fn();
+  render(
+    <WorkspaceDetail
+      app={{
+        id: "app1",
+        kind: "crew",
+        sign_in_email_enabled: true,
+        owner_email: "alice@example.test",
+        name: "My Crew",
+        slug: "crew-abc",
+        owner: "u1",
+        nib_app_id: "d-app1",
+        volume_id: "d-app1-vol",
+        hostname: "crew-abc.pocketcontext.store",
+        desired_state: "on-request",
+        idle_timeout_ms: 300000,
+        vcpu: 1,
+        memory_mib: 512,
+        disk_mib: 4096,
+        http_port: 8080,
+        hook_port: 9090,
+        executable_name: "crew",
+        args: [],
+        env: {},
+        health_kind: "tcp",
+        health_path: "",
+        deployment_seq: 1,
+        deployment_id: "d-app1-dep-1",
+        current_release: "rel1",
+        disk_locked: true,
+        archived: false,
+        archived_at: "",
+        created: "",
+        updated: "",
+        product: "crew",
+        target_sha256: "very-old-sha",
+        installed_version: "0.45.4-drop.5",
+      }}
+      latest={{
+        product: "crew",
+        version: "0.45.4-drop.11",
+        sha256: "current-sha",
+        size_bytes: 1048576,
+        published: 2,
+        minimum_multiplier: 2,
+      }}
+      reload={reload}
+      showSettings={false}
+    />,
+  );
+  fireEvent.click(screen.getByRole("button", { name: "Upgrade" }));
+  fireEvent.click(screen.getByRole("button", { name: "Confirm upgrade" }));
+  await waitFor(() =>
+    expect(ops).toHaveBeenCalledWith("app.upgrade", { app: "app1", sha256: "current-sha" }),
+  );
 });
 
 it("shows published products beyond Crew and Atlas in the catalog", async () => {
@@ -256,7 +494,9 @@ it("shows published products beyond Crew and Atlas in the catalog", async () => 
 
 it("does not show an activation toggle on Releases when no releases exist", async () => {
   vi.spyOn(api, "op").mockImplementation(async (name) =>
-    name === "catalog.submissions" ? { submissions: [] } : { releases: [] },
+    name === "catalog.apps"
+      ? { apps: [], total: 0, summary: { total_apps: 0, active_apps: 0, staged_apps: 0, retired_apps: 0, total_releases: 0, staged_releases: 0, pending_submissions: 0 } }
+      : { submissions: [], releases: [], total: 0 },
   );
   render(<OfficialReleases />);
   expect(await screen.findByRole("heading", { name: "Releases" })).toBeVisible();

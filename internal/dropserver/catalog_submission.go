@@ -36,13 +36,41 @@ func submitCommit(c *Ctx, in *dropapi.CommitSubmission) (any, error) {
 	return map[string]string{"commit_url": in.CommitURL}, nil
 }
 
-func listCatalogSubmissions(c *Ctx, _ *dropapi.MeInput) (any, error) {
+func listCatalogSubmissions(c *Ctx, in *dropapi.CatalogSubmissionsInput) (any, error) {
+	limit := in.Limit
+	if limit == 0 {
+		limit = 25
+	}
+	limit, _, err := page(limit, 0)
+	if err != nil {
+		return nil, err
+	}
+	if in.Offset < 0 || in.Offset > 10_000_000 || len(in.Search) > 254 {
+		return nil, Invalid("filters", "Choose a supported submission filter.")
+	}
+	search := strings.ToLower(strings.TrimSpace(in.Search))
 	rows := []struct {
-		CommitURL   string `db:"commit_url" json:"commit_url"`
-		SubmittedBy string `db:"submitted_by" json:"submitted_by"`
+		CommitURL        string `db:"commit_url" json:"commit_url"`
+		SubmittedBy      string `db:"submitted_by" json:"submitted_by"`
+		SubmittedByEmail string `db:"submitted_by_email" json:"submitted_by_email,omitempty"`
+		SubmittedAt      int64  `db:"submitted_at" json:"submitted_at"`
+		Total            int    `db:"total" json:"-"`
 	}{}
-	err := c.App.DB().NewQuery("SELECT commit_url,submitted_by FROM drop_source_submissions s WHERE NOT EXISTS(SELECT 1 FROM drop_official_releases r WHERE r.commit_url=s.commit_url) ORDER BY submitted_at DESC").All(&rows)
-	return map[string]any{"submissions": rows}, err
+	err = c.App.DB().NewQuery(`SELECT s.commit_url, s.submitted_by, COALESCE(u.email, '') AS submitted_by_email, s.submitted_at, COUNT(*) OVER() AS total
+		FROM drop_source_submissions s
+		LEFT JOIN users u ON u.id = s.submitted_by
+		WHERE NOT EXISTS(SELECT 1 FROM drop_official_releases r WHERE r.commit_url = s.commit_url)
+		  AND ({:search} = '' OR instr(lower(s.commit_url), {:search}) > 0 OR instr(lower(COALESCE(u.email, '')), {:search}) > 0 OR instr(lower(s.submitted_by), {:search}) > 0)
+		ORDER BY s.submitted_at DESC, s.commit_url
+		LIMIT {:limit} OFFSET {:offset}`).Bind(dbx.Params{"search": search, "limit": limit, "offset": in.Offset}).All(&rows)
+	if err != nil {
+		return nil, err
+	}
+	total := 0
+	if len(rows) > 0 {
+		total = rows[0].Total
+	}
+	return map[string]any{"submissions": rows, "total": total}, nil
 }
 
 func storeCatalogBlob(ctx context.Context, store awsx.BlobStore, file *os.File, digest string, size int64) error {

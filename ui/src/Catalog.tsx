@@ -14,7 +14,6 @@ export type Published = {
   minimum_multiplier: number;
   commit_url?: string;
   built_by?: string;
-  upgrade_from?: string[];
   archived?: boolean;
   product: string;
   version: string;
@@ -56,13 +55,19 @@ export function Size({
   );
 }
 
-export function useCatalog(allVersions = false) {
+export function useCatalog(allVersions = false, product = "") {
   const [catalog, setCatalog] = useState<Catalog>();
   const [version, refresh] = useState(0),
     [error, setError] = useState("");
   useEffect(() => {
     let active = true;
-    op<Catalog>("catalog.list", allVersions ? { all_versions: true, include_archived: true } : {})
+    const input: Record<string, unknown> = {};
+    if (allVersions) {
+      input.all_versions = true;
+      input.include_archived = true;
+    }
+    if (product) input.product = product;
+    op<Catalog>("catalog.list", input)
       .then((v) => {
         if (active) {
           setCatalog(v);
@@ -75,7 +80,7 @@ export function useCatalog(allVersions = false) {
     return () => {
       active = false;
     };
-  }, [version, allVersions]);
+  }, [version, allVersions, product]);
   return { catalog, error, refresh: () => refresh((v) => v + 1) };
 }
 
@@ -96,6 +101,8 @@ export function CreateWorkspace({ catalog, loadError, releaseSelection = true, p
   const [key, setKey] = useState(() => crypto.randomUUID());
   const [showArchived, setShowArchived] = useState(false);
   const [digest, setDigest] = useState("");
+  const [catalogSearch, setCatalogSearch] = useState("");
+  const [catalogPage, setCatalogPage] = useState(0);
   const published = (catalog?.releases ?? []).filter((r) => r.published > 0)
     .sort((a, b) => b.published - a.published);
   const versions = published.filter((r) => r.product === product);
@@ -105,6 +112,21 @@ export function CreateWorkspace({ catalog, loadError, releaseSelection = true, p
   const products = Array.from(new Set(published.map((r) => r.product))).map((id) =>
     published.find((r) => r.product === id && !r.archived) ?? published.find((r) => r.product === id)
   ).filter((r): r is Published => !!r);
+  const searchQuery = catalogSearch.trim().toLowerCase();
+  const filteredProducts = searchQuery
+    ? products.filter((r) =>
+        r.product.toLowerCase().includes(searchQuery) ||
+        productName(r.product).toLowerCase().includes(searchQuery) ||
+        (r.prefix ?? "").toLowerCase().includes(searchQuery),
+      )
+    : products;
+  const catalogPageSize = 24;
+  const totalCatalogPages = Math.max(1, Math.ceil(filteredProducts.length / catalogPageSize));
+  const safeCatalogPage = Math.min(catalogPage, totalCatalogPages - 1);
+  const visibleProducts = filteredProducts.slice(
+    safeCatalogPage * catalogPageSize,
+    (safeCatalogPage + 1) * catalogPageSize,
+  );
   function resetKey() {
     setKey(crypto.randomUUID());
   }
@@ -226,32 +248,82 @@ export function CreateWorkspace({ catalog, loadError, releaseSelection = true, p
       ) : products.length === 0 ? (
         <p className="empty">No official apps are published yet.</p>
       ) : (
-        <ul className="catalog-grid">
-          {products.map((r) => (
-            <li key={r.product}>
-              <h3>{["crew", "atlas"].includes(r.product) && "PocketContext "}{productName(r.product)}</h3>
-              {["crew", "atlas"].includes(r.product) && <p>
-                {r.product === "crew"
-                  ? "Notes, tasks and human review."
-                  : "Your knowledge base and project files."}
-              </p>}
-              {releaseSelection && <small>{r.archived ? "Archived releases available" : "Version " + r.version}</small>}
-              <button
-                className="primary"
-                onClick={() => {
-                  setProduct(r.product);
-                  setShowArchived(false);
-                  setDigest(r.archived ? "" : r.sha256);
-                  setName("My " + productName(r.product));
-                  setSize(r.minimum_multiplier || 1);
-                  resetKey();
-                }}
-              >
-                Choose {productName(r.product)}
-              </button>
-            </li>
-          ))}
-        </ul>
+        <>
+          {products.length > 8 && (
+            <div className="directory-filters">
+              <label>
+                Search catalog apps
+                <input
+                  type="search"
+                  placeholder="App name or slug"
+                  value={catalogSearch}
+                  onChange={(e) => {
+                    setCatalogSearch(e.target.value);
+                    setCatalogPage(0);
+                  }}
+                />
+              </label>
+            </div>
+          )}
+          {filteredProducts.length === 0 ? (
+            <p className="empty">No catalog apps match your search.</p>
+          ) : (
+            <>
+              <ul className="catalog-grid">
+                {visibleProducts.map((r) => (
+                  <li key={r.product}>
+                    <h3>{["crew", "atlas"].includes(r.product) && "PocketContext "}{productName(r.product)}</h3>
+                    {["crew", "atlas"].includes(r.product) && <p>
+                      {r.product === "crew"
+                        ? "Notes, tasks and human review."
+                        : "Your knowledge base and project files."}
+                    </p>}
+                    {releaseSelection && <small>{r.archived ? "Archived releases available" : "Version " + r.version}</small>}
+                    <button
+                      className="primary"
+                      onClick={() => {
+                        setProduct(r.product);
+                        setShowArchived(false);
+                        setDigest(r.archived ? "" : r.sha256);
+                        setName("My " + productName(r.product));
+                        setSize(r.minimum_multiplier || 1);
+                        resetKey();
+                      }}
+                    >
+                      Choose {productName(r.product)}
+                    </button>
+                  </li>
+                ))}
+              </ul>
+              {totalCatalogPages > 1 && (
+                <div className="row heading" style={{ marginTop: 14 }}>
+                  <p className="quiet">
+                    {safeCatalogPage * catalogPageSize + 1}–{safeCatalogPage * catalogPageSize + visibleProducts.length} of{" "}
+                    {filteredProducts.length.toLocaleString()} apps
+                  </p>
+                  <div className="row">
+                    <button
+                      type="button"
+                      className="secondary"
+                      disabled={safeCatalogPage === 0}
+                      onClick={() => setCatalogPage(safeCatalogPage - 1)}
+                    >
+                      Previous
+                    </button>
+                    <button
+                      type="button"
+                      className="secondary"
+                      disabled={safeCatalogPage + 1 >= totalCatalogPages}
+                      onClick={() => setCatalogPage(safeCatalogPage + 1)}
+                    >
+                      Next
+                    </button>
+                  </div>
+                </div>
+              )}
+            </>
+          )}
+        </>
       )}
       {(error || loadError) && <p role="alert">{error || loadError}</p>}
     </section>

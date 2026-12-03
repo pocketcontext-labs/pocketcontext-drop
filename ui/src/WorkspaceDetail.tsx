@@ -11,13 +11,23 @@ import { productName, Size, useCatalog, type Published } from "./Catalog";
 export function OfficialWorkspace({
   app,
   reload,
+  showSettings = true,
 }: {
   app: App;
   reload: () => void;
+  showSettings?: boolean;
 }) {
-  const { catalog, error: loadError } = useCatalog();
-  const latest = catalog?.releases.find((r) => r.product === app.product);
-  return <WorkspaceDetail app={app} reload={reload} latest={latest} loadError={loadError} />;
+  const { catalog, error: loadError } = useCatalog(false, app.product || "");
+  const latest = catalog?.releases.find((r) => r.product === app.product && !r.archived);
+  return (
+    <WorkspaceDetail
+      app={app}
+      reload={reload}
+      latest={latest}
+      loadError={loadError}
+      showSettings={showSettings}
+    />
+  );
 }
 
 export function WorkspaceDetail({
@@ -56,6 +66,56 @@ export function WorkspaceDetail({
       setBusy(false);
     }
   }
+  const upgradeAvailable = Boolean(
+    latest &&
+      !latest.archived &&
+      !app.archived &&
+      !resizing &&
+      app.target_sha256 &&
+      latest.sha256 !== app.target_sha256,
+  );
+  const upgradeBanner = upgradeAvailable && latest ? (
+    <div className="upgrade-banner">
+      <div>
+        <strong>
+          {productName(latest.product)} <code>{latest.version}</code> is available
+        </strong>
+        <p className="quiet">
+          {review
+            ? `Upgrade ${app.name} to ${latest.version}? Your app will restart on its existing data volume. Upgrades move forward only.`
+            : "Your app will restart on its existing data volume. Upgrades move forward only."}
+        </p>
+      </div>
+      <div className="row">
+        {!review ? (
+          <button type="button" className="primary" disabled={busy} onClick={() => setReview(true)}>
+            Upgrade
+          </button>
+        ) : (
+          <>
+            <button
+              type="button"
+              className="primary"
+              disabled={busy}
+              onClick={() =>
+                void mutate(() =>
+                  op("app.upgrade", {
+                    app: app.id,
+                    sha256: latest.sha256,
+                  }),
+                )
+              }
+            >
+              {busy ? "Upgrading…" : "Confirm upgrade"}
+            </button>
+            <button type="button" className="secondary" disabled={busy} onClick={() => setReview(false)}>
+              Cancel
+            </button>
+          </>
+        )}
+      </div>
+    </div>
+  ) : null;
   return (
     <div className="workspace-detail">
       <section className="panel app-status-card">
@@ -82,6 +142,12 @@ export function WorkspaceDetail({
           </p>
         )}
       </section>
+      {!showSettings && upgradeBanner && (
+        <section className="panel">
+          {upgradeBanner}
+          {(error || loadError) && <p role="alert">{error || loadError}</p>}
+        </section>
+      )}
       {showSettings ? <section className="panel official-page">
         <h2>App settings</h2>
         <p>
@@ -94,38 +160,7 @@ export function WorkspaceDetail({
             "Upload a release to run this app."
           )}
         </p>
-        {latest &&
-          latest.upgrade_from?.includes(app.target_sha256 ?? "") &&
-          !resizing &&
-          (!review ? (
-            <button className="secondary" onClick={() => setReview(true)}>
-              Review upgrade to {latest.version}
-            </button>
-          ) : (
-            <div>
-              <p>
-                Install {productName(latest.product)} {latest.version} at {app.hostname}? Your app will restart on
-                its existing volume.
-              </p>
-              <button
-                className="primary"
-                disabled={busy}
-                onClick={() =>
-                  void mutate(() =>
-                    op("app.upgrade", {
-                      app: app.id,
-                      sha256: latest.sha256,
-                    }),
-                  )
-                }
-              >
-                Install upgrade
-              </button>{" "}
-              <button className="secondary" onClick={() => setReview(false)}>
-                Defer
-              </button>
-            </div>
-          ))}
+        {upgradeBanner}
         {resizing && (
           <p role="status">
             Resizing the disk for {app.disk_resize?.multiplier}× resources. Your current configuration stays in

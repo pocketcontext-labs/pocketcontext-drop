@@ -147,7 +147,7 @@ def publish(server, assets, release, baseline=""):
         assert status == 200, (status, body[:300])
         worker.join(5)
     Path("/run/drop-manifest-probe.sock").unlink()
-    owner(server, "catalog.publish", sha256=expected, upgrade_from=[baseline] if baseline else [])
+    owner(server, "catalog.publish", sha256=expected)
 
 
 def sample(g, host, product, token, previous=None):

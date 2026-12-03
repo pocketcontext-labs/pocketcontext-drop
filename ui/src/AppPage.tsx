@@ -812,7 +812,10 @@ function AppDetailPage({ id, tab, canDeployBinary }: { id: string; tab: AppTab; 
     setApp(next);
     setVersion((v) => v + 1);
   };
-  if (app && (app.product || app.developer_private) && !canDeployBinary) {
+  if (app && app.product && !canDeployBinary) {
+    return <OfficialWorkspace app={app} reload={() => void load()} showSettings={false} />;
+  }
+  if (app && app.developer_private && !canDeployBinary) {
     return <WorkspaceDetail app={app} reload={() => void load()} showSettings={false} />;
   }
   if (app?.product) return <OfficialWorkspace app={app} reload={() => void load()} />;

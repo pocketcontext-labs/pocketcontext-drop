@@ -214,9 +214,14 @@ The shared buffer migration preserves exhausted billing holds and initializes al
 
 ### Official app releases
 
-Private tables `drop_official_releases`, `drop_official_uploads` and
-`drop_upgrade_sources` hold the immutable product/version-to-digest mapping,
-short-lived hashed admin upload links and per-baseline upgrade permissions.
+Private tables `drop_official_releases` and `drop_official_uploads` hold the
+immutable product/version-to-digest mapping and short-lived hashed admin upload
+links. Migration `1820002980_catalog_forward_only.js` drops `drop_upgrade_sources`,
+supersedes older active releases per product so each product has at most one
+`Current` release (`published > 0 AND archived = 0`, enforced by a partial unique
+index), and adds scale indexes for paginated `catalog.apps` and `catalog.releases`
+queries. Every published release must migrate forward cleanly from all prior
+releases of its product; breaking changes ship as a new catalog product.
 Per-app deletion retains every catalog digest. The app's internal
 `official_product` column (exposed on the API as `product`) marks a catalog
 app, `official_target` (exposed as `target_sha256`) pins its desired binary,

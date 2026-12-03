@@ -42,7 +42,7 @@ drop release deploy APP RELEASE_ID
 ```
 
 - For custom developer apps, `release upload` requests a one-time link (`developer.upload_link`, valid 15 minutes) and uploads a static linux/amd64 ELF executable (up to 90 MiB). `--activate` deploys it immediately. `release deploy` calls `developer.deploy`.
-- For catalog apps, admins stage and publish releases through `catalog.upload`, `catalog.publish` and `catalog.archive`; owners upgrade individually through `app.upgrade`.
+- For catalog apps, admins browse and filter apps/releases through `catalog.apps` and `catalog.releases`, stage and publish forward-compatible releases through `catalog.upload` and `catalog.publish`, and retire a current release with `catalog.archive`; owners upgrade forward from any prior version through `app.upgrade`.
 
 ## Invites and accounts (admins)
 
