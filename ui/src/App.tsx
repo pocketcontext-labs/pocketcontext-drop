@@ -11,6 +11,7 @@ import AccountMenu from "./AccountMenu";
 import Brand from "./Brand";
 import Credits from "./Credits";
 import Backups from "./Backups";
+import Schedules from "./Schedules";
 import Connect from "./Connect";
 import { dropApi, type Me } from "./dropApi";
 import Login from "./Login";
@@ -154,6 +155,8 @@ function Workspace({
     page = developer ? <CreateWorkspace privateBuild /> : <NotFound />;
   } else if (view === "backups") {
     page = <Backups key={hash} initialApp={new URLSearchParams(hash.split("?")[1]).get("app") || ""} />;
+  } else if (view === "schedules") {
+    page = <Schedules key={hash} initialApp={new URLSearchParams(hash.split("?")[1]).get("app") || ""} />;
   } else if (view === "credits") {
     page = <Credits admin={false} />;
   } else if (view === "connect") {
@@ -203,6 +206,9 @@ function Workspace({
           <a href={viewHashes.credits} aria-current={view === "credits" ? "page" : undefined}><NavIcon path="M3 5h18v14H3z M3 10h18 M6 15h4" />Credits</a>
           {!me.admin && (
             <a href={viewHashes.backups} aria-current={view === "backups" ? "page" : undefined}><NavIcon path="M3 4h18v4H3z M5 8v12h14V8 M10 12h4" />Backups</a>
+          )}
+          {!me.admin && (
+            <a href={viewHashes.schedules} aria-current={view === "schedules" ? "page" : undefined}><NavIcon path="M12 6v6l4 2 M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0z" />Schedules</a>
           )}
           {!mobile && !me.admin && <a
             href={viewHashes.connect}

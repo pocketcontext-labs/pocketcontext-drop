@@ -1,8 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { pb } from "./api";
+import { CronSchedulePicker } from "./CronSchedulePicker";
+import { describeCron, localTimezone, previewCron } from "./cron";
 import DeleteSlider from "./DeleteSlider";
-import { op } from "./dropApi";
 import { closeOnBackdropClick } from "./dialog";
+import { op } from "./dropApi";
 import { appHash } from "./routes";
 import "./backups.css";
 
@@ -10,6 +12,7 @@ interface Workspace {
   id: string;
   name: string;
   slug: string;
+  max_bytes?: number;
 }
 interface Backup {
   id: string;
@@ -44,13 +47,15 @@ interface BackupList {
     available_microcredits: number;
   };
 }
+
 const credits = (micro: number) =>
   (micro / 1e6).toLocaleString(undefined, { maximumFractionDigits: 6 });
 const date = (seconds: number) => new Date(seconds * 1000).toLocaleString();
-const size = (bytes: number) =>
-  bytes < 1024 * 1024
-    ? `${Math.ceil(bytes / 1024)} KiB`
-    : `${(bytes / (1024 * 1024)).toFixed(1)} MiB`;
+const size = (bytes: number) => {
+  if (bytes >= 1024 ** 3) return `${(bytes / 1024 ** 3).toFixed(1)} GiB`;
+  if (bytes >= 1024 ** 2) return `${(bytes / 1024 ** 2).toFixed(1)} MiB`;
+  return `${Math.max(1, Math.ceil(bytes / 1024))} KiB`;
+};
 const message = (error: unknown) =>
   error instanceof Error ? error.message : "The request failed. Please retry.";
 
@@ -107,37 +112,44 @@ function useBackups() {
   return { data, error, refresh };
 }
 
-const BACKUP_PRESETS = [
-  { label: "Daily at 03:00", expr: "0 3 * * *" },
-  { label: "Every 6 hours", expr: "0 */6 * * *" },
-  { label: "Weekly (Sunday 03:00)", expr: "0 3 * * 0" },
-];
-
-function BackupToggle({
+function BackupSchedulePanel({
   app,
   data,
   refresh,
+  compact = false,
 }: {
-  app: string;
+  app: Workspace;
   data: BackupList;
   refresh: () => Promise<void>;
+  compact?: boolean;
 }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [saved, setSaved] = useState("");
-  const policy = data.policies.find((p) => p.app === app);
-  const [cronExpr, setCronExpr] = useState(policy?.cron_expr || "0 3 * * *");
-  const [timezone, setTimezone] = useState(policy?.timezone || "UTC");
+  const policy = data.policies.find((p) => p.app === app.id);
+  const savedCron = policy?.cron_expr || "0 3 * * *";
+  const savedTz = policy?.timezone || "UTC";
+
+  const [cronExpr, setCronExpr] = useState(savedCron);
+  const [timezone, setTimezone] = useState(savedTz);
+
   useEffect(() => {
-    if (policy?.cron_expr) setCronExpr(policy.cron_expr);
-    if (policy?.timezone) setTimezone(policy.timezone);
-  }, [policy?.cron_expr, policy?.timezone]);
-  async function change(enabled: boolean) {
+    setCronExpr(savedCron);
+    setTimezone(savedTz);
+  }, [app.id, savedCron, savedTz]);
+
+  const dirty =
+    Boolean(policy) &&
+    (cronExpr.trim() !== savedCron || timezone.trim() !== savedTz);
+  const preview = previewCron(cronExpr, timezone, 3);
+  const summary = policy ? describeCron(savedCron) : "";
+
+  async function toggle(enabled: boolean) {
     setBusy(true);
     setError("");
     setSaved("");
     try {
-      await op("backup.configure", { app, enabled });
+      await op("backup.configure", { app: app.id, enabled });
       await refresh();
     } catch (e) {
       setError(message(e));
@@ -145,17 +157,19 @@ function BackupToggle({
       setBusy(false);
     }
   }
+
   async function saveSchedule(event: React.FormEvent) {
     event.preventDefault();
+    if (!preview.valid) return;
     setBusy(true);
     setError("");
     setSaved("");
     try {
       await op("backup.configure", {
-        app,
+        app: app.id,
         enabled: true,
         cron_expr: cronExpr.trim(),
-        timezone: timezone.trim() || "UTC",
+        timezone: timezone.trim() || localTimezone(),
       });
       await refresh();
       setSaved("Backup schedule saved.");
@@ -165,93 +179,144 @@ function BackupToggle({
       setBusy(false);
     }
   }
-  const presetValue = BACKUP_PRESETS.some((p) => p.expr === cronExpr.trim())
-    ? cronExpr.trim()
-    : "custom";
-  return (
-    <>
-      <label className="backup-toggle">
+
+  function resetDraft() {
+    setCronExpr(savedCron);
+    setTimezone(savedTz);
+    setError("");
+    setSaved("");
+  }
+
+  const switchRow = (
+    <div className="backup-switch-row">
+      <label className="backup-switch-label">
         <input
           type="checkbox"
+          role="switch"
+          className="backup-switch-input"
           checked={!!policy}
           disabled={
             busy || (!policy && data.pricing.available_microcredits <= 0)
           }
-          onChange={(event) => void change(event.target.checked)}
-        />{" "}
-        Daily backups
+          onChange={(event) => void toggle(event.target.checked)}
+        />
+        <span className="backup-switch-track" aria-hidden="true" />
+        <span className="backup-switch-copy">
+          <strong>Scheduled backups</strong>
+          <span className="quiet">
+            Copies kept for seven days ·{" "}
+            {credits(data.pricing.microcredits_per_gib_month)} credits per
+            GiB-month · Direct S3 transfer
+          </span>
+        </span>
       </label>
-      <p className="quiet">
-        Copies are kept for seven days. Storage costs{" "}
-        {credits(data.pricing.microcredits_per_gib_month)} credits per
-        GiB-month.
-      </p>
-      {policy && (
-        <>
+      {!compact && app.max_bytes ? (
+        <span className="quiet backup-max-size">
+          Max size: {size(app.max_bytes)}
+        </span>
+      ) : null}
+    </div>
+  );
+
+  if (compact) {
+    return (
+      <div className="backup-compact">
+        {switchRow}
+        {policy && (
           <p className="quiet">
-            Next scheduled backup · {date(policy.next_at)}
-            {policy.cron_expr
-              ? ` · ${policy.cron_expr} (${policy.timezone || "UTC"})`
-              : ""}
+            {summary} ({savedTz}) · Next scheduled backup ·{" "}
+            {date(policy.next_at)}
           </p>
-          <form className="backup-schedule-form" onSubmit={(e) => void saveSchedule(e)}>
-            <label>
-              Schedule preset
-              <select
-                value={presetValue}
-                disabled={busy}
-                onChange={(e) => {
-                  if (e.target.value !== "custom") setCronExpr(e.target.value);
-                }}
-              >
-                {BACKUP_PRESETS.map((p) => (
-                  <option key={p.expr} value={p.expr}>
-                    {p.label}
-                  </option>
-                ))}
-                <option value="custom">Custom cron</option>
-              </select>
-            </label>
-            <label>
-              Cron expression
-              <input
-                value={cronExpr}
-                disabled={busy}
-                onChange={(e) => setCronExpr(e.target.value)}
-                placeholder="0 3 * * *"
-                required
-              />
-            </label>
-            <label>
-              Timezone
-              <input
-                value={timezone}
-                disabled={busy}
-                onChange={(e) => setTimezone(e.target.value)}
-                placeholder="UTC"
-                required
-              />
-            </label>
-            <button type="submit" className="secondary" disabled={busy}>
-              Save schedule
-            </button>
-          </form>
-        </>
-      )}
+        )}
+        {data.pricing.available_microcredits <= 0 && (
+          <p>
+            <a href="#/credits">Add credits</a> to create backups.
+          </p>
+        )}
+        {error && <p role="alert">{error}</p>}
+      </div>
+    );
+  }
+
+  return (
+    <section className="panel backup-panel">
+      <div className="backup-panel-head">
+        <h2>Schedule</h2>
+        {policy ? (
+          <span className="status-pill status-pill-ok">
+            <span className="status-dot" aria-hidden="true" />
+            Active · {summary}
+          </span>
+        ) : (
+          <span className="status-pill status-pill-muted">Paused</span>
+        )}
+      </div>
+
+      {switchRow}
+
       {data.pricing.available_microcredits <= 0 && (
         <p>
           <a href="#/credits">Add credits</a> to create backups.
         </p>
       )}
+
+      {policy && (
+        <form
+          className="backup-schedule-form"
+          onSubmit={(e) => void saveSchedule(e)}
+        >
+          <CronSchedulePicker
+            cronExpr={cronExpr}
+            timezone={timezone}
+            disabled={busy}
+            allowHourly={false}
+            idPrefix="backup"
+            onChange={(next) => {
+              setCronExpr(next.cronExpr);
+              setTimezone(next.timezone);
+              setSaved("");
+              setError("");
+            }}
+          />
+          <div className="backup-footer-bar">
+            <span className="quiet">
+              {dirty
+                ? "Unsaved schedule changes."
+                : `Next scheduled backup · ${date(policy.next_at)}`}
+            </span>
+            <div className="backup-actions">
+              {dirty && (
+                <button
+                  type="button"
+                  className="secondary"
+                  disabled={busy}
+                  onClick={resetDraft}
+                >
+                  Reset
+                </button>
+              )}
+              <button
+                type="submit"
+                className={dirty ? "primary" : "secondary"}
+                disabled={busy || !dirty || !preview.valid}
+              >
+                Save schedule
+              </button>
+            </div>
+          </div>
+        </form>
+      )}
+
       {saved && <p role="status">{saved}</p>}
       {error && <p role="alert">{error}</p>}
-    </>
+    </section>
   );
 }
 
 export function AppBackupSetting({ app }: { app: string }) {
   const { data, refresh, error } = useBackups();
-  if (!data?.eligible_apps?.some((a) => a.id === app))
+  const target = data?.eligible_apps?.find((a) => a.id === app);
+  if (!target)
     return error ? (
       <p>
         <a href="#/backups">Manage backups</a>
@@ -259,9 +324,17 @@ export function AppBackupSetting({ app }: { app: string }) {
     ) : null;
   return (
     <section className="app-backup-setting">
-      <h3>Backups</h3>
-      <BackupToggle key={app} app={app} data={data} refresh={refresh} />
-      <a href={`#/backups?app=${encodeURIComponent(app)}`}>Manage backups</a>
+      <div className="backup-panel-head">
+        <h3>Backups</h3>
+        <a href={`#/backups?app=${encodeURIComponent(app)}`}>Manage backups</a>
+      </div>
+      <BackupSchedulePanel
+        key={app}
+        app={target}
+        data={data!}
+        refresh={refresh}
+        compact
+      />
     </section>
   );
 }
@@ -289,7 +362,9 @@ async function download(backup: Backup) {
     if (!owner || pb.authStore.record?.id !== owner)
       throw new Error("Sign in again to download your backup.");
     if (!signed.url)
-      throw new Error("The backup download link was invalid. Refresh and try again.");
+      throw new Error(
+        "The backup download link was invalid. Refresh and try again.",
+      );
     const link = document.createElement("a");
     link.href = signed.url;
     link.rel = "noreferrer";
@@ -532,6 +607,7 @@ export default function Backups({ initialApp = "" }: { initialApp?: string }) {
     const timer = window.setInterval(() => void refresh(), 3000);
     return () => window.clearInterval(timer);
   }, [pending, refresh]);
+
   async function capture() {
     if (!app) return;
     if (captureKey.current.app !== app.id)
@@ -550,9 +626,57 @@ export default function Backups({ initialApp = "" }: { initialApp?: string }) {
       setBusy(false);
     }
   }
+
+  const totalBytes = (data?.backups ?? [])
+    .filter((b) => b.state === "ready")
+    .reduce((sum, b) => sum + b.bytes, 0);
+
   return (
     <div className="backups-page">
-      <h1>Backups</h1>
+      <div className="backups-page-head">
+        <div>
+          <h1>Backups</h1>
+          <p className="quiet">
+            Automatic encrypted archives stored in S3 for 7 days · Up to 5 GiB
+            per backup
+          </p>
+        </div>
+        {data && app && (
+          <div className="backups-header-controls">
+            <select
+              aria-label="App"
+              value={app.id}
+              onChange={(e) => {
+                setSelected(e.target.value);
+                setFailure("");
+                setFeedback("");
+              }}
+            >
+              {apps.map((a) => (
+                <option key={a.id} value={a.id}>
+                  {a.name} · {a.slug}
+                </option>
+              ))}
+            </select>
+            <button
+              type="button"
+              className="primary"
+              disabled={
+                busy ||
+                !data.policies.some((p) => p.app === app.id) ||
+                data.pricing.available_microcredits <= 0 ||
+                data.jobs.some(
+                  (j) => j.app === app.id && j.state === "pending",
+                )
+              }
+              onClick={() => void capture()}
+            >
+              Back up now
+            </button>
+          </div>
+        )}
+      </div>
+
       {error && (
         <p role="alert">
           {error}{" "}
@@ -564,67 +688,69 @@ export default function Backups({ initialApp = "" }: { initialApp?: string }) {
       {!data && !error && <p role="status">Loading backups…</p>}
       {data && (
         <>
-          <section className="panel backup-panel">
-            <h2>Backup settings</h2>
-            {app ? (
-              <>
-                <label>
-                  App
-                  <select
-                    value={app.id}
-                    onChange={(e) => {
-                      setSelected(e.target.value);
-                      setFailure("");
-                      setFeedback("");
-                    }}
-                  >
-                    {apps.map((a) => (
-                      <option key={a.id} value={a.id}>
-                        {a.name} · {a.slug}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-                <BackupToggle
-                  key={app.id}
-                  app={app.id}
-                  data={data}
-                  refresh={refresh}
-                />
-                <button
-                  className="secondary"
-                  disabled={
-                    busy ||
-                    !data.policies.some((p) => p.app === app.id) ||
-                    data.pricing.available_microcredits <= 0 ||
-                    data.jobs.some(
-                      (j) => j.app === app.id && j.state === "pending",
-                    )
-                  }
-                  onClick={() => void capture()}
-                >
-                  Back up now
-                </button>
-              </>
-            ) : (
-              <p>
-                Backups are available for apps running a release with backup
-                support.
+          {app ? (
+            <BackupSchedulePanel
+              key={app.id}
+              app={app}
+              data={data}
+              refresh={refresh}
+            />
+          ) : (
+            <section className="panel backup-panel">
+              <h2>Schedule</h2>
+              <p className="quiet">
+                Backups are available for apps running a release with{" "}
+                <code>platform_backup_v1</code> support.
               </p>
-            )}
-          </section>
+            </section>
+          )}
+
           <section className="panel backup-panel">
-            <h2>Saved backups</h2>
+            <div className="backup-panel-head">
+              <h2>
+                Saved backups{" "}
+                {data.backups.length > 0 && (
+                  <span className="quiet">({data.backups.length})</span>
+                )}
+              </h2>
+              {totalBytes > 0 && (
+                <span className="quiet">Total stored: {size(totalBytes)}</span>
+              )}
+            </div>
             {data.backups.length === 0 && (
               <p className="quiet">No backups yet.</p>
             )}
             {data.backups.map((b) => (
               <article className="backup-record" key={b.id}>
                 <div>
-                  <strong>{b.name}</strong>
+                  <div className="backup-record-title">
+                    <strong>{b.name}</strong>
+                    {b.state === "ready" && (
+                      <span className="status-pill status-pill-ok">Ready</span>
+                    )}
+                    {b.state === "pending" && (
+                      <span className="status-pill status-pill-warn">
+                        <span className="status-dot" aria-hidden="true" />
+                        Capturing…
+                      </span>
+                    )}
+                    {b.state === "failed" && (
+                      <span className="status-pill status-pill-err">Failed</span>
+                    )}
+                  </div>
                   <p className="quiet">
-                    {date(b.created)} · {b.state}
+                    {date(b.created)}
                     {b.state === "ready" && ` · ${size(b.bytes)}`}
+                    {b.state === "ready" && ` · Expires ${date(b.created + 604800)}`}
+                    {b.state === "ready" &&
+                      b.microcredits_per_gib_month !== undefined && (
+                        <>
+                          {" "}
+                          · Estimated storage through expiry ·{" "}
+                          {retentionEstimate(b, b.microcredits_per_gib_month)}{" "}
+                          credits
+                        </>
+                      )}
                   </p>
                   {b.state === "failed" && (
                     <p>
@@ -632,22 +758,6 @@ export default function Backups({ initialApp = "" }: { initialApp?: string }) {
                         data.jobs.find(
                           (j) => j.kind === "capture" && j.backup === b.id,
                         )?.error,
-                      )}
-                    </p>
-                  )}
-                  {b.state === "ready" && (
-                    <p className="quiet">
-                      Expires {date(b.created + 604800)}
-                      {b.microcredits_per_gib_month !== undefined && (
-                        <>
-                          {" "}
-                          · Estimated storage through expiry ·{" "}
-                          {retentionEstimate(
-                            b,
-                            b.microcredits_per_gib_month,
-                          )}{" "}
-                          credits
-                        </>
                       )}
                     </p>
                   )}
@@ -699,6 +809,7 @@ export default function Backups({ initialApp = "" }: { initialApp?: string }) {
               </article>
             ))}
           </section>
+
           {data.jobs.some((j) => j.kind === "restore") && (
             <section className="panel backup-panel">
               <h2>Restores</h2>

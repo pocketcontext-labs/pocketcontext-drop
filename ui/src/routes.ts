@@ -14,6 +14,7 @@ export type View =
   | "custom-new"
   | "app"
   | "backups"
+  | "schedules"
   | "credits"
   | "connect"
   | "admin-waitlist"
@@ -25,6 +26,7 @@ export const viewHashes: Record<Exclude<View, "app">, string> = {
   apps: "#/apps",
   "custom-new": "#/custom/new",
   backups: "#/backups",
+  schedules: "#/schedules",
   credits: "#/credits",
   connect: "#/connect",
   "admin-waitlist": "#/admin/waitlist",
@@ -54,6 +56,7 @@ export function appHash(id: string, tab: AppTab = "overview"): string {
 export function viewFromHash(hash: string): View {
   if(hash===viewHashes["admin-releases"])return "admin-releases";
   if (hash === viewHashes.backups || hash.startsWith(viewHashes.backups + "?")) return "backups";
+  if (hash === viewHashes.schedules || hash.startsWith(viewHashes.schedules + "?")) return "schedules";
   if (hash === viewHashes.credits) return "credits";
   if (/^#\/connect(?:\?.*)?$/.test(hash)) return "connect";
   if (hash === viewHashes["admin-waitlist"]) return "admin-waitlist";
@@ -181,6 +184,8 @@ export function rememberLoginReturn(hash: string) {
 function isStoredReturn(hash: string): boolean {
   if (
     hash === viewHashes.catalog ||
+    hash === viewHashes.backups ||
+    hash === viewHashes.schedules ||
     hash === viewHashes.connect ||
     hash === viewHashes["admin-waitlist"] ||
     hash === viewHashes["admin-users"] ||

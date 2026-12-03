@@ -17,6 +17,9 @@ afterEach(() => localStorage.clear());
 describe("routes", () => {
   it("knows its pages and defaults to the apps", () => {
     expect(viewFromHash("#/connect")).toBe("connect");
+    expect(viewFromHash("#/backups")).toBe("backups");
+    expect(viewFromHash("#/schedules")).toBe("schedules");
+    expect(viewFromHash("#/schedules?app=app000000000001")).toBe("schedules");
     expect(viewFromHash("#/apps")).toBe("apps");
     expect(viewFromHash("#/admin/users")).toBe("admin-users");
     expect(viewFromHash("#/admin/nodes")).toBe("admin-nodes");

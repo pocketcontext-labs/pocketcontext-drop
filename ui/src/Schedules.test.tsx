@@ -1,16 +1,33 @@
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { afterEach, expect, it, vi } from "vitest";
-import { AppSchedulesPanel } from "./Schedules";
+import {
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import Schedules, { AppSchedulesPanel } from "./Schedules";
 import * as operations from "./dropApi";
 
 const app = { id: "app000000000001", name: "Cron App", slug: "cron-app" };
+
+beforeEach(() => {
+  HTMLDialogElement.prototype.showModal = function () {
+    this.setAttribute("open", "");
+  };
+  HTMLDialogElement.prototype.close = function () {
+    this.removeAttribute("open");
+    this.dispatchEvent(new Event("close"));
+  };
+});
 
 afterEach(() => {
   cleanup();
   vi.restoreAllMocks();
 });
 
-it("creates, triggers, pauses and deletes a cron schedule", async () => {
+it("creates, edits, triggers, pauses and deletes a cron schedule from the top-level Schedules page", async () => {
   const state = {
     eligible_apps: [app],
     schedules: [] as Array<{
@@ -21,6 +38,7 @@ it("creates, triggers, pauses and deletes a cron schedule", async () => {
       cron_expr: string;
       timezone: string;
       job: string;
+      params?: Record<string, unknown>;
       timeout_sec: number;
       enabled: boolean;
       next_at: number;
@@ -33,6 +51,8 @@ it("creates, triggers, pauses and deletes a cron schedule", async () => {
       job: string;
       scheduled_at: number;
       state: string;
+      status_code?: number;
+      duration_ms?: number;
       created: number;
     }>,
   };
@@ -47,6 +67,7 @@ it("creates, triggers, pauses and deletes a cron schedule", async () => {
         cron_expr: String(inp.cron_expr),
         timezone: String(inp.timezone),
         job: String(inp.job),
+        params: inp.params as Record<string, unknown>,
         timeout_sec: Number(inp.timeout_sec),
         enabled: true,
         next_at: 1795852800,
@@ -61,13 +82,17 @@ it("creates, triggers, pauses and deletes a cron schedule", async () => {
         trigger: "manual",
         job: "nightly-digest",
         scheduled_at: 1795852800,
-        state: "pending",
+        state: "complete",
+        status_code: 200,
+        duration_ms: 118,
         created: 1795852800,
       });
-      return { id: "run000000000001" };
+      return { job: "run000000000001" };
     }
     if (name === "schedule.update") {
-      state.schedules[0].enabled = false;
+      const inp = input as Record<string, unknown>;
+      if (typeof inp.enabled === "boolean") state.schedules[0].enabled = inp.enabled;
+      if (typeof inp.cron_expr === "string") state.schedules[0].cron_expr = inp.cron_expr;
       return { id: "sched0000000001" };
     }
     if (name === "schedule.delete") {
@@ -77,20 +102,23 @@ it("creates, triggers, pauses and deletes a cron schedule", async () => {
     return structuredClone(state);
   });
 
-  render(<AppSchedulesPanel app={app.id} />);
-  fireEvent.change(await screen.findByLabelText("Schedule name"), {
+  render(<Schedules />);
+  fireEvent.click(await screen.findByRole("button", { name: "+ New schedule" }));
+  const dialog = within(screen.getByRole("dialog"));
+  fireEvent.change(dialog.getByLabelText("Schedule name"), {
     target: { value: "nightly-digest" },
   });
-  fireEvent.change(screen.getByLabelText("Cron expression"), {
+  fireEvent.click(dialog.getByRole("button", { name: "Custom cron" }));
+  fireEvent.change(dialog.getByLabelText("Cron expression"), {
     target: { value: "0 3 * * *" },
   });
-  fireEvent.change(screen.getByLabelText("Timezone"), {
+  fireEvent.change(dialog.getByLabelText("Timezone"), {
     target: { value: "Europe/Rome" },
   });
-  fireEvent.change(screen.getByLabelText("Parameters (JSON object)"), {
+  fireEvent.change(dialog.getByLabelText(/Parameters/), {
     target: { value: '{"window":"24h"}' },
   });
-  fireEvent.click(screen.getByRole("button", { name: "Add schedule" }));
+  fireEvent.click(dialog.getByRole("button", { name: "Create schedule" }));
 
   await waitFor(() =>
     expect(op).toHaveBeenCalledWith("schedule.create", {
@@ -103,7 +131,9 @@ it("creates, triggers, pauses and deletes a cron schedule", async () => {
       timeout_sec: 60,
     }),
   );
-  expect(await screen.findByText("nightly-digest")).toBeVisible();
+  expect(
+    await screen.findByText("nightly-digest", { selector: "strong" }),
+  ).toBeVisible();
 
   fireEvent.click(screen.getByRole("button", { name: "Run now" }));
   await waitFor(() =>
@@ -113,7 +143,7 @@ it("creates, triggers, pauses and deletes a cron schedule", async () => {
       expect.any(String),
     ),
   );
-  expect(await screen.findByText(/nightly-digest \(manual\)/)).toBeVisible();
+  expect(await screen.findByText("200 OK")).toBeVisible();
 
   fireEvent.click(screen.getByRole("button", { name: "Pause" }));
   await waitFor(() =>
@@ -131,13 +161,26 @@ it("creates, triggers, pauses and deletes a cron schedule", async () => {
   );
 });
 
-it("hides itself when the app does not declare cron_webhook_v1", async () => {
+it("shows a helpful empty state on the Schedules page when no apps declare cron_webhook_v1", async () => {
+  vi.spyOn(operations, "op").mockResolvedValue({
+    eligible_apps: [],
+    schedules: [],
+    runs: [],
+  });
+  render(<Schedules />);
+  expect(await screen.findByText(/No active apps declare/)).toBeVisible();
+  expect(screen.getByRole("button", { name: "+ New schedule" })).toBeDisabled();
+});
+
+it("hides the App Settings schedules summary when the app does not declare cron_webhook_v1", async () => {
   vi.spyOn(operations, "op").mockResolvedValue({
     eligible_apps: [],
     schedules: [],
     runs: [],
   });
   const { container } = render(<AppSchedulesPanel app={app.id} />);
-  await waitFor(() => expect(operations.op).toHaveBeenCalledWith("schedule.list", { app: app.id }));
+  await waitFor(() =>
+    expect(operations.op).toHaveBeenCalledWith("schedule.list", { app: app.id }),
+  );
   expect(container).toBeEmptyDOMElement();
 });

@@ -85,7 +85,7 @@ it("enables daily backups for the selected workspace before queueing a manual ca
   ).toBeVisible();
   expect(screen.getByRole("button", { name: "Back up now" })).toBeDisabled();
   expect(screen.getByText(/1.5 credits per GiB-month/)).toBeVisible();
-  fireEvent.click(screen.getByLabelText("Daily backups"));
+  fireEvent.click(screen.getByRole("switch", { name: /Scheduled backups/ }));
   await waitFor(() =>
     expect(screen.getByRole("button", { name: "Back up now" })).toBeEnabled(),
   );
@@ -169,7 +169,7 @@ it("keeps download available with exhausted credits and uses the current owner t
     .spyOn(HTMLAnchorElement.prototype, "click")
     .mockImplementation(() => {});
   render(<Backups />);
-  expect(await screen.findByLabelText("Daily backups")).toBeDisabled();
+  expect(await screen.findByRole("switch", { name: /Scheduled backups/ })).toBeDisabled();
   fireEvent.click(screen.getByRole("button", { name: "Download ZIP" }));
   await waitFor(() => expect(click).toHaveBeenCalledOnce());
   expect(fetcher).toHaveBeenCalledWith(
@@ -213,13 +213,13 @@ it("downloads directly via presigned JSON URL without buffering a blob", async (
   expect(clicked[0]).toContain("https://s3.example.test/backups/owner001/");
 });
 
-it("saves custom backup cron expression and timezone", async () => {
+it("saves custom backup cron expression and timezone and recognizes jittered daily schedules", async () => {
   const data = snapshot();
   data.policies = [
     {
       app: workspace.id,
       next_at: 1795852800,
-      cron_expr: "0 3 * * *",
+      cron_expr: "36 14 * * *",
       timezone: "UTC",
     },
   ];
@@ -227,7 +227,16 @@ it("saves custom backup cron expression and timezone", async () => {
     return name === "backup.list" ? structuredClone(data) : {};
   });
   render(<Backups />);
-  fireEvent.change(await screen.findByLabelText("Cron expression"), {
+  // Jittered daily default opens in Daily mode rather than Custom cron.
+  expect(
+    await screen.findByRole("button", { name: "Daily", pressed: true }),
+  ).toBeVisible();
+  expect(screen.getByLabelText("Time of day")).toHaveValue("14:36");
+  expect(screen.getByText("Next 3 runs")).toBeVisible();
+  expect(screen.getByRole("button", { name: "Save schedule" })).toBeDisabled();
+
+  fireEvent.click(screen.getByRole("button", { name: "Custom cron" }));
+  fireEvent.change(screen.getByLabelText("Cron expression"), {
     target: { value: "0 */6 * * *" },
   });
   fireEvent.change(screen.getByLabelText("Timezone"), {
@@ -248,13 +257,17 @@ it("saves custom backup cron expression and timezone", async () => {
 it("links from settings to the selected app and hides the toggle for unsupported releases", async () => {
   vi.spyOn(operations, "op").mockResolvedValue(snapshot());
   const { rerender } = render(<AppBackupSetting app={workspace.id} />);
-  expect(await screen.findByLabelText("Daily backups")).toBeVisible();
+  expect(
+    await screen.findByRole("switch", { name: /Scheduled backups/ }),
+  ).toBeVisible();
   expect(screen.getByRole("link", { name: "Manage backups" })).toHaveAttribute(
     "href",
     `#/backups?app=${workspace.id}`,
   );
   rerender(<AppBackupSetting app="other" />);
-  expect(screen.queryByLabelText("Daily backups")).toBeNull();
+  expect(
+    screen.queryByRole("switch", { name: /Scheduled backups/ }),
+  ).toBeNull();
 });
 
 it("requires sliding all the way right to delete a backup and refreshes the list", async () => {
