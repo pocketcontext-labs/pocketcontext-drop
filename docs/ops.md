@@ -240,7 +240,7 @@ When invoked with `--drop-manifest`, print one JSON object of at most 16 KiB to 
 {"schema":"drop.manifest/v1","app":"sample","version":"1.0","http_port":8080,"hook_port":0,"health":"tcp","hooks":[],"requires":["persistent_volume"],"optional":[],"minimum":{"memory_mib":256,"cpu_quarters":1,"disk_mib":2048}}
 ```
 
-Use a lowercase app slug (3–32 characters), an alphanumeric release version that may include periods, hyphens and plus signs, a TCP port from 1 through 65535, and positive resource minima. Declare all three lifecycle hooks (`suspend`, `resume`, `terminate`) when a distinct hook port is supplied. Runtime features are `persistent_volume`, `verified_owner_email`, `sign_in_email` and `s3_replica`. Each service can be declared independently. The host uses the verified account address to deliver sign-in email. Only the verified-owner-email declaration exposes that address in the guest environment. Required S3 blocks deployment until the account has credits. Declare optional replication when the binary can start without S3. Drop grants platform S3 through the metered host proxy. The local volume is an unguaranteed cache.
+Use a lowercase app slug (3–32 characters), an alphanumeric release version that may include periods, hyphens and plus signs, a TCP port from 1 through 65535, and positive resource minima. Declare all three lifecycle hooks (`suspend`, `resume`, `terminate`) when a distinct hook port is supplied. Runtime features are `persistent_volume`, `verified_owner_email`, `sign_in_email` and `s3_replica`; optional control capabilities are `platform_backup_v1` and `cron_webhook_v1` (both require a `hook_port`). Each service can be declared independently. The host uses the verified account address to deliver sign-in email. Only the verified-owner-email declaration exposes that address in the guest environment. Required S3 blocks deployment until the account has credits. Declare optional replication when the binary can start without S3. Drop grants platform S3 through the metered host proxy. The local volume is an unguaranteed cache.
 
 For a pending invitation, both the six-digit code and emailed-link redemption requests carry `X-Drop-Accept-Terms` with the current immutable version after the user explicitly accepts the terms. Sending an email address or opening a link creates no receipt. A valid credential without the current acceptance receives `428 terms_required`; unpublished or incomplete operator legal configuration receives `409 activation_closed`. Neither response issues a session. The user may request another code after reviewing the documents. Catalog app results include `product` and `target_sha256`.
 
@@ -303,17 +303,27 @@ substring or account ID. Filters cover account status, role, presence of
 apps, and positive credit balance. Waiting is a directory status.
 The response includes `activation_paused`. When enrollment requires terms and the legal settings are incomplete, the Users page warns admins that invitees cannot activate their accounts.
 
-## Crew workspace backups
+## App backups and scheduled webhooks
 
-Owners can enable daily backups for a published Crew build whose manifest includes the optional `platform_backup_v1` capability. A backup includes notes and their attachment bytes. An archive may occupy up to 90 MiB. The platform retains it for seven days from capture. Deleting the source app leaves its backups available until expiry.
+Owners can enable scheduled backups for any active app (official catalog or private custom build) whose manifest declares a `hook_port` and optional capability `platform_backup_v1`. An archive may occupy up to `min(app.disk_mib, 5 GiB)` (streamed directly between the node agent and S3 via short-lived presigned URLs). The platform retains backups for seven days from capture. Deleting the source app leaves its backups available until expiry.
 
 | Operation | Input | Result |
 | --- | --- | --- |
-| `backup.list` | `{}` | Owner's eligible apps, current policies, backups, transfer jobs and storage price. Timestamps are Unix seconds. |
-| `backup.configure` | `app`, `enabled` | Enables or disables daily capture. The first scheduled capture is due one day after enrollment. |
+| `backup.list` | `{}` | Owner's eligible apps, current policies (including `cron_expr` and `timezone`), backups, transfer jobs and storage price. Timestamps are Unix seconds. |
+| `backup.configure` | `app`, `enabled`, `cron_expr?`, `timezone?` | Enables or disables scheduled backups. Defaults to daily capture (`0 3 * * *` UTC) or accepts a 5-field cron expression and IANA timezone. |
 | `backup.create` | `app` | Queues an immediate capture for an enrolled app. |
 | `backup.restore` | `backup`, `new_name` | Creates a new app at the captured release and compute size, then queues import. |
-| `backup.restore` | `backup`, `same_app` | Replaces the contents of the original Crew workspace. Supply the original app’s exact slug as confirmation. The installed target release must match the captured release. |
+| `backup.restore` | `backup`, `same_app` | Replaces the contents of the original app. Supply the original app’s exact slug as confirmation. The installed target release must match the captured release. |
 | `backup.delete` | `backup` | Permanently deletes a ready or failed backup owned by the caller (refused while a capture or restore job is pending), settles accrued storage billing and purges the stored archive. |
 
-For a queued capture or restore, the response includes `app`, `backup` and `job`. Supply an idempotency key when retrying these operations. Follow the job in `backup.list`; restoration completes after the guest confirms the restored data is live. To export a ready copy, GET `/api/drop/backups/{backup}/download` with the owning account's authorization header. The response is a ZIP attachment. A failed capture never becomes downloadable.
+For a queued capture or restore, the response includes `app`, `backup` and `job`. Supply an idempotency key when retrying these operations. Follow the job in `backup.list`; restoration completes after the guest confirms the restored data is live. To export a ready copy, GET `/api/drop/backups/{backup}/download` with the owning account's authorization header (returns a `303 See Other` presigned S3 redirect by default, or `{url, filename}` JSON when `?presign=1` or `Accept: application/json` is sent). A failed capture never becomes downloadable.
+
+Apps whose manifest declares a `hook_port` and optional capability `cron_webhook_v1` also support up to 10 scheduled HTTP webhooks per app (delivered to `POST /control/cron` over host→guest vsock `51008`, waking sleeping apps automatically).
+
+| Operation | Input | Result |
+| --- | --- | --- |
+| `schedule.list` | `app?` | Owner's `cron_webhook_v1`-eligible apps, cron schedules (with next 3 planned runs) and recent run history. |
+| `schedule.create` | `app`, `name`, `cron_expr`, `timezone?`, `job?`, `params?`, `timeout_sec?`, `enabled?` | Creates a cron webhook schedule (5-field cron + `@hourly`/`@daily`/`@weekly`/`@monthly` + IANA timezone; minimum interval 15m funded / 60m unfunded; JSON `params` up to 4 KiB; `timeout_sec` 1–300, default 60). |
+| `schedule.update` | `schedule`, `cron_expr?`, `timezone?`, `job?`, `params?`, `timeout_sec?`, `enabled?` | Updates an existing cron schedule and recomputes `next_at`. |
+| `schedule.delete` | `schedule` | Deletes the cron schedule and cancels pending runs. |
+| `schedule.run` | `schedule` | Queues an immediate manual webhook execution and wakes the target node agent via `nodes.job_seq`. |

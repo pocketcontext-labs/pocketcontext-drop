@@ -29,6 +29,12 @@ func InvalidateNodeTokens(app core.App) error {
 		if err := waitExec(tx, "DELETE FROM drop_backup_policies", nil); err != nil {
 			return err
 		}
+		if err := waitExec(tx, "UPDATE drop_cron_jobs SET state='failed',error='restored',finished_at=unixepoch() WHERE state='pending'", nil); err != nil {
+			return err
+		}
+		if err := waitExec(tx, "UPDATE drop_schedules SET enabled=0,updated=unixepoch()", nil); err != nil {
+			return err
+		}
 		nodes, err := tx.FindAllRecords(dropapi.NodeCollection)
 		if err != nil {
 			return err

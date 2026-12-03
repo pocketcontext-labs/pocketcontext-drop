@@ -2,7 +2,12 @@ package dropapi
 
 const AgentBackupJobsRoute = "/api/drop/agent/backup-jobs"
 const BackupDownloadPrefix = "/api/drop/backups/"
-const MaxBackupBytes int64 = MaxReleaseBytes
+
+// MaxBackupBytes is the single presigned S3 PUT ceiling (5 GiB). Each app's
+// effective cap is min(app_disk_bytes, MaxBackupBytes), passed to guests via
+// X-Drop-Max-Bytes. Legacy control-plane proxy uploads stay capped at MaxReleaseBytes.
+const MaxBackupBytes int64 = 5 << 30
+const MaxLegacyBackupProxyBytes int64 = MaxReleaseBytes
 
 type BackupJob struct {
 	ID         string `json:"id" db:"id"`
@@ -13,6 +18,7 @@ type BackupJob struct {
 	BackupID   string `json:"backup_id" db:"backup_id"`
 	SHA256     string `json:"sha256" db:"sha256"`
 	Bytes      int64  `json:"bytes" db:"bytes"`
+	MaxBytes   int64  `json:"max_bytes,omitempty" db:"max_bytes"`
 }
 
 type BackupJobsResult struct {
@@ -21,6 +27,8 @@ type BackupJobsResult struct {
 
 type BackupJobResult struct {
 	Success bool   `json:"success"`
+	Bytes   int64  `json:"bytes,omitempty"`
+	SHA256  string `json:"sha256,omitempty"`
 	Error   string `json:"error,omitempty"`
 }
 
@@ -29,8 +37,10 @@ type BackupAppInput struct {
 }
 
 type BackupPolicyInput struct {
-	App     string `json:"app"`
-	Enabled bool   `json:"enabled"`
+	App      string `json:"app"`
+	Enabled  bool   `json:"enabled"`
+	CronExpr string `json:"cron_expr,omitempty"`
+	Timezone string `json:"timezone,omitempty"`
 }
 
 type BackupRestoreInput struct {

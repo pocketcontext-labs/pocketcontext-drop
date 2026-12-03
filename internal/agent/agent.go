@@ -166,6 +166,8 @@ type Agent struct {
 	runProbe   probeRunner
 	probeReady func(context.Context) bool
 	reportNow  chan struct{}
+	jobWake    chan struct{}
+	jobSeq     int64
 }
 
 // New prepares an agent. version must match dropapi.AgentVersionPattern.
@@ -177,7 +179,7 @@ func New(cfg Config, secret, version string, stores Stores, logf func(string, ..
 		cfg: cfg, version: version, client: NewClient(cfg, secret, version), stores: stores,
 		secrets: &Secrets{Store: stores.Secrets, Prefix: cfg.SSMPrefix},
 		logf:    logf, now: time.Now,
-		probes: newProbeWorker(), reportNow: make(chan struct{}, 1),
+		probes: newProbeWorker(), reportNow: make(chan struct{}, 1), jobWake: make(chan struct{}, 1),
 	}
 	if cfg.ManifestProbe {
 		a.probeReady = func(ctx context.Context) bool { return manifestprobe.Ready(ctx, cfg.ManifestProbeSocket) }
@@ -242,7 +244,7 @@ func (a *Agent) Run(ctx context.Context) error {
 	wakes := make(chan Wake, 16)
 	rtCtx, stopRealtime := context.WithCancel(ctx)
 	defer stopRealtime()
-	go a.backupLoop(rtCtx)
+	go a.jobLoop(rtCtx)
 	go a.probeLoop(rtCtx)
 	go (&Realtime{client: a.client, logf: a.logf, min: time.Second, max: 30 * time.Second}).Run(rtCtx, wakes)
 
@@ -262,6 +264,15 @@ func (a *Agent) Run(ctx context.Context) error {
 		case <-ctx.Done():
 			return nil
 		case w := <-wakes:
+			if w.Connected || w.JobSeq > a.jobSeq {
+				if w.JobSeq > a.jobSeq {
+					a.jobSeq = w.JobSeq
+				}
+				select {
+				case a.jobWake <- struct{}{}:
+				default:
+				}
+			}
 			if w.Connected || w.Seq > a.appliedSeq {
 				err = a.cycle(ctx)
 			}

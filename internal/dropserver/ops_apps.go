@@ -249,6 +249,8 @@ func appGet(c *Ctx, in *dropapi.AppGetInput) (any, error) {
 		return nil, err
 	}
 	detail := dropapi.AppDetail{App: c.appOut(app, nil), Secrets: secrets}
+	detail.App.BackupSupported = backupSupported(c.App, app) == nil
+	detail.App.CronSupported = cronSupported(c.App, app) == nil
 	if app.GetString("official_product") != "" || app.GetBool("private_tiered") {
 		p, err := placementOf(c.App, app.Id)
 		if err != nil {

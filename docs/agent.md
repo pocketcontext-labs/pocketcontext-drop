@@ -170,6 +170,7 @@ Environment (`/etc/drop/agent.env`, example `deploy/walter-aws/agent.env.example
 | `DROP_AGENT_TUNNEL_ID` | The node's own Cloudflare Tunnel ID, sent in every report so the control plane can point the node's apps at it (optional) |
 | `DROP_AGENT_PULL_INTERVAL`, `DROP_AGENT_REPORT_INTERVAL` | Seconds, default 60 (5–3600) and 30 (5–300) |
 | `DROP_AGENT_MANIFEST_PROBE_SOCKET` | absolute path to the node helper socket (default `/run/drop-node-manifest-probe.sock`) |
+| `DROP_AGENT_GUEST_CONTROL_SOCKET` | absolute path to NibRunner's host-only guest control socket (default `/run/nibrunner/guest-connections.sock`) |
 | `DROP_AGENT_MANIFEST_PROBE` | `false` stops this node from running manifest probes (default `true`) |
 | `DROP_AGENT_HOST_SERVICES` | Empty, or `s3` to give managed Crew apps the node's S3 proxy (above) |
 | `DROP_HOST_SERVICES_SOCKET`, `DROP_HOST_SERVICES_PEER_UID` | `drop agent host-services`: its socket (default `/run/drop-agent/host-services.sock`) and nibrunnerd's uid (default 0) |
@@ -214,11 +215,11 @@ directory. The control plane stores ciphertext under its own SHA-256; the
 public release catalog and its digest-based inspection cache never participate
 in a developer upload.
 
-## App backup transport
+## App job transport (backups, restores and cron webhooks)
 
-The node polls the control plane for backup and restore jobs every 15 seconds. For each job it checks the local desired deployment, then reads the running guest address from NibRunner's current report and the matching deployment's lifecycle binding from its VM directory. For an on-request app the node can wake the guest by sending a HEAD request through the local ingress.
+The node agent subscribes to `nodes.job_seq` realtime wakeups and also polls `GET /api/drop/agent/jobs` every 15 seconds. For each job it verifies the local desired deployment and sends HTTP requests through NibRunner's host-only Unix socket (`DROP_AGENT_GUEST_CONTROL_SOCKET`, default `/run/nibrunner/guest-connections.sock`). NibRunner wakes sleeping guests natively, holds an activity lease for the duration of the transfer, forwards over guest `AF_VSOCK` port `51008` to the guest's loopback hook port, and injects `Authorization: Bearer <NIBRUN_HOOK_TOKEN>` privately on the host.
 
-Before sending a bearer token or backup data, the node challenges the guest on its hook port with a fresh nonce. It verifies the guest’s HMAC with the locally staged lifecycle token and sends the authenticated request over that same TCP connection. A closed connection requires a new challenge. ZIP transfers are limited to 90 MiB. The node stages bytes in an immediately unlinked temporary file and verifies the control plane’s byte count and SHA-256 before restore. A restore completes only after the guest acknowledges the same job ID as applied.
+For backup captures, the agent passes `X-Drop-Max-Bytes` (up to `min(app.disk_mib, 5 GiB)`), stages the archive in an immediately unlinked temporary file while computing its SHA-256, obtains a pinned single-object presigned S3 PUT URL from the control plane, uploads directly to S3, and submits the completion report. For restores, the agent downloads directly from S3 via a presigned GET URL, verifies byte count and SHA-256 before streaming to `POST /control/restore`, and completes only after `GET /control/restore-status` confirms the job ID is applied. For cron webhooks, the agent sends `POST /control/cron` within the schedule timeout and reports status and duration.
 
 ## Offline compute admission
 

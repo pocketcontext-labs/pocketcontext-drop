@@ -4,11 +4,13 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"fmt"
 	"slices"
 	"time"
 
 	"ganigeorgiev.com/pocketbase/dbx"
 	"ganigeorgiev.com/pocketbase/pocketbase/core"
+	"github.com/pocketcontext-labs/pocketcontext-drop/internal/appspec"
 	"github.com/pocketcontext-labs/pocketcontext-drop/internal/dropapi"
 )
 
@@ -41,8 +43,10 @@ type backupInfo struct {
 }
 
 type backupPolicy struct {
-	App    string `db:"app" json:"app"`
-	NextAt int64  `db:"next_at" json:"next_at"`
+	App      string `db:"app" json:"app"`
+	NextAt   int64  `db:"next_at" json:"next_at"`
+	CronExpr string `db:"cron_expr" json:"cron_expr,omitempty"`
+	Timezone string `db:"timezone" json:"timezone,omitempty"`
 }
 
 type backupActivity struct {
@@ -52,6 +56,16 @@ type backupActivity struct {
 	App    string `db:"target" json:"app"`
 	Kind   string `db:"kind" json:"kind"`
 	State  string `db:"state" json:"state"`
+}
+
+// appMaxBackupBytes returns the effective archive cap for an app:
+// min(app_disk_bytes, dropapi.MaxBackupBytes).
+func appMaxBackupBytes(a *core.Record) int64 {
+	disk := int64(a.GetInt("disk_mib")) * appspec.MiB
+	if disk <= 0 || disk > dropapi.MaxBackupBytes {
+		return dropapi.MaxBackupBytes
+	}
+	return disk
 }
 
 func backupList(c *Ctx, _ *dropapi.MeInput) (any, error) {
@@ -69,7 +83,10 @@ func backupList(c *Ctx, _ *dropapi.MeInput) (any, error) {
 		}
 	}
 	policies := []backupPolicy{}
-	if err := c.App.DB().NewQuery("SELECT p.app,p.next_at FROM drop_backup_policies p JOIN apps a ON a.id=p.app WHERE a.owner={:o}").Bind(p).All(&policies); err != nil {
+	if err := c.App.DB().NewQuery(`SELECT p.app,p.next_at,COALESCE(s.cron_expr,'') AS cron_expr,COALESCE(s.timezone,'UTC') AS timezone
+		FROM drop_backup_policies p JOIN apps a ON a.id=p.app
+		LEFT JOIN drop_schedules s ON s.app=p.app AND s.kind='backup'
+		WHERE a.owner={:o}`).Bind(p).All(&policies); err != nil {
 		return nil, err
 	}
 	jobs := []backupActivity{}
@@ -77,19 +94,21 @@ func backupList(c *Ctx, _ *dropapi.MeInput) (any, error) {
 		return nil, err
 	}
 	type eligibleApp struct {
-		ID   string `db:"id" json:"id"`
-		Name string `db:"name" json:"name"`
-		Slug string `db:"slug" json:"slug"`
+		ID       string `json:"id"`
+		Name     string `json:"name"`
+		Slug     string `json:"slug"`
+		MaxBytes int64  `json:"max_bytes"`
 	}
 	eligible := []eligibleApp{}
 	if servicesOf(c.App).Backups != nil {
-		err := c.App.DB().NewQuery(`SELECT a.id,a.name,a.slug FROM apps a JOIN drop_beta_probes probe ON probe.digest=a.official_target AND probe.contract={:contract} AND probe.state='valid'
-		WHERE a.owner={:o} AND NOT a.archived AND NOT a.deleting AND a.official_product='crew'
-		AND NOT EXISTS(SELECT 1 FROM drop_beta_catalog cat WHERE cat.digest=probe.digest AND NOT cat.approved)
-		AND EXISTS(SELECT 1 FROM json_each(probe.manifest,'$.optional') WHERE value='platform_backup_v1') ORDER BY a.name,a.id`).
-			Bind(dbx.Params{"o": c.Auth.Id, "contract": betaProbeContract}).All(&eligible)
+		apps, err := c.App.FindRecordsByFilter("apps", "owner = {:o} && archived = false && deleting = false", "name", 500, 0, p)
 		if err != nil {
 			return nil, err
+		}
+		for _, a := range apps {
+			if backupSupported(c.App, a) == nil {
+				eligible = append(eligible, eligibleApp{ID: a.Id, Name: a.GetString("name"), Slug: a.GetString("slug"), MaxBytes: appMaxBackupBytes(a)})
+			}
 		}
 	}
 	var pricing backupQuote
@@ -107,13 +126,13 @@ func backupSupported(app core.App, a *core.Record) error {
 	if servicesOf(app).Backups == nil {
 		return Conflict("backups_unavailable", "Backup storage is unavailable.")
 	}
-	if a.GetString("official_product") == "crew" && !a.GetBool("archived") && !a.GetBool("deleting") {
-		m, err := approvedManifest(app, a.GetString("official_target"))
+	if !a.GetBool("archived") && !a.GetBool("deleting") {
+		m, _, err := appRuntimeManifest(app, a)
 		if err == nil && slices.Contains(m.Optional, "platform_backup_v1") {
 			return nil
 		}
 	}
-	return Conflict("backups_unsupported", "Choose an active Crew app with platform backup support.")
+	return Conflict("backups_unsupported", "Choose an active app with platform backup support.")
 }
 
 func backupConfigure(c *Ctx, in *dropapi.BackupPolicyInput) (any, error) {
@@ -121,7 +140,7 @@ func backupConfigure(c *Ctx, in *dropapi.BackupPolicyInput) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	p := dbx.Params{"a": a.Id, "t": time.Now().Add(24 * time.Hour).Unix()}
+	now := agentStateOf(c.App).clock()
 	if in.Enabled {
 		if err = requireBackupFunds(c.App, a.GetString("owner")); err != nil {
 			return nil, err
@@ -129,9 +148,44 @@ func backupConfigure(c *Ctx, in *dropapi.BackupPolicyInput) (any, error) {
 		if err = backupSupported(c.App, a); err != nil {
 			return nil, err
 		}
-		err = waitExec(c.App, "INSERT INTO drop_backup_policies(app,next_at) VALUES({:a},{:t}) ON CONFLICT(app) DO NOTHING", p)
+		expr := in.CronExpr
+		tz := in.Timezone
+		var nextAt int64
+		if expr == "" {
+			nextAt = now.Add(24 * time.Hour).Unix()
+			utc := time.Unix(nextAt, 0).UTC()
+			expr = fmt.Sprintf("%d %d * * *", utc.Minute(), utc.Hour())
+			if tz == "" {
+				tz = "UTC"
+			}
+		} else {
+			expr, tz, nextAt, err = validateCronSpec(c.App, a.GetString("owner"), expr, tz, now)
+			if err != nil {
+				return nil, err
+			}
+		}
+		p := dbx.Params{"a": a.Id, "o": a.GetString("owner"), "e": expr, "tz": tz, "t": nextAt, "now": now.Unix()}
+		if in.CronExpr != "" || in.Timezone != "" {
+			err = waitExec(c.App, "INSERT INTO drop_backup_policies(app,next_at) VALUES({:a},{:t}) ON CONFLICT(app) DO UPDATE SET next_at=excluded.next_at", p)
+			if err == nil {
+				err = waitExec(c.App, `INSERT INTO drop_schedules(id,owner,app,name,kind,cron_expr,timezone,enabled,next_at,created,updated)
+					VALUES({:a},{:o},{:a},'backup','backup',{:e},{:tz},1,{:t},{:now},{:now})
+					ON CONFLICT(id) DO UPDATE SET cron_expr=excluded.cron_expr,timezone=excluded.timezone,enabled=1,next_at=excluded.next_at,updated=excluded.updated`, p)
+			}
+		} else {
+			err = waitExec(c.App, "INSERT INTO drop_backup_policies(app,next_at) VALUES({:a},{:t}) ON CONFLICT(app) DO NOTHING", p)
+			if err == nil {
+				err = waitExec(c.App, `INSERT INTO drop_schedules(id,owner,app,name,kind,cron_expr,timezone,enabled,next_at,created,updated)
+					VALUES({:a},{:o},{:a},'backup','backup',{:e},{:tz},1,{:t},{:now},{:now})
+					ON CONFLICT(id) DO UPDATE SET enabled=1,updated=excluded.updated`, p)
+			}
+		}
 	} else {
+		p := dbx.Params{"a": a.Id}
 		err = waitExec(c.App, "DELETE FROM drop_backup_policies WHERE app={:a}", p)
+		if err == nil {
+			err = waitExec(c.App, "DELETE FROM drop_schedules WHERE app={:a} AND kind='backup'", p)
+		}
 		if err == nil {
 			err = waitExec(c.App, "UPDATE drop_backup_jobs SET state='failed' WHERE target={:a} AND kind='capture' AND state='pending'", p)
 		}
@@ -139,7 +193,7 @@ func backupConfigure(c *Ctx, in *dropapi.BackupPolicyInput) (any, error) {
 			err = waitExec(c.App, "UPDATE drop_backups SET state='failed' WHERE app={:a} AND state='pending'", p)
 		}
 	}
-	c.Event(Event{App: a.Id, Detail: map[string]any{"enabled": in.Enabled}})
+	c.Event(Event{App: a.Id, Detail: map[string]any{"enabled": in.Enabled, "cron_expr": in.CronExpr, "timezone": in.Timezone}})
 	return in, err
 }
 
@@ -157,9 +211,18 @@ func queueCapture(app core.App, a *core.Record) (map[string]string, error) {
 	if err := backupSupported(app, a); err != nil {
 		return nil, err
 	}
-	digest := a.GetString("official_installed")
-	if digest == "" || digest != a.GetString("official_target") {
-		return nil, Conflict("app_updating", "Wait for the current Crew release to become healthy.")
+	var digest string
+	if target := a.GetString("official_target"); target != "" {
+		digest = a.GetString("official_installed")
+		if digest == "" || digest != target {
+			return nil, Conflict("app_updating", "Wait for the current release to become healthy.")
+		}
+	} else {
+		_, d, err := appRuntimeManifest(app, a)
+		if err != nil {
+			return nil, err
+		}
+		digest = d
 	}
 	var enabled int
 	if err := app.DB().NewQuery("SELECT COUNT(*) FROM drop_backup_policies WHERE app={:a}").Bind(dbx.Params{"a": a.Id}).Row(&enabled); err != nil {
@@ -173,7 +236,7 @@ func queueCapture(app core.App, a *core.Record) (map[string]string, error) {
 	}
 	id := core.GenerateDefaultRandomId()
 	err := waitExec(app, `INSERT INTO drop_backups(id,owner,app,source_app,name,release_sha,multiplier,state,created)
-		VALUES({:b},{:o},{:a},{:s},{:n},{:r},{:m},'pending',unixepoch())`, dbx.Params{"b": id, "o": a.GetString("owner"), "a": a.Id, "s": a.GetString("nib_app_id"), "n": a.GetString("name"), "r": digest, "m": a.GetInt("memory_mib") / 256})
+		VALUES({:b},{:o},{:a},{:s},{:n},{:r},{:m},'pending',unixepoch())`, dbx.Params{"b": id, "o": a.GetString("owner"), "a": a.Id, "s": a.GetString("nib_app_id"), "n": a.GetString("name"), "r": digest, "m": max(1, a.GetInt("memory_mib")/256)})
 	if err != nil {
 		return nil, err
 	}
@@ -201,6 +264,7 @@ func queueBackupJob(app core.App, a *core.Record, backup, kind string) (map[stri
 	if rows == 0 {
 		return nil, Conflict("backup_busy", "Another backup operation is in progress.")
 	}
+	_ = bumpNodeJobSeq(app, p.GetString("node"))
 	return map[string]string{"backup": backup, "job": job, "app": a.Id}, nil
 }
 
@@ -222,7 +286,13 @@ func backupRestore(c *Ctx, in *dropapi.BackupRestoreInput) (any, error) {
 	}
 	target := b.App
 	if in.NewName != "" {
-		out, err := catalogInstall(c, &dropapi.CatalogInstall{Product: "crew", SHA256: b.Release, Name: in.NewName, Multiplier: &b.Multiplier, AllowArchived: true})
+		product := "crew"
+		if src, serr := c.App.FindRecordById("apps", b.App); serr == nil && src.GetString("official_product") != "" {
+			product = src.GetString("official_product")
+		} else if m, merr := approvedManifest(c.App, b.Release); merr == nil && m.App != "" {
+			product = m.App
+		}
+		out, err := catalogInstall(c, &dropapi.CatalogInstall{Product: product, SHA256: b.Release, Name: in.NewName, Multiplier: &b.Multiplier, AllowArchived: true})
 		if err != nil {
 			return nil, err
 		}
@@ -238,8 +308,9 @@ func backupRestore(c *Ctx, in *dropapi.BackupRestoreInput) (any, error) {
 	if err = backupSupported(c.App, a); err != nil {
 		return nil, err
 	}
-	if a.GetString("official_target") != b.Release {
-		return nil, Conflict("backup_release_mismatch", "Restore into a new app with the matching Crew release.")
+	_, currentDigest, merr := appRuntimeManifest(c.App, a)
+	if merr != nil || currentDigest != b.Release {
+		return nil, Conflict("backup_release_mismatch", "Restore into a new app with the matching release.")
 	}
 	c.Event(Event{App: a.Id, Detail: map[string]any{"backup": in.Backup}})
 	return queueBackupJob(c.App, a, in.Backup, "restore")

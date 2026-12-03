@@ -4,11 +4,11 @@ import "net/http"
 
 const userWriteDescription = "catalog.install takes {product, name}. Drop selects the release and resources. app.delete takes {app, confirm_slug}. Obtain explicit confirmation and the exact slug from the person before permanently deleting the app. Use its immutable ID for app. Reuse idempotency_key when retrying the same request."
 
-var userBackupWrites = []string{"backup.configure", "backup.create", "backup.restore"}
+var userBackupWrites = []string{"backup.configure", "backup.create", "backup.restore", "schedule.create", "schedule.update", "schedule.delete", "schedule.run"}
 
 func userCanRead(what string) bool {
 	switch what {
-	case "me", "apps", "app", "status", "backups", "catalog":
+	case "me", "apps", "app", "status", "backups", "schedules", "catalog":
 		return true
 	default:
 		return false

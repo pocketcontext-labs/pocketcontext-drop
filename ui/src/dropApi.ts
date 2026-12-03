@@ -10,6 +10,11 @@ export const OPS = [
   "backup.create",
   "backup.restore",
   "backup.delete",
+  "schedule.list",
+  "schedule.create",
+  "schedule.update",
+  "schedule.delete",
+  "schedule.run",
   "identity.authorize",
   "catalog.list",
   "catalog.apps",
@@ -143,6 +148,8 @@ export interface App {
   memory_mib: number;
   disk_mib: number;
   disk_resize_supported?: boolean;
+  backup_supported?: boolean;
+  cron_supported?: boolean;
   disk_resize?: { multiplier: number; outcome: "pending" | "refused" };
   http_port: number;
   hook_port: number;

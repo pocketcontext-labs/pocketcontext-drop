@@ -103,12 +103,35 @@ func parseAppManifest(raw []byte) (dropapi.AppManifest, error) {
 	}
 	seen := make(map[string]bool)
 	for _, feature := range slices.Concat(m.Requires, m.Optional) {
-		if seen[feature] || !slices.Contains([]string{"persistent_volume", "s3_replica", "sign_in_email", "verified_owner_email", "platform_backup_v1"}, feature) {
+		if seen[feature] || !slices.Contains([]string{"persistent_volume", "s3_replica", "sign_in_email", "verified_owner_email", "platform_backup_v1", "cron_webhook_v1"}, feature) {
 			return m, Invalid("manifest", "Unsupported or duplicate runtime feature.")
 		}
 		seen[feature] = true
 	}
 	return m, nil
+}
+
+// appRuntimeManifest returns the verified drop.manifest/v1 and release digest
+// for an official or private developer app.
+func appRuntimeManifest(app core.App, a *core.Record) (dropapi.AppManifest, string, error) {
+	if target := a.GetString("official_target"); target != "" {
+		m, err := approvedManifest(app, target)
+		return m, target, err
+	}
+	relID := a.GetString("current_release")
+	if relID == "" {
+		return dropapi.AppManifest{}, "", Conflict("no_release", "Deploy a release first.")
+	}
+	rel, err := app.FindRecordById("releases", relID)
+	if err != nil {
+		return dropapi.AppManifest{}, "", err
+	}
+	raw := rel.GetString("private_manifest")
+	if raw == "" {
+		return dropapi.AppManifest{}, "", Conflict("manifest_missing", "This release has no verified Drop manifest.")
+	}
+	m, err := parseAppManifest([]byte(raw))
+	return m, rel.GetString("sha256"), err
 }
 
 func approvedManifest(app core.App, digest string) (dropapi.AppManifest, error) {

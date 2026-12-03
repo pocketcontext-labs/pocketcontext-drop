@@ -176,17 +176,22 @@ The release object is sealed with a key made for this job only (`privateblob`, t
 
 `outcome` is `success` (with `manifest`, at most 16 KiB of JSON), `invalid` (a completed isolated probe found no valid manifest: definite for those bytes) or `error` (anything else, with a `message` for operators; retriable). A malformed answer refuses the report (400). Answers to another node's job, to a job that is no longer pending or that no longer exists are ignored. The waiting request takes the answer, deletes the job (bumping `desiredSeq` again) and purges the object; after 85 seconds without an answer it does the same and answers `409 probe_pending`. A server start deletes every job a previous process left.
 
-## App backup jobs
+## App jobs (backups, restores and cron webhooks)
 
-An enabled node polls `GET /api/drop/agent/backup-jobs`. Each pending job names its kind, capture source, target app, exact deployment, backup ID, and (for restore) byte count and SHA-256. The control plane fences every transfer to the current owner, placement and deployment. The node authenticates the correct guest before transferring any data.
+An enabled node subscribes to its `nodes` realtime record (waking immediately on `job_seq` bumps) and polls `GET /api/drop/agent/jobs` as a fallback. Each pending job is one of:
+
+- `kind: "backup_capture"` — capture a backup archive from the guest's `GET /control/backup` endpoint up to `max_bytes` (capped by `min(app.disk_mib, 5 GiB)`), stage locally in an unlinked temp file while computing SHA-256, request a short-lived S3 presigned `PUT` URL from `POST /api/drop/agent/jobs/{id}/upload-url`, stream the archive directly to S3 with pinned `Content-Length`, `x-amz-checksum-sha256` and `If-None-Match: *`, and report completion to `POST /api/drop/agent/jobs/{id}/result`. The control plane verifies the S3 object with `HeadObject` before marking the backup `ready`.
+- `kind: "backup_restore"` — request a short-lived S3 presigned `GET` URL from `POST /api/drop/agent/jobs/{id}/download-url`, download directly from S3 while verifying the control plane's expected `bytes` and `sha256`, stream to `POST /control/restore`, poll `GET /control/restore-status` until applied, and report completion to `POST /api/drop/agent/jobs/{id}/result`.
+- `kind: "cron"` — deliver a JSON payload (`{job, params}`) to the guest's `POST /control/cron` endpoint with `X-Drop-Delivery-Id`, `X-Drop-Schedule-Id` and `X-Drop-Scheduled-At` headers within `timeout_sec`, and report HTTP status and duration to `POST /api/drop/agent/jobs/{id}/result`.
 
 | Node request | Purpose |
 | --- | --- |
-| `PUT /api/drop/agent/backup-jobs/{job}/archive` | Upload an immutable capture of at most 90 MiB. A successful upload completes the capture. |
-| `GET /api/drop/agent/backup-jobs/{job}/archive` | Read the approved archive for this restore. Verify byte count and digest before sending it to the target. |
-| `POST /api/drop/agent/backup-jobs/{job}/result` | Report guest rejection or successful restoration after the guest's durable receipt. |
+| `GET /api/drop/agent/jobs` | List pending backup capture, backup restore and cron webhook jobs placed on this node. |
+| `POST /api/drop/agent/jobs/{job}/upload-url` | Mint a short-lived presigned S3 PUT URL pinned to the backup key, exact byte length and SHA-256 checksum. |
+| `POST /api/drop/agent/jobs/{job}/download-url` | Mint a short-lived presigned S3 GET URL for an approved restore archive. |
+| `POST /api/drop/agent/jobs/{job}/result` | Report job success or failure (`status_code`, `duration_ms`, `bytes`, `sha256`, `error`). |
 
-The node transfers ZIP bytes to and from the authenticated guest hooks. Only the control plane accesses the backup bucket.
+All guest control calls travel over NibRunner's host-only Unix socket (`/run/nibrunner/guest-connections.sock`) to guest `AF_VSOCK` port `51008`, where NibRunner wakes sleeping guests natively, holds an activity lease for the request lifetime, injects the deployment's `NIBRUN_HOOK_TOKEN` bearer header and enforces a `/control/*` path allowlist. Only the control plane holds S3 bucket credentials; nodes use short-lived single-object presigned URLs. Legacy `/api/drop/agent/backup-jobs*` routes remain available for rolling compatibility with older node agents.
 
 ## Offline funding
 

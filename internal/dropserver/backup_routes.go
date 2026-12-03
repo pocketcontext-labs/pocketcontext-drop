@@ -9,15 +9,24 @@ import (
 	"net/http"
 	"os"
 	"strconv"
+	"strings"
+	"time"
 
 	"ganigeorgiev.com/pocketbase/dbx"
 	"ganigeorgiev.com/pocketbase/pocketbase/apis"
 	"ganigeorgiev.com/pocketbase/pocketbase/core"
+	"github.com/pocketcontext-labs/pocketcontext-drop/internal/appspec"
 	"github.com/pocketcontext-labs/pocketcontext-drop/internal/awsx"
 	"github.com/pocketcontext-labs/pocketcontext-drop/internal/dropapi"
 )
 
-const authorizedBackupJobs = `SELECT j.id,j.kind,a.nib_app_id AS app_id,b.source_app,j.instance_id,j.backup_id,b.sha256,b.bytes
+const (
+	presignAgentTTL = 15 * time.Minute
+	presignOwnerTTL = 5 * time.Minute
+)
+
+const authorizedBackupJobs = `SELECT j.id,j.kind,a.nib_app_id AS app_id,b.source_app,j.instance_id,j.backup_id,b.sha256,b.bytes,
+	CASE WHEN a.disk_mib > 0 AND (CAST(a.disk_mib AS INTEGER) * 1048576) < 5368709120 THEN CAST(a.disk_mib AS INTEGER) * 1048576 ELSE 5368709120 END AS max_bytes
 	FROM drop_backup_jobs j JOIN drop_backups b ON b.id=j.backup_id
 	JOIN apps a ON a.id=j.target AND a.owner=b.owner
 	JOIN placements p ON p.app=a.id AND p.node=j.node JOIN users u ON u.id=a.owner
@@ -27,7 +36,22 @@ const authorizedBackupJobs = `SELECT j.id,j.kind,a.nib_app_id AS app_id,b.source
 	AND (j.kind='restore' OR EXISTS(SELECT 1 FROM drop_backup_policies policy JOIN drop_credit_accounts ON drop_credit_accounts.owner=a.owner
 		WHERE policy.app=a.id AND drop_credit_accounts.balance>(` + creditReservedSQL + `)))`
 
+const authorizedCronJobs = `SELECT j.id,a.nib_app_id AS app_id,j.instance_id,j.schedule_id,j.job_name,j.params_json,j.scheduled_at,j.timeout_sec
+	FROM drop_cron_jobs j JOIN drop_schedules s ON s.id=j.schedule_id
+	JOIN apps a ON a.id=j.app AND a.owner=j.owner
+	JOIN placements p ON p.app=a.id AND p.node=j.node JOIN users u ON u.id=a.owner
+	WHERE j.node={:node} AND j.state='pending' AND NOT a.deleting AND NOT a.archived AND NOT u.suspended
+	AND a.desired_state!='stopped' AND j.instance_id=a.nib_app_id||'-dep-'||CAST(a.deployment_seq AS INTEGER)
+	AND NOT EXISTS(SELECT 1 FROM drop_credit_holds h WHERE h.app=a.id)`
+
 func registerBackupRoutes(e *core.ServeEvent) {
+	// Unified agent jobs endpoint (cron + presigned backup_capture + presigned backup_restore).
+	e.Router.GET(dropapi.AgentJobsRoute, listAgentJobs)
+	e.Router.POST(dropapi.AgentJobsRoute+"/{job}/upload-url", issueJobUploadURL).Bind(apis.BodyLimit(4096))
+	e.Router.POST(dropapi.AgentJobsRoute+"/{job}/download-url", issueJobDownloadURL).Bind(apis.BodyLimit(1024))
+	e.Router.POST(dropapi.AgentJobsRoute+"/{job}/result", finishAgentJob).Bind(apis.BodyLimit(8192))
+
+	// Legacy agent backup-jobs endpoints kept during rolling node upgrades.
 	e.Router.GET(dropapi.AgentBackupJobsRoute, func(re *core.RequestEvent) error {
 		node, err := agentNode(re, agentStateOf(re.App))
 		if err != nil {
@@ -53,10 +77,11 @@ func registerBackupRoutes(e *core.ServeEvent) {
 		if job.Kind != "restore" {
 			return writeError(re, NotFound("Backup"))
 		}
-		return sendBackup(re, owner, job.BackupID, job.Bytes)
+		return sendBackupStream(re, owner, job.BackupID, job.Bytes)
 	})
-	e.Router.PUT(archive, receiveBackup).Bind(apis.BodyLimit(dropapi.MaxBackupBytes))
+	e.Router.PUT(archive, receiveBackup).Bind(apis.BodyLimit(dropapi.MaxLegacyBackupProxyBytes))
 	e.Router.POST(dropapi.AgentBackupJobsRoute+"/{job}/result", finishBackupJob).Bind(apis.BodyLimit(4096))
+
 	e.Router.GET(dropapi.BackupDownloadPrefix+"{id}/download", func(re *core.RequestEvent) error {
 		if _, err := caller(re); err != nil {
 			return writeError(re, err)
@@ -75,8 +100,268 @@ func registerBackupRoutes(e *core.ServeEvent) {
 		if err != nil {
 			return writeError(re, err)
 		}
-		return sendBackup(re, c.Auth.Id, id, size)
+		return sendOwnerBackup(re, c.Auth.Id, id, size)
 	})
+}
+
+func listAgentJobs(re *core.RequestEvent) error {
+	node, err := agentNode(re, agentStateOf(re.App))
+	if err != nil {
+		return writeError(re, err)
+	}
+	p := dbx.Params{"node": node.Id}
+	bjobs := []dropapi.BackupJob{}
+	if err := re.App.DB().NewQuery(authorizedBackupJobs + " ORDER BY j.created,j.id LIMIT 32").Bind(p).All(&bjobs); err != nil {
+		return writeError(re, err)
+	}
+	var cjobs []struct {
+		ID          string `db:"id"`
+		AppID       string `db:"app_id"`
+		InstanceID  string `db:"instance_id"`
+		ScheduleID  string `db:"schedule_id"`
+		JobName     string `db:"job_name"`
+		ParamsJSON  string `db:"params_json"`
+		ScheduledAt int64  `db:"scheduled_at"`
+		TimeoutSec  int    `db:"timeout_sec"`
+	}
+	if err := re.App.DB().NewQuery(authorizedCronJobs + " ORDER BY j.created,j.id LIMIT 32").Bind(p).All(&cjobs); err != nil {
+		return writeError(re, err)
+	}
+	jobs := make([]dropapi.AgentJob, 0, len(bjobs)+len(cjobs))
+	for _, j := range cjobs {
+		jobs = append(jobs, dropapi.AgentJob{
+			ID:          j.ID,
+			Kind:        "cron",
+			AppID:       j.AppID,
+			InstanceID:  j.InstanceID,
+			ScheduleID:  j.ScheduleID,
+			JobName:     j.JobName,
+			ParamsJSON:  j.ParamsJSON,
+			ScheduledAt: j.ScheduledAt,
+			TimeoutSec:  j.TimeoutSec,
+		})
+	}
+	for _, j := range bjobs {
+		kind := "backup_capture"
+		if j.Kind == "restore" {
+			kind = "backup_restore"
+		}
+		jobs = append(jobs, dropapi.AgentJob{
+			ID:         j.ID,
+			Kind:       kind,
+			AppID:      j.AppID,
+			InstanceID: j.InstanceID,
+			BackupID:   j.BackupID,
+			SourceApp:  j.SourceApp,
+			SHA256:     j.SHA256,
+			Bytes:      j.Bytes,
+			MaxBytes:   j.MaxBytes,
+		})
+	}
+	if len(jobs) > 0 {
+		if err := awaitReplica(re.Request.Context(), re.App, "agent jobs"); err != nil {
+			return writeError(re, err)
+		}
+	}
+	return re.JSON(200, dropapi.AgentJobsResult{Jobs: jobs})
+}
+
+func issueJobUploadURL(re *core.RequestEvent) error {
+	job, owner, err := nodeBackupJob(re, re.App)
+	if err != nil {
+		return writeError(re, err)
+	}
+	if job.Kind != "capture" {
+		return writeError(re, NotFound("Backup operation"))
+	}
+	store := servicesOf(re.App).Backups
+	if store == nil {
+		return writeError(re, Conflict("backups_unavailable", "Backup storage is unavailable."))
+	}
+	presigner, ok := store.(awsx.BackupPresigner)
+	if !ok {
+		return writeError(re, Conflict("presign_unavailable", "Direct backup uploads are unavailable."))
+	}
+	var in dropapi.AgentJobUploadURLInput
+	b, err := io.ReadAll(io.LimitReader(re.Request.Body, 4097))
+	if err != nil || decodeStrict(b, &in) != nil {
+		return writeError(re, Invalid("upload", "Provide bytes and sha256."))
+	}
+	maxBytes := job.MaxBytes
+	if maxBytes <= 0 || maxBytes > dropapi.MaxBackupBytes {
+		maxBytes = dropapi.MaxBackupBytes
+	}
+	if in.Bytes < 1 || in.Bytes > maxBytes || !appspec.SHA256Pattern.MatchString(in.SHA256) {
+		return writeError(re, Invalid("upload", "Archive size or SHA-256 is invalid."))
+	}
+	signed, err := presigner.PresignBackupPut(re.Request.Context(), backupKey(owner, job.BackupID), in.Bytes, in.SHA256, presignAgentTTL)
+	if err != nil {
+		return writeError(re, err)
+	}
+	return re.JSON(200, dropapi.AgentJobURLResult{URL: signed.URL, Method: signed.Method, Headers: signed.Headers})
+}
+
+func issueJobDownloadURL(re *core.RequestEvent) error {
+	job, owner, err := nodeBackupJob(re, re.App)
+	if err != nil {
+		return writeError(re, err)
+	}
+	if job.Kind != "restore" {
+		return writeError(re, NotFound("Backup operation"))
+	}
+	store := servicesOf(re.App).Backups
+	if store == nil {
+		return writeError(re, Conflict("backups_unavailable", "Backup storage is unavailable."))
+	}
+	presigner, ok := store.(awsx.BackupPresigner)
+	if !ok {
+		return writeError(re, Conflict("presign_unavailable", "Direct backup downloads are unavailable."))
+	}
+	signed, err := presigner.PresignBackupGet(re.Request.Context(), backupKey(owner, job.BackupID), "", presignAgentTTL)
+	if err != nil {
+		return writeError(re, err)
+	}
+	return re.JSON(200, dropapi.AgentJobURLResult{URL: signed.URL, Method: signed.Method, Headers: signed.Headers})
+}
+
+func sanitizeJobError(s string) string {
+	s = strings.TrimSpace(s)
+	if len(s) > 256 {
+		s = s[:256]
+	}
+	return strings.Map(func(r rune) rune {
+		if r < 0x20 || r == 0x7f {
+			return ' '
+		}
+		return r
+	}, s)
+}
+
+func finishAgentJob(re *core.RequestEvent) error {
+	node, err := agentNode(re, agentStateOf(re.App))
+	if err != nil {
+		return writeError(re, err)
+	}
+	var in dropapi.AgentJobResult
+	b, err := io.ReadAll(io.LimitReader(re.Request.Body, 8193))
+	if err != nil || decodeStrict(b, &in) != nil {
+		return writeError(re, Invalid("result", "Invalid job result."))
+	}
+	jobID := re.Request.PathValue("job")
+
+	// Try cron job first.
+	var cronScheduleID string
+	cronErr := re.App.DB().NewQuery("SELECT schedule_id FROM drop_cron_jobs WHERE id={:id} AND node={:n} AND state='pending'").
+		Bind(dbx.Params{"id": jobID, "n": node.Id}).Row(&cronScheduleID)
+	if cronErr == nil {
+		err = re.App.RunInTransaction(func(tx core.App) error {
+			if err := backupNodeStillActive(tx, re.Auth); err != nil {
+				return err
+			}
+			state := "failed"
+			if in.Success {
+				state = "complete"
+			}
+			reason := sanitizeJobError(in.Error)
+			if !in.Success && reason == "" {
+				reason = "guest_rejected"
+			}
+			now := agentStateOf(tx).clock().Unix()
+			r, err := tx.DB().NewQuery(`UPDATE drop_cron_jobs SET state={:s},status_code={:sc},duration_ms={:d},error={:e},finished_at={:now}
+				WHERE id={:id} AND node={:n} AND state='pending'`).
+				Bind(dbx.Params{"s": state, "sc": in.StatusCode, "d": max(int64(0), in.DurationMs), "e": reason, "now": now, "id": jobID, "n": node.Id}).Execute()
+			if err != nil {
+				return err
+			}
+			if rows, _ := r.RowsAffected(); rows == 0 {
+				return NotFound("Cron job")
+			}
+			return waitExec(tx, `UPDATE drop_schedules SET last_run_at={:now},last_status={:s},last_error={:e},updated={:now} WHERE id={:sid}`,
+				dbx.Params{"now": now, "s": state, "e": reason, "sid": cronScheduleID})
+		})
+		if err != nil {
+			return writeError(re, err)
+		}
+		return re.NoContent(http.StatusNoContent)
+	}
+	if !errors.Is(cronErr, sql.ErrNoRows) {
+		return writeError(re, cronErr)
+	}
+
+	// Otherwise handle backup capture or restore job.
+	job, owner, err := readBackupJob(re.App, node.Id, jobID)
+	if err != nil {
+		return writeError(re, err)
+	}
+	if job.Kind == "capture" && in.Success {
+		store := servicesOf(re.App).Backups
+		if store == nil {
+			return writeError(re, Conflict("backups_unavailable", "Backup storage is unavailable."))
+		}
+		maxBytes := job.MaxBytes
+		if maxBytes <= 0 || maxBytes > dropapi.MaxBackupBytes {
+			maxBytes = dropapi.MaxBackupBytes
+		}
+		if in.Bytes < 1 || in.Bytes > maxBytes || !appspec.SHA256Pattern.MatchString(in.SHA256) {
+			return writeError(re, Invalid("result", "Capture completion requires verified bytes and sha256."))
+		}
+		info, err := store.Head(re.Request.Context(), backupKey(owner, job.BackupID))
+		if err != nil {
+			return writeError(re, Conflict("backup_missing", "The uploaded archive could not be verified in object storage."))
+		}
+		if info.Size != in.Bytes || (info.SHA256 != "" && info.SHA256 != in.SHA256) {
+			return writeError(re, Conflict("backup_corrupt", "The stored archive metadata does not match the reported receipt."))
+		}
+		err = re.App.RunInTransaction(func(tx core.App) error {
+			if err := backupNodeStillActive(tx, re.Auth); err != nil {
+				return err
+			}
+			if _, _, err := readBackupJob(tx, re.Auth.Id, job.ID); err != nil {
+				return err
+			}
+			p := dbx.Params{"b": job.BackupID, "d": in.SHA256, "n": info.Size, "j": job.ID}
+			if err := waitExec(tx, "UPDATE drop_backups SET state='ready',created=unixepoch(),sha256={:d},bytes={:n} WHERE id={:b}", p); err != nil {
+				return err
+			}
+			return waitExec(tx, "UPDATE drop_backup_jobs SET state='complete' WHERE id={:j}", p)
+		})
+		if err != nil {
+			return writeError(re, err)
+		}
+		return re.NoContent(http.StatusNoContent)
+	}
+
+	// Failure for capture, or success/failure for restore.
+	err = re.App.RunInTransaction(func(tx core.App) error {
+		if err := backupNodeStillActive(tx, re.Auth); err != nil {
+			return err
+		}
+		if _, _, err := readBackupJob(tx, node.Id, job.ID); err != nil {
+			return err
+		}
+		state := "failed"
+		if in.Success {
+			state = "complete"
+		}
+		reason := ""
+		if !in.Success {
+			reason = "guest_rejected"
+			if in.Error == "archive_too_large" {
+				reason = in.Error
+			}
+		}
+		params := dbx.Params{"j": job.ID, "s": state, "b": job.BackupID, "e": reason}
+		if job.Kind == "capture" {
+			if err := waitExec(tx, "UPDATE drop_backups SET state='failed' WHERE id={:b}", params); err != nil {
+				return err
+			}
+		}
+		return waitExec(tx, "UPDATE drop_backup_jobs SET state={:s},error={:e} WHERE id={:j}", params)
+	})
+	if err != nil {
+		return writeError(re, err)
+	}
+	return re.NoContent(http.StatusNoContent)
 }
 
 func nodeBackupJob(re *core.RequestEvent, app core.App) (dropapi.BackupJob, string, error) {
@@ -104,7 +389,31 @@ func readBackupJob(app core.App, node, id string) (dropapi.BackupJob, string, er
 
 func backupKey(owner, id string) string { return "backups/" + owner + "/" + id }
 
-func sendBackup(re *core.RequestEvent, owner, id string, size int64) error {
+func sendOwnerBackup(re *core.RequestEvent, owner, id string, size int64) error {
+	store := servicesOf(re.App).Backups
+	if store == nil {
+		return writeError(re, Conflict("backups_unavailable", "Backup storage is unavailable."))
+	}
+	filename := "backup-" + id + ".zip"
+	if presigner, ok := store.(awsx.BackupPresigner); ok {
+		signed, err := presigner.PresignBackupGet(re.Request.Context(), backupKey(owner, id), filename, presignOwnerTTL)
+		if err == nil {
+			h := re.Response.Header()
+			h.Set("Cache-Control", "private, no-store")
+			h.Set("X-Content-Type-Options", "nosniff")
+			if re.Request.URL.Query().Get("presign") == "1" || strings.Contains(re.Request.Header.Get("Accept"), "application/json") {
+				return re.JSON(http.StatusOK, map[string]string{"url": signed.URL, "filename": filename})
+			}
+			return re.Redirect(http.StatusSeeOther, signed.URL)
+		}
+		if !errors.Is(err, awsx.ErrPresignUnsupported) {
+			return writeError(re, err)
+		}
+	}
+	return sendBackupStream(re, owner, id, size)
+}
+
+func sendBackupStream(re *core.RequestEvent, owner, id string, size int64) error {
 	store := servicesOf(re.App).Backups
 	if store == nil {
 		return writeError(re, Conflict("backups_unavailable", "Backup storage is unavailable."))
@@ -122,7 +431,7 @@ func sendBackup(re *core.RequestEvent, owner, id string, size int64) error {
 	h.Set("X-Content-Type-Options", "nosniff")
 	h.Set("Content-Type", "application/zip")
 	h.Set("Content-Length", strconv.FormatInt(size, 10))
-	h.Set("Content-Disposition", `attachment; filename="crew-`+id+`.zip"`)
+	h.Set("Content-Disposition", `attachment; filename="backup-`+id+`.zip"`)
 	_, err = io.Copy(re.Response, reader)
 	return err
 }
@@ -148,8 +457,8 @@ func receiveBackup(re *core.RequestEvent) error {
 		return writeError(re, err)
 	}
 	h := sha256.New()
-	n, err := io.Copy(io.MultiWriter(f, h), io.LimitReader(re.Request.Body, dropapi.MaxBackupBytes+1))
-	if err != nil || n == 0 || n > dropapi.MaxBackupBytes {
+	n, err := io.Copy(io.MultiWriter(f, h), io.LimitReader(re.Request.Body, dropapi.MaxLegacyBackupProxyBytes+1))
+	if err != nil || n == 0 || n > dropapi.MaxLegacyBackupProxyBytes {
 		return writeError(re, Invalid("archive", "The archive is empty, incomplete or too large."))
 	}
 	digest := hex.EncodeToString(h.Sum(nil))
@@ -160,16 +469,14 @@ func receiveBackup(re *core.RequestEvent) error {
 		return writeError(re, err)
 	}
 	if !created {
-		// A committed upload may have lost its response before the receipt was saved.
-		// Hash the immutable first upload in that case, even if this retry sent a fresh capture.
 		body, info, err := awsx.OpenBackup(ctx, store, key)
 		if err != nil {
 			return writeError(re, err)
 		}
 		defer body.Close()
 		h.Reset()
-		n, err = io.Copy(h, io.LimitReader(body, dropapi.MaxBackupBytes+1))
-		if err != nil || n != info.Size || n > dropapi.MaxBackupBytes {
+		n, err = io.Copy(h, io.LimitReader(body, dropapi.MaxLegacyBackupProxyBytes+1))
+		if err != nil || n != info.Size || n > dropapi.MaxLegacyBackupProxyBytes {
 			return writeError(re, Conflict("backup_corrupt", "The stored archive failed verification."))
 		}
 		digest = hex.EncodeToString(h.Sum(nil))
@@ -182,7 +489,6 @@ func receiveBackup(re *core.RequestEvent) error {
 			return err
 		}
 		p := dbx.Params{"b": job.BackupID, "d": digest, "n": n, "j": job.ID}
-		// Start the full retention window when the verified archive becomes available.
 		if err := waitExec(tx, "UPDATE drop_backups SET state='ready',created=unixepoch(),sha256={:d},bytes={:n} WHERE id={:b}", p); err != nil {
 			return err
 		}

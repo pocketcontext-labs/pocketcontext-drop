@@ -6,10 +6,11 @@ import (
 
 	"ganigeorgiev.com/pocketbase/dbx"
 	"ganigeorgiev.com/pocketbase/pocketbase/core"
+	"github.com/pocketcontext-labs/pocketcontext-drop/internal/cronsched"
 )
 
-// Daily capture with seven days of retention. Scope each database transaction
-// to one workspace. Object deletion may take multiple passes on a versioned bucket.
+// Scheduled capture (custom cron expression + timezone, or default daily) with
+// seven days of retention. Scope each database transaction to one workspace.
 func runBackupMaintenance(ctx context.Context, app core.App) {
 	t := time.NewTicker(time.Minute)
 	defer t.Stop()
@@ -25,6 +26,23 @@ func runBackupMaintenance(ctx context.Context, app core.App) {
 		case <-t.C:
 		}
 	}
+}
+
+func nextBackupTime(app core.App, appID string, now time.Time) int64 {
+	var expr, tz string
+	if err := app.DB().NewQuery("SELECT cron_expr,timezone FROM drop_schedules WHERE app={:a} AND kind='backup'").
+		Bind(dbx.Params{"a": appID}).Row(&expr, &tz); err == nil && expr != "" {
+		if sched, err := cronsched.Parse(expr); err == nil {
+			loc, lerr := cronsched.LoadTimezone(tz)
+			if lerr != nil {
+				loc = time.UTC
+			}
+			if next, err := sched.NextAfter(now, loc); err == nil {
+				return next.Unix()
+			}
+		}
+	}
+	return now.Add(24 * time.Hour).Unix()
 }
 
 func maintainBackups(ctx context.Context, app core.App, now time.Time) error {
@@ -46,14 +64,15 @@ func maintainBackups(ctx context.Context, app core.App, now time.Time) error {
 	}
 	var due []string
 	err := app.DB().NewQuery(`SELECT p.app FROM drop_backup_policies p JOIN apps a ON a.id=p.app JOIN users u ON u.id=a.owner
-	WHERE next_at<={:now} AND NOT u.suspended AND NOT a.archived AND NOT a.deleting
-	ORDER BY next_at LIMIT 64`).Bind(p).Column(&due)
+	WHERE p.next_at<={:now} AND NOT u.suspended AND NOT a.archived AND NOT a.deleting
+	ORDER BY p.next_at LIMIT 64`).Bind(p).Column(&due)
 	if err != nil {
 		return err
 	}
 	for _, id := range due {
+		nextAt := nextBackupTime(app, id, now)
 		err = app.RunInTransaction(func(tx core.App) error {
-			r, err := tx.DB().NewQuery("UPDATE drop_backup_policies SET next_at={:next} WHERE app={:a} AND next_at<={:now}").Bind(dbx.Params{"a": id, "next": now.Add(24 * time.Hour).Unix(), "now": now.Unix()}).Execute()
+			r, err := tx.DB().NewQuery("UPDATE drop_backup_policies SET next_at={:next} WHERE app={:a} AND next_at<={:now}").Bind(dbx.Params{"a": id, "next": nextAt, "now": now.Unix()}).Execute()
 			if err != nil {
 				return err
 			}
@@ -61,6 +80,7 @@ func maintainBackups(ctx context.Context, app core.App, now time.Time) error {
 			if err != nil || changed == 0 {
 				return err
 			}
+			_ = waitExec(tx, "UPDATE drop_schedules SET next_at={:next},updated={:now} WHERE app={:a} AND kind='backup'", dbx.Params{"a": id, "next": nextAt, "now": now.Unix()})
 			a, err := tx.FindRecordById("apps", id)
 			if err != nil {
 				return err
@@ -70,9 +90,11 @@ func maintainBackups(ctx context.Context, app core.App, now time.Time) error {
 		})
 		if err != nil {
 			// Retry temporary app unavailability after peers have had their turn.
-			if err := waitExec(app, "UPDATE drop_backup_policies SET next_at={:retry} WHERE app={:a} AND next_at<={:now}", dbx.Params{"a": id, "now": now.Unix(), "retry": now.Add(time.Hour).Unix()}); err != nil {
+			retry := now.Add(time.Hour).Unix()
+			if err := waitExec(app, "UPDATE drop_backup_policies SET next_at={:retry} WHERE app={:a} AND next_at<={:now}", dbx.Params{"a": id, "now": now.Unix(), "retry": retry}); err != nil {
 				return err
 			}
+			_ = waitExec(app, "UPDATE drop_schedules SET next_at={:retry},updated={:now} WHERE app={:a} AND kind='backup' AND next_at<={:now}", dbx.Params{"a": id, "now": now.Unix(), "retry": retry})
 		}
 	}
 	if err := waitExec(app, `UPDATE drop_backups SET state='expiring' WHERE state IN ('ready','failed') AND created<{:retention}

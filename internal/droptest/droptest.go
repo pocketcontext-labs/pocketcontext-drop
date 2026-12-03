@@ -71,6 +71,7 @@ type Options struct {
 	// Releases replaces the in-memory release store; NoReleases starts the
 	// server without one. ReleaseMaxBytes lowers the release cap.
 	Releases        awsx.BlobWriter
+	Backups         awsx.BackupStore
 	NoReleases      bool
 	ReleaseMaxBytes int64
 	ProbeSocket     string
@@ -268,7 +269,11 @@ func NewHosted(t *testing.T, opts Options) *Hosted {
 		h.Releases = awsx.NewMemBlobStore()
 		services.Releases = h.Releases
 	}
-	services.Backups = awsx.NewMemBlobStore()
+	if opts.Backups != nil {
+		services.Backups = opts.Backups
+	} else {
+		services.Backups = awsx.NewMemBlobStore()
+	}
 	h.Keys = awsx.NewMemKeyService()
 	services.Keys, services.KMSKeyID = h.Keys, awsx.FakeKeyID
 	services.ReleaseMaxBytes = opts.ReleaseMaxBytes

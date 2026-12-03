@@ -43,7 +43,6 @@ type guestCompute struct {
 }
 
 type nibInstance struct {
-	GuestIPv4    string                `json:"guestIpv4"` // Local backup transport only.
 	Compute      *guestCompute         `json:"compute"`
 	AwakeCounter *dropapi.AwakeCounter `json:"awakeCounter"`
 	LastHook     *dropapi.HookResult   `json:"lastHook"`

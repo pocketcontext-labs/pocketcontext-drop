@@ -1,0 +1,299 @@
+package dropserver_test
+
+import (
+	"bufio"
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"io"
+	"net"
+	"net/http"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"ganigeorgiev.com/pocketbase/dbx"
+
+	"github.com/pocketcontext-labs/pocketcontext-drop/internal/awsx"
+	"github.com/pocketcontext-labs/pocketcontext-drop/internal/dropapi"
+	"github.com/pocketcontext-labs/pocketcontext-drop/internal/dropserver"
+	"github.com/pocketcontext-labs/pocketcontext-drop/internal/droptest"
+)
+
+func TestPresignedBackupsAndUnifiedSchedules(t *testing.T) {
+	presigned, err := awsx.StartPresignedFakeBackupStore(awsx.NewMemBlobStore())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer presigned.Close()
+
+	sock := filepath.Join(t.TempDir(), "probe.sock")
+	ln, err := net.Listen("unix", sock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln.Close()
+
+	h := droptest.NewHosted(t, droptest.Options{
+		Backups:     presigned,
+		ProbeSocket: sock,
+	})
+	admin := h.Token(h.Owner())
+	nodeRes := h.MustOp(admin, "node.create", map[string]any{"name": "sched-node", "host_id": hostA})
+	nodeID := nodeRes["node"].(map[string]any)["id"].(string)
+	_, nodeToken := h.NodeLogin("sched-node", nodeRes["password"].(string))
+	h.MustOp(admin, "node.set_pool", map[string]any{"node": nodeID, "pool": "shared"})
+	ready := reportOf(hostA)
+	ready["nibrunner"].(map[string]any)["allocatable"].(map[string]any)["vcpuCount"] = 8
+	ready["nibrunner"].(map[string]any)["versions"].(map[string]any)["cpuQuarterQuota"] = true
+	if code, body := report(t, h, nodeToken, ready); code != 200 {
+		t.Fatalf("node report: %d %s", code, body)
+	}
+
+	foreignRes := h.MustOp(admin, "node.create", map[string]any{"name": "other-sched-node", "host_id": hostB})
+	_, foreignNodeToken := h.NodeLogin("other-sched-node", foreignRes["password"].(string))
+
+	// Publish an official non-Crew product ("atlas") declaring BOTH platform_backup_v1 and cron_webhook_v1!
+	manifest := `{"schema":"drop.manifest/v1","app":"atlas","version":"1.0.0","http_port":8080,"hook_port":8081,"health":"tcp","hooks":["suspend","resume","terminate"],"requires":["persistent_volume"],"optional":["platform_backup_v1","cron_webhook_v1"],"minimum":{"memory_mib":256,"cpu_quarters":1,"disk_mib":1024}}`
+	body := droptest.ELF(4096, 42)
+	sumBin := sha256.Sum256(body)
+	digest := hex.EncodeToString(sumBin[:])
+	upPath := h.MustOp(admin, "catalog.upload", map[string]any{
+		"product":    "atlas",
+		"version":    "1.0.0",
+		"commit_url": "https://github.com/example/atlas/commit/" + digest[:40],
+	})["path"].(string)
+	probeDone := make(chan error, 1)
+	go func() {
+		c, err := ln.Accept()
+		if err != nil {
+			probeDone <- err
+			return
+		}
+		defer c.Close()
+		r := bufio.NewReader(c)
+		if _, err = r.ReadString('\n'); err == nil {
+			_, err = io.CopyN(io.Discard, r, int64(len(body)))
+		}
+		if err == nil {
+			err = json.NewEncoder(c).Encode(map[string]any{"outcome": "success", "manifest": json.RawMessage(manifest)})
+		}
+		probeDone <- err
+	}()
+	if res := h.Upload(upPath, body); res.Code != 200 {
+		t.Fatal(res.Code, res.Body.String())
+	}
+	if err := <-probeDone; err != nil {
+		t.Fatal(err)
+	}
+	h.MustOp(admin, "catalog.publish", map[string]any{"sha256": digest})
+
+	_, alice := h.User("alice-sched@example.test", "user")
+	_, bob := h.User("bob-sched@example.test", "user")
+
+	// Fund Alice so she can enable backups and use 1-minute schedules.
+	if r := h.Op(alice, "credits.buy", nil, "fund-sched"); r.Status != 200 {
+		t.Fatal(r.Raw)
+	}
+
+	installed := h.MustOp(alice, "catalog.install", map[string]any{"product": "atlas", "name": "My Atlas"})
+	app := installed["app"].(map[string]any)
+	appID := app["id"].(string)
+	// Mark official_installed healthy so backup capture is allowed.
+	if _, err := h.App.DB().NewQuery("UPDATE apps SET official_installed={:d} WHERE id={:a}").
+		Bind(dbx.Params{"d": digest, "a": appID}).Execute(); err != nil {
+		t.Fatal(err)
+	}
+
+	// 1. Custom cron expression & timezone on backup.configure for non-Crew app (Atlas!).
+	h.MustOp(alice, "backup.configure", map[string]any{
+		"app":       appID,
+		"enabled":   true,
+		"cron_expr": "15 3 * * *",
+		"timezone":  "Europe/Rome",
+	})
+	blist := h.MustOp(alice, "backup.list", nil)
+	policies := blist["policies"].([]any)
+	if len(policies) != 1 || policies[0].(map[string]any)["cron_expr"] != "15 3 * * *" || policies[0].(map[string]any)["timezone"] != "Europe/Rome" {
+		t.Fatalf("unexpected backup policies: %+v", policies)
+	}
+
+	// 2. Direct presigned S3 backup capture via /api/drop/agent/jobs.
+	capture := h.MustOp(alice, "backup.create", map[string]any{"app": appID})
+	backupID := capture["backup"].(string)
+	jobID := capture["job"].(string)
+
+	// Verify node.job_seq bumped for SSE wakeup.
+	nodeRec, err := h.App.FindRecordById("nodes", nodeID)
+	if err != nil || nodeRec.GetInt("job_seq") < 1 {
+		t.Fatalf("expected node.job_seq >= 1, got %d (%v)", nodeRec.GetInt("job_seq"), err)
+	}
+
+	// Foreign node sees zero jobs and cannot get upload URL.
+	if w := h.Request("GET", dropapi.AgentJobsRoute, foreignNodeToken, ""); w.Code != 200 || strings.Contains(w.Body.String(), jobID) {
+		t.Fatalf("foreign node jobs leak: %d %s", w.Code, w.Body.String())
+	}
+	if w := h.Request("POST", dropapi.AgentJobsRoute+"/"+jobID+"/upload-url", foreignNodeToken, `{"bytes":10,"sha256":"`+digest+`"}`); w.Code != 404 {
+		t.Fatalf("foreign node upload-url: %d", w.Code)
+	}
+
+	// Assigned node fetches unified jobs.
+	w := h.Request("GET", dropapi.AgentJobsRoute, nodeToken, "")
+	if w.Code != 200 {
+		t.Fatalf("GET agent/jobs: %d %s", w.Code, w.Body.String())
+	}
+	var jobsResp dropapi.AgentJobsResult
+	if err := json.Unmarshal(w.Body.Bytes(), &jobsResp); err != nil || len(jobsResp.Jobs) != 1 || jobsResp.Jobs[0].Kind != "backup_capture" || jobsResp.Jobs[0].MaxBytes <= 90<<20 {
+		t.Fatalf("unexpected jobs response: %+v (%v)", jobsResp, err)
+	}
+
+	// Request presigned PUT URL and upload directly to fake S3.
+	archiveBytes := []byte("PK\x03\x04direct-presigned-s3-archive-payload")
+	sum := sha256.Sum256(archiveBytes)
+	archiveSHA := hex.EncodeToString(sum[:])
+
+	upBody, _ := json.Marshal(dropapi.AgentJobUploadURLInput{Bytes: int64(len(archiveBytes)), SHA256: archiveSHA})
+	w = h.Request("POST", dropapi.AgentJobsRoute+"/"+jobID+"/upload-url", nodeToken, string(upBody))
+	if w.Code != 200 {
+		t.Fatalf("upload-url: %d %s", w.Code, w.Body.String())
+	}
+	var upURL dropapi.AgentJobURLResult
+	if err := json.Unmarshal(w.Body.Bytes(), &upURL); err != nil || upURL.URL == "" {
+		t.Fatalf("decode upload-url: %v %+v", err, upURL)
+	}
+	req, _ := http.NewRequest(upURL.Method, upURL.URL, bytes.NewReader(archiveBytes))
+	for k, v := range upURL.Headers {
+		req.Header.Set(k, v)
+	}
+	s3Resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s3Resp.Body.Close()
+	if s3Resp.StatusCode != 200 {
+		t.Fatalf("direct S3 PUT status = %d", s3Resp.StatusCode)
+	}
+
+	// Report capture completion; control plane verifies authoritative HeadObject!
+	resBody, _ := json.Marshal(dropapi.AgentJobResult{Success: true, Bytes: int64(len(archiveBytes)), SHA256: archiveSHA})
+	w = h.Request("POST", dropapi.AgentJobsRoute+"/"+jobID+"/result", nodeToken, string(resBody))
+	if w.Code != http.StatusNoContent {
+		t.Fatalf("capture result: %d %s", w.Code, w.Body.String())
+	}
+
+	// 3. Owner download: ?presign=1 returns JSON URL; default returns 303 redirect to S3.
+	w = h.Request("GET", dropapi.BackupDownloadPrefix+backupID+"/download?presign=1", alice, "")
+	if w.Code != 200 {
+		t.Fatalf("owner presign=1 download: %d %s", w.Code, w.Body.String())
+	}
+	var dlJSON struct {
+		URL      string `json:"url"`
+		Filename string `json:"filename"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &dlJSON); err != nil || dlJSON.URL == "" {
+		t.Fatalf("invalid presign=1 JSON: %v %s", err, w.Body.String())
+	}
+	dlResp, err := http.Get(dlJSON.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	gotArchive, _ := io.ReadAll(dlResp.Body)
+	dlResp.Body.Close()
+	if dlResp.StatusCode != 200 || !bytes.Equal(gotArchive, archiveBytes) {
+		t.Fatalf("direct owner S3 download mismatch: %d %q", dlResp.StatusCode, gotArchive)
+	}
+	// Default download redirects 303 to S3.
+	w = h.Request("GET", dropapi.BackupDownloadPrefix+backupID+"/download", alice, "")
+	if w.Code != http.StatusSeeOther || w.Header().Get("Location") == "" {
+		t.Fatalf("expected 303 redirect, got %d loc=%q", w.Code, w.Header().Get("Location"))
+	}
+	// Bob is rejected.
+	if w := h.Request("GET", dropapi.BackupDownloadPrefix+backupID+"/download?presign=1", bob, ""); w.Code != 404 {
+		t.Fatalf("foreign owner download: %d", w.Code)
+	}
+
+	// 4. Direct presigned S3 restore via /api/drop/agent/jobs/{job}/download-url.
+	restored := h.MustOp(alice, "backup.restore", map[string]any{"backup": backupID, "same_app": app["slug"]})
+	restoreJob := restored["job"].(string)
+	w = h.Request("POST", dropapi.AgentJobsRoute+"/"+restoreJob+"/download-url", nodeToken, "")
+	if w.Code != 200 {
+		t.Fatalf("download-url: %d %s", w.Code, w.Body.String())
+	}
+	var dlURL dropapi.AgentJobURLResult
+	if err := json.Unmarshal(w.Body.Bytes(), &dlURL); err != nil || dlURL.URL == "" {
+		t.Fatalf("decode download-url: %v", err)
+	}
+	rResp, err := http.Get(dlURL.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rBytes, _ := io.ReadAll(rResp.Body)
+	rResp.Body.Close()
+	if !bytes.Equal(rBytes, archiveBytes) {
+		t.Fatalf("restore S3 payload mismatch")
+	}
+	if w := h.Request("POST", dropapi.AgentJobsRoute+"/"+restoreJob+"/result", nodeToken, `{"success":true}`); w.Code != http.StatusNoContent {
+		t.Fatalf("restore result: %d %s", w.Code, w.Body.String())
+	}
+
+	// 5. Cron webhook schedules: CRUD, isolation, manual trigger, scheduled dispatch, completion!
+	wantError(t, h.Op(bob, "schedule.create", map[string]any{"app": appID, "name": "cleanup", "cron_expr": "*/5 * * * *"}), 404, dropapi.CodeNotFound)
+	created := h.MustOp(alice, "schedule.create", map[string]any{
+		"app":         appID,
+		"name":        "nightly-cleanup",
+		"cron_expr":   "0 2 * * *",
+		"timezone":    "Europe/Rome",
+		"job":         "cleanup",
+		"params":      map[string]any{"dry_run": false},
+		"timeout_sec": 90,
+	})
+	schedID := created["id"].(string)
+
+	// Manual trigger ("Run now").
+	ran := h.MustOp(alice, "schedule.run", map[string]any{"schedule": schedID})
+	cronJobID := ran["job"].(string)
+	// No overlap while pending.
+	wantError(t, h.Op(alice, "schedule.run", map[string]any{"schedule": schedID}), 409, "schedule_busy")
+
+	// Node sees the cron job on GET /api/drop/agent/jobs.
+	w = h.Request("GET", dropapi.AgentJobsRoute, nodeToken, "")
+	if w.Code != 200 {
+		t.Fatalf("GET agent/jobs cron: %d", w.Code)
+	}
+	jobsResp = dropapi.AgentJobsResult{}
+	if err := json.Unmarshal(w.Body.Bytes(), &jobsResp); err != nil || len(jobsResp.Jobs) != 1 || jobsResp.Jobs[0].Kind != "cron" || jobsResp.Jobs[0].ID != cronJobID || jobsResp.Jobs[0].JobName != "cleanup" {
+		t.Fatalf("unexpected cron job: %+v (%v)", jobsResp, err)
+	}
+
+	// Node completes the cron job.
+	if w := h.Request("POST", dropapi.AgentJobsRoute+"/"+cronJobID+"/result", nodeToken, `{"success":true,"status_code":200,"duration_ms":42}`); w.Code != http.StatusNoContent {
+		t.Fatalf("cron result: %d %s", w.Code, w.Body.String())
+	}
+
+	// Scheduled dispatch via maintainSchedules.
+	now := time.Now()
+	if _, err := h.App.DB().NewQuery("UPDATE drop_schedules SET next_at={:t} WHERE id={:id}").Bind(dbx.Params{"t": now.Unix(), "id": schedID}).Execute(); err != nil {
+		t.Fatal(err)
+	}
+	if err := dropserver.MaintainSchedulesForTest(context.Background(), h.App, now); err != nil {
+		t.Fatal(err)
+	}
+	slist := h.MustOp(alice, "schedule.list", map[string]any{"app": appID})
+	if runs := slist["runs"].([]any); len(runs) != 2 {
+		t.Fatalf("expected 2 cron runs (manual + scheduled), got %d: %+v", len(runs), runs)
+	}
+	// Bob cannot read, update, run, or delete Alice's schedule.
+	wantError(t, h.Op(bob, "schedule.update", map[string]any{"schedule": schedID, "enabled": false}), 404, dropapi.CodeNotFound)
+	wantError(t, h.Op(bob, "schedule.run", map[string]any{"schedule": schedID}), 404, dropapi.CodeNotFound)
+	wantError(t, h.Op(bob, "schedule.delete", map[string]any{"schedule": schedID}), 404, dropapi.CodeNotFound)
+
+	// Alice updates and deletes her schedule.
+	h.MustOp(alice, "schedule.update", map[string]any{"schedule": schedID, "enabled": false})
+	h.MustOp(alice, "schedule.delete", map[string]any{"schedule": schedID})
+	if len(h.MustOp(alice, "schedule.list", map[string]any{"app": appID})["schedules"].([]any)) != 0 {
+		t.Fatal("deleted schedule still present")
+	}
+}

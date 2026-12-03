@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { AppBackupSetting } from "./Backups";
+import { AppSchedulesPanel } from "./Schedules";
 import { op, type App } from "./dropApi";
 import { message } from "./errors";
 import {
@@ -320,7 +321,8 @@ export function WorkspaceDetail({
             </button>
           )}
           {(error || loadError) && <p role="alert">{error || loadError}</p>}
-          {app.product === "crew" && !app.archived && <AppBackupSetting app={app.id} />}
+          {(app.backup_supported || app.product === "crew") && !app.archived && <AppBackupSetting app={app.id} />}
+          {app.cron_supported && !app.archived && <AppSchedulesPanel app={app.id} />}
           <div className="workspace-delete">
             <DeleteApp app={app} status={status} />
           </div>

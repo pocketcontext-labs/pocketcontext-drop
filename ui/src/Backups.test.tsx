@@ -28,7 +28,12 @@ const ready = {
 const snapshot = () => ({
   eligible_apps: [workspace],
   backups: [ready],
-  policies: [] as { app: string; next_at: number }[],
+  policies: [] as {
+    app: string;
+    next_at: number;
+    cron_expr?: string;
+    timezone?: string;
+  }[],
   jobs: [] as {
     id: string;
     backup: string;
@@ -170,9 +175,74 @@ it("keeps download available with exhausted credits and uses the current owner t
   expect(fetcher).toHaveBeenCalledWith(
     `/api/drop/backups/${ready.id}/download`,
     expect.objectContaining({
-      headers: { Authorization: "Bearer fixture-token" },
+      headers: {
+        Authorization: "Bearer fixture-token",
+        Accept: "application/json, application/zip",
+      },
     }),
   );
+});
+
+it("downloads directly via presigned JSON URL without buffering a blob", async () => {
+  const data = snapshot();
+  vi.spyOn(operations, "op").mockResolvedValue(data);
+  pb.authStore.save("fixture-token", {
+    id: "owner001",
+    collectionId: "_pb_users_auth_",
+    collectionName: "users",
+  });
+  const fetcher = vi.fn().mockResolvedValue(
+    new Response(
+      JSON.stringify({
+        url: "https://s3.example.test/backups/owner001/backup000000001?X-Amz-Signature=abc",
+        filename: "backup-backup000000001.zip",
+      }),
+      { status: 200, headers: { "Content-Type": "application/json" } },
+    ),
+  );
+  vi.stubGlobal("fetch", fetcher);
+  const clicked: string[] = [];
+  vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(function (
+    this: HTMLAnchorElement,
+  ) {
+    clicked.push(this.href);
+  });
+  render(<Backups />);
+  fireEvent.click(await screen.findByRole("button", { name: "Download ZIP" }));
+  await waitFor(() => expect(clicked).toHaveLength(1));
+  expect(clicked[0]).toContain("https://s3.example.test/backups/owner001/");
+});
+
+it("saves custom backup cron expression and timezone", async () => {
+  const data = snapshot();
+  data.policies = [
+    {
+      app: workspace.id,
+      next_at: 1795852800,
+      cron_expr: "0 3 * * *",
+      timezone: "UTC",
+    },
+  ];
+  const op = vi.spyOn(operations, "op").mockImplementation(async (name) => {
+    return name === "backup.list" ? structuredClone(data) : {};
+  });
+  render(<Backups />);
+  fireEvent.change(await screen.findByLabelText("Cron expression"), {
+    target: { value: "0 */6 * * *" },
+  });
+  fireEvent.change(screen.getByLabelText("Timezone"), {
+    target: { value: "Europe/Rome" },
+  });
+  fireEvent.click(screen.getByRole("button", { name: "Save schedule" }));
+  await waitFor(() =>
+    expect(op).toHaveBeenCalledWith("backup.configure", {
+      app: workspace.id,
+      enabled: true,
+      cron_expr: "0 */6 * * *",
+      timezone: "Europe/Rome",
+    }),
+  );
+  expect(await screen.findByText("Backup schedule saved.")).toBeVisible();
 });
 
 it("links from settings to the selected app and hides the toggle for unsupported releases", async () => {

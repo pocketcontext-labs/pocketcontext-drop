@@ -40,6 +40,8 @@ type WorkspaceDiskResize struct {
 type App struct {
 	DiskResize          *WorkspaceDiskResize `json:"disk_resize,omitempty"`
 	DiskResizeSupported bool                 `json:"disk_resize_supported,omitempty"`
+	BackupSupported     bool                 `json:"backup_supported,omitempty"`
+	CronSupported       bool                 `json:"cron_supported,omitempty"`
 	PrivateTiered       bool                 `json:"private_tiered,omitempty"`
 	DeveloperPrivate    bool                 `json:"developer_private,omitempty"`
 	MinimumMultiplier  int    `json:"minimum_multiplier,omitempty"`

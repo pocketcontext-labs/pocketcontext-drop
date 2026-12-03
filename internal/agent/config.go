@@ -56,6 +56,8 @@ const (
 	EnvManifestProbe           = "DROP_AGENT_MANIFEST_PROBE"
 	EnvManifestProbeSocket     = "DROP_AGENT_MANIFEST_PROBE_SOCKET"
 	DefaultManifestProbeSocket = "/run/drop-node-manifest-probe.sock"
+	EnvGuestControlSocket      = "DROP_AGENT_GUEST_CONTROL_SOCKET"
+	DefaultGuestControlSocket  = "/run/nibrunner/guest-connections.sock"
 	// EnvCredentialsDirectory is set by systemd for LoadCredential=.
 	EnvCredentialsDirectory = "CREDENTIALS_DIRECTORY"
 	// EnvStateDirectory is set by systemd for StateDirectory=.
@@ -115,6 +117,7 @@ type Config struct {
 	OfflineGrantEpoch   string
 	ManifestProbe       bool
 	ManifestProbeSocket string
+	GuestControlSocket  string
 }
 
 // StatePath is the full path of state.json.
@@ -185,6 +188,10 @@ func LoadConfig(getenv func(string) string, o Overrides, needServer bool) (Confi
 	}
 	if !filepath.IsAbs(c.ManifestProbeSocket) {
 		return c, fmt.Errorf("%s must be an absolute path", EnvManifestProbeSocket)
+	}
+	c.GuestControlSocket = pick("guest-control-socket", EnvGuestControlSocket, DefaultGuestControlSocket)
+	if !filepath.IsAbs(c.GuestControlSocket) {
+		return c, fmt.Errorf("%s must be an absolute path", EnvGuestControlSocket)
 	}
 	if value := getenv(EnvOfflineGrants); value != "" {
 		if c.OfflineGrants, err = strconv.ParseBool(value); err != nil {

@@ -32,6 +32,13 @@ func PublicRoute(method, p string) bool {
 	case "/oidc/token":
 		return method == http.MethodPost
 	}
+	if p == dropapi.AgentJobsRoute {
+		return method == http.MethodGet
+	}
+	if rest, ok := strings.CutPrefix(p, dropapi.AgentJobsRoute+"/"); ok {
+		id, action, ok := strings.Cut(rest, "/")
+		return ok && recordID.MatchString(id) && method == http.MethodPost && (action == "upload-url" || action == "download-url" || action == "result")
+	}
 	if p == dropapi.AgentBackupJobsRoute {
 		return method == http.MethodGet
 	}

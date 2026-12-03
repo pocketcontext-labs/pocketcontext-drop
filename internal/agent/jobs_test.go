@@ -1,0 +1,265 @@
+package agent
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/pocketcontext-labs/pocketcontext-drop/internal/awsx"
+	"github.com/pocketcontext-labs/pocketcontext-drop/internal/dropapi"
+)
+
+func TestStageBackupBoundsAndCleanup(t *testing.T) {
+	dir := t.TempDir()
+	a := Agent{cfg: Config{StateDir: dir}}
+	f, digest, size, err := a.stageBackup(strings.NewReader("abc"), 3)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	data, err := io.ReadAll(f)
+	if err != nil || string(data) != "abc" || size != 3 || digest != "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad" {
+		t.Fatal("incorrect staged archive")
+	}
+	if _, _, _, err = a.stageBackup(strings.NewReader("longer"), 3); !errors.Is(err, errArchiveTooLarge) {
+		t.Fatalf("unexpected error %v", err)
+	}
+	entries, err := os.ReadDir(dir)
+	if err != nil || len(entries) != 0 {
+		t.Fatal("archive left on disk")
+	}
+}
+
+func TestAppliedInstanceFencing(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "desired.json")
+	a := Agent{cfg: Config{Desired: path}}
+	const appID = "d-aaaaaaaaaaaaaaa"
+	const depID = "d-aaaaaaaaaaaaaaa-dep-1"
+	for _, c := range []struct {
+		state, dep string
+		want       bool
+	}{
+		{"on-request", depID, true},
+		{"running", depID, true},
+		{"running", depID + "0", false},
+		{"stopped", depID, false},
+	} {
+		doc := fmt.Sprintf(`{"instances":[{"appId":%q,"deploymentId":%q,"desiredState":%q}]}`, appID, c.dep, c.state)
+		if err := os.WriteFile(path, []byte(doc), 0600); err != nil {
+			t.Fatal(err)
+		}
+		if got := a.appliedInstance(appID, depID); got != c.want {
+			t.Errorf("state=%s dep=%s: got %v, want %v", c.state, c.dep, got, c.want)
+		}
+	}
+}
+
+func TestUnifiedAgentJobsOverGuestControlSocketAndPresignedS3(t *testing.T) {
+	dir := t.TempDir()
+	desiredPath := filepath.Join(dir, "desired.json")
+	const appID = "d-aaaaaaaaaaaaaaa"
+	const depID = "d-aaaaaaaaaaaaaaa-dep-2"
+	if err := os.WriteFile(desiredPath, []byte(fmt.Sprintf(`{"instances":[{"appId":%q,"deploymentId":%q,"desiredState":"on-request"}]}`, appID, depID)), 0600); err != nil {
+		t.Fatal(err)
+	}
+
+	// Start fake presigned S3 store.
+	s3Store, err := awsx.StartPresignedFakeBackupStore(awsx.NewMemBlobStore())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s3Store.Close()
+
+	// Start fake NibRunner guest-control Unix socket serving /v1/apps/.../control/*.
+	sock := filepath.Join(dir, "guest-connections.sock")
+	ln, err := net.Listen("unix", sock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln.Close()
+
+	const archiveData = "PK\x03\x04vsock-51008-presigned-s3-archive"
+	sum := sha256.Sum256([]byte(archiveData))
+	archiveSHA := hex.EncodeToString(sum[:])
+
+	var cronReceived map[string]any
+	var cronDeliveryHeader string
+	var maxBytesHeader string
+	var restoredPayload string
+	var restoreMaxBytes string
+	restoreStaged := false
+	restoreApplied := false
+
+	guestControl := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		prefix := fmt.Sprintf("/v1/apps/%s/deployments/%s/control/", appID, depID)
+		sub, ok := strings.CutPrefix(r.URL.Path, prefix)
+		if !ok {
+			http.Error(w, "wrong path "+r.URL.Path, http.StatusForbidden)
+			return
+		}
+		switch sub {
+		case "cron":
+			cronDeliveryHeader = r.Header.Get("X-Drop-Delivery-Id")
+			_ = json.NewDecoder(r.Body).Decode(&cronReceived)
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = io.WriteString(w, `{"ok":true}`)
+		case "backup":
+			maxBytesHeader = r.Header.Get("X-Drop-Max-Bytes")
+			w.Header().Set("Content-Type", "application/zip")
+			_, _ = io.WriteString(w, archiveData)
+		case "restore-status":
+			if restoreApplied {
+				w.WriteHeader(http.StatusOK)
+				return
+			}
+			if restoreStaged {
+				w.WriteHeader(http.StatusAccepted)
+				return
+			}
+			http.NotFound(w, r)
+		case "restore":
+			restoreMaxBytes = r.Header.Get("X-Drop-Max-Bytes")
+			b, _ := io.ReadAll(r.Body)
+			restoredPayload = string(b)
+			restoreStaged = true
+			w.WriteHeader(http.StatusAccepted)
+		default:
+			http.NotFound(w, r)
+		}
+	})}
+	go func() { _ = guestControl.Serve(ln) }()
+	defer guestControl.Close()
+
+	// Fake Drop control plane serving /api/drop/agent/jobs + presigned URL routes.
+	const ownerID = "ooooooooooooooo"
+	const backupID = "bbbbbbbbbbbbbbb"
+	var pendingJobs []dropapi.AgentJob
+	results := map[string]dropapi.AgentJobResult{}
+
+	cp := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") != "node-test-token" {
+			http.Error(w, "unauthorized", http.StatusUnauthorized)
+			return
+		}
+		switch {
+		case r.Method == http.MethodGet && r.URL.Path == dropapi.AgentJobsRoute:
+			_ = json.NewEncoder(w).Encode(dropapi.AgentJobsResult{Jobs: pendingJobs})
+		case r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/upload-url"):
+			var in dropapi.AgentJobUploadURLInput
+			_ = json.NewDecoder(r.Body).Decode(&in)
+			signed, err := s3Store.PresignBackupPut(r.Context(), "backups/"+ownerID+"/"+backupID, in.Bytes, in.SHA256, 5*time.Minute)
+			if err != nil {
+				http.Error(w, err.Error(), 500)
+				return
+			}
+			_ = json.NewEncoder(w).Encode(dropapi.AgentJobURLResult{URL: signed.URL, Method: signed.Method, Headers: signed.Headers})
+		case r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/download-url"):
+			signed, err := s3Store.PresignBackupGet(r.Context(), "backups/"+ownerID+"/"+backupID, "", 5*time.Minute)
+			if err != nil {
+				http.Error(w, err.Error(), 500)
+				return
+			}
+			_ = json.NewEncoder(w).Encode(dropapi.AgentJobURLResult{URL: signed.URL, Method: signed.Method, Headers: signed.Headers})
+		case r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/result"):
+			id := strings.TrimSuffix(strings.TrimPrefix(r.URL.Path, dropapi.AgentJobsRoute+"/"), "/result")
+			var res dropapi.AgentJobResult
+			_ = json.NewDecoder(r.Body).Decode(&res)
+			results[id] = res
+			w.WriteHeader(http.StatusNoContent)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer cp.Close()
+
+	cfg := Config{
+		Server:             cp.URL,
+		Desired:            desiredPath,
+		StateDir:           dir,
+		GuestControlSocket: sock,
+	}
+	client := NewClient(cfg, "secret", "test")
+	client.token = "node-test-token"
+	a := &Agent{cfg: cfg, client: client}
+
+	ctx := context.Background()
+
+	// 1. Run cron webhook + presigned backup capture in one drain pass.
+	pendingJobs = []dropapi.AgentJob{
+		{
+			ID:          "cronjob00000001",
+			Kind:        "cron",
+			AppID:       appID,
+			InstanceID:  depID,
+			ScheduleID:  "sched0000000001",
+			JobName:     "nightly-sync",
+			ParamsJSON:  `{"batch":10}`,
+			ScheduledAt: 1796266800,
+			TimeoutSec:  30,
+		},
+		{
+			ID:         "capjob000000001",
+			Kind:       "backup_capture",
+			AppID:      appID,
+			SourceApp:  appID,
+			InstanceID: depID,
+			BackupID:   backupID,
+			MaxBytes:   2 << 30,
+		},
+	}
+	a.drainJobs(ctx)
+
+	if cronDeliveryHeader != "cronjob00000001" || cronReceived["job"] != "nightly-sync" {
+		t.Fatalf("cron delivery mismatch: header=%q body=%+v", cronDeliveryHeader, cronReceived)
+	}
+	if r := results["cronjob00000001"]; !r.Success || r.StatusCode != 200 {
+		t.Fatalf("cron result = %+v", r)
+	}
+	if maxBytesHeader != fmt.Sprintf("%d", int64(2<<30)) {
+		t.Fatalf("X-Drop-Max-Bytes = %q", maxBytesHeader)
+	}
+	if r := results["capjob000000001"]; !r.Success || r.Bytes != int64(len(archiveData)) || r.SHA256 != archiveSHA {
+		t.Fatalf("capture result = %+v", r)
+	}
+
+	// 2. Run presigned backup restore (pass 1 stages -> 202; pass 2 checks restore-status -> 200 -> reports success).
+	pendingJobs = []dropapi.AgentJob{
+		{
+			ID:         "resjob000000001",
+			Kind:       "backup_restore",
+			AppID:      appID,
+			SourceApp:  appID,
+			InstanceID: depID,
+			BackupID:   backupID,
+			Bytes:      int64(len(archiveData)),
+			SHA256:     archiveSHA,
+		},
+	}
+	a.drainJobs(ctx)
+	if restoredPayload != archiveData {
+		t.Fatalf("restored payload = %q", restoredPayload)
+	}
+	if restoreMaxBytes != fmt.Sprintf("%d", len(archiveData)) {
+		t.Fatalf("restore X-Drop-Max-Bytes = %q", restoreMaxBytes)
+	}
+	if _, finished := results["resjob000000001"]; finished {
+		t.Fatal("restore reported finished before restore-status returned 200")
+	}
+	restoreApplied = true
+	a.drainJobs(ctx)
+	if r := results["resjob000000001"]; !r.Success {
+		t.Fatalf("restore final result = %+v", r)
+	}
+}

@@ -2381,6 +2381,146 @@
  },
  {
   "method": "DELETE",
+  "path": "/api/drop/agent/jobs",
+  "allow": false
+ },
+ {
+  "method": "GET",
+  "path": "/api/drop/agent/jobs",
+  "allow": true
+ },
+ {
+  "method": "HEAD",
+  "path": "/api/drop/agent/jobs",
+  "allow": false
+ },
+ {
+  "method": "OPTIONS",
+  "path": "/api/drop/agent/jobs",
+  "allow": false
+ },
+ {
+  "method": "PATCH",
+  "path": "/api/drop/agent/jobs",
+  "allow": false
+ },
+ {
+  "method": "POST",
+  "path": "/api/drop/agent/jobs",
+  "allow": false
+ },
+ {
+  "method": "PUT",
+  "path": "/api/drop/agent/jobs",
+  "allow": false
+ },
+ {
+  "method": "DELETE",
+  "path": "/api/drop/agent/jobs/aaaaaaaaaaaaaaa/upload-url",
+  "allow": false
+ },
+ {
+  "method": "GET",
+  "path": "/api/drop/agent/jobs/aaaaaaaaaaaaaaa/upload-url",
+  "allow": false
+ },
+ {
+  "method": "HEAD",
+  "path": "/api/drop/agent/jobs/aaaaaaaaaaaaaaa/upload-url",
+  "allow": false
+ },
+ {
+  "method": "OPTIONS",
+  "path": "/api/drop/agent/jobs/aaaaaaaaaaaaaaa/upload-url",
+  "allow": false
+ },
+ {
+  "method": "PATCH",
+  "path": "/api/drop/agent/jobs/aaaaaaaaaaaaaaa/upload-url",
+  "allow": false
+ },
+ {
+  "method": "POST",
+  "path": "/api/drop/agent/jobs/aaaaaaaaaaaaaaa/upload-url",
+  "allow": true
+ },
+ {
+  "method": "PUT",
+  "path": "/api/drop/agent/jobs/aaaaaaaaaaaaaaa/upload-url",
+  "allow": false
+ },
+ {
+  "method": "DELETE",
+  "path": "/api/drop/agent/jobs/aaaaaaaaaaaaaaa/download-url",
+  "allow": false
+ },
+ {
+  "method": "GET",
+  "path": "/api/drop/agent/jobs/aaaaaaaaaaaaaaa/download-url",
+  "allow": false
+ },
+ {
+  "method": "HEAD",
+  "path": "/api/drop/agent/jobs/aaaaaaaaaaaaaaa/download-url",
+  "allow": false
+ },
+ {
+  "method": "OPTIONS",
+  "path": "/api/drop/agent/jobs/aaaaaaaaaaaaaaa/download-url",
+  "allow": false
+ },
+ {
+  "method": "PATCH",
+  "path": "/api/drop/agent/jobs/aaaaaaaaaaaaaaa/download-url",
+  "allow": false
+ },
+ {
+  "method": "POST",
+  "path": "/api/drop/agent/jobs/aaaaaaaaaaaaaaa/download-url",
+  "allow": true
+ },
+ {
+  "method": "PUT",
+  "path": "/api/drop/agent/jobs/aaaaaaaaaaaaaaa/download-url",
+  "allow": false
+ },
+ {
+  "method": "DELETE",
+  "path": "/api/drop/agent/jobs/aaaaaaaaaaaaaaa/result",
+  "allow": false
+ },
+ {
+  "method": "GET",
+  "path": "/api/drop/agent/jobs/aaaaaaaaaaaaaaa/result",
+  "allow": false
+ },
+ {
+  "method": "HEAD",
+  "path": "/api/drop/agent/jobs/aaaaaaaaaaaaaaa/result",
+  "allow": false
+ },
+ {
+  "method": "OPTIONS",
+  "path": "/api/drop/agent/jobs/aaaaaaaaaaaaaaa/result",
+  "allow": false
+ },
+ {
+  "method": "PATCH",
+  "path": "/api/drop/agent/jobs/aaaaaaaaaaaaaaa/result",
+  "allow": false
+ },
+ {
+  "method": "POST",
+  "path": "/api/drop/agent/jobs/aaaaaaaaaaaaaaa/result",
+  "allow": true
+ },
+ {
+  "method": "PUT",
+  "path": "/api/drop/agent/jobs/aaaaaaaaaaaaaaa/result",
+  "allow": false
+ },
+ {
+  "method": "DELETE",
   "path": "/api/drop/agent/backup-jobs",
   "allow": false
  },

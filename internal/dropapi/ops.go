@@ -91,11 +91,16 @@ var opName = regexp.MustCompile(`^[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*)*$`)
 // Later milestones add their operations here (and their handlers in
 // internal/dropserver); a test checks that both sides agree.
 var specs = []Spec{
-	{Name: "backup.list", Role: RoleUser, Read: true, Input: &MeInput{}, Summary: "View your Crew backups and schedules."},
-	{Name: "backup.configure", Role: RoleUser, MCP: true, Input: &BackupPolicyInput{}, Summary: "Enable or disable daily Crew backups."},
-	{Name: "backup.create", Role: RoleUser, MCP: true, Input: &BackupAppInput{}, Summary: "Capture a Crew workspace backup."},
-	{Name: "backup.restore", Role: RoleUser, MCP: true, Input: &BackupRestoreInput{}, Summary: "Restore a backup into its original or a new Crew app."},
-	{Name: "backup.delete", Role: RoleUser, Input: &BackupDeleteInput{}, Summary: "Permanently delete a Crew backup."},
+	{Name: "backup.list", Role: RoleUser, Read: true, Input: &MeInput{}, Summary: "View your app backups and backup schedules."},
+	{Name: "backup.configure", Role: RoleUser, MCP: true, Input: &BackupPolicyInput{}, Summary: "Enable, disable or schedule backups for a supported app."},
+	{Name: "backup.create", Role: RoleUser, MCP: true, Input: &BackupAppInput{}, Summary: "Capture a backup of a supported app."},
+	{Name: "backup.restore", Role: RoleUser, MCP: true, Input: &BackupRestoreInput{}, Summary: "Restore a backup into its original or a new app."},
+	{Name: "backup.delete", Role: RoleUser, Input: &BackupDeleteInput{}, Summary: "Permanently delete a backup."},
+	{Name: "schedule.list", Role: RoleUser, Read: true, Input: &ScheduleListInput{}, Summary: "List cron webhook schedules and recent runs for your apps."},
+	{Name: "schedule.create", Role: RoleUser, MCP: true, Input: &ScheduleCreateInput{}, Summary: "Create a cron webhook schedule for an app."},
+	{Name: "schedule.update", Role: RoleUser, MCP: true, Input: &ScheduleUpdateInput{}, Summary: "Update a cron webhook schedule's expression, timezone, parameters or state."},
+	{Name: "schedule.delete", Role: RoleUser, MCP: true, Input: &ScheduleDeleteInput{}, Summary: "Delete a cron webhook schedule."},
+	{Name: "schedule.run", Role: RoleUser, MCP: true, Input: &ScheduleRunInput{}, Summary: "Trigger a cron webhook schedule immediately."},
 	{Name: "identity.authorize", Role: RoleUser, Input: &IdentityAuthorizeInput{}, OnceResult: true, Summary: "Authorize sign-in to an official workspace you own."},
 	{Name: "catalog.list", Role: RoleUser, Input: &CatalogListInput{}, Read: true, Summary: "List current official app releases."},
 	{Name: "catalog.apps", Role: RoleUser, Input: &CatalogAppsInput{}, Read: true, Summary: "Search and paginate catalog apps with status and install summary."},

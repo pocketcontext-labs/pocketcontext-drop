@@ -63,6 +63,7 @@ func Hooks() appserver.Hooks {
 			var workers sync.WaitGroup
 			workers.Go(func() { runRetention(ctx, app) })
 			workers.Go(func() { runBackupMaintenance(ctx, app) })
+			workers.Go(func() { runScheduleMaintenance(ctx, app) })
 			workers.Go(func() { runAppCleanup(ctx, app) })
 			workers.Go(func() { runSecretCleanup(ctx, app) })
 			workers.Go(func() { runUploadLinkPruning(ctx, app) })

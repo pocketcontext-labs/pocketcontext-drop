@@ -165,7 +165,11 @@ func serveServices(a *args, listenAddr string, getenv func(string) string) (drop
 		}
 	}
 	if stores.Fake {
-		s.Backups, err = awsx.NewDirBlobStore(filepath.Join(a.flags["fake-aws"], "backups"))
+		var dirStore *awsx.DirBlobStore
+		dirStore, err = awsx.NewDirBlobStore(filepath.Join(a.flags["fake-aws"], "backups"))
+		if err == nil {
+			s.Backups, err = awsx.StartPresignedFakeBackupStore(dirStore)
+		}
 	} else if bucket := getenv("DROP_BACKUP_BUCKET"); bucket != "" {
 		if bucket == getenv(awsx.EnvBucket) || bucket == s.CrewReplicaBucket {
 			return s, fail(2, "DROP_BACKUP_BUCKET must be a dedicated control-plane bucket")

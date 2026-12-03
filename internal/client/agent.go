@@ -17,7 +17,7 @@ import (
 // agentValueFlags are the options of `drop agent`; each overrides its
 // DROP_AGENT_* variable (docs/agent.md).
 var agentValueFlags = []string{"server", "host", "node", "secret-file", "desired", "reported", "artifacts", "state-dir",
-	"allowed-host-suffix", "ssm-prefix", "fake-aws", "input", "previous", "socket"}
+	"allowed-host-suffix", "ssm-prefix", "fake-aws", "input", "previous", "socket", "guest-control-socket"}
 
 // exitRefused is the exit code of `drop agent run|check|render` when
 // desired.json holds something only the operator can fix (entries Drop did

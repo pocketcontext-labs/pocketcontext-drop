@@ -33,9 +33,9 @@ import (
 // expected once they are: TestMCPWriteOpsFollowTicket then asks for MCP: true
 // on their specs.
 var (
-	ticketUserWrites  = []string{"backup.configure", "backup.create", "backup.restore", "app.delete", "catalog.install", "app.resize", "app.upgrade", "app.set", "app.start", "app.stop", "secret.set", "secret.delete"}
+	ticketUserWrites  = []string{"backup.configure", "backup.create", "backup.restore", "schedule.create", "schedule.update", "schedule.delete", "schedule.run", "app.delete", "catalog.install", "app.resize", "app.upgrade", "app.set", "app.start", "app.stop", "secret.set", "secret.delete"}
 	ticketAdminWrites = []string{"app.delete", "invite.create", "invite.revoke", "user.set", "node.create", "node.rotate_secret", "node.set_state", "placement.set", "placement.clear"}
-	ticketUserReads   = []string{"me", "apps", "app", "releases", "secrets", "status", "usage", "events", "backups", "catalog"} // usage: owner decision 6 of S3 metering (Phase 1)
+	ticketUserReads   = []string{"me", "apps", "app", "releases", "secrets", "status", "usage", "events", "backups", "schedules", "catalog"} // usage: owner decision 6 of S3 metering (Phase 1)
 	ticketAdminReads  = []string{"users", "invites", "nodes"}
 )
 
@@ -332,7 +332,7 @@ func TestMCPWriteOpsFollowTicket(t *testing.T) {
 	for _, r := range dropReadsFor(dropapi.RoleAdmin) {
 		admin2 = append(admin2, r.What)
 	}
-	if !slices.Equal(user2, []string{"me", "apps", "app", "status", "backups", "catalog"}) || !slices.Equal(admin2, append(append([]string(nil), ticketUserReads...), ticketAdminReads...)) {
+	if !slices.Equal(user2, []string{"me", "apps", "app", "status", "backups", "schedules", "catalog"}) || !slices.Equal(admin2, append(append([]string(nil), ticketUserReads...), ticketAdminReads...)) {
 		t.Errorf("what values %v / %v", user2, admin2)
 	}
 }
@@ -872,7 +872,7 @@ func TestOfficialUserAppControls(t *testing.T) {
 	h := hostedMCP(t)
 	_, session := h.User("catalog-user@example.test", "user")
 	bearer := h.OAuthToken(session)
-	if names := mcpWriteNames(dropapi.RoleUser); !slices.Equal(names, []string{"catalog.install", "app.delete", "backup.configure", "backup.create", "backup.restore"}) {
+	if names := mcpWriteNames(dropapi.RoleUser); !slices.Equal(names, []string{"catalog.install", "app.delete", "backup.configure", "backup.create", "backup.restore", "schedule.create", "schedule.update", "schedule.delete", "schedule.run"}) {
 		t.Fatalf("official user writes: %v", names)
 	}
 	for _, op := range []string{"app.resize", "app.upgrade"} {

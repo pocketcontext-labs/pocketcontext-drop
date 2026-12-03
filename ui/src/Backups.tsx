@@ -21,10 +21,16 @@ interface Backup {
   microcredits_per_gib_month?: number;
   ready_at?: number;
 }
+interface BackupPolicy {
+  app: string;
+  next_at: number;
+  cron_expr?: string;
+  timezone?: string;
+}
 interface BackupList {
   eligible_apps: Workspace[];
   backups: Backup[];
-  policies: { app: string; next_at: number }[];
+  policies: BackupPolicy[];
   jobs: {
     id: string;
     backup: string;
@@ -51,9 +57,9 @@ const message = (error: unknown) =>
 function failureReason(code?: string) {
   switch (code) {
     case "archive_too_large":
-      return "Archive exceeds the 90 MiB backup limit.";
+      return "Archive exceeds the app backup size limit.";
     case "guest_rejected":
-      return "Crew could not complete the operation.";
+      return "The app could not complete the operation.";
     case "target_unavailable":
       return "The app was unavailable.";
     default:
@@ -101,6 +107,12 @@ function useBackups() {
   return { data, error, refresh };
 }
 
+const BACKUP_PRESETS = [
+  { label: "Daily at 03:00", expr: "0 3 * * *" },
+  { label: "Every 6 hours", expr: "0 */6 * * *" },
+  { label: "Weekly (Sunday 03:00)", expr: "0 3 * * 0" },
+];
+
 function BackupToggle({
   app,
   data,
@@ -112,10 +124,18 @@ function BackupToggle({
 }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const [saved, setSaved] = useState("");
   const policy = data.policies.find((p) => p.app === app);
+  const [cronExpr, setCronExpr] = useState(policy?.cron_expr || "0 3 * * *");
+  const [timezone, setTimezone] = useState(policy?.timezone || "UTC");
+  useEffect(() => {
+    if (policy?.cron_expr) setCronExpr(policy.cron_expr);
+    if (policy?.timezone) setTimezone(policy.timezone);
+  }, [policy?.cron_expr, policy?.timezone]);
   async function change(enabled: boolean) {
     setBusy(true);
     setError("");
+    setSaved("");
     try {
       await op("backup.configure", { app, enabled });
       await refresh();
@@ -125,6 +145,29 @@ function BackupToggle({
       setBusy(false);
     }
   }
+  async function saveSchedule(event: React.FormEvent) {
+    event.preventDefault();
+    setBusy(true);
+    setError("");
+    setSaved("");
+    try {
+      await op("backup.configure", {
+        app,
+        enabled: true,
+        cron_expr: cronExpr.trim(),
+        timezone: timezone.trim() || "UTC",
+      });
+      await refresh();
+      setSaved("Backup schedule saved.");
+    } catch (e) {
+      setError(message(e));
+    } finally {
+      setBusy(false);
+    }
+  }
+  const presetValue = BACKUP_PRESETS.some((p) => p.expr === cronExpr.trim())
+    ? cronExpr.trim()
+    : "custom";
   return (
     <>
       <label className="backup-toggle">
@@ -144,13 +187,63 @@ function BackupToggle({
         GiB-month.
       </p>
       {policy && (
-        <p className="quiet">Next scheduled backup · {date(policy.next_at)}</p>
+        <>
+          <p className="quiet">
+            Next scheduled backup · {date(policy.next_at)}
+            {policy.cron_expr
+              ? ` · ${policy.cron_expr} (${policy.timezone || "UTC"})`
+              : ""}
+          </p>
+          <form className="backup-schedule-form" onSubmit={(e) => void saveSchedule(e)}>
+            <label>
+              Schedule preset
+              <select
+                value={presetValue}
+                disabled={busy}
+                onChange={(e) => {
+                  if (e.target.value !== "custom") setCronExpr(e.target.value);
+                }}
+              >
+                {BACKUP_PRESETS.map((p) => (
+                  <option key={p.expr} value={p.expr}>
+                    {p.label}
+                  </option>
+                ))}
+                <option value="custom">Custom cron</option>
+              </select>
+            </label>
+            <label>
+              Cron expression
+              <input
+                value={cronExpr}
+                disabled={busy}
+                onChange={(e) => setCronExpr(e.target.value)}
+                placeholder="0 3 * * *"
+                required
+              />
+            </label>
+            <label>
+              Timezone
+              <input
+                value={timezone}
+                disabled={busy}
+                onChange={(e) => setTimezone(e.target.value)}
+                placeholder="UTC"
+                required
+              />
+            </label>
+            <button type="submit" className="secondary" disabled={busy}>
+              Save schedule
+            </button>
+          </form>
+        </>
       )}
       {data.pricing.available_microcredits <= 0 && (
         <p>
           <a href="#/credits">Add credits</a> to create backups.
         </p>
       )}
+      {saved && <p role="status">{saved}</p>}
       {error && <p role="alert">{error}</p>}
     </>
   );
@@ -178,7 +271,10 @@ async function download(backup: Backup) {
   const res = await fetch(
     `/api/drop/backups/${encodeURIComponent(backup.id)}/download`,
     {
-      headers: { Authorization: `Bearer ${pb.authStore.token}` },
+      headers: {
+        Authorization: `Bearer ${pb.authStore.token}`,
+        Accept: "application/json, application/zip",
+      },
       credentials: "same-origin",
       redirect: "error",
     },
@@ -187,13 +283,29 @@ async function download(backup: Backup) {
     throw new Error(
       "The backup could not be downloaded. Refresh and try again.",
     );
+  const contentType = res.headers.get("content-type") || "";
+  if (contentType.includes("application/json")) {
+    const signed = (await res.json()) as { url?: string; filename?: string };
+    if (!owner || pb.authStore.record?.id !== owner)
+      throw new Error("Sign in again to download your backup.");
+    if (!signed.url)
+      throw new Error("The backup download link was invalid. Refresh and try again.");
+    const link = document.createElement("a");
+    link.href = signed.url;
+    link.rel = "noreferrer";
+    link.download = signed.filename || `backup-${backup.id}.zip`;
+    document.body.append(link);
+    link.click();
+    link.remove();
+    return;
+  }
   const blob = await res.blob();
   if (!owner || pb.authStore.record?.id !== owner)
     throw new Error("Sign in again to download your backup.");
   const url = URL.createObjectURL(blob);
   const link = document.createElement("a");
   link.href = url;
-  link.download = `crew-backup-${backup.id}.zip`;
+  link.download = `backup-${backup.id}.zip`;
   document.body.append(link);
   link.click();
   link.remove();
@@ -496,8 +608,8 @@ export default function Backups({ initialApp = "" }: { initialApp?: string }) {
               </>
             ) : (
               <p>
-                Backups are available for Crew apps running a release with
-                backup support.
+                Backups are available for apps running a release with backup
+                support.
               </p>
             )}
           </section>
@@ -596,7 +708,7 @@ export default function Backups({ initialApp = "" }: { initialApp?: string }) {
                   <div className="backup-record" key={j.id}>
                     <span>
                       {data.backups.find((b) => b.id === j.backup)?.name ||
-                        "Crew backup"}{" "}
+                        "App backup"}{" "}
                       · {j.state} {failureReason(j.error)}
                     </span>
                     <a href={appHash(j.app)}>View destination app</a>

@@ -93,6 +93,22 @@
 .app-backup-setting h3 {
   margin: 0 0 0.6rem;
 }
+.backup-schedule-form {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 0.6rem;
+  margin-top: 0.75rem;
+  max-width: 32rem;
+}
+.backup-schedule-form > button {
+  justify-self: start;
+}
+.schedule-runs {
+  margin-top: 0.75rem;
+}
+.schedule-runs h4 {
+  margin: 0 0 0.35rem;
+}
 .backup-dialog {
   width: min(34rem, calc(100% - 2rem));
   box-sizing: border-box;

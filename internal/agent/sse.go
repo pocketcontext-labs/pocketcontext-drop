@@ -17,6 +17,7 @@ import (
 type Wake struct {
 	Connected bool
 	Seq       int64
+	JobSeq    int64
 }
 
 // Realtime keeps a server-sent event stream on /api/realtime subscribed to
@@ -117,10 +118,11 @@ func (r *Realtime) stream(ctx context.Context, wakes chan<- Wake) error {
 				var msg struct {
 					Record struct {
 						DesiredSeq int64 `json:"desired_seq"`
+						JobSeq     int64 `json:"job_seq"`
 					} `json:"record"`
 				}
 				if json.Unmarshal([]byte(payload), &msg) == nil {
-					send(ctx, wakes, Wake{Seq: msg.Record.DesiredSeq})
+					send(ctx, wakes, Wake{Seq: msg.Record.DesiredSeq, JobSeq: msg.Record.JobSeq})
 				}
 			}
 		}
