@@ -19,13 +19,29 @@ export function appOpenURL(app: App): string {
   return url;
 }
 
+export type AddressStatusChip = {
+  label: string;
+  tone: "pending" | "serving" | "failed";
+};
+
 /** A user can follow or copy the assigned address before their app finishes starting. */
-export default function AppAddress({ hostname }: { hostname?: string }) {
+export default function AppAddress({
+  hostname,
+  statusChip,
+}: {
+  hostname?: string;
+  statusChip?: AddressStatusChip;
+}) {
   const url = appURL(hostname);
   if (!url) return null;
   return (
-    <span className="app-address">
+    <span className="app-address" data-route-tone={statusChip?.tone}>
       <a href={url} target="_blank" rel="noreferrer">{url}</a>
+      {statusChip && (
+        <span className={`route-chip route-chip-${statusChip.tone}`}>
+          {statusChip.label}
+        </span>
+      )}
       <CopyButton icon key={url} text={url} label="Copy app URL" />
     </span>
   );

@@ -488,8 +488,22 @@ function uploadRelease(
   });
 }
 
+export interface EventEntry {
+  id: string;
+  action: string;
+  actor: string;
+  actor_email: string;
+  app: string;
+  subject_user: string;
+  detail: Record<string, unknown>;
+  created: string;
+}
+
 async function appStatus(app: string, verifyUrl = false): Promise<AppStatus> {
   return op("status", { app, ...(verifyUrl && { verify_url: true }) });
+}
+async function listEvents(app: string, limit = 30): Promise<{ events: EventEntry[]; has_more: boolean }> {
+  return op("event.list", { app, limit });
 }
 async function listNodes(): Promise<DropNode[]> {
   return (await op<{ nodes: DropNode[] }>("node.list", { limit: 500 })).nodes;
@@ -614,6 +628,7 @@ export const dropApi = {
   listReleases,
   uploadRelease,
   appStatus,
+  listEvents,
   listNodes,
   createNode,
   rotateNodeSecret,

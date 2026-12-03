@@ -4,6 +4,7 @@ import HelpTip from "./HelpTip";
 import { useEffect, useState } from "react";
 import { op, type App } from "./dropApi";
 import { message } from "./errors";
+import { markDeploymentStarted, RuntimeSpinner } from "./RuntimeState";
 import { appHash } from "./routes";
 
 export { OfficialReleases } from "./AdminReleases";
@@ -153,6 +154,10 @@ export function CreateWorkspace({ catalog, loadError, releaseSelection = true, p
                     ...(releaseSelection && { multiplier: size, sha256: selected.sha256 }),
                     ...(releaseSelection && release?.archived && { allow_archived: true }),
                   }, key);
+              markDeploymentStarted(r.app.id, {
+                deploymentId: r.app.deployment_id,
+                startedAt: Date.now(),
+              });
               location.hash = appHash(r.app.id);
             } catch (err) {
               setError(message(err));
@@ -230,8 +235,15 @@ export function CreateWorkspace({ catalog, loadError, releaseSelection = true, p
             }}
           />}
           <div className={privateBuild ? "private-create-footer" : "row"}>
-            <button className="primary" disabled={busy || !selected}>
-              Create app
+            <button className="primary create-submit-btn" disabled={busy || !selected}>
+              {busy ? (
+                <>
+                  <RuntimeSpinner />
+                  <span>Creating app…</span>
+                </>
+              ) : (
+                "Create app"
+              )}
             </button>
             {privateBuild ? <a href="#/apps">Cancel</a> : <button
               type="button"

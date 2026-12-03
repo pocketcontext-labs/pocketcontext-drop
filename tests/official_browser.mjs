@@ -244,6 +244,17 @@ try {
     assert.equal(await page.getByText(/^Installed ·/).count(), 0);
     await page.getByText("Deletion is available after deployment finishes.").waitFor();
     assert.equal(await remove.isDisabled(), true);
+    // Open app must not be clickable while deploying, and live progress must be visible.
+    const openLocked = page.getByRole("button", { name: /^Open app/ });
+    assert.equal(await openLocked.isDisabled(), true);
+    assert.equal(await page.getByRole("link", { name: /^Open app/ }).count(), 0);
+    await page.getByRole("progressbar", { name: "Deployment progress" }).waitFor();
+    if (mobile) {
+      const deployFits = await page.evaluate(
+        () => document.documentElement.scrollWidth <= innerWidth,
+      );
+      assert.equal(deployFits, true, "Deploying workspace card must fit mobile viewport without overflow");
+    }
     const app = result.result.app;
     const reported = await page.request.post(origin + "/api/drop/agent/report", {
       headers: { Authorization: fixture.nodeToken },
@@ -253,6 +264,7 @@ try {
       }] },
     });
     assert.equal(reported.status(), 200, await reported.text());
+    await page.getByRole("link", { name: /^Open app/ }).waitFor();
     await remove.click();
     const slider = page.getByRole("slider");
     await page.locator("[role=slider][aria-disabled=false]").waitFor();

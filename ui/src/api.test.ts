@@ -8,6 +8,7 @@ import {
   validName,
   validSlug,
   watchApps,
+  watchAppRuntime,
 } from "./api";
 
 const user = { id: "user00000000001", collectionId: "_pb_users_auth_", collectionName: "users" };
@@ -97,6 +98,32 @@ describe("writes", () => {
     expect(notify).toHaveBeenCalledTimes(1);
     stop();
     expect(unsubscribe).toHaveBeenCalled();
+  });
+  it("subscribes to app runtime realtime topics and ignores events after sign-out", async () => {
+    vi.stubGlobal("EventSource", class {});
+    try {
+      const handlers: Array<() => void> = [];
+      const unsubscribe = vi.fn().mockResolvedValue(undefined);
+      const subscribe = vi.fn(async (_topic: string, callback: () => void) => {
+        handlers.push(callback);
+        return unsubscribe;
+      });
+      const collection = vi.spyOn(pb, "collection").mockReturnValue({ subscribe } as never);
+      const notify = vi.fn();
+      const stop = await watchAppRuntime("app000000000001", notify);
+      expect(collection).toHaveBeenCalledWith("node_reports");
+      expect(collection).toHaveBeenCalledWith("events");
+      expect(collection).toHaveBeenCalledWith("apps");
+      handlers[0]?.();
+      expect(notify).toHaveBeenCalledWith("report");
+      logout();
+      handlers[0]?.();
+      expect(notify).toHaveBeenCalledTimes(1);
+      stop();
+      expect(unsubscribe).toHaveBeenCalledTimes(3);
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 });
 

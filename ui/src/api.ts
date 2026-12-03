@@ -141,6 +141,62 @@ export async function watchApps(notify: (deletedApp?: string) => void): Promise<
   }
 }
 
+export type RuntimeRealtimeSource = "report" | "event" | "app";
+
+/**
+ * Subscribe to real-time updates for one app's deployment lifecycle via
+ * PocketBase SSE (node_reports, events, and the app record itself).
+ */
+export async function watchAppRuntime(
+  appId: string,
+  notify: (source: RuntimeRealtimeSource) => void,
+): Promise<() => void> {
+  if (
+    !pb.authStore.isValid ||
+    typeof EventSource === "undefined" ||
+    !/^[a-z0-9]{15}$/.test(appId)
+  ) {
+    return () => {};
+  }
+  const generation = sessionGeneration;
+  const emit = (source: RuntimeRealtimeSource) => {
+    if (generation === sessionGeneration) notify(source);
+  };
+  const filter = `app = "${appId}"`;
+  const stops: Array<() => Promise<void>> = [];
+  const subscribeSafe = async (
+    collection: string,
+    topic: string,
+    source: RuntimeRealtimeSource,
+    options?: { filter: string },
+  ) => {
+    try {
+      const stop = await pb.collection(collection).subscribe(
+        topic,
+        () => emit(source),
+        options,
+      );
+      stops.push(stop);
+    } catch {
+      // Individual topics may be unavailable in tests or during reconnect;
+      // the status hook keeps a fallback poll running.
+    }
+  };
+  await Promise.all([
+    subscribeSafe("node_reports", "*", "report", { filter }),
+    subscribeSafe("events", "*", "event", { filter }),
+    subscribeSafe("apps", appId, "app"),
+  ]);
+  if (stops.length === 0) {
+    throw new Error("Realtime subscription unavailable");
+  }
+  return () => {
+    for (const stop of stops) {
+      void stop().catch(() => {});
+    }
+  };
+}
+
 let pendingSignIn: { cancel: (message?: string) => void } | null = null;
 /**
  * Run one sign-in exchange on an isolated client, then save its result only if
@@ -365,6 +421,7 @@ export const api = {
   loginEmail,
   loginEmailCode,
   watchApps,
+  watchAppRuntime,
   connection,
   connectedApps,
   revokeConnectedApp,

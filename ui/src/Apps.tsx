@@ -1,5 +1,12 @@
-import {productName} from "./Catalog";
-import RuntimeState from "./RuntimeState";
+import { productName } from "./Catalog";
+import { MiniCellBar } from "./DeploymentProgress";
+import {
+  deploymentInProgress,
+  openAppUnavailableReason,
+  readDeploymentStarted,
+  RuntimeBadge,
+  useRuntimeStatus,
+} from "./RuntimeState";
 import OpenArrow from "./OpenArrow";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api } from "./api";
@@ -39,37 +46,114 @@ function CreateAppAction({ developer }: { developer: boolean }) {
     return () => document.removeEventListener("pointerdown", dismiss);
   }, [open]);
 
-  return <div className="dashboard-create-actions" ref={group}
-    onBlur={event => { if (!event.currentTarget.contains(event.relatedTarget)) setOpen(false); }}
-    onKeyDown={event => {
-      if (open && event.key === "Escape") {
-        setOpen(false);
-        toggle.current?.focus();
-      }
-    }}>
-    <a className="button primary" href={viewHashes.catalog}>
-      Create app
-    </a>
-    {developer && <>
-      <button className="button primary create-toggle" type="button" ref={toggle}
-        aria-label="More app creation options" aria-expanded={open} aria-controls="create-options"
-        onClick={() => setOpen(!open)}>
-        <svg aria-hidden="true" width="16" height="16" viewBox="0 0 16 16">
-          <path d="m4 6 4 4 4-4" fill="none" stroke="currentColor" strokeWidth="2" />
-        </svg>
-      </button>
-      <div id="create-options" hidden={!open}>
-        <a href={viewHashes["custom-new"]}>Create custom app</a>
+  return (
+    <div
+      className="dashboard-create-actions"
+      ref={group}
+      onBlur={(event) => {
+        if (!event.currentTarget.contains(event.relatedTarget)) setOpen(false);
+      }}
+      onKeyDown={(event) => {
+        if (open && event.key === "Escape") {
+          setOpen(false);
+          toggle.current?.focus();
+        }
+      }}
+    >
+      <a className="button primary" href={viewHashes.catalog}>
+        Create app
+      </a>
+      {developer && (
+        <>
+          <button
+            className="button primary create-toggle"
+            type="button"
+            ref={toggle}
+            aria-label="More app creation options"
+            aria-expanded={open}
+            aria-controls="create-options"
+            onClick={() => setOpen(!open)}
+          >
+            <svg aria-hidden="true" width="16" height="16" viewBox="0 0 16 16">
+              <path d="m4 6 4 4 4-4" fill="none" stroke="currentColor" strokeWidth="2" />
+            </svg>
+          </button>
+          <div id="create-options" hidden={!open}>
+            <a href={viewHashes["custom-new"]}>Create custom app</a>
+          </div>
+        </>
+      )}
+    </div>
+  );
+}
+
+function AppRow({ app, developer }: { app: App; developer: boolean }) {
+  const status = useRuntimeStatus(app.archived ? "" : app.id, app.deployment_id);
+  const url = appURL(app.hostname);
+  const product = app.product || (app.developer_private && app.executable_name);
+  const deploying = !app.archived && Boolean(status && deploymentInProgress(status));
+  const openUnavailable = app.archived
+    ? ""
+    : openAppUnavailableReason(status, app, Boolean(readDeploymentStarted(app.id)));
+
+  return (
+    <li className="dashboard-row">
+      <div>
+        <div className="dashboard-identity">
+          <a className="dashboard-title" href={appHash(app.id)}>
+            {app.name}
+          </a>
+          <code className="slug">{app.slug}</code>
+        </div>
+        <div className="dashboard-meta">
+          {app.archived ? (
+            <span className="dashboard-state">Archived</span>
+          ) : (
+            <RuntimeBadge status={status} />
+          )}
+          {developer && (app.product || app.private_tiered) && (
+            <span className="dashboard-tier">{app.memory_mib / 256}×</span>
+          )}
+          {product && <span>{productName(product)}</span>}
+          {app.developer_private && <span className="dashboard-tier">Custom</span>}
+          {!product && app.kind === "crew" && <span>Crew · {app.crew_owner_email}</span>}
+          <time dateTime={app.created.replace(" ", "T")}>{formatDate(app.created)}</time>
+        </div>
       </div>
-    </>}
-  </div>;
+      {url && (
+        <div className="dashboard-actions">
+          {deploying && <MiniCellBar status={status} />}
+          <CopyButton text={url} icon label="Copy app URL" />
+          {openUnavailable ? (
+            <span className="open-app-wrap is-locked">
+              <button
+                type="button"
+                className="button secondary open-app-locked"
+                disabled
+                aria-disabled="true"
+              >
+                Open <OpenArrow />
+              </button>
+              <span className="open-app-tooltip" role="tooltip">
+                {openUnavailable}
+              </span>
+            </span>
+          ) : (
+            <a className="button secondary" href={appOpenURL(app)} target="_blank" rel="noreferrer">
+              Open <OpenArrow />
+            </a>
+          )}
+        </div>
+      )}
+    </li>
+  );
 }
 
 export default function Apps({ developer = false }: { developer?: boolean }) {
   const [apps, setApps] = useState<App[] | null>(null);
   const [error, setError] = useState("");
-  const [commitURL,setCommitURL]=useState("");
-  const [submission,setSubmission]=useState("");
+  const [commitURL, setCommitURL] = useState("");
+  const [submission, setSubmission] = useState("");
   const mounted = useRef(true);
   const reads = useRef(0);
   const load = useCallback(async () => {
@@ -107,14 +191,33 @@ export default function Apps({ developer = false }: { developer?: boolean }) {
         <h2 id="apps-title">Your apps</h2>
         <CreateAppAction developer={developer} />
       </div>
-      {developer && <form onSubmit={async e => {
-        e.preventDefault();
-        try { await op("developer.submit",{commit_url:commitURL.trim()});setSubmission("Submitted for catalog review.");setError(""); }
-        catch(err){setError(message(err));setSubmission("");}
-      }}>
-        <label>GitHub commit URL <input type="url" required value={commitURL} onChange={e=>setCommitURL(e.target.value)}/></label>
-        <button>Submit for catalog review</button><span role="status">{submission}</span>
-      </form>}
+      {developer && (
+        <form
+          onSubmit={async (e) => {
+            e.preventDefault();
+            try {
+              await op("developer.submit", { commit_url: commitURL.trim() });
+              setSubmission("Submitted for catalog review.");
+              setError("");
+            } catch (err) {
+              setError(message(err));
+              setSubmission("");
+            }
+          }}
+        >
+          <label>
+            GitHub commit URL{" "}
+            <input
+              type="url"
+              required
+              value={commitURL}
+              onChange={(e) => setCommitURL(e.target.value)}
+            />
+          </label>
+          <button>Submit for catalog review</button>
+          <span role="status">{submission}</span>
+        </form>
+      )}
       {error && (
         <p role="alert" className="error">
           {error}
@@ -126,31 +229,9 @@ export default function Apps({ developer = false }: { developer?: boolean }) {
         <p className="empty">No apps yet.</p>
       ) : (
         <ol className="apps" aria-label="Apps, newest first">
-          {apps.map((app) => {
-            const url = appURL(app.hostname);
-            const product = app.product || (app.developer_private && app.executable_name);
-            return <li className="dashboard-row" key={app.id}>
-              <div>
-                <div className="dashboard-identity">
-                  <a className="dashboard-title" href={appHash(app.id)}>{app.name}</a>
-                  <code className="slug">{app.slug}</code>
-                </div>
-                <div className="dashboard-meta">
-                  {app.archived ? <span className="dashboard-state">Archived</span> :
-                    <RuntimeState id={app.id} />}
-                  {developer && (app.product || app.private_tiered) && <span className="dashboard-tier">{app.memory_mib / 256}×</span>}
-                  {product && <span>{productName(product)}</span>}
-                  {app.developer_private && <span className="dashboard-tier">Custom</span>}
-                  {!product && app.kind === "crew" && <span>Crew · {app.crew_owner_email}</span>}
-                  <time dateTime={app.created.replace(" ", "T")}>{formatDate(app.created)}</time>
-                </div>
-              </div>
-              {url && <div className="dashboard-actions">
-                <CopyButton text={url} icon label="Copy app URL" />
-                <a className="button secondary" href={appOpenURL(app)} target="_blank" rel="noreferrer">Open <OpenArrow /></a>
-              </div>}
-            </li>;
-          })}
+          {apps.map((app) => (
+            <AppRow key={app.id} app={app} developer={developer} />
+          ))}
         </ol>
       )}
     </section>
