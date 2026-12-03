@@ -179,10 +179,10 @@ try {
         });
       });
       await longBackups.goto(origin + "/#/backups");
-      await longBackups.locator(".backup-panel select").waitFor();
+      await longBackups.locator(".backups-page select").waitFor();
       const layout = await longBackups.evaluate(() => {
         const panel = document.querySelector(".backup-panel");
-        const select = document.querySelector(".backup-panel select");
+        const select = document.querySelector(".backups-page select");
         const record = document.querySelector(".backup-record");
         const app = document.querySelector(".app");
         const selStyle = getComputedStyle(select);
@@ -194,9 +194,8 @@ try {
           panelOverflowX: getComputedStyle(panel).overflowX,
           selectOverflowX: selStyle.overflowX,
           selectTextOverflow: selStyle.textOverflow,
-          selectInsidePanel:
-            select.getBoundingClientRect().right <=
-            panel.getBoundingClientRect().right + 0.5,
+          selectInsideViewport:
+            select.getBoundingClientRect().right <= innerWidth + 0.5,
           panelInsideViewport:
             panel.getBoundingClientRect().right <= innerWidth + 0.5,
           recordInsideViewport:
@@ -213,7 +212,7 @@ try {
         JSON.stringify(layout),
       );
       assert.equal(layout.selectTextOverflow, "ellipsis", JSON.stringify(layout));
-      assert.equal(layout.selectInsidePanel, true, JSON.stringify(layout));
+      assert.equal(layout.selectInsideViewport, true, JSON.stringify(layout));
       assert.equal(layout.panelInsideViewport, true, JSON.stringify(layout));
       assert.equal(layout.recordInsideViewport, true, JSON.stringify(layout));
       await longBackups.context().close();

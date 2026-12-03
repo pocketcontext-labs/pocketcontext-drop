@@ -22,12 +22,17 @@
   align-items: center;
   gap: 0.65rem;
   flex-wrap: wrap;
+  min-width: 0;
+  max-width: 100%;
 }
 .backups-header-controls select {
   width: auto;
-  min-width: 14rem;
+  min-width: 0;
   max-width: 100%;
   font-weight: 600;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
 }
 .backup-panel,
 .backup-restore-form,
