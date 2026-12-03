@@ -207,7 +207,7 @@ function Workspace({
           {!me.admin && (
             <a href={viewHashes.backups} aria-current={view === "backups" ? "page" : undefined}><NavIcon path="M3 4h18v4H3z M5 8v12h14V8 M10 12h4" />Backups</a>
           )}
-          {!me.admin && (
+          {!mobile && !me.admin && (
             <a href={viewHashes.schedules} aria-current={view === "schedules" ? "page" : undefined}><NavIcon path="M12 6v6l4 2 M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0z" />Schedules</a>
           )}
           {!mobile && !me.admin && <a
@@ -216,10 +216,17 @@ function Workspace({
           >
             <NavIcon path="M8 8H5v4a7 7 0 0 0 14 0V8h-3 M9 4v5 M15 4v5 M12 19v3" />Connect
           </a>}
-          <button className="mobile-more" type="button" aria-haspopup="dialog" aria-controls="mobile-account" onClick={() => {
-            moreSheet.current?.showModal();
-            moreSheet.current?.querySelector<HTMLElement>("#more-title")?.focus();
-          }}>
+          <button
+            className="mobile-more"
+            type="button"
+            aria-haspopup="dialog"
+            aria-controls="mobile-account"
+            aria-current={mobile && (view === "schedules" || view === "connect") ? "page" : undefined}
+            onClick={() => {
+              moreSheet.current?.showModal();
+              moreSheet.current?.querySelector<HTMLElement>("#more-title")?.focus();
+            }}
+          >
             <svg aria-hidden="true" viewBox="0 0 24 24" width="20" height="20" fill="currentColor">
               <circle cx="4" cy="12" r="2" /><circle cx="12" cy="12" r="2" /><circle cx="20" cy="12" r="2" />
             </svg>
@@ -233,6 +240,7 @@ function Workspace({
               <h2 id="more-title" tabIndex={-1}>More</h2>
               <button type="button" className="primary" onClick={() => moreSheet.current?.close()}>Done</button>
             </div>
+            {!me.admin && <a href={viewHashes.schedules} aria-current={view === "schedules" ? "page" : undefined} onClick={() => moreSheet.current?.close()}>Schedules</a>}
             {!me.admin && <a href={viewHashes.connect} aria-current={view === "connect" ? "page" : undefined} onClick={() => moreSheet.current?.close()}>Connect an assistant</a>}
             <button className="secondary" type="button" onClick={() => api.logout()}>Sign out</button>
             {email && <p>{email}</p>}
