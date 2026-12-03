@@ -48,13 +48,13 @@ export function CronSchedulePicker({
         { id: "every6h", label: "Every 6 hours" },
         { id: "daily", label: "Daily" },
         { id: "weekly", label: "Weekly" },
-        { id: "custom", label: "Custom cron" },
+        { id: "custom", label: "Custom" },
       ]
     : [
         { id: "daily", label: "Daily" },
         { id: "every6h", label: "Every 6 hours" },
         { id: "weekly", label: "Weekly" },
-        { id: "custom", label: "Custom cron" },
+        { id: "custom", label: "Custom" },
       ];
 
   function selectMode(nextMode: CadenceMode) {
@@ -108,7 +108,7 @@ export function CronSchedulePicker({
     <div className="cron-picker">
       <div className="cron-field">
         <span className="cron-label" id={`${idPrefix}-cadence-label`}>
-          Cadence
+          Repeat
         </span>
         <div
           className="cron-segmented"
@@ -150,7 +150,7 @@ export function CronSchedulePicker({
 
         {(mode === "daily" || mode === "weekly") && (
           <label className="cron-field">
-            Time of day
+            Time
             <input
               type="time"
               value={timeValue}
@@ -228,14 +228,16 @@ export function CronSchedulePicker({
         {preview.valid ? (
           <>
             <div className="cron-runs">
-              <strong className="cron-runs-title">Next 3 runs</strong>
+              <strong className="cron-runs-title">Next runs</strong>
               {preview.runs.map((d) => (
                 <span className="cron-run-chip" key={d.getTime()}>
                   {formatRunChip(d, timezone)}
                 </span>
               ))}
             </div>
-            <code className="cron-expr-badge">{cronExpr.trim()}</code>
+            {mode === "custom" && (
+              <code className="cron-expr-badge">{cronExpr.trim()}</code>
+            )}
           </>
         ) : (
           <span role="alert">{preview.error}</span>

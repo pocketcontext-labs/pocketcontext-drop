@@ -202,19 +202,13 @@ function BackupSchedulePanel({
         />
         <span className="backup-switch-track" aria-hidden="true" />
         <span className="backup-switch-copy">
-          <strong>Scheduled backups</strong>
+          <strong>Automatic backups</strong>
           <span className="quiet">
-            Copies kept for seven days ·{" "}
-            {credits(data.pricing.microcredits_per_gib_month)} credits per
-            GiB-month · Direct S3 transfer
+            Kept for 7 days · {credits(data.pricing.microcredits_per_gib_month)}{" "}
+            credits per GiB-month
           </span>
         </span>
       </label>
-      {!compact && app.max_bytes ? (
-        <span className="quiet backup-max-size">
-          Max size: {size(app.max_bytes)}
-        </span>
-      ) : null}
     </div>
   );
 
@@ -637,8 +631,7 @@ export default function Backups({ initialApp = "" }: { initialApp?: string }) {
         <div>
           <h1>Backups</h1>
           <p className="quiet">
-            Automatic encrypted archives stored in S3 for 7 days · Up to 5 GiB
-            per backup
+            Automatic copies kept for 7 days. Restore anytime or download a ZIP.
           </p>
         </div>
         {data && app && (
@@ -699,8 +692,7 @@ export default function Backups({ initialApp = "" }: { initialApp?: string }) {
             <section className="panel backup-panel">
               <h2>Schedule</h2>
               <p className="quiet">
-                Backups are available for apps running a release with{" "}
-                <code>platform_backup_v1</code> support.
+                Backups are available for apps that support automatic copies.
               </p>
             </section>
           )}
@@ -714,7 +706,7 @@ export default function Backups({ initialApp = "" }: { initialApp?: string }) {
                 )}
               </h2>
               {totalBytes > 0 && (
-                <span className="quiet">Total stored: {size(totalBytes)}</span>
+                <span className="quiet">{size(totalBytes)} stored</span>
               )}
             </div>
             {data.backups.length === 0 && (
@@ -731,7 +723,7 @@ export default function Backups({ initialApp = "" }: { initialApp?: string }) {
                     {b.state === "pending" && (
                       <span className="status-pill status-pill-warn">
                         <span className="status-dot" aria-hidden="true" />
-                        Capturing…
+                        Backing up…
                       </span>
                     )}
                     {b.state === "failed" && (

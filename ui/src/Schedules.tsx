@@ -3,6 +3,7 @@ import { CronSchedulePicker } from "./CronSchedulePicker";
 import { describeCron, localTimezone, previewCron } from "./cron";
 import { closeOnBackdropClick } from "./dialog";
 import { op } from "./dropApi";
+import { viewHashes } from "./routes";
 import "./backups.css";
 
 interface EligibleApp {
@@ -55,6 +56,17 @@ const formatDate = (seconds?: number) =>
 
 const errText = (error: unknown) =>
   error instanceof Error ? error.message : "The request failed. Please retry.";
+
+function friendlyOutcome(state: string, error?: string): {
+  label: string;
+  tone: "ok" | "warn" | "err";
+} {
+  if (state === "pending") return { label: "Running…", tone: "warn" };
+  if (state === "complete" || state === "ok")
+    return { label: "Succeeded", tone: "ok" };
+  if (error === "timeout") return { label: "Timed out", tone: "err" };
+  return { label: "Failed", tone: "err" };
+}
 
 function useSchedules(appFilter?: string) {
   const [data, setData] = useState<ScheduleList | null>(null);
@@ -129,8 +141,10 @@ function ScheduleDialog({
   }, []);
 
   const preview = previewCron(cronExpr, timezone, 3);
-  const paramBytes = new TextEncoder().encode(paramsText).length;
-  const selectedApp = apps.find((a) => a.id === appId);
+  const hasAdvanced =
+    Boolean(editing?.params && Object.keys(editing.params).length > 0) ||
+    Boolean(editing && editing.job !== editing.name) ||
+    Boolean(editing && editing.timeout_sec !== 60);
 
   async function submit(event: React.FormEvent) {
     event.preventDefault();
@@ -142,7 +156,7 @@ function ScheduleDialog({
       if (paramsText.trim()) {
         const raw = JSON.parse(paramsText);
         if (!raw || typeof raw !== "object" || Array.isArray(raw))
-          throw new Error("Parameters must be a JSON object.");
+          throw new Error("Settings must be a JSON object.");
         parsed = raw as Record<string, unknown>;
       }
       if (editing) {
@@ -186,20 +200,13 @@ function ScheduleDialog({
         if (busy) event.preventDefault();
       }}
     >
-      <div className="backup-panel-head">
-        <div>
-          <h2 id="schedule-dialog-title">
-            {editing ? `Edit ${editing.name}` : "New scheduled webhook"}
-          </h2>
-          <p className="quiet">
-            Wakes the app via vsock and sends <code>POST /control/cron</code>
-          </p>
-        </div>
-        {selectedApp && (
-          <span className="status-pill status-pill-muted">
-            {selectedApp.name}
-          </span>
-        )}
+      <div>
+        <h2 id="schedule-dialog-title">
+          {editing ? `Edit ${editing.name}` : "New schedule"}
+        </h2>
+        <p className="quiet" style={{ margin: 0 }}>
+          Your app wakes automatically when it runs and sleeps afterward.
+        </p>
       </div>
 
       <form
@@ -207,43 +214,40 @@ function ScheduleDialog({
         style={{ marginTop: "1rem" }}
         onSubmit={(e) => void submit(e)}
       >
-        {!editing && apps.length > 1 && (
-          <label className="cron-field">
-            App
-            <select
-              value={appId}
-              disabled={busy}
-              onChange={(e) => setAppId(e.target.value)}
-            >
-              {apps.map((a) => (
-                <option key={a.id} value={a.id}>
-                  {a.name} · {a.slug}
-                </option>
-              ))}
-            </select>
-          </label>
-        )}
-
         <div className="cron-grid">
-          <label className="cron-field">
-            Schedule name
-            <input
-              value={name}
-              disabled={busy || Boolean(editing)}
-              onChange={(e) => setName(e.target.value)}
-              placeholder="nightly-digest"
-              required
-            />
-          </label>
-          <label className="cron-field">
-            Job name
-            <input
-              value={job}
-              disabled={busy}
-              onChange={(e) => setJob(e.target.value)}
-              placeholder="Defaults to schedule name"
-            />
-          </label>
+          {!editing ? (
+            <label className="cron-field">
+              App
+              <select
+                value={appId}
+                disabled={busy}
+                onChange={(e) => setAppId(e.target.value)}
+              >
+                {apps.map((a) => (
+                  <option key={a.id} value={a.id}>
+                    {a.name}
+                  </option>
+                ))}
+              </select>
+            </label>
+          ) : (
+            <label className="cron-field">
+              Task name
+              <input value={name} disabled />
+            </label>
+          )}
+          {!editing && (
+            <label className="cron-field">
+              Task name
+              <input
+                value={name}
+                disabled={busy}
+                onChange={(e) => setName(e.target.value)}
+                placeholder="nightly-digest"
+                required
+              />
+            </label>
+          )}
         </div>
 
         <CronSchedulePicker
@@ -258,36 +262,50 @@ function ScheduleDialog({
           }}
         />
 
-        <div className="cron-grid">
-          <label className="cron-field">
-            Parameters (JSON object · {paramBytes} B / 4 KiB)
-            <textarea
-              rows={2}
-              value={paramsText}
-              disabled={busy}
-              onChange={(e) => setParamsText(e.target.value)}
-            />
-          </label>
-          <label className="cron-field">
-            Timeout (seconds)
-            <input
-              type="number"
-              min={1}
-              max={300}
-              value={timeoutSec}
-              disabled={busy}
-              onChange={(e) => setTimeoutSec(Number(e.target.value) || 60)}
-            />
-            <span className="cron-hint">1–300 s max</span>
-          </label>
-        </div>
+        <details className="schedule-advanced" open={hasAdvanced}>
+          <summary>
+            Advanced options{" "}
+            <span className="quiet">(optional settings &amp; timeout)</span>
+          </summary>
+          <div className="schedule-advanced-body">
+            <div className="cron-grid">
+              <label className="cron-field">
+                Action key
+                <input
+                  value={job}
+                  disabled={busy}
+                  onChange={(e) => setJob(e.target.value)}
+                  placeholder="Defaults to task name"
+                />
+              </label>
+              <label className="cron-field">
+                Timeout (seconds)
+                <input
+                  type="number"
+                  min={1}
+                  max={300}
+                  value={timeoutSec}
+                  disabled={busy}
+                  onChange={(e) => setTimeoutSec(Number(e.target.value) || 60)}
+                />
+              </label>
+            </div>
+            <label className="cron-field">
+              Settings (JSON)
+              <textarea
+                rows={2}
+                value={paramsText}
+                disabled={busy}
+                onChange={(e) => setParamsText(e.target.value)}
+              />
+            </label>
+          </div>
+        </details>
 
         {error && <p role="alert">{error}</p>}
 
         <div className="backup-footer-bar">
-          <span className="quiet">
-            Billed only while awake during the webhook call.
-          </span>
+          <span className="quiet">Billed only while your app is awake.</span>
           <div className="backup-actions">
             <button
               type="button"
@@ -313,26 +331,18 @@ function ScheduleDialog({
   );
 }
 
-function RunStatusPill({ run }: { run: CronRun }) {
-  if (run.state === "pending") {
-    return (
-      <span className="status-pill status-pill-warn">
-        <span className="status-dot" aria-hidden="true" />
-        Running…
-      </span>
-    );
-  }
-  if (run.state === "complete") {
-    return (
-      <span className="status-pill status-pill-ok">
-        {run.status_code ? `${run.status_code} OK` : "OK"}
-      </span>
-    );
-  }
+function OutcomePill({ state, error }: { state: string; error?: string }) {
+  const { label, tone } = friendlyOutcome(state, error);
+  const cls =
+    tone === "ok"
+      ? "status-pill status-pill-ok"
+      : tone === "warn"
+        ? "status-pill status-pill-warn"
+        : "status-pill status-pill-err";
   return (
-    <span className="status-pill status-pill-err">
-      {run.status_code ? `${run.status_code}` : "Failed"}
-      {run.error ? ` · ${run.error}` : ""}
+    <span className={cls}>
+      {tone === "warn" && <span className="status-dot" aria-hidden="true" />}
+      {label}
     </span>
   );
 }
@@ -378,7 +388,7 @@ export default function Schedules({ initialApp = "" }: { initialApp?: string }) 
     setFeedback("");
     try {
       await op("schedule.run", { schedule: s.id }, crypto.randomUUID());
-      setFeedback(`Run queued for ${s.name}.`);
+      setFeedback(`Started ${s.name}.`);
       await refresh();
     } catch (e) {
       setError(errText(e));
@@ -408,30 +418,28 @@ export default function Schedules({ initialApp = "" }: { initialApp?: string }) 
         <div>
           <h1>Schedules</h1>
           <p className="quiet">
-            Wake apps on a cron schedule and deliver signed JSON webhooks to{" "}
-            <code>/control/cron</code>
+            Run tasks automatically on a schedule. Apps wake when a task runs
+            and sleep in between.
           </p>
         </div>
-        {data && (
+        {data && apps.length > 0 && (
           <div className="backups-header-controls">
-            {apps.length > 0 && (
-              <select
-                aria-label="Filter by app"
-                value={filterApp}
-                onChange={(e) => setFilterApp(e.target.value)}
-              >
-                <option value="">All eligible apps ({apps.length})</option>
-                {apps.map((a) => (
-                  <option key={a.id} value={a.id}>
-                    {a.name} · {a.slug}
-                  </option>
-                ))}
-              </select>
-            )}
+            <select
+              aria-label="Filter by app"
+              value={filterApp}
+              onChange={(e) => setFilterApp(e.target.value)}
+            >
+              <option value="">All apps ({apps.length})</option>
+              {apps.map((a) => (
+                <option key={a.id} value={a.id}>
+                  {a.name}
+                </option>
+              ))}
+            </select>
             <button
               type="button"
               className="primary"
-              disabled={busy || apps.length === 0}
+              disabled={busy}
               onClick={() => {
                 setEditing(null);
                 setDialogOpen(true);
@@ -453,130 +461,156 @@ export default function Schedules({ initialApp = "" }: { initialApp?: string }) 
       )}
       {!data && !loadError && <p role="status">Loading schedules…</p>}
 
-      {data && (
+      {data && apps.length === 0 && (
+        <section className="panel backup-panel">
+          <div className="schedule-empty-box">
+            <div className="schedule-empty-icon" aria-hidden="true">
+              <svg
+                width="22"
+                height="22"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="2"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+              >
+                <circle cx="12" cy="12" r="9" />
+                <path d="M12 7v5l3 2" />
+              </svg>
+            </div>
+            <h2>No scheduled tasks yet</h2>
+            <p className="quiet">
+              None of your apps support scheduled tasks yet. When you install an
+              app with built-in automations, you can schedule and run them here.
+            </p>
+            <div className="backup-actions">
+              <a className="button secondary" href={viewHashes.catalog}>
+                Browse catalog
+              </a>
+              <a className="button secondary" href={viewHashes.apps}>
+                View your apps
+              </a>
+            </div>
+          </div>
+        </section>
+      )}
+
+      {data && apps.length > 0 && (
         <>
           <section className="panel backup-panel">
             <div className="backup-panel-head">
               <h2>
-                Configured webhooks{" "}
+                Scheduled tasks{" "}
                 {schedules.length > 0 && (
                   <span className="quiet">({schedules.length})</span>
                 )}
               </h2>
-              <span className="quiet">
-                Minimum interval: 15 min (funded) · Apps sleep between runs
-              </span>
             </div>
 
-            {apps.length === 0 ? (
+            {schedules.length === 0 ? (
               <p className="quiet">
-                No active apps declare <code>cron_webhook_v1</code> yet. Add{" "}
-                <code>&quot;cron_webhook_v1&quot;</code> and a{" "}
-                <code>hook_port</code> to your app&apos;s{" "}
-                <code>--drop-manifest</code> to enable scheduled webhooks.
-              </p>
-            ) : schedules.length === 0 ? (
-              <p className="quiet">
-                No scheduled webhooks configured yet. Click{" "}
-                <strong>+ New schedule</strong> to add one.
+                No scheduled tasks yet. Click <strong>+ New schedule</strong> to
+                create one.
               </p>
             ) : (
-              schedules.map((s) => (
-                <article className="backup-record" key={s.id}>
-                  <div>
-                    <div className="backup-record-title">
-                      <strong>{s.name}</strong>
-                      {appNames.get(s.app) && (
-                        <span className="status-pill status-pill-muted">
-                          {appNames.get(s.app)}
-                        </span>
-                      )}
-                      {s.enabled ? (
-                        <span className="status-pill status-pill-ok">
-                          <span className="status-dot" aria-hidden="true" />
-                          Active
-                        </span>
-                      ) : (
-                        <span className="status-pill status-pill-warn">
-                          Paused
-                        </span>
+              schedules.map((s) => {
+                const last = s.last_status
+                  ? friendlyOutcome(s.last_status, s.last_error)
+                  : null;
+                return (
+                  <article className="backup-record" key={s.id}>
+                    <div>
+                      <div className="backup-record-title">
+                        <strong>{s.name}</strong>
+                        {appNames.get(s.app) && (
+                          <span className="status-pill status-pill-muted">
+                            {appNames.get(s.app)}
+                          </span>
+                        )}
+                        {s.enabled ? (
+                          <span className="status-pill status-pill-ok">
+                            <span className="status-dot" aria-hidden="true" />
+                            Active
+                          </span>
+                        ) : (
+                          <span className="status-pill status-pill-warn">
+                            Paused
+                          </span>
+                        )}
+                      </div>
+                      <p className="quiet">
+                        {describeCron(s.cron_expr)} · {s.timezone} ·{" "}
+                        {s.enabled
+                          ? `Next run ${formatDate(s.next_at)}`
+                          : "Paused"}
+                      </p>
+                      {last && (
+                        <p className="quiet">
+                          Last run: <strong>{last.label}</strong>
+                          {s.last_run_at
+                            ? ` · ${formatDate(s.last_run_at)}`
+                            : ""}
+                        </p>
                       )}
                     </div>
-                    <p className="quiet">
-                      {describeCron(s.cron_expr)} ·{" "}
-                      <code className="cron-expr-badge">{s.cron_expr}</code> ·{" "}
-                      {s.timezone} · Job <code>{s.job}</code>
-                      {s.params && Object.keys(s.params).length > 0 && (
-                        <>
-                          {" "}
-                          · Params <code>{JSON.stringify(s.params)}</code>
-                        </>
-                      )}
-                    </p>
-                    <p className="quiet">
-                      Next run: {s.enabled ? formatDate(s.next_at) : "Paused"}
-                      {s.last_status ? ` · Last: ${s.last_status}` : ""}
-                      {s.last_error ? ` (${s.last_error})` : ""}
-                    </p>
-                  </div>
-                  <div className="backup-actions">
-                    <button
-                      type="button"
-                      className="secondary"
-                      disabled={busy}
-                      onClick={() => void runNow(s)}
-                    >
-                      Run now
-                    </button>
-                    <button
-                      type="button"
-                      className="secondary"
-                      disabled={busy}
-                      onClick={() => {
-                        setEditing(s);
-                        setDialogOpen(true);
-                      }}
-                    >
-                      Edit
-                    </button>
-                    <button
-                      type="button"
-                      className="secondary"
-                      disabled={busy}
-                      onClick={() => void toggleSchedule(s)}
-                    >
-                      {s.enabled ? "Pause" : "Resume"}
-                    </button>
-                    <button
-                      type="button"
-                      className="secondary backup-delete"
-                      disabled={busy}
-                      onClick={() => void removeSchedule(s)}
-                    >
-                      Delete
-                    </button>
-                  </div>
-                </article>
-              ))
+                    <div className="backup-actions">
+                      <button
+                        type="button"
+                        className="secondary"
+                        disabled={busy}
+                        onClick={() => void runNow(s)}
+                      >
+                        Run now
+                      </button>
+                      <button
+                        type="button"
+                        className="secondary"
+                        disabled={busy}
+                        onClick={() => {
+                          setEditing(s);
+                          setDialogOpen(true);
+                        }}
+                      >
+                        Edit
+                      </button>
+                      <button
+                        type="button"
+                        className="secondary"
+                        disabled={busy}
+                        onClick={() => void toggleSchedule(s)}
+                      >
+                        {s.enabled ? "Pause" : "Resume"}
+                      </button>
+                      <button
+                        type="button"
+                        className="secondary backup-delete"
+                        disabled={busy}
+                        onClick={() => void removeSchedule(s)}
+                      >
+                        Delete
+                      </button>
+                    </div>
+                  </article>
+                );
+              })
             )}
           </section>
 
           {runs.length > 0 && (
             <section className="panel backup-panel">
               <div className="backup-panel-head">
-                <h2>Recent runs</h2>
-                <span className="quiet">Latest {Math.min(runs.length, 25)}</span>
+                <h2>Recent activity</h2>
               </div>
               <div className="schedule-runs-wrap">
                 <table className="schedule-runs-table">
                   <thead>
                     <tr>
-                      <th>Time</th>
+                      <th>When</th>
                       <th>App</th>
-                      <th>Job</th>
-                      <th>Trigger</th>
-                      <th>Result</th>
-                      <th>Duration</th>
+                      <th>Task</th>
+                      <th>How</th>
+                      <th>Outcome</th>
                     </tr>
                   </thead>
                   <tbody>
@@ -586,23 +620,10 @@ export default function Schedules({ initialApp = "" }: { initialApp?: string }) 
                         <td>
                           <strong>{appNames.get(r.app) || r.app}</strong>
                         </td>
+                        <td>{r.job}</td>
+                        <td>{r.trigger === "manual" ? "Manual" : "Scheduled"}</td>
                         <td>
-                          <code>{r.job}</code>
-                        </td>
-                        <td>
-                          <span className="status-pill status-pill-muted">
-                            {r.trigger}
-                          </span>
-                        </td>
-                        <td>
-                          <RunStatusPill run={r} />
-                        </td>
-                        <td>
-                          <code>
-                            {r.duration_ms !== undefined
-                              ? `${r.duration_ms} ms`
-                              : "—"}
-                          </code>
+                          <OutcomePill state={r.state} error={r.error} />
                         </td>
                       </tr>
                     ))}
@@ -654,7 +675,7 @@ export function AppSchedulesPanel({ app }: { app: string }) {
     setFeedback("");
     try {
       await op("schedule.run", { schedule: s.id }, crypto.randomUUID());
-      setFeedback(`Run queued for ${s.name}.`);
+      setFeedback(`Started ${s.name}.`);
       await refresh();
     } catch (e) {
       setError(errText(e));
@@ -666,13 +687,13 @@ export function AppSchedulesPanel({ app }: { app: string }) {
   return (
     <section className="app-backup-setting">
       <div className="backup-panel-head">
-        <h3>Scheduled webhooks</h3>
+        <h3>Schedules</h3>
         <a href={`#/schedules?app=${encodeURIComponent(app)}`}>
           Manage schedules
         </a>
       </div>
       {schedules.length === 0 ? (
-        <p className="quiet">No scheduled webhooks configured.</p>
+        <p className="quiet">No scheduled tasks yet.</p>
       ) : (
         schedules.map((s) => (
           <div className="backup-record" key={s.id}>
@@ -680,7 +701,7 @@ export function AppSchedulesPanel({ app }: { app: string }) {
               <strong>{s.name}</strong>{" "}
               <span className="quiet">
                 · {describeCron(s.cron_expr)} ({s.timezone}) ·{" "}
-                {s.enabled ? "active" : "paused"}
+                {s.enabled ? "Active" : "Paused"}
               </span>
             </div>
             <button

@@ -105,17 +105,17 @@ it("creates, edits, triggers, pauses and deletes a cron schedule from the top-le
   render(<Schedules />);
   fireEvent.click(await screen.findByRole("button", { name: "+ New schedule" }));
   const dialog = within(screen.getByRole("dialog"));
-  fireEvent.change(dialog.getByLabelText("Schedule name"), {
+  fireEvent.change(dialog.getByLabelText("Task name"), {
     target: { value: "nightly-digest" },
   });
-  fireEvent.click(dialog.getByRole("button", { name: "Custom cron" }));
+  fireEvent.click(dialog.getByRole("button", { name: "Custom" }));
   fireEvent.change(dialog.getByLabelText("Cron expression"), {
     target: { value: "0 3 * * *" },
   });
   fireEvent.change(dialog.getByLabelText("Timezone"), {
     target: { value: "Europe/Rome" },
   });
-  fireEvent.change(dialog.getByLabelText(/Parameters/), {
+  fireEvent.change(dialog.getByLabelText("Settings (JSON)"), {
     target: { value: '{"window":"24h"}' },
   });
   fireEvent.click(dialog.getByRole("button", { name: "Create schedule" }));
@@ -143,7 +143,7 @@ it("creates, edits, triggers, pauses and deletes a cron schedule from the top-le
       expect.any(String),
     ),
   );
-  expect(await screen.findByText("200 OK")).toBeVisible();
+  expect(await screen.findByText("Succeeded")).toBeVisible();
 
   fireEvent.click(screen.getByRole("button", { name: "Pause" }));
   await waitFor(() =>
@@ -161,15 +161,15 @@ it("creates, edits, triggers, pauses and deletes a cron schedule from the top-le
   );
 });
 
-it("shows a helpful empty state on the Schedules page when no apps declare cron_webhook_v1", async () => {
+it("shows a calm plain-English empty state on the Schedules page when no apps support schedules", async () => {
   vi.spyOn(operations, "op").mockResolvedValue({
     eligible_apps: [],
     schedules: [],
     runs: [],
   });
   render(<Schedules />);
-  expect(await screen.findByText(/No active apps declare/)).toBeVisible();
-  expect(screen.getByRole("button", { name: "+ New schedule" })).toBeDisabled();
+  expect(await screen.findByText("No scheduled tasks yet")).toBeVisible();
+  expect(screen.queryByRole("button", { name: "+ New schedule" })).toBeNull();
 });
 
 it("hides the App Settings schedules summary when the app does not declare cron_webhook_v1", async () => {

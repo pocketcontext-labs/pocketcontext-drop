@@ -85,7 +85,7 @@ it("enables daily backups for the selected workspace before queueing a manual ca
   ).toBeVisible();
   expect(screen.getByRole("button", { name: "Back up now" })).toBeDisabled();
   expect(screen.getByText(/1.5 credits per GiB-month/)).toBeVisible();
-  fireEvent.click(screen.getByRole("switch", { name: /Scheduled backups/ }));
+  fireEvent.click(screen.getByRole("switch", { name: /Automatic backups/ }));
   await waitFor(() =>
     expect(screen.getByRole("button", { name: "Back up now" })).toBeEnabled(),
   );
@@ -169,7 +169,7 @@ it("keeps download available with exhausted credits and uses the current owner t
     .spyOn(HTMLAnchorElement.prototype, "click")
     .mockImplementation(() => {});
   render(<Backups />);
-  expect(await screen.findByRole("switch", { name: /Scheduled backups/ })).toBeDisabled();
+  expect(await screen.findByRole("switch", { name: /Automatic backups/ })).toBeDisabled();
   fireEvent.click(screen.getByRole("button", { name: "Download ZIP" }));
   await waitFor(() => expect(click).toHaveBeenCalledOnce());
   expect(fetcher).toHaveBeenCalledWith(
@@ -231,11 +231,11 @@ it("saves custom backup cron expression and timezone and recognizes jittered dai
   expect(
     await screen.findByRole("button", { name: "Daily", pressed: true }),
   ).toBeVisible();
-  expect(screen.getByLabelText("Time of day")).toHaveValue("14:36");
-  expect(screen.getByText("Next 3 runs")).toBeVisible();
+  expect(screen.getByLabelText("Time")).toHaveValue("14:36");
+  expect(screen.getByText("Next runs")).toBeVisible();
   expect(screen.getByRole("button", { name: "Save schedule" })).toBeDisabled();
 
-  fireEvent.click(screen.getByRole("button", { name: "Custom cron" }));
+  fireEvent.click(screen.getByRole("button", { name: "Custom" }));
   fireEvent.change(screen.getByLabelText("Cron expression"), {
     target: { value: "0 */6 * * *" },
   });
@@ -258,7 +258,7 @@ it("links from settings to the selected app and hides the toggle for unsupported
   vi.spyOn(operations, "op").mockResolvedValue(snapshot());
   const { rerender } = render(<AppBackupSetting app={workspace.id} />);
   expect(
-    await screen.findByRole("switch", { name: /Scheduled backups/ }),
+    await screen.findByRole("switch", { name: /Automatic backups/ }),
   ).toBeVisible();
   expect(screen.getByRole("link", { name: "Manage backups" })).toHaveAttribute(
     "href",
@@ -266,7 +266,7 @@ it("links from settings to the selected app and hides the toggle for unsupported
   );
   rerender(<AppBackupSetting app="other" />);
   expect(
-    screen.queryByRole("switch", { name: /Scheduled backups/ }),
+    screen.queryByRole("switch", { name: /Automatic backups/ }),
   ).toBeNull();
 });
 
