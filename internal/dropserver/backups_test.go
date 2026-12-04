@@ -294,6 +294,50 @@ func checkBackupRoundTrip(t *testing.T, h *droptest.Hosted, alice, bob, node str
 	if w := sendChunk(chunkedPath, 0, total-1, total, zipBytes); w.Code != http.StatusNotFound {
 		t.Fatalf("reused chunked token status = %d, want 404", w.Code)
 	}
+	if _, err := os.Stat(filepath.Join(h.App.DataDir(), ".backup-imports", chunkedID+".part")); !os.IsNotExist(err) {
+		t.Fatalf("expected part file to be removed after completion, err=%v", err)
+	}
+	chunkedApplied := h.MustOp(plainUser, "backup.import_apply", map[string]any{"backup": chunkedID, "new_name": "Chunked Crew"})
+	if chunkedApplied["job"] == "" || chunkedApplied["hostname"] == "" {
+		t.Fatalf("expected restore job and hostname after chunked import, got %v", chunkedApplied)
+	}
+	// While the restore job is pending, status and app.get both report restoring=true.
+	restoredAppID := chunkedApplied["app"].(string)
+	if st := h.MustOp(plainUser, "status", map[string]any{"app": restoredAppID}); st["restoring"] != true {
+		t.Fatalf("expected status.restoring=true while restore is pending, got %v", st)
+	}
+	if appResp := h.MustOp(plainUser, "app.get", map[string]any{"app": restoredAppID}); appResp["app"].(map[string]any)["restoring"] != true {
+		t.Fatalf("expected app.get restoring=true while restore is pending, got %v", appResp)
+	}
+
+	// Generic non-SQLite drop-backup/v1 archive (manifest.json + dump.sql, no local/data.db)
+	// must also be accepted by the control plane so any app format works on Drop.
+	var genericBuf bytes.Buffer
+	gzw := zip.NewWriter(&genericBuf)
+	if w, err := gzw.Create("manifest.json"); err != nil {
+		t.Fatal(err)
+	} else {
+		_, _ = w.Write([]byte(`{"format":"drop-backup/v1","app":"crew","version":"1.0.0"}`))
+	}
+	if w, err := gzw.Create("dump.sql"); err != nil {
+		t.Fatal(err)
+	} else {
+		_, _ = w.Write([]byte("-- generic postgres dump\n"))
+	}
+	if err := gzw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	genericZip := genericBuf.Bytes()
+	genBegan := h.MustOp(plainUser, "backup.import_begin", map[string]any{"product": "crew", "bytes": len(genericZip)})
+	genPath := genBegan["proxy_upload"].(map[string]any)["path"].(string)
+	mid := len(genericZip) / 2
+	if w := sendChunk(genPath, 0, mid-1, len(genericZip), genericZip[:mid]); w.Code != http.StatusAccepted {
+		t.Fatalf("generic chunk 1 status = %d %s, want 202", w.Code, w.Body.String())
+	}
+	if w := sendChunk(genPath, mid, len(genericZip)-1, len(genericZip), genericZip[mid:]); w.Code != http.StatusOK {
+		t.Fatalf("generic chunk 2 status = %d %s, want 200", w.Code, w.Body.String())
+	}
+
 	// Unknown tokens carrying Content-Range still hit the per-address rate limit.
 	fakeLimited := 0
 	for range 10 {
@@ -304,12 +348,5 @@ func checkBackupRoundTrip(t *testing.T, h *droptest.Hosted, alice, bob, node str
 	}
 	if fakeLimited == 0 {
 		t.Fatalf("expected fake Content-Range upload probes to be rate-limited")
-	}
-	if _, err := os.Stat(filepath.Join(h.App.DataDir(), ".backup-imports", chunkedID+".part")); !os.IsNotExist(err) {
-		t.Fatalf("expected part file to be removed after completion, err=%v", err)
-	}
-	chunkedApplied := h.MustOp(plainUser, "backup.import_apply", map[string]any{"backup": chunkedID, "new_name": "Chunked Crew"})
-	if chunkedApplied["job"] == "" {
-		t.Fatalf("expected restore job after chunked import, got %v", chunkedApplied)
 	}
 }

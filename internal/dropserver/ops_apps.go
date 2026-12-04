@@ -163,6 +163,7 @@ func (c *Ctx) appOut(r *core.Record, emails map[string]string) dropapi.App {
 	return dropapi.App{
 		PrivateTiered:       r.GetBool("private_tiered"),
 		DiskResize:          resizing,
+		Restoring:           appHasPendingRestore(c.App, r.Id),
 		DeveloperPrivate:    r.GetBool("developer_private"),
 		MinimumMultiplier:   r.GetInt("official_minimum"), InstalledVersion: installedVersion, Product: r.GetString("official_product"),
 		TargetSHA256:        digest,

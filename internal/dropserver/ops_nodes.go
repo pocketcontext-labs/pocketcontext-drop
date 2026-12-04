@@ -503,6 +503,16 @@ func placementClear(c *Ctx, in *dropapi.PlacementClearInput) (any, error) {
 // deployment is pending (the node could not get to it).
 var failurePhases = map[string]bool{"staging_failed": true, "secret_failed": true, "failed": true, "unhealthy": true}
 
+func appHasPendingRestore(app core.App, appID string) bool {
+	if appID == "" {
+		return false
+	}
+	var n int
+	_ = app.DB().NewQuery("SELECT EXISTS(SELECT 1 FROM drop_backup_jobs WHERE target={:a} AND kind='restore' AND state='pending')").
+		Bind(dbx.Params{"a": appID}).Row(&n)
+	return n != 0
+}
+
 func appStatus(c *Ctx, in *dropapi.StatusInput) (any, error) {
 	app, err := c.findApp(in.App, false)
 	if err != nil {
@@ -546,6 +556,7 @@ func appStatus(c *Ctx, in *dropapi.StatusInput) (any, error) {
 		out.Phase, out.Message = dropapi.PhaseUnplaced, "Waiting for an admin to place the app on a node."
 		return out, nil
 	}
+	out.Restoring = appHasPendingRestore(c.App, app.Id)
 	var rows []*core.Record
 	if err := c.App.RecordQuery("node_reports").AndWhere(dbx.HashExp{"node": node.Id, "app": app.Id}).Limit(1).All(&rows); err != nil {
 		return nil, err
@@ -556,6 +567,9 @@ func appStatus(c *Ctx, in *dropapi.StatusInput) (any, error) {
 	}
 	if len(rows) == 0 {
 		out.Phase, out.Message = dropapi.PhasePending, "Waiting for the node to start the app."
+		if out.Restoring {
+			out.Message = "Restoring backup."
+		}
 		return out, nil
 	}
 	row := rows[0]
@@ -574,6 +588,9 @@ func appStatus(c *Ctx, in *dropapi.StatusInput) (any, error) {
 		out.Phase, out.Message = dropapi.PhaseUnknown, "The node has not reported for a while."
 	case out.ReportedDeploymentID != out.DeploymentID && !failurePhases[out.Phase]:
 		out.Phase, out.Message = dropapi.PhaseDeploying, "Rolling out deployment "+out.DeploymentID+"."
+	}
+	if out.Restoring {
+		out.Message = "Restoring backup."
 	}
 	if in.VerifyURL && out.ReportedDeploymentID == out.DeploymentID &&
 		(out.Phase == "running" || out.Phase == "sleeping") {

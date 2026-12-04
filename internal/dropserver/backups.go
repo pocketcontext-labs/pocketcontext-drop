@@ -321,7 +321,7 @@ func queueBackupJob(app core.App, a *core.Record, backup, kind string) (map[stri
 		return nil, Conflict("backup_busy", "Another backup operation is in progress.")
 	}
 	_ = bumpNodeJobSeq(app, p.GetString("node"))
-	return map[string]string{"backup": backup, "job": job, "app": a.Id}, nil
+	return map[string]string{"backup": backup, "job": job, "app": a.Id, "hostname": a.GetString("hostname")}, nil
 }
 
 func backupRestore(c *Ctx, in *dropapi.BackupRestoreInput) (any, error) {

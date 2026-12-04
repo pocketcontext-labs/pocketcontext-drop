@@ -151,6 +151,7 @@ export interface App {
   disk_mib: number;
   disk_resize_supported?: boolean;
   backup_supported?: boolean;
+  restoring?: boolean;
   cron_supported?: boolean;
   disk_resize?: { multiplier: number; outcome: "pending" | "refused" };
   http_port: number;
@@ -271,6 +272,7 @@ export interface NodeSecret {
 /** An app's runtime status (internal/dropapi Status). */
 export interface AppStatus {
   url_ready?: boolean;
+  restoring?: boolean;
   app: string;
   phase: string;
   message: string;

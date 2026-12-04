@@ -217,3 +217,31 @@ it("locks Open in the Apps list while an app is deploying and unlocks once runni
   const openLink = await screen.findByRole("link", { name: /^Open/ });
   expect(openLink).toHaveAttribute("href", `https://${sampleApp.hostname}`);
 });
+
+it("locks Open app while a backup restore is in progress even when phase is running", async () => {
+  vi.spyOn(api, "watchAppRuntime").mockResolvedValue(() => {});
+  vi.spyOn(dropApi, "listEvents").mockResolvedValue({ events: [], has_more: false });
+  vi.spyOn(dropApi, "appStatus").mockResolvedValue({
+    app: sampleApp.id,
+    phase: "running",
+    restoring: true,
+    message: "Restoring backup.",
+    desired_state: "on-request",
+    deployment_id: sampleApp.deployment_id,
+    reported_deployment_id: sampleApp.deployment_id,
+    hostname: sampleApp.hostname,
+    placed: true,
+    restart_count: 0,
+    last_exit_code: null,
+    converged_at: "",
+    observed_at: "",
+    last_seen: "",
+  });
+
+  render(<WorkspaceDetail app={{ ...sampleApp, restoring: true }} reload={vi.fn()} showSettings={false} />);
+
+  const lockedBtn = await screen.findByRole("button", { name: /Open app/ });
+  expect(lockedBtn).toBeDisabled();
+  expect(screen.queryByRole("link", { name: /Open app/ })).toBeNull();
+  expect(screen.getAllByText("Restoring").length).toBeGreaterThan(0);
+});

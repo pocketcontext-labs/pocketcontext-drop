@@ -210,6 +210,7 @@ type Status struct {
 	FirstRun             *FirstRun   `json:"first_run,omitempty"`
 	LogTail              string      `json:"log_tail,omitempty"`
 	URLReady             bool        `json:"url_ready,omitempty"`
+	Restoring            bool        `json:"restoring,omitempty"`
 	App                  string      `json:"app"`
 	Phase                string      `json:"phase"`
 	Message              string      `json:"message"`

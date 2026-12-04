@@ -442,6 +442,16 @@
   height: 0.55rem;
   accent-color: var(--accent);
 }
+.backup-progress-step {
+  display: grid;
+  gap: 0.75rem;
+  margin-top: 0.5rem;
+}
+.backup-progress-row {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+}
 .backup-dialog .delete-slider {
   max-width: none;
 }

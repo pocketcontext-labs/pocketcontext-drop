@@ -460,4 +460,107 @@ it("uploads archives larger than chunk_bytes in sequential same-origin Content-R
     ),
   );
   expect(ranges).toEqual(["bytes 0-3/10", "bytes 4-7/10", "bytes 8-9/10"]);
+  expect(await dialog.findByText("Restoring…")).toBeVisible();
+  expect(dialog.getByRole("button", { name: "Continue in background" })).toBeVisible();
+});
+
+it("resumes chunked upload on 409 upload_offset_mismatch and shows Open app when restore completes", async () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  try {
+    let jobState: "pending" | "complete" = "pending";
+    const op = vi
+      .spyOn(operations, "op")
+      .mockImplementation(async (name) => {
+        if (name === "backup.list") {
+          return {
+            ...snapshot(),
+            import_products: [{ product: "crew" }],
+            jobs: [
+              {
+                id: "job-resume-1",
+                backup: "imp000000000002",
+                app: "app-restored-1",
+                kind: "restore",
+                state: jobState,
+              },
+            ],
+          };
+        }
+        if (name === "backup.import_begin") {
+          return {
+            backup: "imp000000000002",
+            product: "crew",
+            max_bytes: 1024,
+            expires_at: "2026-12-04T12:00:00Z",
+            proxy_upload: {
+              path: "/api/drop/upload/resumetoken123456789012345678901",
+              method: "PUT",
+              max_bytes: 1024,
+              chunk_bytes: 4,
+            },
+          };
+        }
+        if (name === "backup.import_apply") {
+          return {
+            backup: "imp000000000002",
+            job: "job-resume-1",
+            app: "app-restored-1",
+            hostname: "restored-crew.apps.example.test",
+          };
+        }
+        return {};
+      });
+    const ranges: string[] = [];
+    let call = 0;
+    const fetcher = vi.fn(async (_url: string, init?: RequestInit) => {
+      call++;
+      const h = (init?.headers ?? {}) as Record<string, string>;
+      ranges.push(h["Content-Range"] || "");
+      if (call === 1) {
+        return new Response(
+          JSON.stringify({
+            code: "upload_offset_mismatch",
+            data: { received_bytes: 4 },
+          }),
+          { status: 409 },
+        );
+      }
+      const done = h["Content-Range"] === "bytes 8-9/10";
+      return new Response(
+        JSON.stringify(done ? { state: "ready" } : { state: "uploading" }),
+        { status: done ? 200 : 202 },
+      );
+    });
+    vi.stubGlobal("fetch", fetcher);
+
+    render(<Backups developer={false} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Import backup" }));
+    const dialog = within(screen.getByRole("dialog"));
+    const file = new File([new Uint8Array(10)], "crew-backup.zip", {
+      type: "application/zip",
+    });
+    fireEvent.change(dialog.getByLabelText("Backup archive (.zip)"), {
+      target: { files: [file] },
+    });
+    fireEvent.change(dialog.getByLabelText("Destination"), {
+      target: { value: "new" },
+    });
+    fireEvent.change(dialog.getByLabelText("New app name"), {
+      target: { value: "Resumed Crew" },
+    });
+    fireEvent.submit(
+      dialog.getByRole("button", { name: "Upload & import" }).closest("form")!,
+    );
+
+    await waitFor(() => expect(op).toHaveBeenCalledWith("backup.import_apply", expect.any(Object), expect.any(String)));
+    expect(ranges).toEqual(["bytes 0-3/10", "bytes 4-7/10", "bytes 8-9/10"]);
+    expect(await dialog.findByText("Restoring…")).toBeVisible();
+
+    jobState = "complete";
+    await vi.advanceTimersByTimeAsync(2200);
+    const openLink = await dialog.findByRole("link", { name: "Open app →" });
+    expect(openLink).toHaveAttribute("href", "https://restored-crew.apps.example.test");
+  } finally {
+    vi.useRealTimers();
+  }
 });

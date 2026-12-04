@@ -109,11 +109,14 @@ export function WorkspaceDetail({
   }, [deploying, status, app.id]);
 
   const resizing = app.disk_resize?.outcome === "pending";
+  const restoring = Boolean(status?.restoring || (!status && app.restoring));
   const openUnavailable = openAppUnavailableReason(status, app, Boolean(startedMeta));
   const showProgress = Boolean(deploying || failed || sawDeploying);
 
   let addressStatusChip: AddressStatusChip | undefined;
-  if (showProgress) {
+  if (restoring) {
+    addressStatusChip = { label: "Restoring", tone: "pending" };
+  } else if (showProgress) {
     if (failed) addressStatusChip = { label: "Not serving", tone: "failed" };
     else if (deploying) addressStatusChip = { label: "Route pending", tone: "pending" };
     else if (status?.phase === "running" || status?.phase === "sleeping") {

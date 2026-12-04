@@ -1,5 +1,6 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState, type Dispatch, type SetStateAction } from "react";
 import { pb } from "./api";
+import { appURL } from "./AppAddress";
 import { Size } from "./Catalog";
 import { CronSchedulePicker } from "./CronSchedulePicker";
 import { describeCron, localTimezone, previewCron } from "./cron";
@@ -7,6 +8,7 @@ import DeleteSlider from "./DeleteSlider";
 import { closeOnBackdropClick } from "./dialog";
 import { op } from "./dropApi";
 import { appHash } from "./routes";
+import { RuntimeSpinner } from "./RuntimeState";
 import "./backups.css";
 
 interface Workspace {
@@ -419,6 +421,145 @@ async function readUploadError(res: Response): Promise<string> {
   return detail;
 }
 
+function formatEta(seconds: number): string {
+  if (!Number.isFinite(seconds) || seconds < 2) return "";
+  if (seconds < 60) return ` · ~${Math.ceil(seconds)}s left`;
+  const mins = Math.floor(seconds / 60);
+  const secs = Math.ceil(seconds % 60);
+  return secs > 0 ? ` · ~${mins}m ${secs}s left` : ` · ~${mins}m left`;
+}
+
+type RestoreQueueResult = {
+  backup: string;
+  job: string;
+  app: string;
+  hostname?: string;
+};
+
+type ActiveRestoreState = {
+  jobId: string;
+  appId: string;
+  hostname: string;
+  state: "pending" | "complete" | "failed";
+  error?: string;
+};
+
+function useTrackedRestore(
+  active: ActiveRestoreState | null,
+  setActive: Dispatch<SetStateAction<ActiveRestoreState | null>>,
+  onUpdated: () => void,
+) {
+  useEffect(() => {
+    if (!active || active.state !== "pending") return;
+    let cancelled = false;
+    async function poll() {
+      try {
+        const list = await op<BackupList>("backup.list");
+        if (cancelled) return;
+        const job = list.jobs.find((j) => j.id === active?.jobId);
+        if (!job) return;
+        if (job.state === "complete" || job.state === "failed") {
+          setActive((prev) =>
+            prev && prev.jobId === job.id
+              ? {
+                  ...prev,
+                  state: job.state as "complete" | "failed",
+                  error: job.error,
+                }
+              : prev,
+          );
+          onUpdated();
+        }
+      } catch {
+        // Retry on next tick.
+      }
+    }
+    const timer = window.setInterval(() => void poll(), 2000);
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+    };
+  }, [active?.jobId, active?.state, setActive, onUpdated]);
+}
+
+function RestoreProgressView({
+  active,
+  onBackground,
+  onClose,
+}: {
+  active: ActiveRestoreState;
+  onBackground: () => void;
+  onClose: () => void;
+}) {
+  const url = appURL(active.hostname);
+  if (active.state === "pending") {
+    return (
+      <div className="backup-progress-step">
+        <div className="backup-progress-row" role="status">
+          <RuntimeSpinner className="deploy-spinner badge-spinner" />
+          <strong>Restoring…</strong>
+        </div>
+        <p className="quiet">
+          Setting up your app and restoring your backup. You can stay here or
+          continue in the background.
+        </p>
+        <div className="backup-actions">
+          <button type="button" className="secondary" onClick={onBackground}>
+            Continue in background
+          </button>
+        </div>
+      </div>
+    );
+  }
+  if (active.state === "complete") {
+    return (
+      <div className="backup-progress-step">
+        <div className="backup-progress-row" role="status">
+          <span className="status-pill status-pill-ok">Ready</span>
+          <strong>Your app is restored.</strong>
+        </div>
+        <p className="quiet">Sign in to open your restored app.</p>
+        <div className="backup-actions">
+          <button type="button" className="secondary" onClick={onClose}>
+            Done
+          </button>
+          <a
+            className="button secondary"
+            href={appHash(active.appId)}
+            onClick={onClose}
+          >
+            View app
+          </a>
+          {url && (
+            <a
+              className="button primary"
+              href={url}
+              target="_blank"
+              rel="noreferrer"
+              onClick={onClose}
+            >
+              Open app →
+            </a>
+          )}
+        </div>
+      </div>
+    );
+  }
+  return (
+    <div className="backup-progress-step">
+      <div className="backup-progress-row" role="alert">
+        <span className="status-pill status-pill-err">Failed</span>
+        <strong>{failureReason(active.error) || "Restore could not finish."}</strong>
+      </div>
+      <div className="backup-actions">
+        <button type="button" className="secondary" onClick={onClose}>
+          Close
+        </button>
+      </div>
+    </div>
+  );
+}
+
 function ImportBackupDialog({
   apps,
   products,
@@ -455,10 +596,25 @@ function ImportBackupDialog({
     total: number;
   } | null>(null);
   const [error, setError] = useState("");
+  const [activeRestore, setActiveRestore] = useState<ActiveRestoreState | null>(
+    null,
+  );
+
+  useTrackedRestore(activeRestore, setActiveRestore, onImported);
 
   useEffect(() => {
     dialog.current?.showModal();
   }, []);
+
+  useEffect(() => {
+    if (!busy || activeRestore) return;
+    const handler = (event: BeforeUnloadEvent) => {
+      event.preventDefault();
+      event.returnValue = "";
+    };
+    window.addEventListener("beforeunload", handler);
+    return () => window.removeEventListener("beforeunload", handler);
+  }, [busy, activeRestore]);
 
   const selectedApp = apps.find((a) => a.id === targetAppId) || apps[0];
   const minMultiplier =
@@ -478,8 +634,23 @@ function ImportBackupDialog({
             new_name: newName.trim(),
             ...(developer ? { multiplier } : {}),
           };
-    await op("backup.import_apply", applyInput, crypto.randomUUID());
+    const queued = await op<RestoreQueueResult>(
+      "backup.import_apply",
+      applyInput,
+      crypto.randomUUID(),
+    );
     onImported();
+    if (queued?.job && queued?.app) {
+      setActiveRestore({
+        jobId: queued.job,
+        appId: queued.app,
+        hostname: queued.hostname || "",
+        state: "pending",
+      });
+      setStatus("");
+      setProgress(null);
+      return;
+    }
     dialog.current?.close();
   }
 
@@ -527,14 +698,18 @@ function ImportBackupDialog({
           }
           setProgress({ uploaded: file.size, total: file.size });
         } else {
+          const startedAt = Date.now();
+          let resumedCount = 0;
           for (let offset = 0; offset < file.size; ) {
             const end = Math.min(offset + chunkBytes, file.size);
-            const isFinal = end === file.size;
             const pct = Math.floor((offset / file.size) * 100);
+            const elapsedSec = (Date.now() - startedAt) / 1000;
+            const eta =
+              offset > 0 && elapsedSec > 1
+                ? formatEta(((file.size - offset) * elapsedSec) / offset)
+                : "";
             setStatus(
-              isFinal
-                ? `Uploading final chunk (${pct}%) and verifying archive…`
-                : `Uploading ${size(offset)} of ${size(file.size)} (${pct}%)…`,
+              `Uploading ${size(offset)} of ${size(file.size)} (${pct}%)${eta}…`,
             );
             const chunk = file.slice(offset, end);
             let res: Response | null = null;
@@ -548,10 +723,38 @@ function ImportBackupDialog({
                   },
                   body: chunk,
                 });
+                if (res.status === 429 && attempt < 2) {
+                  const retryAfter =
+                    Number(res.headers.get("Retry-After")) || 2;
+                  await new Promise((r) =>
+                    setTimeout(r, Math.min(retryAfter, 10) * 1000),
+                  );
+                  continue;
+                }
                 if (res.status < 500 || attempt === 2) break;
               } catch (err) {
                 if (attempt === 2) throw err;
               }
+              await new Promise((r) => setTimeout(r, (attempt + 1) * 750));
+            }
+            if (res && res.status === 409 && resumedCount < 5) {
+              const payload = (await res.json().catch(() => null)) as {
+                code?: string;
+                data?: { received_bytes?: number };
+              } | null;
+              const serverOffset = payload?.data?.received_bytes;
+              if (
+                payload?.code === "upload_offset_mismatch" &&
+                typeof serverOffset === "number" &&
+                serverOffset >= 0 &&
+                serverOffset <= file.size
+              ) {
+                resumedCount++;
+                offset = serverOffset;
+                setProgress({ uploaded: offset, total: file.size });
+                continue;
+              }
+              throw new Error("Upload offset mismatch. Please try again.");
             }
             if (!res || (!res.ok && res.status !== 202)) {
               throw new Error(
@@ -613,11 +816,22 @@ function ImportBackupDialog({
       }}
     >
       <h2 id="backup-import-title">Import backup (.zip)</h2>
-      <p className="quiet">
-        Upload a portable backup ZIP exported from a self-hosted instance or
-        another Drop workspace.
-      </p>
-      <form
+      {activeRestore ? (
+        <RestoreProgressView
+          active={activeRestore}
+          onBackground={() => {
+            onImported();
+            dialog.current?.close();
+          }}
+          onClose={() => dialog.current?.close()}
+        />
+      ) : (
+        <>
+          <p className="quiet">
+            Upload a portable backup ZIP exported from a self-hosted instance or
+            another Drop workspace.
+          </p>
+          <form
         className="backup-restore-form"
         onSubmit={(event) => {
           event.preventDefault();
@@ -759,6 +973,8 @@ function ImportBackupDialog({
           </button>
         </div>
       </form>
+        </>
+      )}
     </dialog>
   );
 }
@@ -788,7 +1004,11 @@ function RestoreDialog({
   const [multiplier, setMultiplier] = useState(minMultiplier);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const [activeRestore, setActiveRestore] = useState<ActiveRestoreState | null>(
+    null,
+  );
   const attempt = useRef({ input: "", key: "" });
+  useTrackedRestore(activeRestore, setActiveRestore, onQueued);
   useEffect(() => {
     dialog.current?.showModal();
   }, []);
@@ -807,8 +1027,21 @@ function RestoreDialog({
     if (attempt.current.input !== serialized)
       attempt.current = { input: serialized, key: crypto.randomUUID() };
     try {
-      await op("backup.restore", input, attempt.current.key);
+      const queued = await op<RestoreQueueResult>(
+        "backup.restore",
+        input,
+        attempt.current.key,
+      );
       onQueued();
+      if (queued?.job && queued?.app) {
+        setActiveRestore({
+          jobId: queued.job,
+          appId: queued.app,
+          hostname: queued.hostname || "",
+          state: "pending",
+        });
+        return;
+      }
       dialog.current?.close();
     } catch (e) {
       setError(message(e));
@@ -828,8 +1061,19 @@ function RestoreDialog({
       }}
     >
       <h2 id="backup-restore-title">Restore {backup.name}</h2>
-      <p className="quiet">Backup from {date(backup.created)}</p>
-      <form
+      {activeRestore ? (
+        <RestoreProgressView
+          active={activeRestore}
+          onBackground={() => {
+            onQueued();
+            dialog.current?.close();
+          }}
+          onClose={() => dialog.current?.close()}
+        />
+      ) : (
+        <>
+          <p className="quiet">Backup from {date(backup.created)}</p>
+          <form
         className="backup-restore-form"
         onSubmit={(event) => {
           event.preventDefault();
@@ -903,6 +1147,8 @@ function RestoreDialog({
           </button>
         </div>
       </form>
+        </>
+      )}
     </dialog>
   );
 }
@@ -1103,6 +1349,30 @@ export default function Backups({
       {!data && !error && <p role="status">Loading backups…</p>}
       {data && (
         <>
+          {data.jobs.some(
+            (j) => j.kind === "restore" && j.state === "pending",
+          ) && (
+            <section className="panel backup-panel backup-active-restores">
+              <h2>Restoring</h2>
+              {data.jobs
+                .filter((j) => j.kind === "restore" && j.state === "pending")
+                .map((j) => (
+                  <div className="backup-record" key={j.id}>
+                    <div className="backup-record-title">
+                      <strong>
+                        {data.backups.find((b) => b.id === j.backup)?.name ||
+                          "App backup"}
+                      </strong>
+                      <span className="status-pill status-pill-warn">
+                        <span className="status-dot" aria-hidden="true" />
+                        Restoring…
+                      </span>
+                    </div>
+                    <a href={appHash(j.app)}>View app</a>
+                  </div>
+                ))}
+            </section>
+          )}
           {app ? (
             <BackupSchedulePanel
               key={app.id}
@@ -1224,18 +1494,34 @@ export default function Backups({
             ))}
           </section>
 
-          {data.jobs.some((j) => j.kind === "restore") && (
+          {data.jobs.some(
+            (j) => j.kind === "restore" && j.state !== "pending",
+          ) && (
             <section className="panel backup-panel">
-              <h2>Restores</h2>
+              <h2>Recent restores</h2>
               {data.jobs
-                .filter((j) => j.kind === "restore")
+                .filter((j) => j.kind === "restore" && j.state !== "pending")
                 .map((j) => (
                   <div className="backup-record" key={j.id}>
-                    <span>
-                      {data.backups.find((b) => b.id === j.backup)?.name ||
-                        "App backup"}{" "}
-                      · {j.state} {failureReason(j.error)}
-                    </span>
+                    <div className="backup-record-title">
+                      <strong>
+                        {data.backups.find((b) => b.id === j.backup)?.name ||
+                          "App backup"}
+                      </strong>
+                      {j.state === "complete" && (
+                        <span className="status-pill status-pill-ok">
+                          Restored
+                        </span>
+                      )}
+                      {j.state === "failed" && (
+                        <span className="status-pill status-pill-err">
+                          Failed
+                        </span>
+                      )}
+                      {j.state === "failed" && failureReason(j.error) && (
+                        <span className="quiet">{failureReason(j.error)}</span>
+                      )}
+                    </div>
                     <a href={appHash(j.app)}>View destination app</a>
                   </div>
                 ))}

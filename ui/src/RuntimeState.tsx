@@ -40,6 +40,7 @@ export function clearDeploymentStarted(appId: string) {
 }
 
 export function runtimeLabel(status: AppStatus) {
+  if (status.restoring) return "Restoring";
   switch (status.phase) {
     case "running":
       return "Running";
@@ -68,7 +69,7 @@ export function runtimeLabel(status: AppStatus) {
 }
 
 export function deploymentInProgress(status: AppStatus) {
-  return ["pending", "starting", "staging", "deploying"].includes(status.phase);
+  return Boolean(status.restoring) || ["pending", "starting", "staging", "deploying"].includes(status.phase);
 }
 
 export function deploymentFailed(status: AppStatus) {
@@ -77,13 +78,17 @@ export function deploymentFailed(status: AppStatus) {
 
 export function openAppUnavailableReason(
   status: AppStatus | null | undefined,
-  app?: Pick<App, "product" | "installed_version" | "archived">,
+  app?: Pick<App, "product" | "installed_version" | "archived" | "restoring">,
   justStarted = false,
 ): string {
   if (status) {
+    if (status.restoring) return "Available once restore finishes.";
     if (deploymentInProgress(status)) return "Available once deployment finishes.";
     if (deploymentFailed(status)) return "Deployment needs attention.";
     return "";
+  }
+  if (app?.restoring) {
+    return "Available once restore finishes.";
   }
   if (
     status === undefined &&

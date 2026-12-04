@@ -2,8 +2,10 @@ package dropserver
 
 import (
 	"archive/zip"
+	"context"
 	"crypto/sha256"
 	"database/sql"
+	"encoding"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -11,7 +13,6 @@ import (
 	"io"
 	"net/http"
 	"os"
-	"path/filepath"
 	"regexp"
 	"slices"
 	"strconv"
@@ -27,14 +28,14 @@ import (
 )
 
 const (
-	importLinkTTL       = time.Hour
-	importChunkBytes    = 16 << 20 // 16 MiB per chunk: smooth progress and well below Cloudflare's 100 MiB body limit
-	importMaxChunkBytes = dropapi.MaxLegacyBackupProxyBytes
+	importLinkTTL        = time.Hour
+	importChunkBytes     = 16 << 20 // 16 MiB per chunk: smooth progress, >= S3 5 MiB part min, well below Cloudflare's 100 MiB cap
+	importMinS3PartBytes = 5 << 20  // AWS S3 minimum multipart upload part size (except last part)
+	importMaxChunkBytes  = dropapi.MaxLegacyBackupProxyBytes
 )
 
 var (
 	contentRangePattern = regexp.MustCompile(`^bytes (\d+)-(\d+)/(\d+)$`)
-	safeBackupIDPattern = regexp.MustCompile(`^[a-z0-9]{15}$`)
 )
 
 func init() {
@@ -43,42 +44,35 @@ func init() {
 }
 
 type importLinkRow struct {
-	BackupID   string `db:"backup_id"`
-	Owner      string `db:"owner"`
-	AccountKey string `db:"account_key"`
-	MaxBytes   int64  `db:"max_bytes"`
-	ExpiresAt  int64  `db:"expires_at"`
+	BackupID      string `db:"backup_id"`
+	Owner         string `db:"owner"`
+	AccountKey    string `db:"account_key"`
+	MaxBytes      int64  `db:"max_bytes"`
+	ExpiresAt     int64  `db:"expires_at"`
+	UploadID      string `db:"upload_id"`
+	ReceivedBytes int64  `db:"received_bytes"`
+	NextPart      int    `db:"next_part"`
+	PartsJSON     string `db:"parts_json"`
+	SHA256State   string `db:"sha256_state"`
 }
 
-func importPartsDir(app core.App) string {
-	return filepath.Join(app.DataDir(), ".backup-imports")
-}
-
-func importPartPath(app core.App, backupID string) (string, error) {
-	if !safeBackupIDPattern.MatchString(backupID) {
-		return "", errors.New("invalid backup identifier")
-	}
-	return filepath.Join(importPartsDir(app), backupID+".part"), nil
-}
-
-func pruneStaleImportParts(app core.App, now time.Time) {
-	dir := importPartsDir(app)
-	entries, err := os.ReadDir(dir)
-	if err != nil {
+func abortStaleMultipartImports(ctx context.Context, app core.App, now time.Time) {
+	mp, ok := servicesOf(app).Backups.(awsx.MultipartBackupStore)
+	if !ok || mp == nil {
 		return
 	}
-	cutoff := now.Add(-2 * time.Hour)
-	for _, entry := range entries {
-		if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".part") {
-			continue
-		}
-		info, err := entry.Info()
-		if err != nil {
-			continue
-		}
-		if info.ModTime().Before(cutoff) {
-			_ = os.Remove(filepath.Join(dir, entry.Name()))
-		}
+	var rows []struct {
+		Owner    string `db:"owner"`
+		BackupID string `db:"backup_id"`
+		UploadID string `db:"upload_id"`
+	}
+	if err := app.DB().NewQuery(`SELECT owner,backup_id,upload_id FROM drop_backup_import_links
+		WHERE upload_id != '' AND used_at = 0 AND expires_at < {:now} LIMIT 64`).
+		Bind(dbx.Params{"now": now.Unix()}).All(&rows); err != nil {
+		return
+	}
+	for _, r := range rows {
+		_ = mp.AbortMultipart(ctx, backupKey(r.Owner, r.BackupID), r.UploadID)
 	}
 }
 
@@ -304,7 +298,8 @@ func backupImportApply(c *Ctx, in *dropapi.BackupImportApplyInput) (any, error) 
 
 func (u *uploader) backupImportUpload(re *core.RequestEvent, hash string) error {
 	var link importLinkRow
-	err := re.App.DB().NewQuery(`SELECT backup_id,owner,account_key,max_bytes,expires_at FROM drop_backup_import_links
+	err := re.App.DB().NewQuery(`SELECT backup_id,owner,account_key,max_bytes,expires_at,upload_id,received_bytes,next_part,parts_json,sha256_state
+		FROM drop_backup_import_links
 		WHERE token_hash={:h} AND used_at=0 AND expires_at>unixepoch()`).Bind(dbx.Params{"h": hash}).One(&link)
 	if errors.Is(err, sql.ErrNoRows) {
 		return writeError(re, uploadLinkInvalid())
@@ -354,6 +349,19 @@ func (u *uploader) backupImportUpload(re *core.RequestEvent, hash string) error 
 		return writeError(re, &dropapi.Error{Status: http.StatusRequestEntityTooLarge, Code: "archive_too_large", Message: "Single-request uploads are limited to 90 MiB; send chunked Content-Range PUT requests."})
 	}
 
+	return finalizeSingleBackupImport(re, hash, link, store, singleCap, expected.Bytes, expected.SHA256, expected.Product)
+}
+
+func finalizeSingleBackupImport(
+	re *core.RequestEvent,
+	hash string,
+	link importLinkRow,
+	store awsx.BackupStore,
+	singleCap int64,
+	expectedBytes int64,
+	expectedSHA256 string,
+	expectedProduct string,
+) error {
 	f, err := os.CreateTemp("", "drop-backup-import-*")
 	if err != nil {
 		return writeError(re, err)
@@ -374,7 +382,24 @@ func (u *uploader) backupImportUpload(re *core.RequestEvent, hash string) error 
 		return writeError(re, &dropapi.Error{Status: http.StatusRequestEntityTooLarge, Code: "archive_too_large", Message: "Backup archive exceeds the upload size limit."})
 	}
 	digest := hex.EncodeToString(h.Sum(nil))
-	return finalizeBackupImportUpload(re, hash, link, store, f, n, digest, expected.Bytes, expected.SHA256, expected.Product)
+	if expectedBytes > 0 && n != expectedBytes {
+		return writeError(re, Invalid("archive", "Uploaded archive size does not match the registered import."))
+	}
+	if expectedSHA256 != "" && digest != expectedSHA256 {
+		return writeError(re, Invalid("archive", "Uploaded archive checksum does not match."))
+	}
+	if err := verifyPortableZipManifest(f, n, expectedProduct); err != nil {
+		return writeError(re, Invalid("archive", err.Error()))
+	}
+	if _, err := f.Seek(0, io.SeekStart); err != nil {
+		return writeError(re, err)
+	}
+	ctx := re.Request.Context()
+	key := backupKey(link.Owner, link.BackupID)
+	if _, err := store.PutIfAbsent(ctx, key, f, n, digest); err != nil {
+		return writeError(re, err)
+	}
+	return markBackupImportReady(re, hash, link, n, digest)
 }
 
 func (u *uploader) backupImportUploadChunk(
@@ -406,42 +431,108 @@ func (u *uploader) backupImportUploadChunk(
 		return writeError(re, Invalid("content_range", "Chunk length does not match Content-Range."))
 	}
 
-	if err := os.MkdirAll(importPartsDir(re.App), 0700); err != nil {
-		return writeError(re, err)
+	// Single-chunk Content-Range covering the entire archive: store directly with PutIfAbsent.
+	if start == 0 && end+1 == total && link.ReceivedBytes == 0 && link.UploadID == "" {
+		return finalizeSingleBackupImport(re, hash, link, store, min(maxBytes, importMaxChunkBytes), expectedBytes, expectedSHA256, expectedProduct)
 	}
-	partPath, err := importPartPath(re.App, link.BackupID)
-	if err != nil {
-		return writeError(re, err)
-	}
-	f, err := os.OpenFile(partPath, os.O_CREATE|os.O_RDWR, 0600)
-	if err != nil {
-		return writeError(re, err)
-	}
-	defer f.Close()
 
-	st, err := f.Stat()
-	if err != nil {
-		return writeError(re, err)
+	mpStore, ok := store.(awsx.MultipartBackupStore)
+	if !ok {
+		return writeError(re, Conflict("backups_unavailable", "Chunked backup upload is unavailable on this storage backend."))
 	}
-	curSize := st.Size()
-	if start != curSize {
+	if start != link.ReceivedBytes {
 		return writeError(re, &dropapi.Error{
 			Status:  http.StatusConflict,
 			Code:    "upload_offset_mismatch",
-			Message: fmt.Sprintf("Expected next chunk starting at byte %d.", curSize),
-			Data:    map[string]any{"received_bytes": curSize},
+			Message: fmt.Sprintf("Expected next chunk starting at byte %d.", link.ReceivedBytes),
+			Data:    map[string]any{"received_bytes": link.ReceivedBytes},
 		})
 	}
-	if _, err := f.Seek(curSize, io.SeekStart); err != nil {
+	isFinal := end+1 == total
+	if !isFinal {
+		if _, isS3 := store.(*awsx.S3BlobStore); isS3 && chunkLen < importMinS3PartBytes {
+			return writeError(re, Invalid("content_range", "Non-final upload chunks must be at least 5 MiB."))
+		}
+	}
+
+	// Restore incremental SHA-256 state across chunks so the whole-file digest
+	// is computed without spooling the full archive on control-plane disk.
+	h := sha256.New()
+	if link.SHA256State != "" {
+		rawState, err := hex.DecodeString(link.SHA256State)
+		if err != nil {
+			return writeError(re, err)
+		}
+		if err := h.(encoding.BinaryUnmarshaler).UnmarshalBinary(rawState); err != nil {
+			return writeError(re, err)
+		}
+	}
+
+	// Buffer only this single chunk (<= 90 MiB, normally 16 MiB) in an unlinked temp file.
+	chunkFile, err := os.CreateTemp("", "drop-backup-chunk-*")
+	if err != nil {
 		return writeError(re, err)
 	}
-	n, err := io.Copy(f, io.LimitReader(re.Request.Body, chunkLen+1))
+	defer chunkFile.Close()
+	if err := os.Remove(chunkFile.Name()); err != nil {
+		return writeError(re, err)
+	}
+	n, err := io.Copy(io.MultiWriter(chunkFile, h), io.LimitReader(re.Request.Body, chunkLen+1))
 	if err != nil || n != chunkLen {
-		_ = f.Truncate(curSize)
 		return writeError(re, Invalid("archive", "Backup chunk upload was interrupted. Retry this chunk."))
 	}
-	newSize := curSize + n
-	if newSize < total {
+
+	ctx := re.Request.Context()
+	key := backupKey(link.Owner, link.BackupID)
+	uploadID := link.UploadID
+	if uploadID == "" {
+		uploadID, err = mpStore.StartMultipart(ctx, key, "application/zip")
+		if err != nil {
+			return writeError(re, err)
+		}
+	}
+	partNum := link.NextPart
+	if partNum < 1 {
+		partNum = 1
+	}
+	var parts []awsx.CompletedPart
+	if link.PartsJSON != "" {
+		if err := json.Unmarshal([]byte(link.PartsJSON), &parts); err != nil {
+			return writeError(re, err)
+		}
+	}
+
+	etag, err := mpStore.UploadPart(ctx, key, uploadID, int32(partNum), chunkFile, chunkLen)
+	if err != nil {
+		if link.UploadID == "" {
+			_ = mpStore.AbortMultipart(ctx, key, uploadID)
+		}
+		return writeError(re, err)
+	}
+	parts = append(parts, awsx.CompletedPart{PartNumber: int32(partNum), ETag: etag})
+	newSize := link.ReceivedBytes + chunkLen
+
+	if !isFinal {
+		rawState, err := h.(encoding.BinaryMarshaler).MarshalBinary()
+		if err != nil {
+			return writeError(re, err)
+		}
+		encodedParts, err := json.Marshal(parts)
+		if err != nil {
+			return writeError(re, err)
+		}
+		if err := waitExec(re.App, `UPDATE drop_backup_import_links
+			SET upload_id={:u}, received_bytes={:r}, next_part={:p}, parts_json={:j}, sha256_state={:s}
+			WHERE token_hash={:h} AND used_at=0`, dbx.Params{
+			"u": uploadID,
+			"r": newSize,
+			"p": partNum + 1,
+			"j": string(encodedParts),
+			"s": hex.EncodeToString(rawState),
+			"h": hash,
+		}); err != nil {
+			return writeError(re, err)
+		}
 		u.markChunked(hash, time.Unix(link.ExpiresAt, 0))
 		return re.JSON(http.StatusAccepted, map[string]any{
 			"backup":         link.BackupID,
@@ -451,52 +542,33 @@ func (u *uploader) backupImportUploadChunk(
 		})
 	}
 
-	// Final chunk received: clear continuation state and remove spool file once verification/storage finishes.
+	// Final chunk: complete multipart upload synchronously (<1s even for 5 GiB)
+	// and validate only the generic drop-backup/v1 manifest.json envelope via S3 Range GET.
 	defer u.clearChunked(hash)
-	defer os.Remove(partPath)
-	if _, err := f.Seek(0, io.SeekStart); err != nil {
-		return writeError(re, err)
-	}
-	h := sha256.New()
-	if _, err := io.Copy(h, f); err != nil {
-		return writeError(re, err)
-	}
 	digest := hex.EncodeToString(h.Sum(nil))
-	return finalizeBackupImportUpload(re, hash, link, store, f, total, digest, expectedBytes, expectedSHA256, expectedProduct)
-}
-
-func finalizeBackupImportUpload(
-	re *core.RequestEvent,
-	hash string,
-	link importLinkRow,
-	store awsx.BackupStore,
-	f *os.File,
-	n int64,
-	digest string,
-	expectedBytes int64,
-	expectedSHA256 string,
-	expectedProduct string,
-) error {
-	if expectedBytes > 0 && n != expectedBytes {
+	if expectedBytes > 0 && total != expectedBytes {
+		_ = mpStore.AbortMultipart(ctx, key, uploadID)
 		return writeError(re, Invalid("archive", "Uploaded archive size does not match the registered import."))
 	}
 	if expectedSHA256 != "" && digest != expectedSHA256 {
+		_ = mpStore.AbortMultipart(ctx, key, uploadID)
 		return writeError(re, Invalid("archive", "Uploaded archive checksum does not match."))
 	}
-	if err := verifyPortableZipManifest(f, n, expectedProduct); err != nil {
+	if _, err := mpStore.CompleteMultipart(ctx, key, uploadID, parts); err != nil {
+		_ = mpStore.AbortMultipart(ctx, key, uploadID)
+		return writeError(re, err)
+	}
+	readerAt := &s3RangeReaderAt{ctx: ctx, store: mpStore, key: key, size: total}
+	if err := verifyPortableZipManifest(readerAt, total, expectedProduct); err != nil {
+		_ = store.PurgeBackup(ctx, key)
 		return writeError(re, Invalid("archive", err.Error()))
 	}
-	if _, err := f.Seek(0, io.SeekStart); err != nil {
-		return writeError(re, err)
-	}
+	return markBackupImportReady(re, hash, link, total, digest)
+}
 
-	ctx := re.Request.Context()
-	key := backupKey(link.Owner, link.BackupID)
-	if _, err := store.PutIfAbsent(ctx, key, f, n, digest); err != nil {
-		return writeError(re, err)
-	}
+func markBackupImportReady(re *core.RequestEvent, hash string, link importLinkRow, n int64, digest string) error {
 	if err := re.App.RunInTransaction(func(tx core.App) error {
-		r, err := tx.DB().NewQuery(`UPDATE drop_backup_import_links SET used_at=unixepoch()
+		r, err := tx.DB().NewQuery(`UPDATE drop_backup_import_links SET used_at=unixepoch(), upload_id='', parts_json='[]', sha256_state=''
 			WHERE token_hash={:h} AND used_at=0 AND expires_at>unixepoch()`).Bind(dbx.Params{"h": hash}).Execute()
 		if err != nil {
 			return err
@@ -509,7 +581,7 @@ func finalizeBackupImportUpload(
 	}); err != nil {
 		return writeError(re, err)
 	}
-	if err := awaitReplica(ctx, re.App, "backup import upload"); err != nil {
+	if err := awaitReplica(re.Request.Context(), re.App, "backup import upload"); err != nil {
 		return writeError(re, err)
 	}
 	return re.JSON(http.StatusOK, map[string]any{
@@ -520,23 +592,71 @@ func finalizeBackupImportUpload(
 	})
 }
 
-func verifyPortableZipManifest(f *os.File, size int64, expectedProduct string) error {
-	zr, err := zip.NewReader(f, size)
+type s3RangeReaderAt struct {
+	ctx       context.Context
+	store     awsx.MultipartBackupStore
+	key       string
+	size      int64
+	tailStart int64
+	tailBuf   []byte
+}
+
+func (r *s3RangeReaderAt) ReadAt(p []byte, off int64) (int, error) {
+	if off < 0 {
+		return 0, errors.New("negative offset")
+	}
+	if off >= r.size {
+		return 0, io.EOF
+	}
+	want := min(int64(len(p)), r.size-off)
+	// Cache the last 128 KiB on the first tail read so zip.NewReader's EOCD
+	// and Central Directory reads complete in a single S3 Range GET.
+	const tailWindow int64 = 128 << 10
+	tailStart := max(int64(0), r.size-tailWindow)
+	if off >= tailStart {
+		if r.tailBuf == nil {
+			buf, err := r.store.GetRange(r.ctx, r.key, tailStart, r.size-tailStart)
+			if err != nil {
+				return 0, err
+			}
+			r.tailStart = tailStart
+			r.tailBuf = buf
+		}
+		rel := off - r.tailStart
+		n := copy(p, r.tailBuf[rel:])
+		if int64(n) < int64(len(p)) && off+int64(n) >= r.size {
+			return n, io.EOF
+		}
+		return n, nil
+	}
+	buf, err := r.store.GetRange(r.ctx, r.key, off, want)
+	if err != nil {
+		return 0, err
+	}
+	n := copy(p, buf)
+	if n < len(p) && off+int64(n) >= r.size {
+		return n, io.EOF
+	}
+	return n, nil
+}
+
+// verifyPortableZipManifest validates only the generic drop-backup/v1 envelope
+// (manifest.json format + app product). App-specific internal files (SQLite DB,
+// Postgres dump, repositories, blobs) are validated by the guest app itself.
+func verifyPortableZipManifest(r io.ReaderAt, size int64, expectedProduct string) error {
+	zr, err := zip.NewReader(r, size)
 	if err != nil {
 		return errors.New("upload must be a valid portable backup ZIP archive")
 	}
 	var manifestFile *zip.File
-	hasDB := false
 	for _, item := range zr.File {
-		switch item.Name {
-		case "manifest.json":
+		if item.Name == "manifest.json" {
 			manifestFile = item
-		case "local/data.db":
-			hasDB = true
+			break
 		}
 	}
-	if manifestFile == nil || !hasDB {
-		return errors.New("ZIP archive must contain manifest.json and local/data.db (drop-backup/v1)")
+	if manifestFile == nil {
+		return errors.New("ZIP archive must contain manifest.json (drop-backup/v1)")
 	}
 	rc, err := manifestFile.Open()
 	if err != nil {
