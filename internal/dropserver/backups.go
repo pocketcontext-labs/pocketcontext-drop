@@ -139,15 +139,16 @@ func backupList(c *Ctx, _ *dropapi.MeInput) (any, error) {
 		}
 		var activeReleases []struct {
 			Product string `db:"product"`
-			Digest  string `db:"sha256"`
-			Minimum int    `db:"minimum_multiplier"`
+			Digest  string `db:"digest"`
+			Minimum int    `db:"min_size"`
 		}
-		if err := c.App.DB().NewQuery(`SELECT product,sha256,minimum_multiplier FROM drop_official_releases
-			WHERE published > 0 AND archived = 0 ORDER BY product ASC`).All(&activeReleases); err == nil {
-			for _, rel := range activeReleases {
-				if m, merr := approvedManifest(c.App, rel.Digest); merr == nil && slices.Contains(m.Optional, "platform_backup_v1") {
-					importProducts = append(importProducts, importProduct{Product: rel.Product, MinimumMultiplier: max(1, rel.Minimum)})
-				}
+		if err := c.App.DB().NewQuery(`SELECT product,digest,min_size FROM drop_official_releases
+			WHERE published > 0 AND archived = 0 ORDER BY product ASC`).All(&activeReleases); err != nil {
+			return nil, err
+		}
+		for _, rel := range activeReleases {
+			if m, merr := approvedManifest(c.App, rel.Digest); merr == nil && slices.Contains(m.Optional, "platform_backup_v1") {
+				importProducts = append(importProducts, importProduct{Product: rel.Product, MinimumMultiplier: max(1, rel.Minimum)})
 			}
 		}
 	}

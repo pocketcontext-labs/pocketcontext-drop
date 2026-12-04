@@ -160,6 +160,11 @@ func checkBackupRoundTrip(t *testing.T, h *droptest.Hosted, alice, bob, node str
 	}
 	if list := h.MustOp(alice, "backup.list", nil); len(list["backups"].([]any)) != 0 {
 		t.Fatal("deleted backups still listed", list)
+	} else {
+		prods := list["import_products"].([]any)
+		if len(prods) == 0 || prods[0].(map[string]any)["product"] != "crew" {
+			t.Fatalf("expected crew in import_products, got %v", prods)
+		}
 	}
 	if err := dropserver.MaintainBackupsForTest(context.Background(), h.App, now.Add(8*24*time.Hour)); err != nil {
 		t.Fatal(err)
