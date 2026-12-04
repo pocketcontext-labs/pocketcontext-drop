@@ -10,6 +10,7 @@ import Apps from "./Apps";
 import AccountMenu from "./AccountMenu";
 import Brand from "./Brand";
 import Credits from "./Credits";
+import { computeRunway, formatCredits, formatEuro } from "./creditRunway";
 import Backups from "./Backups";
 import Schedules from "./Schedules";
 import Connect from "./Connect";
@@ -250,9 +251,30 @@ function Workspace({
         )}
       </div></header>
       <main className="content">
-        {view !== "credits" && me.trial_remaining_seconds !== undefined && <p className="panel" role="status">
-          {Math.ceil(me.trial_remaining_seconds / 60)} shared awake minutes left. Apps run locally until the buffer runs out, then stop with their data retained. A top-up resets the buffer to 60 minutes. <a href={viewHashes.credits}>Manage credits</a>
-        </p>}
+        {view !== "credits" && !me.admin && me.credits && (() => {
+          const c = me.credits;
+          const runway = computeRunway(c);
+          const availEuro = formatEuro(runway.availableMicrocredits, c.euro_micros_per_credit);
+          const floorEuro = formatEuro(c.overdraft_limit * 1_000_000, c.euro_micros_per_credit);
+          if (c.blocked) {
+            return <p className="panel credit-banner credit-banner-alert" role="alert">
+              <strong>0 days left</strong> · Credit limit reached (−{floorEuro}). Running apps are paused while S3 storage continues to accrue daily. Add credits to bring your balance above {formatEuro(0, c.euro_micros_per_credit)} to resume. <a href={viewHashes.credits}>Add credits</a>
+            </p>;
+          }
+          if (c.balance <= 0) {
+            return <p className="panel credit-banner" role="status">
+              <strong>{formatCredits(runway.availableMicrocredits)} credits available</strong> ({availEuro} before −{floorEuro} limit)
+              {runway.label ? <> · <strong>{runway.label}</strong></> : null}
+              {" · "}Apps, S3 files, backups, and restores are ready to use. <a href={viewHashes.credits}>Manage credits</a>
+            </p>;
+          }
+          if (runway.label) {
+            return <p className="panel credit-banner" role="status">
+              <strong>{runway.label}</strong> · {formatCredits(runway.availableMicrocredits)} credits available ({availEuro}). <a href={viewHashes.credits}>Manage credits</a>
+            </p>;
+          }
+          return null;
+        })()}
         {page}
       </main>
     </div>

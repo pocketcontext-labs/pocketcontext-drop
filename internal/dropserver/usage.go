@@ -73,7 +73,8 @@ func runUsageCollector(ctx context.Context, app core.App) {
 			app.Logger().Error("Drop usage collection failed", "error", awsx.ErrorCode(err))
 		} else if err == nil {
 			app.Logger().Info("Drop usage collected", "objects", r.ObjectsProcessed, "failed", r.ObjectsFailed,
-				"lines", r.Lines, "malformed", r.Malformed, "alerts", r.Alerts, "stopped", len(r.Stopped))
+				"lines", r.Lines, "malformed", r.Malformed, "alerts", r.Alerts, "stopped", len(r.Stopped),
+				"s3_billed_entries", r.S3BilledEntries, "s3_billed_microcredits", r.S3BilledMicrocredits)
 		}
 		timer.Reset(usageInterval)
 	}
@@ -129,8 +130,14 @@ func CollectUsage(ctx context.Context, app core.App, now time.Time) (dropapi.Usa
 	if err := checkUsageLimits(app, now, &r); err != nil {
 		return r, err
 	}
+	if err := settleS3Usage(app, now, r.InventoryDay, s.UsageConfig.InventoryPrefix != "", &r); err != nil {
+		return r, err
+	}
 	cutoff := now.Add(-usageKeepProcessed).Format(time.RFC3339)
 	if _, err := app.DB().NewQuery("DELETE FROM drop_usage_log_objects WHERE processed_at < {:cutoff}").Bind(dbx.Params{"cutoff": cutoff}).Execute(); err != nil {
+		return r, err
+	}
+	if err := pruneUsageHistory(app, now); err != nil {
 		return r, err
 	}
 	return r, nil
@@ -208,39 +215,6 @@ func collectLogObject(ctx context.Context, app core.App, store awsx.LogReader, k
 			}
 			if err := addHourly(tx, id, k.Hour, *c); err != nil {
 				return err
-			}
-			legacy := *c
-			day := k.Hour[:len(time.DateOnly)]
-			owner, err := dailyExportOwner(tx, id, day)
-			if err != nil {
-				return err
-			}
-			// A node may finish a reserved request after midnight. Its grant still
-			// covers the request even if daily export enrollment starts later.
-			for grant, counts := range summary.GrantUsage[k] {
-				var grantDay string
-				err := tx.DB().NewQuery("SELECT date(starts,'unixepoch') FROM drop_offline_grants WHERE id={:grant} AND app={:app}").Bind(dbx.Params{"grant": grant, "app": id}).Row(&grantDay)
-				if err != nil && !errors.Is(err, sql.ErrNoRows) {
-					return err
-				}
-				if err == nil {
-					if grantDay != day {
-						// Provider timestamps cannot divide one capped request across UTC grants.
-						for _, mixedDay := range []string{grantDay, day} {
-							if err := markLegacyUsageDay(tx, id, mixedDay); err != nil {
-								return err
-							}
-						}
-					}
-					legacy.ClassA -= counts.ClassA
-					legacy.ClassB -= counts.ClassB
-					legacy.BytesOut -= counts.BytesOut
-				}
-			}
-			if owner != "" && (legacy.ClassA > 0 || legacy.ClassB > 0 || legacy.BytesOut > 0) {
-				if err := markLegacyUsageDay(tx, id, day); err != nil {
-					return err
-				}
 			}
 			hours++
 		}
@@ -370,11 +344,6 @@ func collectInventory(ctx context.Context, app core.App, s Services, apps map[st
 			}
 		}
 		for id, stored := range ids {
-			if s.RetentionGrace > 0 && inv.Malformed == 0 && (manifest.SourceBucket == s.CrewReplicaBucket || manifest.SourceBucket == "arn:aws:s3:::"+s.CrewReplicaBucket) {
-				if err := recordRetentionInventory(tx, s.CrewReplicaBucket, id, day, stored); err != nil {
-					return err
-				}
-			}
 			if err := setDaily(tx, id, day, stored); err != nil {
 				return err
 			}

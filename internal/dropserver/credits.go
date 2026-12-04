@@ -22,31 +22,71 @@ func init() {
 
 func creditSettings(app core.App) (dropapi.CreditSettings, error) {
 	var s dropapi.CreditSettings
-	err := app.DB().NewQuery("SELECT euro_micros_per_credit,pack,cap,starting,markup_ppm,eur_per_usd_ppm FROM drop_credit_settings WHERE id=1").One(&s)
+	err := app.DB().NewQuery("SELECT euro_micros_per_credit,pack,cap,starting,overdraft_limit,markup_ppm,eur_per_usd_ppm FROM drop_credit_settings WHERE id=1").One(&s)
 	return s, err
 }
 
 type creditAccount struct {
-	Pending  int64 `db:"pending" json:"pending_compute_seconds"`
-	ResetAt  int64 `db:"reset_at" json:"-"`
-	Reserved int64 `db:"reserved" json:"reserved"`
-	FundedAt int64 `db:"funded_at" json:"-"`
-	Balance  int64 `db:"balance" json:"balance"`
-	Paid     bool  `db:"paid" json:"paid"`
-	Trial    int64 `db:"trial_seconds" json:"trial_seconds"`
+	Balance        int64 `db:"balance" json:"balance"`
+	Available      int64 `db:"-" json:"available"`
+	OverdraftLimit int64 `db:"-" json:"overdraft_limit"`
+	DailyCost      int64 `db:"-" json:"daily_cost"`
+	AwakeRate      int64 `db:"-" json:"awake_rate"`
+	ActiveRate     int64 `db:"-" json:"active_rate"`
+	LiveS3Today    int64 `db:"-" json:"live_s3_today,omitempty"`
+	LiveS3Updated  int64 `db:"-" json:"live_s3_updated,omitempty"`
+	Blocked        bool  `db:"blocked" json:"blocked,omitempty"`
+	Paid           bool  `db:"paid" json:"paid"`
 }
-
-// creditReservedSQL is correlated to the account in the outer query.
-const creditReservedSQL = `COALESCE((SELECT SUM((CASE WHEN closed=0 THEN compute_cap-compute_spent ELSE 0 END)
-	+ (CASE WHEN settled=0 THEN (CASE WHEN closed=1 THEN s3_spent ELSE s3_cap END)-s3_charged ELSE 0 END)) FROM drop_offline_grants WHERE owner=drop_credit_accounts.owner AND settled=0),0)`
 
 func balanceOf(app core.App, owner string) (creditAccount, error) {
 	var a creditAccount
-	err := app.DB().NewQuery(`SELECT balance,paid,trial_seconds,funded_at,
-	COALESCE((SELECT SUM(seconds) FROM drop_credit_pending_compute WHERE owner={:o}),0) AS pending,
-	COALESCE((SELECT at FROM drop_credit_resets WHERE owner={:o}),0) AS reset_at,
-	` + creditReservedSQL + ` AS reserved FROM drop_credit_accounts WHERE owner={:o}`).Bind(dbx.Params{"o": owner}).One(&a)
-	return a, err
+	if err := app.DB().NewQuery("SELECT balance,paid,blocked FROM drop_credit_accounts WHERE owner={:o}").Bind(dbx.Params{"o": owner}).One(&a); err != nil {
+		return a, err
+	}
+	s, err := creditSettings(app)
+	if err != nil {
+		return a, err
+	}
+	floor := -s.OverdraftLimit * microcredits
+	a.OverdraftLimit = s.OverdraftLimit
+	a.Blocked = a.Blocked || a.Balance <= floor
+	if a.Blocked {
+		a.Available = 0
+	} else {
+		a.Available = max(0, a.Balance-floor)
+	}
+	return a, nil
+}
+
+func accountBurnSummary(app core.App, owner string, now int64) (dailyCost, awakeRate, activeRate int64, err error) {
+	const week int64 = 7 * 86400
+	var recentSpend, firstDebit int64
+	err = app.DB().NewQuery(`SELECT
+	 COALESCE((SELECT -SUM(delta) FROM drop_credit_ledger WHERE owner={:o} AND delta<0 AND kind IN ('compute','backup_storage','s3') AND created>={:since}), 0),
+	 COALESCE((SELECT MIN(created) FROM drop_credit_ledger WHERE owner={:o} AND delta<0 AND kind IN ('compute','backup_storage','s3')), 0)`).
+		Bind(dbx.Params{"o": owner, "since": now - week}).Row(&recentSpend, &firstDebit)
+	if err != nil {
+		return 0, 0, 0, err
+	}
+	if recentSpend > 0 {
+		days := int64(7)
+		if firstDebit > 0 && now-firstDebit < week {
+			days = max(int64(1), (now-firstDebit+86399)/86400)
+		}
+		dailyCost = recentSpend / days
+	}
+	err = app.DB().NewQuery(`SELECT
+	 COALESCE(SUM(CASE WHEN m.awake=1 AND a.archived=0 AND a.deleting=0 AND a.desired_state<>'stopped' THEN m.units ELSE 0 END), 0),
+	 COALESCE(SUM(CASE WHEN a.archived=0 AND a.deleting=0 AND a.desired_state<>'stopped' AND a.current_release<>'' THEN
+	   COALESCE(e.units, CASE WHEN a.beta_digest<>'' THEN max(1, CAST(a.memory_mib/256 AS INTEGER)) ELSE a.vcpu END)
+	 ELSE 0 END), 0)
+	 FROM apps a
+	 LEFT JOIN placements p ON p.app=a.id
+	 LEFT JOIN drop_credit_executions e ON e.app=a.id AND e.deployment=a.nib_app_id||'-dep-'||CAST(a.deployment_seq AS INTEGER)
+	 LEFT JOIN drop_credit_meter m ON m.app=a.id AND m.node=p.node AND m.deployment=a.nib_app_id||'-dep-'||CAST(a.deployment_seq AS INTEGER)
+	 WHERE a.owner={:o}`).Bind(dbx.Params{"o": owner}).Row(&awakeRate, &activeRate)
+	return dailyCost, awakeRate, activeRate, err
 }
 
 type creditEntry struct {
@@ -56,15 +96,17 @@ type creditEntry struct {
 	App     string `db:"app" json:"app"`
 	Created int64  `db:"created" json:"created"`
 }
+
 type creditApp struct {
-	RetentionState    string `db:"retention_state" json:"retention_state,omitempty"`
-	RetentionDeadline int64  `db:"retention_deadline" json:"retention_deadline,omitzero"`
-	ID                string `db:"id" json:"id"`
-	Name              string `db:"name" json:"name"`
-	Rate              int64  `db:"rate" json:"rate"`
-	Compute           int64  `db:"compute" json:"compute"`
-	S3                int64  `db:"s3" json:"s3"`
-	Backup            int64  `db:"backup_storage" json:"backup_storage"`
+	ID       string `db:"id" json:"id"`
+	Name     string `db:"name" json:"name"`
+	Awake    bool   `db:"awake" json:"awake"`
+	Rate     int64  `db:"rate" json:"rate"`
+	TierRate int64  `db:"tier_rate" json:"tier_rate"`
+	Compute  int64  `db:"compute" json:"compute"`
+	S3       int64  `db:"s3" json:"s3"`
+	LiveS3   int64  `db:"-" json:"live_s3,omitempty"`
+	Backup   int64  `db:"backup_storage" json:"backup_storage"`
 }
 
 func creditsGet(c *Ctx, in *dropapi.CreditViewInput) (any, error) {
@@ -79,6 +121,11 @@ func creditsGet(c *Ctx, in *dropapi.CreditViewInput) (any, error) {
 		return nil, NotFound("Account")
 	}
 	state, err := balanceOf(c.App, owner)
+	if err != nil {
+		return nil, err
+	}
+	now := agentStateOf(c.App).clock().Unix()
+	state.DailyCost, state.AwakeRate, state.ActiveRate, err = accountBurnSummary(c.App, owner, now)
 	if err != nil {
 		return nil, err
 	}
@@ -102,7 +149,7 @@ func creditsGet(c *Ctx, in *dropapi.CreditViewInput) (any, error) {
  created FROM drop_credit_ledger l WHERE owner={:o} AND ({:before}=0 OR id<{:before}) AND ({:kind}='' OR kind={:kind}))
  SELECT v.* FROM visible v LEFT JOIN apps a ON a.id=v.app
  WHERE {:q}='' OR instr(lower(v.app),{:q})>0 OR instr(lower(a.name),{:q})>0 OR instr(lower(a.slug),{:q})>0 OR instr(lower(v.kind),{:q})>0
- OR instr(CASE v.kind WHEN 's3' THEN 'storage' WHEN 'backup_storage' THEN 'backup storage' WHEN 'compute' THEN 'app runtime' ELSE '' END,{:q})>0
+ OR instr(CASE v.kind WHEN 's3' THEN 's3 & egress storage' WHEN 'backup_storage' THEN 'backup storage' WHEN 'compute' THEN 'app runtime' ELSE '' END,{:q})>0
  ORDER BY v.id DESC LIMIT {:limit}`).Bind(params).All(&entries)
 	if err != nil {
 		return nil, err
@@ -112,32 +159,118 @@ func creditsGet(c *Ctx, in *dropapi.CreditViewInput) (any, error) {
 		entries = entries[:limit]
 	}
 	apps := []creditApp{}
-	err = c.App.DB().NewQuery(`SELECT a.id,a.name,coalesce(r.state,'') retention_state,CASE WHEN r.state='grace' THEN r.deadline ELSE 0 END retention_deadline,
+	err = c.App.DB().NewQuery(`SELECT a.id,a.name,
+ CASE WHEN m.awake=1 AND a.archived=0 AND a.desired_state<>'stopped' THEN 1 ELSE 0 END AS awake,
  CASE WHEN m.awake=1 AND a.archived=0 AND a.desired_state<>'stopped' THEN m.units ELSE 0 END AS rate,
+ CASE WHEN a.archived=0 AND a.desired_state<>'stopped' AND a.current_release<>'' THEN
+   COALESCE(e.units, CASE WHEN a.beta_digest<>'' THEN max(1, CAST(a.memory_mib/256 AS INTEGER)) ELSE a.vcpu END)
+ ELSE 0 END AS tier_rate,
  COALESCE(-SUM(CASE WHEN l.kind='compute' THEN l.delta END),0) AS compute,
  COALESCE(-SUM(CASE WHEN l.kind='s3' THEN l.delta END),0) AS s3,
  COALESCE(-SUM(CASE WHEN l.kind='backup_storage' THEN l.delta END),0) AS backup_storage
- FROM apps a LEFT JOIN drop_retention r ON r.app=a.id AND r.owner=a.owner LEFT JOIN placements p ON p.app=a.id LEFT JOIN drop_credit_meter m ON m.app=a.id AND m.node=p.node AND m.deployment=a.nib_app_id||'-dep-'||CAST(a.deployment_seq AS INTEGER) LEFT JOIN drop_credit_ledger l ON l.app=a.id AND l.owner=a.owner
- WHERE a.owner={:o} AND ({:self} OR a.developer_private=0) GROUP BY a.id ORDER BY a.name,a.id`).Bind(dbx.Params{"o": owner, "self": owner == c.Auth.Id}).All(&apps)
+ FROM apps a
+ LEFT JOIN placements p ON p.app=a.id
+ LEFT JOIN drop_credit_executions e ON e.app=a.id AND e.deployment=a.nib_app_id||'-dep-'||CAST(a.deployment_seq AS INTEGER)
+ LEFT JOIN drop_credit_meter m ON m.app=a.id AND m.node=p.node AND m.deployment=a.nib_app_id||'-dep-'||CAST(a.deployment_seq AS INTEGER)
+ LEFT JOIN drop_credit_ledger l ON l.app=a.id AND l.owner=a.owner
+ WHERE a.owner={:o} AND a.deleting=0 AND ({:self} OR a.developer_private=0) GROUP BY a.id ORDER BY a.name,a.id`).Bind(dbx.Params{"o": owner, "self": owner == c.Auth.Id}).All(&apps)
 	if err != nil {
 		return nil, err
 	}
+	if len(apps) > 0 {
+		ids := make([]string, len(apps))
+		for i, a := range apps {
+			ids[i] = a.ID
+		}
+		storedByApp, err := latestStoredByApps(c.App, ids)
+		if err != nil {
+			return nil, err
+		}
+		nowTime := agentStateOf(c.App).clock().UTC()
+		for i := range apps {
+			if est := liveS3EstimateForApp(c.App, apps[i].ID, storedByApp[apps[i].ID], nowTime, s); est != nil {
+				apps[i].LiveS3 = est.EstimatedMicros
+				state.LiveS3Today += est.EstimatedMicros
+				if est.UpdatedAt > state.LiveS3Updated {
+					state.LiveS3Updated = est.UpdatedAt
+				}
+			}
+		}
+	}
 	return map[string]any{"account": owner, "state": state, "settings": s, "entries": entries, "apps": apps, "has_more": hasMore}, nil
 }
+
 func creditsConfigure(c *Ctx, s *dropapi.CreditSettings) (any, error) {
-	if s.Pack < 1 || s.Pack > s.Cap || s.Cap > 1_000_000 || s.Starting < 0 || s.Starting > s.Cap || s.EuroMicrosPerCredit < 1 || s.EuroMicrosPerCredit > 1_000_000 || s.MarkupPPM < 1 || s.MarkupPPM > 10_000_000 || s.EURPerUSDPPM < 1 || s.EURPerUSDPPM > 10_000_000 {
-		return nil, Invalid("settings", "Choose positive credit values and a pack and initial grant within the cap.")
+	if s.Pack < 1 || s.Pack > s.Cap || s.Cap > 1_000_000 || s.Starting < 0 || s.Starting > s.Cap || s.OverdraftLimit < 0 || s.OverdraftLimit > 1_000_000 || s.EuroMicrosPerCredit < 1 || s.EuroMicrosPerCredit > 1_000_000 || s.MarkupPPM < 1 || s.MarkupPPM > 10_000_000 || s.EURPerUSDPPM < 1 || s.EURPerUSDPPM > 10_000_000 {
+		return nil, Invalid("settings", "Choose positive credit values, a non-negative overdraft limit, and a pack and initial grant within the cap.")
 	}
-	_, err := c.App.DB().Update("drop_credit_settings", dbx.Params{"pack": s.Pack, "cap": s.Cap, "starting": s.Starting, "markup_ppm": s.MarkupPPM, "eur_per_usd_ppm": s.EURPerUSDPPM, "euro_micros_per_credit": s.EuroMicrosPerCredit}, dbx.HashExp{"id": 1}).Execute()
-	return s, err
+	_, err := c.App.DB().Update("drop_credit_settings", dbx.Params{
+		"pack":                   s.Pack,
+		"cap":                    s.Cap,
+		"starting":               s.Starting,
+		"overdraft_limit":        s.OverdraftLimit,
+		"markup_ppm":             s.MarkupPPM,
+		"eur_per_usd_ppm":        s.EURPerUSDPPM,
+		"euro_micros_per_credit": s.EuroMicrosPerCredit,
+	}, dbx.HashExp{"id": 1}).Execute()
+	if err != nil {
+		return nil, err
+	}
+	// Re-evaluate blocked state if overdraft_limit tightened. Accounts already
+	// blocked stay blocked until their balance returns strictly above 0.
+	floor := -s.OverdraftLimit * microcredits
+	if _, err := c.App.DB().NewQuery("UPDATE drop_credit_accounts SET blocked=1 WHERE balance<={:f}").Bind(dbx.Params{"f": floor}).Execute(); err != nil {
+		return nil, err
+	}
+	var newlyBlocked []string
+	if err := c.App.DB().NewQuery(`SELECT DISTINCT a.owner FROM apps a
+		JOIN drop_credit_accounts c ON c.owner=a.owner
+		WHERE c.blocked=1 AND a.archived=0 AND a.desired_state!='stopped'`).Column(&newlyBlocked); err != nil {
+		return nil, err
+	}
+	for _, owner := range newlyBlocked {
+		state, err := balanceOf(c.App, owner)
+		if err != nil {
+			return nil, err
+		}
+		if err := enforceCredits(c.App, owner, state); err != nil {
+			return nil, err
+		}
+	}
+	// Release holds for accounts that are not blocked.
+	var heldOwners []string
+	if err := c.App.DB().NewQuery("SELECT DISTINCT a.owner FROM drop_credit_holds h JOIN apps a ON a.id=h.app").Column(&heldOwners); err != nil {
+		return nil, err
+	}
+	resumed := false
+	for _, owner := range heldOwners {
+		state, err := balanceOf(c.App, owner)
+		if err != nil {
+			return nil, err
+		}
+		if !state.Blocked {
+			if err := resumeCreditHolds(c.App, owner); err != nil {
+				return nil, err
+			}
+			resumed = true
+		}
+	}
+	if resumed {
+		if err := syncDesiredSeqs(c.App); err != nil {
+			return nil, err
+		}
+	}
+	return s, nil
 }
+
 func creditsBuy(c *Ctx, _ *dropapi.MeInput) (any, error) {
 	s, err := creditSettings(c.App)
 	if err != nil {
 		return nil, err
 	}
-	return creditChange(c, c.Auth.Id, "purchase", s.Pack*microcredits, s.Cap*microcredits)
+	return creditChange(c, c.Auth.Id, "purchase", s.Pack*microcredits, s)
 }
+
 func creditsAdjust(c *Ctx, in *dropapi.CreditAdjustment) (any, error) {
 	if account, err := c.App.FindRecordById("users", in.Account); err != nil || hostedAdmin(c.App, account) {
 		return nil, NotFound("Account")
@@ -146,10 +279,11 @@ func creditsAdjust(c *Ctx, in *dropapi.CreditAdjustment) (any, error) {
 	if err != nil {
 		return nil, err
 	}
+	floor := -s.OverdraftLimit * microcredits
 	delta := in.Microcredits
 	if target := in.TargetMicrocredits; target != nil {
-		if delta != 0 || *target < 0 || *target > s.Cap*microcredits {
-			return nil, Invalid("target_microcredits", "Choose a balance between zero and the credit cap.")
+		if delta != 0 || *target < floor || *target > s.Cap*microcredits {
+			return nil, Invalid("target_microcredits", "Choose a balance between the overdraft limit and the credit cap.")
 		}
 		state, err := balanceOf(c.App, in.Account)
 		if err != nil {
@@ -157,9 +291,10 @@ func creditsAdjust(c *Ctx, in *dropapi.CreditAdjustment) (any, error) {
 		}
 		delta = *target - state.Balance
 	}
-	return creditChange(c, in.Account, "adjustment", delta, s.Cap*microcredits)
+	return creditChange(c, in.Account, "adjustment", delta, s)
 }
-func creditChange(c *Ctx, owner, kind string, delta, cap int64) (any, error) {
+
+func creditChange(c *Ctx, owner, kind string, delta int64, s dropapi.CreditSettings) (any, error) {
 	if c.creditKey == "" {
 		return nil, Invalid("idempotency_key", "Supply a unique idempotency key for this transaction.")
 	}
@@ -174,41 +309,24 @@ func creditChange(c *Ctx, owner, kind string, delta, cap int64) (any, error) {
 	if found > 0 {
 		return nil, Conflict(dropapi.CodeIdempotencyConflict, "This credit transaction was already applied.")
 	}
-	if delta == 0 || delta < -(state.Balance-state.Reserved) {
-		return nil, Invalid("microcredits", "The adjustment must change the balance and leave it at or above zero.")
+	floor := -s.OverdraftLimit * microcredits
+	capLimit := s.Cap * microcredits
+	if delta == 0 || (delta < 0 && state.Balance+delta < floor) {
+		return nil, Invalid("microcredits", "The adjustment must change the balance and stay at or above the overdraft limit.")
 	}
-	if delta > 0 && delta > cap-state.Balance {
-		return nil, Conflict("credit_cap", fmt.Sprintf("This transaction would exceed the balance cap of %d credits.", cap/microcredits))
+	if delta > 0 && state.Balance+delta > capLimit {
+		return nil, Conflict("credit_cap", fmt.Sprintf("This transaction would exceed the balance cap of %d credits.", s.Cap))
 	}
 	if err := appendCredit(c.App, owner, "", kind, c.creditKey, delta); err != nil {
 		return nil, err
 	}
-	if kind == "purchase" {
-		if _, err := c.App.DB().NewQuery("INSERT INTO drop_credit_resets(owner,at) VALUES({:o},{:at}) ON CONFLICT(owner) DO UPDATE SET at=excluded.at").Bind(dbx.Params{"o": owner, "at": agentStateOf(c.App).clock().Unix()}).Execute(); err != nil {
-			return nil, err
-		}
-		if _, err := c.App.DB().Update("drop_credit_accounts", dbx.Params{"trial_seconds": 0}, dbx.HashExp{"owner": owner}).Execute(); err != nil {
-			return nil, err
-		}
-	}
-	if state.Balance == 0 && delta > 0 {
-		// Only a zero-to-funded transition cuts off previously unfunded time.
-		_, err := c.App.DB().Update("drop_credit_accounts", dbx.Params{"funded_at": agentStateOf(c.App).clock().Unix()}, dbx.HashExp{"owner": owner}).Execute()
-		if err != nil {
-			return nil, err
-		}
-	}
 	if err := settleWalletChange(c.App, owner, state); err != nil {
 		return nil, err
-	}
-	if delta > 0 {
-		if err := renewDueRetention(c.App, owner, agentStateOf(c.App).clock().UTC()); err != nil {
-			return nil, err
-		}
 	}
 	c.Event(Event{SubjectUser: owner, Detail: map[string]any{"microcredits": delta}})
 	return balanceOf(c.App, owner)
 }
+
 func appendCredit(tx core.App, owner, app, kind, source string, delta int64) error {
 	_, err := tx.DB().Insert("drop_credit_ledger", dbx.Params{"owner": owner, "app": app, "kind": kind, "source": source, "delta": delta}).Execute()
 	return err
@@ -223,63 +341,55 @@ func creditsAccounts(c *Ctx, in *dropapi.CreditAccountListInput) (any, error) {
 		ID        string `db:"id" json:"id"`
 		Email     string `db:"email" json:"email"`
 		Balance   int64  `db:"balance" json:"balance"`
+		Blocked   bool   `db:"blocked" json:"blocked,omitempty"`
 		Purchases int64  `db:"purchases" json:"purchases"`
+		S3Spend30 int64  `db:"s3_30d" json:"s3_30d,omitempty"`
 	}
 	rows := []summary{}
 	query := strings.ToLower(strings.TrimSpace(in.Query))
 	if len(query) > 254 {
 		return nil, Invalid("query", "Search by email or account ID (up to 254 bytes).")
 	}
-	err = c.App.DB().NewQuery(`SELECT p.id,p.email,p.balance,COALESCE((SELECT sum(l.delta) FROM drop_credit_ledger l
-	 WHERE l.owner=p.id AND l.kind='purchase'),0) AS purchases
-	 FROM (SELECT u.id,u.email,c.balance FROM users u JOIN drop_credit_accounts c ON c.owner=u.id
+	orderBy := "u.email, u.id"
+	switch strings.TrimSpace(in.Sort) {
+	case "", "email":
+		orderBy = "u.email, u.id"
+	case "balance_asc":
+		orderBy = "c.balance ASC, u.email, u.id"
+	case "blocked":
+		orderBy = "blocked DESC, c.balance ASC, u.email, u.id"
+	case "s3_30d":
+		orderBy = "s3_30d DESC, c.balance ASC, u.email, u.id"
+	default:
+		return nil, Invalid("sort", "Choose email, balance_asc, blocked, or s3_30d.")
+	}
+	since30d := agentStateOf(c.App).clock().Unix() - 30*86400
+	err = c.App.DB().NewQuery(`SELECT u.id, u.email, c.balance,
+	 CASE WHEN c.blocked=1 OR c.balance<=-(SELECT overdraft_limit*1000000 FROM drop_credit_settings WHERE id=1) THEN 1 ELSE 0 END AS blocked,
+	 COALESCE((SELECT sum(l.delta) FROM drop_credit_ledger l WHERE l.owner=u.id AND l.kind='purchase'),0) AS purchases,
+	 COALESCE((SELECT -sum(l.delta) FROM drop_credit_ledger l WHERE l.owner=u.id AND l.kind='s3' AND l.delta<0 AND l.created>={:since}),0) AS s3_30d
+	 FROM users u JOIN drop_credit_accounts c ON c.owner=u.id
 	 WHERE u.role!='admin' AND ({:q}='' OR instr(lower(u.email),{:q})>0 OR instr(lower(u.id),{:q})>0)
-	 ORDER BY u.email,u.id LIMIT {:l} OFFSET {:o}) p ORDER BY p.email,p.id`).Bind(dbx.Params{"l": limit + 1, "o": offset, "q": query}).All(&rows)
+	 ORDER BY `+orderBy+` LIMIT {:l} OFFSET {:o}`).
+		Bind(dbx.Params{"l": limit + 1, "o": offset, "q": query, "since": since30d}).All(&rows)
 	if err != nil {
 		return nil, err
 	}
 	return map[string]any{"accounts": rows[:min(limit, len(rows))], "has_more": len(rows) > limit}, nil
 }
 
-// NibRunner reapplies guest storage configuration on a new deployment.
-// Preserve the release, data volume, address and the owner's desired state.
-func changeStorageMode(tx core.App, owner string, funded bool) error {
-	_, err := tx.DB().NewQuery(`UPDATE apps SET deployment_seq=deployment_seq+1,
-		billing_deferred_seq=CASE WHEN {:funded} AND desired_state='on-request' THEN deployment_seq+1 ELSE 0 END
-		WHERE owner={:o} AND current_release<>'' AND crew_enrollment<>'' AND archived=0`).Bind(dbx.Params{"o": owner, "funded": funded}).Execute()
-	if err != nil {
-		return err
-	}
-	return syncDesiredSeqs(tx)
-}
-
 func settleWalletChange(tx core.App, owner string, before creditAccount) error {
-	if before.Pending > 0 {
-		if err := settlePendingCompute(tx, owner); err != nil {
-			return err
-		}
-	}
 	after, err := balanceOf(tx, owner)
 	if err != nil {
 		return err
 	}
-	resume := creditBlocked(before) && !creditBlocked(after)
-	storageChanged := (before.Balance == 0) != (after.Balance == 0)
-	if resume {
-		if err := resumeCreditHolds(tx, owner, storageChanged); err != nil {
+	if before.Blocked && !after.Blocked {
+		if err := resumeCreditHolds(tx, owner); err != nil {
 			return err
 		}
+		return syncDesiredSeqs(tx)
 	}
-	if storageChanged {
-		if err := changeStorageMode(tx, owner, after.Balance > 0); err != nil {
-			return err
-		}
-	} else if resume {
-		if err := syncDesiredSeqs(tx); err != nil {
-			return err
-		}
-	}
-	if !creditBlocked(before) && creditBlocked(after) {
+	if !before.Blocked && after.Blocked {
 		return enforceCredits(tx, owner, after)
 	}
 	return nil

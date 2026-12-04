@@ -16,7 +16,6 @@ import (
 	"github.com/pocketcontext-labs/pocketcontext-drop/internal/dropapi"
 	"github.com/pocketcontext-labs/pocketcontext-drop/internal/manifestprobe"
 	"github.com/pocketcontext-labs/pocketcontext-drop/internal/nodescheduler"
-	"github.com/pocketcontext-labs/pocketcontext-drop/internal/offlinebudget"
 	"github.com/pocketcontext-labs/pocketcontext-drop/internal/render"
 )
 
@@ -139,7 +138,6 @@ func CheckLocal(cfg Config, limits render.Limits) (*Local, error) {
 
 // Agent is one running `drop agent run`.
 type Agent struct {
-	grants  *offlinebudget.Store
 	cfg     Config
 	version string
 	client  *Client
@@ -214,13 +212,6 @@ func (a *Agent) Run(ctx context.Context) error {
 	local, err := CheckLocal(a.cfg, a.limits(nil))
 	if err != nil {
 		return err
-	}
-	if a.cfg.OfflineGrants {
-		a.grants, err = offlinebudget.OpenComputeGuard(a.cfg.StateDir, a.cfg.OfflineGrantEpoch)
-		if err != nil {
-			return err
-		}
-		defer a.grants.Close()
 	}
 	a.hostID = local.HostID
 	state, err := loadState(a.cfg.StatePath())
@@ -491,29 +482,9 @@ func (a *Agent) reconcile(ctx context.Context) (wrote bool, err error) {
 	hostApps := map[string]dropapi.DesiredApp{}
 	localOnly := map[string]bool{}
 	schedApps := make([]nodescheduler.SyncApp, 0, len(d.Apps))
-	var guardRep *nibReported
 	for _, app := range d.Apps {
 		id := app.AppID
 		localOnly[id] = app.LocalOnly || app.S3Blocked
-		if app.OfflineBudgeted || app.Grant != nil {
-			if app.Grant == nil && app.DesiredState != appspec.StateStopped {
-				return false, fmt.Errorf("missing offline grant for runnable deployment %s", app.DeploymentID)
-			}
-			if guardRep == nil {
-				guardRep, _ = readReported(a.cfg.Reported)
-			}
-			if a.grants == nil || !computeGuardReady(guardRep) || guardRep.HostID != a.hostID {
-				return false, fmt.Errorf("offline compute guard unavailable for %s", id)
-			}
-			if app.Grant != nil {
-				if err := a.grants.Apply(d.NodeID, id, app.DeploymentID, *app.Grant); err != nil {
-					return false, fmt.Errorf("refused offline grant for %s: %w", id, err)
-				}
-			}
-			if err := a.grants.EnrollCompute(id, app.DeploymentID); err != nil {
-				return false, err
-			}
-		}
 		if app.Handoff < 0 || (app.Handoff > 0 && app.DesiredState != appspec.StateStopped) {
 			fail(id, app.DeploymentID, "failed", "refused on the node: a handoff needs desiredState stopped")
 			continue
@@ -676,30 +647,10 @@ func (a *Agent) report(ctx context.Context) error {
 	if current, err := readOptional(a.cfg.Desired); err == nil {
 		addHoldings(&body, current, rep, a.now())
 	}
-	if a.grants != nil {
-		if err := a.grants.CloseExpired(); err != nil {
-			return err
-		}
-		for _, r := range body.Apps {
-			if r.Fence != nil {
-				if err := a.grants.CloseDeployment(r.AppID, r.DeploymentID); err != nil {
-					return err
-				}
-			}
-		}
-		body.GrantReceipts, err = a.grants.Receipts()
-		if err != nil {
-			return err
-		}
-	}
 	body.Tunnel = a.cfg.TunnelID
 	if body.Nibrunner != nil {
 		if body.Nibrunner.Versions == nil {
 			body.Nibrunner.Versions = map[string]any{}
-		}
-		if a.grants != nil && a.cfg.HostServices && computeGuardReady(rep) {
-			body.Nibrunner.Versions["centralRetention"] = true
-			body.Nibrunner.Versions["offlineGrantEpoch"] = a.grants.Epoch()
 		}
 		body.Nibrunner.Versions[dropapi.CustomPublicIngress] = true
 		if a.schedStore != nil {
@@ -741,24 +692,6 @@ func (a *Agent) report(ctx context.Context) error {
 			a.logf("report: %v", err)
 		}
 		return nil
-	}
-	if a.grants != nil {
-		closed := map[string]bool{}
-		for _, r := range body.GrantReceipts {
-			if r.Closed {
-				closed[r.ID] = true
-			}
-		}
-		var accepted []string
-		for _, id := range res.ClosedGrants {
-			if closed[id] {
-				accepted = append(accepted, id)
-				delete(closed, id)
-			}
-		}
-		if err := a.grants.AcknowledgeClosed(accepted); err != nil {
-			return err
-		}
 	}
 	if a.schedStore != nil && len(res.AcceptedCronReceipts) > 0 {
 		if err := a.schedStore.AckReceipts(res.AcceptedCronReceipts); err != nil {

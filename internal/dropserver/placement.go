@@ -16,7 +16,7 @@ func storageNeedsCredits(app core.App, owner string, m dropapi.AppManifest) (boo
 		return false, nil
 	}
 	wallet, err := balanceOf(app, owner)
-	return wallet.Balance <= 0, err
+	return wallet.Blocked, err
 }
 
 func allowRequiredStorage(app core.App, owner string, m dropapi.AppManifest) error {

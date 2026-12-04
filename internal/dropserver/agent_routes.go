@@ -84,9 +84,6 @@ func serveDesired(re *core.RequestEvent, state *agentState) error {
 		re.Response.Header().Set("Retry-After", "5")
 		return writeError(re, resumeUnavailable())
 	}
-	if err := prepareGrantDelivery(re.App, node.Id, state.clock().UTC(), servicesOf(re.App).OfflineRetentionDays); err != nil {
-		return writeError(re, err)
-	}
 	d, err := buildDesired(re.App, node)
 	if err == nil && d.ContentHash != node.GetString("desired_hash") {
 		err = re.App.RunInTransaction(func(tx core.App) error {
@@ -110,13 +107,6 @@ func serveDesired(re *core.RequestEvent, state *agentState) error {
 	}
 	// A node acts only on a document the replica holds (deployments, moves,
 	// volume deletions); otherwise it keeps what runs and retries.
-	if servicesOf(re.App).Replica == nil {
-		for _, a := range d.Apps {
-			if a.Grant != nil {
-				return writeError(re, replicaUnavailable())
-			}
-		}
-	}
 	if err := awaitReplica(re.Request.Context(), re.App, "agent desired"); err != nil {
 		return writeError(re, &dropapi.Error{Status: http.StatusServiceUnavailable, Code: dropapi.CodeDesiredFailed,
 			Message: "The desired document is not available. Keep what runs and retry."})

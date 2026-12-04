@@ -283,7 +283,7 @@ A wait costs one Litestream sync: a local WAL read plus one S3 upload of the new
 
 ### Private Beta S3 pricing
 
-The proxy prices admission using the grant’s currency and markup settings and reserves the maximum S3 cost locally. Access logs and inventory continue to measure traffic, stored versions and quotas. Drop pays for replica usage on platform-funded days. Daily provider settlement applies only to eligible customer-funded days. Separate app backup storage still accrues its own charges.
+Normal replica S3 traffic is included within each app's node proxy limits (rate, object size, stored-bytes quota and monthly download budget) and monthly usage collector limits. Access logs and inventory continue to measure traffic, stored versions and quotas. Separate app backup storage accrues daily charges against the account's credit balance and overdraft allowance.
 
 ### App backup storage
 

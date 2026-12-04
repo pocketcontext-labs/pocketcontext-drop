@@ -33,12 +33,54 @@ const (
 // the instance configuration changes (see docs/ops.md). Env holds plain values
 // only: secrets are listed by name with secret.list and never returned.
 type WorkspaceDiskResize struct {
-	Multiplier int    `json:"multiplier"`
-	Outcome    string `json:"outcome"`
+	Multiplier     int    `json:"multiplier"`
+	Outcome        string `json:"outcome"`
+	Auto           bool   `json:"auto,omitempty"`
+	FromMultiplier int    `json:"from_multiplier,omitempty"`
+	UsedPercent    int    `json:"used_percent,omitempty"`
+}
+
+// WorkspaceAutoResize records the most recent completed automatic disk upscale
+// so the UI can explain why the app's resource tier increased.
+type WorkspaceAutoResize struct {
+	FromMultiplier int   `json:"from_multiplier"`
+	ToMultiplier   int   `json:"to_multiplier"`
+	UsedPercent    int   `json:"used_percent"`
+	At             int64 `json:"at"`
+}
+
+// AppCreditSummary breaks down credits spent by one app across compute, S3 &
+// egress, and backup storage, plus today's ephemeral live S3 estimate.
+type AppCreditSummary struct {
+	Compute             int64 `json:"compute"`
+	S3                  int64 `json:"s3"`
+	LiveS3Today         int64 `json:"live_s3_today,omitempty"`
+	BackupStorage       int64 `json:"backup_storage"`
+	Total               int64 `json:"total"`
+	EuroMicrosPerCredit int64 `json:"euro_micros_per_credit"`
+}
+
+// AppS3Summary summarizes one app's month-to-date S3 storage and transfer
+// (ingress + egress) from existing usage tables and today's live proxy counters.
+type AppS3Summary struct {
+	Month             string `json:"month"`
+	StoredBytes       int64  `json:"stored_bytes"`
+	CurrentBytes      int64  `json:"current_bytes"`
+	NoncurrentBytes   int64  `json:"noncurrent_bytes"`
+	InventoryDay      string `json:"inventory_day,omitempty"`
+	BytesIn           int64  `json:"bytes_in"`
+	BytesOut          int64  `json:"bytes_out"`
+	ClassA            int64  `json:"class_a"`
+	ClassB            int64  `json:"class_b"`
+	LiveBytesInToday  int64  `json:"live_bytes_in_today,omitempty"`
+	LiveBytesOutToday int64  `json:"live_bytes_out_today,omitempty"`
+	Metered           bool   `json:"metered"`
 }
 
 type App struct {
 	DiskResize          *WorkspaceDiskResize `json:"disk_resize,omitempty"`
+	AutoResize          *WorkspaceAutoResize `json:"auto_resize,omitempty"`
+	VolumeUsage         *VolumeUsage         `json:"volume_usage,omitempty"`
 	DiskResizeSupported bool                 `json:"disk_resize_supported,omitempty"`
 	BackupSupported     bool                 `json:"backup_supported,omitempty"`
 	Restoring           bool                 `json:"restoring,omitempty"`
@@ -149,9 +191,11 @@ type DeletionInventory struct {
 	ReplicaMode  string `json:"replica_mode"`
 }
 
-// AppDetail is one app with the names of its secrets.
+// AppDetail is one app with the names of its secrets, credit breakdown, and S3 summary.
 type AppDetail struct {
 	DeletionInventory *DeletionInventory `json:"deletion_inventory,omitempty"`
+	Credits           *AppCreditSummary  `json:"credits,omitempty"`
+	S3Summary         *AppS3Summary      `json:"s3_summary,omitempty"`
 	App               App                `json:"app"`
 	Secrets           []Secret           `json:"secrets"`
 }

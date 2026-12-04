@@ -52,31 +52,34 @@ func TestRetainedBackupBilling(t *testing.T) {
 	if len(entries) != 1 || num(entries[0].(map[string]any)["delta"]) != -97710 {
 		t.Fatal("unexpected cross-month debit", entries)
 	}
-	// A low balance caps the debit. An unfunded interval advances the
-	// cursor without an overdraft or retroactive charge at top-up.
+	// A low balance within the overdraft allowance still bills into negative
+	// balance and stops at the overdraft floor (-500 credits by default).
 	admin := h.Token(h.Owner())
-	if r := h.Op(admin, "credits.adjust", map[string]any{"account": owner.Id, "target_microcredits": 3}, "backup-low-balance"); r.Status != 200 {
+	if r := h.Op(admin, "credits.adjust", map[string]any{"account": owner.Id, "target_microcredits": -499_999_997}, "backup-near-floor"); r.Status != 200 {
 		t.Fatal(r.Raw)
 	}
 	bill(start.Add(48 * time.Hour))
 	bill(start.Add(72 * time.Hour))
 	view = h.MustOp(token, "credits.get", map[string]any{"kind": "backup_storage"})
 	entries = view["entries"].([]any)
-	if len(entries) != 2 || num(entries[0].(map[string]any)["delta"]) != -3 || num(view["state"].(map[string]any)["balance"]) != 0 {
-		t.Fatal("grace billing", view)
+	if len(entries) != 2 || num(entries[0].(map[string]any)["delta"]) != -3 || num(view["state"].(map[string]any)["balance"]) != -500_000_000 {
+		t.Fatal("overdraft floor billing", view)
 	}
-	// Simulate the existing wallet's zero-to-funded timestamp midway
-	// through the next interval, then check only the funded half-day.
+	// Topping up back above €0.00 resumes billing cleanly for subsequent days
+	// without charging skipped intervals whose cursor already advanced.
 	topup := start.Add(84 * time.Hour)
 	dropserver.SetAgentClock(h.App, func() time.Time { return topup })
-	if r := h.Op(token, "credits.buy", nil, "backup-new-pack"); r.Status != 200 {
+	if r := h.Op(token, "credits.buy", nil, "backup-new-pack-1"); r.Status != 200 {
+		t.Fatal(r.Raw)
+	}
+	if r := h.Op(token, "credits.buy", nil, "backup-new-pack-2"); r.Status != 200 {
 		t.Fatal(r.Raw)
 	}
 	bill(start.Add(96 * time.Hour))
 	view = h.MustOp(token, "credits.get", map[string]any{"kind": "backup_storage"})
 	entries = view["entries"].([]any)
-	if len(entries) != 3 || num(entries[0].(map[string]any)["delta"]) != -51339 {
-		t.Fatal("retroactive grace charge", entries)
+	if len(entries) != 3 || num(entries[0].(map[string]any)["delta"]) != -102678 {
+		t.Fatal("post-topup backup charge", entries)
 	}
 	bill(start.Add(30 * 24 * time.Hour))
 	var through int64

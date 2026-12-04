@@ -48,9 +48,24 @@ func me(c *Ctx) (dropapi.Me, error) {
 		if err != nil {
 			return out, err
 		}
-		if state.Balance == 0 {
-			left := 3600 - state.Trial
-			out.TrialRemainingSeconds = &left
+		settings, err := creditSettings(c.App)
+		if err != nil {
+			return out, err
+		}
+		now := agentStateOf(c.App).clock().Unix()
+		dailyCost, awakeRate, activeRate, err := accountBurnSummary(c.App, c.Auth.Id, now)
+		if err != nil {
+			return out, err
+		}
+		out.Credits = &dropapi.MeCredits{
+			Balance:             state.Balance,
+			Available:           state.Available,
+			OverdraftLimit:      state.OverdraftLimit,
+			EuroMicrosPerCredit: settings.EuroMicrosPerCredit,
+			DailyCost:           dailyCost,
+			AwakeRate:           awakeRate,
+			ActiveRate:          activeRate,
+			Blocked:             state.Blocked,
 		}
 	}
 	return out, nil

@@ -146,11 +146,13 @@
 /* Shared CronSchedulePicker */
 .cron-picker {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 0.85rem;
   min-width: 0;
 }
 .cron-field {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 0.3rem;
   min-width: 0;
   font-size: 0.85rem;
@@ -163,9 +165,18 @@
 .cron-field input,
 .cron-field select,
 .cron-field textarea {
+  box-sizing: border-box;
   width: 100%;
+  max-width: 100%;
   min-width: 0;
   font-weight: 400;
+}
+.cron-field input[type="time"] {
+  -webkit-appearance: none;
+  appearance: none;
+  display: block;
+  text-align: left;
+  min-height: 2.5rem;
 }
 .cron-segmented {
   display: inline-flex;
@@ -252,6 +263,7 @@
   display: inline-flex;
   align-items: center;
   gap: 0.35rem;
+  max-width: 100%;
   padding: 0.12rem 0.55rem;
   border-radius: 999px;
   font-size: 0.78rem;
@@ -463,6 +475,15 @@
   .cron-grid,
   .cron-grid-3 {
     grid-template-columns: minmax(0, 1fr);
+  }
+  .cron-segmented {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    width: 100%;
+    box-sizing: border-box;
+  }
+  .cron-seg {
+    text-align: center;
   }
 }
 @media (max-width: 420px) {

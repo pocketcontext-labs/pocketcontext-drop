@@ -42,12 +42,6 @@ const (
 	spikeSK     = "spike-root-secret-key-1234567890"
 )
 
-type spikeBudget struct{}
-
-func (spikeBudget) ReserveExchange(id, app, deployment, class string, ceiling, stored int64, writesVersion bool) (func(int64) error, error) {
-	return func(int64) error { return nil }, nil
-}
-
 type staticCreds struct{}
 
 func (staticCreds) Credentials(context.Context, string) (aws.Credentials, error) {
@@ -103,8 +97,8 @@ func closeWrite(c net.Conn) {
 func chain(t *testing.T, dir string, port int, upstream string, tr http.RoundTripper, limits Limits) {
 	agentSock := filepath.Join(dir, "agent.sock")
 	srv := &Server{Socket: agentSock, PeerUID: uint32(os.Getuid()), Lookup: func(app, dep string) (App, bool) {
-		return App{GrantID: "spike", AppID: spikeApp, DeploymentID: spikeDep, Bucket: spikeBucket, Region: "us-east-1", Limits: limits}, app == spikeApp && dep == spikeDep
-	}, Proxy: &Proxy{LocalBudget: spikeBudget{}, Upstream: Upstream{Endpoint: upstream, Client: &http.Client{Transport: tr}}, Creds: staticCreds{}}}
+		return App{AppID: spikeApp, DeploymentID: spikeDep, Bucket: spikeBucket, Region: "us-east-1", Limits: limits}, app == spikeApp && dep == spikeDep
+	}, Proxy: &Proxy{Upstream: Upstream{Endpoint: upstream, Client: &http.Client{Transport: tr}}, Creds: staticCreds{}}}
 	l, err := srv.Listen()
 	if err != nil {
 		t.Fatal(err)

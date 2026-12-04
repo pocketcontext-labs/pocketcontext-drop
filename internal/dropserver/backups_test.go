@@ -48,13 +48,26 @@ func syntheticPortableZip(t *testing.T, product string) []byte {
 func checkBackupRoundTrip(t *testing.T, h *droptest.Hosted, alice, bob, node string, app map[string]any) {
 	args := map[string]any{"app": app["id"]}
 	wantError(t, h.Op(bob, "backup.create", args), 404, dropapi.CodeNotFound)
-	wantError(t, h.Op(alice, "backup.create", args), 409, "backups_disabled")
-	wantError(t, h.Op(alice, "backup.configure", map[string]any{"app": app["id"], "enabled": true}), 409, "backup_credits_required")
-	if r := h.Op(alice, "credits.buy", nil, "fund-backups"); r.Status != 200 {
+	// Exhausting the overdraft limit blocks both scheduled and manual backups;
+	// topping up (or a fresh zero-balance account within overdraft) allows them.
+	admin := h.Token(h.Owner())
+	aliceRec := appRecord(t, h, app["id"].(string))
+	if r := h.Op(admin, "credits.adjust", map[string]any{"account": aliceRec.GetString("owner"), "target_microcredits": -500_000_000}, "exhaust-backups"); r.Status != 200 {
 		t.Fatal(r.Raw)
 	}
-	h.MustOp(alice, "backup.configure", map[string]any{"app": app["id"], "enabled": true})
+	wantError(t, h.Op(alice, "backup.create", args), 409, "backup_credits_required")
+	wantError(t, h.Op(alice, "backup.configure", map[string]any{"app": app["id"], "enabled": true}), 409, "backup_credits_required")
+	if r := h.Op(alice, "credits.buy", nil, "fund-backups-1"); r.Status != 200 {
+		t.Fatal(r.Raw)
+	}
+	// Still at €0.00 after one pack; must return strictly > €0.00 to unblock.
+	wantError(t, h.Op(alice, "backup.create", args), 409, "backup_credits_required")
+	if r := h.Op(alice, "credits.buy", nil, "fund-backups-2"); r.Status != 200 {
+		t.Fatal(r.Raw)
+	}
+	// Manual capture works directly even before automatic backups are enabled.
 	capture := h.MustOp(alice, "backup.create", args)
+	h.MustOp(alice, "backup.configure", map[string]any{"app": app["id"], "enabled": true})
 	wantError(t, h.Op(alice, "backup.create", args), 409, "backup_busy")
 	id := capture["backup"].(string)
 	wantError(t, h.Op(alice, "backup.delete", map[string]any{"backup": ""}), 400, dropapi.CodeInvalidInput)

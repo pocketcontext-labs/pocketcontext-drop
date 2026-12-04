@@ -1,27 +1,60 @@
 import HelpTip from "./HelpTip";
 import { useCallback, useEffect, useRef, useState } from "react";
+import {
+  computeRunway,
+  formatCredits,
+  formatCreditsExact,
+  formatDaysLeft,
+  formatEuro,
+  formatSignedCredits,
+} from "./creditRunway";
 import { op } from "./dropApi";
 import { message } from "./errors";
 
-interface Account { id: string; email: string; balance: number; purchases: number }
+interface Account { id: string; email: string; balance: number; blocked?: boolean; purchases: number; s3_30d?: number }
 interface Ledger {
   account: string;
-  state: { balance: number; reserved?: number; pending_compute_seconds?: number; paid: boolean; trial_seconds: number };
-  settings: { pack: number; euro_micros_per_credit: number };
+  state: {
+    balance: number;
+    available?: number;
+    overdraft_limit?: number;
+    daily_cost?: number;
+    awake_rate?: number;
+    active_rate?: number;
+    live_s3_today?: number;
+    live_s3_updated?: number;
+    blocked?: boolean;
+    paid?: boolean;
+  };
+  settings: { pack: number; euro_micros_per_credit: number; overdraft_limit?: number };
   has_more: boolean;
   entries: { id: number; kind: string; delta: number; app: string; created: number }[];
-  apps: { id: string; name: string; rate: number; compute: number; s3: number; backup_storage?: number; retention_state?: string; retention_deadline?: number }[];
+  apps: { id: string; name: string; awake?: boolean; rate: number; tier_rate?: number; compute: number; s3: number; live_s3?: number; backup_storage?: number }[];
 }
-const entryLabel = (kind: string) => ({ compute: "App runtime", s3: "Storage", backup_storage: "Backup storage" }[kind] ?? kind);
-const credits = (micro: number) => (micro / 1_000_000).toLocaleString(undefined, { maximumFractionDigits: 6 });
+const entryLabel = (kind: string) => ({
+  compute: "App runtime",
+  s3: "S3 & egress",
+  backup_storage: "Backup storage",
+  purchase: "Purchase",
+  adjustment: "Adjustment",
+}[kind] ?? kind);
+
+const formatEntryTime = (unix: number) =>
+  new Date(unix * 1000).toLocaleString(undefined, {
+    month: "short",
+    day: "numeric",
+    hour: "2-digit",
+    minute: "2-digit",
+  });
 
 export default function Credits({ admin, onPurchase }: { admin: boolean; onPurchase?: () => void }) {
-  const [page, setPage] = useState<{ accounts: Account[]; has_more: boolean; offset: number; query: string } | null>(null);
+  const [page, setPage] = useState<{ accounts: Account[]; has_more: boolean; offset: number; query: string; sort: string } | null>(null);
   const [selected, setSelected] = useState<Account | null>(null);
   const account = selected?.id ?? "";
   const [query, setQuery] = useState("");
+  const [sort, setSort] = useState("email");
   const [offset, setOffset] = useState(0);
-  const currentPage = page?.offset === offset && page.query === query ? page : null;
+  const currentPage = page?.offset === offset && page.query === query && page.sort === sort ? page : null;
   const accounts = currentPage?.accounts ?? [];
   const [data, setData] = useState<Ledger | null>(null);
   const [cursors, setCursors] = useState<number[]>([0]);
@@ -41,14 +74,15 @@ export default function Credits({ admin, onPurchase }: { admin: boolean; onPurch
     if (!admin) return;
     let active = true;
     const timer = window.setTimeout(() => {
-      void op<{ accounts: Account[]; has_more: boolean }>("credits.accounts", { query, offset, limit: pageSize })
+      const req = sort === "email" ? { query, offset, limit: pageSize } : { query, sort, offset, limit: pageSize };
+      void op<{ accounts: Account[]; has_more: boolean }>("credits.accounts", req)
         .then(result => {
-          if (active) setPage({ ...result, query, offset });
+          if (active) setPage({ ...result, query, sort, offset });
         })
-        .catch(e => { if (active) { setPage({ accounts: [], has_more: false, query, offset }); setError(message(e)); } });
+        .catch(e => { if (active) { setPage({ accounts: [], has_more: false, query, sort, offset }); setError(message(e)); } });
     }, 180);
     return () => { active = false; window.clearTimeout(timer); };
-  }, [admin, query, offset, version]);
+  }, [admin, query, sort, offset, version]);
   useEffect(() => {
     let active = true;
     if (admin && !account) return;
@@ -57,7 +91,6 @@ export default function Credits({ admin, onPurchase }: { admin: boolean; onPurch
       if (supportsHistoryFilters.current === true) {
         result = await op<Ledger>("credits.get", { account, before, limit: pageSize, query: historyQuery, kind });
       } else {
-        // Both server versions accept these fields. Newer responses include has_more.
         result = await op<Ledger>("credits.get", { account, before });
         if (!active) return;
         supportsHistoryFilters.current = typeof result.has_more === "boolean";
@@ -99,27 +132,50 @@ export default function Credits({ admin, onPurchase }: { admin: boolean; onPurch
     finally { setBusy(false); }
   }
 
-  const euroFormat = new Intl.NumberFormat(undefined, {style: "currency", currency: "EUR"});
-  function euro(microcredits: number) {
-    const amount = microcredits / 1e6 * (data?.settings.euro_micros_per_credit ?? 0) / 1e6;
-    if (amount !== 0 && Math.abs(amount) < 0.01) return `${amount < 0 ? "−" : ""}< ${euroFormat.format(0.01)}`;
-    return euroFormat.format(amount);
-  }
-  const rate = data?.apps.reduce((total, a) => total + a.rate, 0) ?? 0;
+  const euroMicros = data?.settings.euro_micros_per_credit ?? 0;
+  const euro = (micro: number) => formatEuro(micro, euroMicros);
+  const overdraftLimit = data?.state.overdraft_limit ?? data?.settings.overdraft_limit ?? 0;
+  const awakeRate = data?.state.awake_rate ?? data?.apps.reduce((total, a) => total + a.rate, 0) ?? 0;
+  const activeRate = data?.state.active_rate ?? data?.apps.reduce((total, a) => total + (a.tier_rate ?? a.rate), 0) ?? 0;
+  const runway = data ? computeRunway({
+    ...data.state,
+    overdraft_limit: overdraftLimit,
+    awake_rate: awakeRate,
+    active_rate: activeRate,
+    euro_micros_per_credit: euroMicros,
+  }) : null;
+  const liveS3Today = data?.state.live_s3_today ?? 0;
+  const continuousAwakeDays = runway && awakeRate > 0 && runway.availableMicrocredits > 0
+    ? runway.availableMicrocredits / (awakeRate * 24 * 1_000_000)
+    : null;
+  const appNames = new Map((data?.apps ?? []).map(a => [a.id, a.name]));
+
   return <section className="panel wide credits-page">
     <h2>Credits</h2>
     {error && <p role="alert">{error}</p>}
     {admin && <fieldset className="credit-account-picker">
       <legend>Account</legend>
-      <label>Find an account <input type="search" value={query} placeholder="Email or user ID" onChange={e => {
-        setQuery(e.target.value); setOffset(0);
-      }} /></label>
+      <div className="row">
+        <label>Find an account <input type="search" value={query} placeholder="Email or user ID" onChange={e => {
+          setQuery(e.target.value); setOffset(0);
+        }} /></label>
+        <label>Sort by <select value={sort} onChange={e => {
+          setSort(e.target.value); setOffset(0);
+        }}>
+          <option value="email">Email (A–Z)</option>
+          <option value="balance_asc">Lowest balance first</option>
+          <option value="blocked">Blocked accounts first</option>
+          <option value="s3_30d">Highest 30-day S3 spend</option>
+        </select></label>
+      </div>
       <label>View balance <select value={account} onChange={e => {
         setData(null); setCursors([0]); setSelected(accounts.find(a => a.id === e.target.value) ?? null);
       }}>
         <option value="">Select a customer account</option>
         {selected && !accounts.some(a => a.id === selected.id) && <option value={selected.id}>{selected.email}</option>}
-        {accounts.map(a => <option key={a.id} value={a.id}>{a.email} · {credits(a.balance)} credits · purchased {credits(a.purchases)}</option>)}
+        {accounts.map(a => <option key={a.id} value={a.id}>
+          {a.blocked ? "[Blocked] " : ""}{a.email} · {formatCredits(a.balance)} credits · purchased {formatCredits(a.purchases)}{(a.s3_30d ?? 0) > 0 ? ` · S3 30d ${formatCredits(a.s3_30d!)}` : ""}
+        </option>)}
       </select></label>
       <div className="row">
         <button className="secondary" disabled={offset === 0} onClick={() => setOffset(n => Math.max(0, n - pageSize))}>Previous</button>
@@ -127,22 +183,108 @@ export default function Credits({ admin, onPurchase }: { admin: boolean; onPurch
         <span className="quiet">{!currentPage ? "Loading accounts…" : accounts.length ? `${offset + 1}–${offset + accounts.length}` : "No accounts found"}</span>
       </div>
     </fieldset>}
-    {data && <>
-      <p className="credit-balance"><strong>{credits(data.state.balance)} credits</strong><span className="balance-euro">≈ {euro(data.state.balance)}</span> Up to {rate} credits per hour for currently awake apps (≈ {euro(rate * 1e6)}/h) <HelpTip topic="awake hours">This is the compute cost if the apps that are awake now run for a full hour. Other apps waking up can raise this rate. An app that stays suspended overnight uses zero compute credits overnight. S3 has its own spending allowance. Drop covers replica S3 costs on platform-funded beta days.</HelpTip></p>
-      {(data.state.reserved ?? 0) > 0 && <p>{credits(data.state.reserved ?? 0)} credits reserved for storage requests.</p>}
-      {(data.state.pending_compute_seconds ?? 0) > 0 && <p>{data.state.pending_compute_seconds} awake seconds await storage settlement.</p>}
-      {rate > 0 && data.state.balance > 0 && <p>About {(data.state.balance / 1_000_000 / rate).toFixed(1)} hours at this compute rate. <HelpTip topic="remaining hours">This estimate divides your balance by the current hourly compute rate. Your balance can last longer when apps sleep. The estimate excludes storage charges.</HelpTip></p>}
-      {data.state.balance === 0 && <p>{Math.ceil((3600 - data.state.trial_seconds) / 60)} shared awake minutes left. Apps run locally until the buffer runs out, then stop with their data retained. A top-up resets the buffer to 60 minutes.</p>}
-      {admin ?
-        <label className="credit-adjustment">Adjustment in credits <input type="number" step="0.000001" value={delta} onChange={e => setDelta(e.target.value)} /></label> :
-        <p>Simulated purchase. No payment is collected.</p>}
-      <button className="primary" disabled={busy || (admin && !Number(delta))} onClick={() => void submit()}>{admin ? "Apply adjustment" :
-        `Buy ${data.settings.pack} credits (€${(data.settings.pack * data.settings.euro_micros_per_credit / 1_000_000).toFixed(2)})`}</button>
-      {data.apps.filter(app => ["notice", "grace", "deleting", "deleted"].includes(app.retention_state ?? "")).map(app =>
-        <p role="status" key={app.id}><strong>{app.name}</strong>{" "}{app.retention_state === "deleted" ? "Replica data was deleted." : app.retention_state === "deleting" ? "Replica deletion is underway." : app.retention_deadline ? `S3 access is suspended. Add credits before ${new Date(app.retention_deadline * 1000).toLocaleString()} to keep replica data.` : "S3 access is suspended. Add credits to renew replica storage."}</p>)}
-      {data.apps.length > 0 && <><h3>App usage <HelpTip topic="app usage">Credits/hour shows each app’s current compute rate. Running costs are credits used for time already spent awake. Storage costs show S3 debits already posted. Platform-funded beta usage consumes the app’s allowance and adds no S3 debit.</HelpTip></h3><div className="credit-table credit-usage"><table><thead><tr><th>App</th><th>Credits/hour</th><th>Running costs (credits)</th><th>Storage costs (credits)</th><th>Backup storage (credits)</th></tr></thead><tbody>
-        {data.apps.map(a => <tr key={a.id}><td>{a.name}</td><td data-label="Credits/hour">{a.rate} <small>({euro(a.rate * 1e6)}/h)</small></td><td data-label="Running costs (credits)">{credits(a.compute)} <small>({euro(a.compute)})</small></td><td data-label="Storage costs (credits)">{credits(a.s3)} <small>({euro(a.s3)})</small></td><td data-label="Backup storage (credits)">{credits(a.backup_storage ?? 0)} <small>({euro(a.backup_storage ?? 0)})</small></td></tr>)}
-      </tbody></table></div></>}
+    {data && runway && <>
+      <div className="credit-summary-grid">
+        <div className="credit-stat">
+          <span className="credit-stat-label">Credits available</span>
+          <strong title={`${formatCreditsExact(runway.availableMicrocredits)} credits`}>
+            {formatCredits(runway.availableMicrocredits)} credits
+          </strong>
+          <span className="quiet">
+            ≈ {euro(runway.availableMicrocredits)}
+            {" · "}
+            <span title={`${formatCreditsExact(data.state.balance)} credits`}>
+              Balance {formatCredits(data.state.balance)}
+            </span>
+            {overdraftLimit > 0 ? ` (limit −${euro(overdraftLimit * 1_000_000)})` : ""}
+          </span>
+          {!admin && data.state.balance <= 0 && !data.state.blocked && overdraftLimit > 0 && (
+            <span className="quiet">
+              Try apps, S3 files, backups, and restores up to −{euro(overdraftLimit * 1_000_000)} before buying credits.
+            </span>
+          )}
+        </div>
+        <div className="credit-stat">
+          <span className="credit-stat-label">Estimated time left <HelpTip topic="days left">Estimated from your available credits (including the negative balance allowance) divided by your recent daily running costs, or by active app rates if no costs have posted yet. Sleeping apps use zero compute credits.</HelpTip></span>
+          <strong>{runway.label || "No running costs yet"}</strong>
+          <span className="quiet">
+            {runway.basis === "limit" && `Credit limit reached (−${euro(overdraftLimit * 1_000_000)}). Bring balance above ${euro(0)} to resume.`}
+            {runway.basis === "observed" && `At ~${formatCredits(runway.dailyMicrocredits)} credits/day (${euro(runway.dailyMicrocredits)}/day)`}
+            {runway.basis === "observed" && continuousAwakeDays !== null && ` · ${formatDaysLeft(continuousAwakeDays)} if awake 24/7 (${awakeRate}/h)`}
+            {runway.basis === "awake" && `If awake apps run 24/7 (${awakeRate} credits/h). Lasts longer when apps sleep.`}
+            {runway.basis === "active" && `If active apps run 24/7 (${activeRate} credits/h). Sleeping apps use zero compute.`}
+            {runway.basis === "idle" && "Deploy an app to start seeing running costs."}
+          </span>
+          {liveS3Today > 0 && (
+            <span className="quiet" title={`${formatCreditsExact(liveS3Today)} credits (estimated from live proxy counters and latest S3 inventory)`}>
+              Today’s live S3 estimate: ~{formatCredits(liveS3Today)} credits ({euro(liveS3Today)}) · settled daily
+            </span>
+          )}
+        </div>
+      </div>
+
+      {data.state.blocked && (
+        <p className="credit-note credit-note-alert" role="alert">
+          Your account is paused after reaching the −{euro(overdraftLimit * 1_000_000)} credit limit. Running apps are stopped while S3 storage continues to accrue daily. Add credits to bring your balance above {euro(0)} to resume.
+        </p>
+      )}
+
+      {admin ? (
+        <div className="credit-buy-bar">
+          <label className="credit-adjustment">Adjustment in credits <input type="number" step="0.000001" value={delta} onChange={e => setDelta(e.target.value)} /></label>
+          <button className="primary" disabled={busy || !Number(delta)} onClick={() => void submit()}>Apply adjustment</button>
+        </div>
+      ) : (
+        <div className="credit-buy-bar">
+          <button className="primary" disabled={busy} onClick={() => void submit()}>
+            Buy {data.settings.pack} credits ({euro(data.settings.pack * 1_000_000)})
+          </button>
+          <span className="quiet">Simulated purchase · no payment collected.</span>
+        </div>
+      )}
+
+      {data.apps.length > 0 && <>
+        <h3>App usage <HelpTip topic="app usage">Rate shows each app’s compute rate while awake (sleeping apps use zero compute). S3 &amp; egress charges (requests, egress, and replica storage) post once per UTC day from S3 access logs and daily inventory; today’s live figure is an estimate that reconciles daily.</HelpTip></h3>
+        <div className="credit-table credit-usage"><table><thead><tr>
+          <th>App</th>
+          <th>Rate</th>
+          <th>Running costs</th>
+          <th>S3 &amp; egress</th>
+          <th>Backups</th>
+        </tr></thead><tbody>
+          {data.apps.map(a => {
+            const hourly = a.tier_rate ?? a.rate;
+            return <tr key={a.id}>
+              <td>{a.name}</td>
+              <td data-label="Rate">
+                <span className="credit-cell-val">
+                  {a.rate > 0
+                    ? <>{a.rate}/h <small>({euro(a.rate * 1e6)}/h · awake)</small></>
+                    : hourly > 0
+                      ? <>0/h <small>({hourly}/h when awake)</small></>
+                      : <>0/h</>}
+                </span>
+              </td>
+              <td data-label="Running costs">
+                <span className="credit-cell-val" title={`${formatCreditsExact(a.compute)} credits`}>
+                  {formatCredits(a.compute)} <small>({euro(a.compute)})</small>
+                </span>
+              </td>
+              <td data-label="S3 &amp; egress">
+                <span className="credit-cell-val" title={`${formatCreditsExact(a.s3)} credits settled${(a.live_s3 ?? 0) > 0 ? ` · ~${formatCreditsExact(a.live_s3!)} estimated today` : ""}`}>
+                  {formatCredits(a.s3)} <small>({euro(a.s3)})</small>
+                  {(a.live_s3 ?? 0) > 0 && <small> · ~{formatCredits(a.live_s3!)} est. today</small>}
+                </span>
+              </td>
+              <td data-label="Backups">
+                <span className="credit-cell-val" title={`${formatCreditsExact(a.backup_storage ?? 0)} credits`}>
+                  {formatCredits(a.backup_storage ?? 0)} <small>({euro(a.backup_storage ?? 0)})</small>
+                </span>
+              </td>
+            </tr>;
+          })}
+        </tbody></table></div>
+      </>}
       <details className="credit-history"><summary>Transaction history</summary>
       <div className="row">
         <label>Find transactions <input type="search" placeholder="App name or entry type" value={historyQuery} onChange={e => {
@@ -150,10 +292,19 @@ export default function Credits({ admin, onPurchase }: { admin: boolean; onPurch
         }} /></label>
         <label>Entry type <select value={kind} onChange={e => {
           setHistoryLoading(true); setKind(e.target.value); setCursors([0]);
-        }}><option value="">All types</option><option value="compute">App runtime</option><option value="s3">Storage</option><option value="backup_storage">Backup storage</option><option value="purchase">Purchase</option><option value="adjustment">Adjustment</option></select></label>
+        }}><option value="">All types</option><option value="compute">App runtime</option><option value="s3">S3 &amp; egress</option><option value="backup_storage">Backup storage</option><option value="purchase">Purchase</option><option value="adjustment">Adjustment</option></select></label>
       </div>
-      {historyLoading ? <p role="status">Loading transactions…</p> : data.entries.length ? <div className="credit-table"><table><thead><tr><th>Time</th><th>App</th><th>Entry</th><th>Credits</th></tr></thead><tbody>{data.entries.map(e => <tr key={e.id}>
-        <td>{new Date(e.created * 1000).toLocaleString()}</td><td>{data.apps.find(a => a.id === e.app)?.name || e.app || "—"}</td><td>{entryLabel(e.kind)}</td><td>{credits(e.delta)} <small>({euro(e.delta)})</small></td></tr>)}</tbody></table></div> : <p>No matching transactions.</p>}
+      {historyLoading ? <p role="status">Loading transactions…</p> : data.entries.length ? <div className="credit-table credit-history-table"><table><thead><tr><th>Time</th><th>App</th><th>Entry</th><th>Credits</th></tr></thead><tbody>{data.entries.map(e => {
+        const appLabel = e.app ? (appNames.get(e.app) || "Deleted app") : "Account";
+        return <tr key={e.id}>
+          <td className="credit-hist-time" title={new Date(e.created * 1000).toLocaleString()}>{formatEntryTime(e.created)}</td>
+          <td className="credit-hist-app" title={e.app || undefined}>{appLabel}</td>
+          <td className="credit-hist-kind">{entryLabel(e.kind)}</td>
+          <td className={e.delta > 0 ? "credit-hist-amount credit-hist-pos" : "credit-hist-amount"} title={`${formatCreditsExact(e.delta)} credits (${euro(e.delta)})`}>
+            {formatSignedCredits(e.delta)} <small>({euro(e.delta)})</small>
+          </td>
+        </tr>;
+      })}</tbody></table></div> : <p>No matching transactions.</p>}
       {data.has_more && <button className="secondary" disabled={historyLoading} onClick={() => {
         setHistoryLoading(true); setCursors([...cursors, data.entries[data.entries.length - 1].id]);
       }}>Older transactions</button>}

@@ -156,7 +156,7 @@ func serveReport(re *core.RequestEvent, state *agentState) error {
 		return err
 	}
 	var acceptedCron []string
-	if len(report.GrantReceipts) > 0 || len(report.CronReceipts) > 0 || memory != nil || writeNode || outcome.changes > 0 || len(report.Deleted) > 0 || len(probeAnswers) > 0 || resumed.changed {
+	if len(report.CronReceipts) > 0 || memory != nil || writeNode || outcome.changes > 0 || len(report.Deleted) > 0 || len(probeAnswers) > 0 || resumed.changed {
 		err = re.App.RunInTransaction(func(tx core.App) error {
 			if resumed.changed {
 				fresh, err := tx.FindRecordById(dropapi.NodeCollection, node.Id)
@@ -166,9 +166,6 @@ func serveReport(re *core.RequestEvent, state *agentState) error {
 				if resumed, err = reconcileReport(tx, state, fresh, &report, now, true); err != nil {
 					return err
 				}
-			}
-			if err := reconcileGrantReceipts(tx, node.Id, report.GrantReceipts); err != nil {
-				return err
 			}
 			if len(report.CronReceipts) > 0 {
 				var cerr error
@@ -207,21 +204,12 @@ func serveReport(re *core.RequestEvent, state *agentState) error {
 	if err != nil {
 		return writeError(re, err)
 	}
+	// Acknowledge any legacy closed grant receipts from un-upgraded agents so
+	// they can stop resending them during rollout.
 	var closed []string
 	for _, r := range report.GrantReceipts {
 		if r.Closed {
 			closed = append(closed, r.ID)
-		}
-	}
-	if len(closed) > 0 {
-		// Previously enrolled agents may still report after an operator
-		// disables issuance or removes the replica socket. Keep terminal
-		// receipts on the node until control's replica can confirm them.
-		if servicesOf(re.App).Replica == nil {
-			return writeError(re, replicaUnavailable())
-		}
-		if err := awaitReplica(re.Request.Context(), re.App, "grant closure"); err != nil {
-			return writeError(re, err)
 		}
 	}
 	return re.JSON(http.StatusOK, dropapi.ReportResult{
@@ -526,6 +514,17 @@ func ingestApps(app core.App, nodeID string, reports []dropapi.AppReport, now ti
 			}
 		}
 		row := existing[r.AppID]
+		if apply && r.Usage != nil {
+			var baseDep string
+			var baseSeq int64
+			var baseCounters dropapi.UsageCounters
+			if row != nil {
+				baseDep = row.GetString("host_usage_deployment")
+				baseSeq = int64(row.GetInt("host_usage_seq"))
+				baseCounters = storedUsage(row, "host_usage")
+			}
+			liveS3Of(app).Observe(appRecord.Id, r.Usage, baseDep, baseSeq, baseCounters, now)
+		}
 		previousPhase := ""
 		if row != nil {
 			previousPhase = row.GetString("phase")
@@ -566,6 +565,15 @@ func ingestApps(app core.App, nodeID string, reports []dropapi.AppReport, now ti
 		}
 		if err := app.Save(row); err != nil {
 			return out, err
+		}
+		if updateVolume {
+			scaled, err := maybeAutoScaleDisk(app, nodeID, appRecord, byAppPlacement[appRecord.Id], r.VolumeUsage, now)
+			if err != nil {
+				return out, err
+			}
+			if scaled {
+				out.moveNodes = append(out.moveNodes, nodeID)
+			}
 		}
 		if previousPhase != r.Phase && !(slices.Contains(quietPhases, previousPhase) && slices.Contains(quietPhases, r.Phase)) {
 			detail := map[string]any{"phase": r.Phase, "deployment_id": r.DeploymentID}

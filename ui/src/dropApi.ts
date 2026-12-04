@@ -76,9 +76,6 @@ export const OPS = [
   "placement.clear",
   "usage.get",
   "usage.set_limits",
-  "usage.enroll_daily",
-  "usage.settle_daily",
-  "usage.import_daily",
   "usage.collect",
   "platform_credential.list",
   "platform_credential.set",
@@ -89,9 +86,19 @@ export const OPS = [
 export type Op = (typeof OPS)[number];
 
 export type Role = "admin" | "developer" | "user";
+export interface MeCredits {
+  balance: number;
+  available: number;
+  overdraft_limit: number;
+  euro_micros_per_credit: number;
+  daily_cost: number;
+  awake_rate: number;
+  active_rate: number;
+  blocked?: boolean;
+}
 export interface Me {
   app_domain?: string;
-  trial_remaining_seconds?: number;
+  credits?: MeCredits;
   hosted?: boolean;
   id: string;
   email: string;
@@ -154,7 +161,24 @@ export interface App {
   backup_supported?: boolean;
   restoring?: boolean;
   cron_supported?: boolean;
-  disk_resize?: { multiplier: number; outcome: "pending" | "refused" };
+  disk_resize?: {
+    multiplier: number;
+    outcome: "pending" | "refused";
+    auto?: boolean;
+    from_multiplier?: number;
+    used_percent?: number;
+  };
+  auto_resize?: {
+    from_multiplier: number;
+    to_multiplier: number;
+    used_percent: number;
+    at: number;
+  };
+  volume_usage?: {
+    totalBytes: number;
+    usedBytes: number;
+    measuredAt: string;
+  };
   http_port: number;
   hook_port: number;
   executable_name: string;
@@ -413,10 +437,34 @@ async function revokeInvite(invite: string): Promise<Invite> {
 async function listApps(): Promise<{ apps: App[]; quota: Quota; has_more: boolean }> {
   return op("app.list", { include_archived: true, limit: 500 });
 }
+export interface AppCreditSummary {
+  compute: number;
+  s3: number;
+  live_s3_today?: number;
+  backup_storage: number;
+  total: number;
+  euro_micros_per_credit: number;
+}
+export interface AppS3Summary {
+  month: string;
+  stored_bytes: number;
+  current_bytes: number;
+  noncurrent_bytes: number;
+  inventory_day?: string;
+  bytes_in: number;
+  bytes_out: number;
+  class_a: number;
+  class_b: number;
+  live_bytes_in_today?: number;
+  live_bytes_out_today?: number;
+  metered: boolean;
+}
 export interface DeletionReceipt { app: string; slug: string; completed: boolean; waiting_nodes: number }
 interface AppDetail {
   app: App;
   secrets: Secret[];
+  credits?: AppCreditSummary;
+  s3_summary?: AppS3Summary;
   deletion_inventory?: { release_count: number; replica_mode: "enabled" | "local" | "none" };
 }
 async function getApp(app: string, inventory = false): Promise<AppDetail> {
@@ -585,6 +633,23 @@ export interface Usage {
     egress_usd: number;
     storage_usd: number;
     total_usd: number;
+  };
+  credit_estimate?: {
+    class_a: number;
+    class_b: number;
+    egress: number;
+    storage: number;
+    total: number;
+    euro_micros_per_credit: number;
+  };
+  live_today?: {
+    day: string;
+    class_a: number;
+    class_b: number;
+    bytes_out: number;
+    stored_bytes: number;
+    estimated_microcredits: number;
+    updated_at?: number;
   };
   estimate_note: string;
   exceeded: { metric: string; level: string; stopped: boolean; message: string; created: string }[];

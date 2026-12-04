@@ -18,6 +18,7 @@ import (
 	"github.com/pocketcontext-labs/pocketcontext-drop/internal/dropapi"
 	"github.com/pocketcontext-labs/pocketcontext-drop/internal/droppolicy"
 	"github.com/pocketcontext-labs/pocketcontext-drop/internal/privateblob"
+	"github.com/pocketcontext-labs/pocketcontext-drop/internal/usage"
 )
 
 func appHostname(a *core.Record, domain string) string {
@@ -151,8 +152,24 @@ func (c *Ctx) appOut(r *core.Record, emails map[string]string) dropapi.App {
 		digest = official
 	}
 	var resizing *dropapi.WorkspaceDiskResize
-	if r := workspaceDiskRequest(r); r != nil && r.Outcome != "applied" {
-		resizing = &dropapi.WorkspaceDiskResize{Multiplier: r.Target, Outcome: r.Outcome}
+	var autoResize *dropapi.WorkspaceAutoResize
+	if dr := workspaceDiskRequest(r); dr != nil {
+		if dr.Outcome != "applied" {
+			resizing = &dropapi.WorkspaceDiskResize{
+				Multiplier:     dr.Target,
+				Outcome:        dr.Outcome,
+				Auto:           dr.Auto,
+				FromMultiplier: dr.FromTier,
+				UsedPercent:    dr.ReasonPct,
+			}
+		} else if dr.Auto && dr.FromTier > 0 {
+			autoResize = &dropapi.WorkspaceAutoResize{
+				FromMultiplier: dr.FromTier,
+				ToMultiplier:   dr.Target,
+				UsedPercent:    dr.ReasonPct,
+				At:             dr.At,
+			}
+		}
 	}
 	installedVersion := r.GetString("official_version")
 	if c.Spec.Name == "app.get" && r.GetBool("developer_private") && r.GetString("current_release") != "" {
@@ -166,6 +183,7 @@ func (c *Ctx) appOut(r *core.Record, emails map[string]string) dropapi.App {
 	return dropapi.App{
 		PrivateTiered:       r.GetBool("private_tiered"),
 		DiskResize:          resizing,
+		AutoResize:          autoResize,
 		Restoring:           appHasPendingRestore(c.App, r.Id),
 		DeveloperPrivate:    r.GetBool("developer_private"),
 		MinimumMultiplier:   r.GetInt("official_minimum"), InstalledVersion: installedVersion, Product: r.GetString("official_product"),
@@ -263,6 +281,75 @@ func appGet(c *Ctx, in *dropapi.AppGetInput) (any, error) {
 		detail.App.DiskResizeSupported, err = nodeSupportsResize(c.App, p)
 		if err != nil {
 			return nil, err
+		}
+	}
+	// Attach the latest valid local disk reading from node_reports (even while
+	// sleeping/suspended so the user always sees how full their local disk is).
+	if reports, err := c.App.FindRecordsByFilter("node_reports", "app = {:app}", "", 1, 0, dbx.Params{"app": app.Id}); err == nil && len(reports) > 0 {
+		if reports[0].GetString("deployment_id") == deploymentID(app) {
+			if vu := storedVolumeUsage(reports[0]); vu.Valid() {
+				detail.App.VolumeUsage = vu
+			}
+		}
+	}
+	// Attach per-app credit breakdown and S3 storage/transfer summary from existing tables.
+	if settings, err := creditSettings(c.App); err == nil {
+		now := agentStateOf(c.App).clock().UTC()
+		var totals struct {
+			Compute int64 `db:"compute"`
+			S3      int64 `db:"s3"`
+			Backup  int64 `db:"backup_storage"`
+		}
+		if err := c.App.DB().NewQuery(`SELECT
+			COALESCE(-SUM(CASE WHEN kind='compute' THEN delta END), 0) AS compute,
+			COALESCE(-SUM(CASE WHEN kind='s3' THEN delta END), 0) AS s3,
+			COALESCE(-SUM(CASE WHEN kind='backup_storage' THEN delta END), 0) AS backup_storage
+			FROM drop_credit_ledger WHERE app={:app} AND owner={:owner}`).
+			Bind(dbx.Params{"app": app.Id, "owner": app.GetString("owner")}).One(&totals); err == nil {
+			var latestStored usage.Stored
+			var invDay string
+			if daily, err := c.App.FindRecordsByFilter("app_usage_daily", "app = {:app}", "-day", 1, 0, dbx.Params{"app": app.Id}); err == nil && len(daily) == 1 {
+				invDay = daily[0].GetString("day")
+				latestStored = usage.Stored{
+					CurrentBytes:    int64(daily[0].GetFloat("current_bytes")),
+					NoncurrentBytes: int64(daily[0].GetFloat("noncurrent_bytes")),
+				}
+			}
+			var liveMicros int64
+			if est := liveS3EstimateForApp(c.App, app.Id, latestStored, now, settings); est != nil {
+				liveMicros = est.EstimatedMicros
+			}
+			detail.Credits = &dropapi.AppCreditSummary{
+				Compute:             totals.Compute,
+				S3:                  totals.S3,
+				LiveS3Today:         liveMicros,
+				BackupStorage:       totals.Backup,
+				Total:               totals.Compute + totals.S3 + totals.Backup,
+				EuroMicrosPerCredit: settings.EuroMicrosPerCredit,
+			}
+			if app.GetString("crew_enrollment") != "" || totals.S3 > 0 || invDay != "" || liveMicros > 0 {
+				month, _, _ := monthBounds(now)
+				periods, _ := monthUsage(c.App, now, app.Id)
+				var mtd usage.Counts
+				if p := periods[app.Id]; p != nil {
+					mtd = p.Counts
+				}
+				snap, _ := liveS3Of(c.App).Snapshot(app.Id, now.Format(time.DateOnly))
+				detail.S3Summary = &dropapi.AppS3Summary{
+					Month:             month,
+					StoredBytes:       latestStored.CurrentBytes + latestStored.NoncurrentBytes,
+					CurrentBytes:      latestStored.CurrentBytes,
+					NoncurrentBytes:   latestStored.NoncurrentBytes,
+					InventoryDay:      invDay,
+					BytesIn:           mtd.BytesIn,
+					BytesOut:          mtd.BytesOut,
+					ClassA:            mtd.ClassA,
+					ClassB:            mtd.ClassB,
+					LiveBytesInToday:  snap.Counts.BytesIn,
+					LiveBytesOutToday: snap.Counts.BytesOut,
+					Metered:           servicesOf(c.App).metering(),
+				}
+			}
 		}
 	}
 	if in.DeletionInventory {

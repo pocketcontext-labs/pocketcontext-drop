@@ -35,8 +35,9 @@ const authorizedBackupJobs = `SELECT j.id,j.kind,a.nib_app_id AS app_id,b.source
 	WHERE j.node={:node} AND j.state='pending' AND NOT a.deleting AND NOT a.archived AND NOT u.suspended
 	AND a.desired_state!='stopped' AND (j.kind='restore' OR j.instance_id=a.nib_app_id||'-dep-'||CAST(a.deployment_seq AS INTEGER))
 	AND NOT EXISTS(SELECT 1 FROM drop_credit_holds h WHERE h.app=a.id)
-	AND (j.kind='restore' OR EXISTS(SELECT 1 FROM drop_backup_policies policy JOIN drop_credit_accounts ON drop_credit_accounts.owner=a.owner
-		WHERE policy.app=a.id AND drop_credit_accounts.balance>(` + creditReservedSQL + `)))`
+	AND (j.kind='restore' OR EXISTS(SELECT 1 FROM drop_credit_accounts
+		WHERE drop_credit_accounts.owner=a.owner AND drop_credit_accounts.blocked=0
+		AND drop_credit_accounts.balance>-(SELECT overdraft_limit*1000000 FROM drop_credit_settings WHERE id=1)))`
 
 const authorizedCronJobs = `SELECT j.id,a.nib_app_id AS app_id,j.instance_id,j.schedule_id,j.job_name,j.params_json,j.scheduled_at,j.timeout_sec
 	FROM drop_cron_jobs j JOIN drop_schedules s ON s.id=j.schedule_id

@@ -2,11 +2,6 @@ package dropserver_test
 
 import (
 	"fmt"
-	"os"
-	"path/filepath"
-	"strings"
-
-	"ganigeorgiev.com/pocketbase/dbx"
 	"sync"
 	"testing"
 	"time"
@@ -22,7 +17,7 @@ func TestCreditPurchases(t *testing.T) {
 	owner := h.Token(h.Owner())
 	wantError(t, h.Op(other, "credits.get", map[string]any{"account": first.Id}), 404, "not_found")
 	wantError(t, h.Op(other, "credits.accounts", nil), 403, "forbidden")
-	cfg := map[string]any{"pack": 500, "cap": 500, "starting": 0, "euro_micros_per_credit": 10000, "markup_ppm": 1250000, "eur_per_usd_ppm": 1000000}
+	cfg := map[string]any{"pack": 500, "cap": 500, "starting": 0, "overdraft_limit": 500, "euro_micros_per_credit": 10000, "markup_ppm": 1250000, "eur_per_usd_ppm": 1000000}
 	h.MustOp(owner, "credits.configure", cfg)
 	var wg sync.WaitGroup
 	results := make([]droptest.OpResult, 2)
@@ -51,12 +46,19 @@ func TestCreditPurchases(t *testing.T) {
 	}
 }
 
-func TestSharedTrialAndPaidSuspension(t *testing.T) {
+func TestNegativeBalanceAndOverdraftSuspension(t *testing.T) {
 	h := droptest.NewHosted(t, droptest.Options{})
-	account, token := h.User("trial@example.test", "developer")
+	account, token := h.User("overdraft@example.test", "developer")
 	admin := h.Token(h.Owner())
-	node, _, agent := h.Node("trial-node", hostA)
-	ids := []string{deployedApp(t, h, token, "trial-one", 1), deployedApp(t, h, token, "trial-two", 2)}
+	node, _, agent := h.Node("overdraft-node", hostA)
+
+	// Configure a small overdraft limit (5 credits) so the test can exercise
+	// negative balances, floor enforcement, and automatic resume concisely.
+	cfg := map[string]any{"pack": 500, "cap": 10000, "starting": 0, "overdraft_limit": 5, "euro_micros_per_credit": 10000, "markup_ppm": 1250000, "eur_per_usd_ppm": 1000000}
+	h.MustOp(admin, "credits.configure", cfg)
+
+	ids := []string{deployedApp(t, h, token, "od-one", 1), deployedApp(t, h, token, "od-two", 2)}
+	h.MustOp(token, "app.set", map[string]any{"app": ids[1], "vcpu": 2})
 	for _, id := range ids {
 		h.MustOp(admin, "placement.set", map[string]any{"app": id, "node": node})
 	}
@@ -76,65 +78,89 @@ func TestSharedTrialAndPaidSuspension(t *testing.T) {
 			t.Fatalf("report %d %v", status, res)
 		}
 	}
-	send("running", "starting")
-	now = now.Add(29 * time.Minute)
-	send("running", "running")
-	send("running", "running")
+
+	// Brand-new account with balance 0 has 5 credits available via overdraft.
 	view := h.MustOp(token, "credits.get", nil)
-	if got := num(view["state"].(map[string]any)["trial_seconds"]); got != 3480 {
-		t.Fatalf("trial after reconnect and replay: %d", got)
+	state := view["state"].(map[string]any)
+	if num(state["balance"]) != 0 || num(state["available"]) != 5_000_000 || num(state["active_rate"]) != 3 {
+		t.Fatalf("initial overdraft wallet: %+v", state)
 	}
-	now = now.Add(time.Minute)
-	send("sleeping", "running")
+
+	// Run both apps (1x + 2x = 3 credits/hour) for 1 hour -> balance becomes -3 credits.
+	send("running", "starting")
+	now = now.Add(time.Hour)
+	send("running", "running")
+	send("running", "running") // duplicate timestamp ignored
+	view = h.MustOp(token, "credits.get", nil)
+	state = view["state"].(map[string]any)
+	if num(state["balance"]) != -3_000_000 || num(state["available"]) != 2_000_000 || state["blocked"] == true {
+		t.Fatalf("negative balance within overdraft: %+v", state)
+	}
+	if num(state["daily_cost"]) != 3_000_000 || num(state["awake_rate"]) != 3 {
+		t.Fatalf("burn summary: %+v", state)
+	}
+
+	// Run another hour -> balance drops to -6 credits (past -5 floor); apps stop with holds.
+	now = now.Add(time.Hour)
+	send("running", "running")
 	for _, id := range ids {
 		if r := appRecord(t, h, id); r.GetBool("archived") || r.GetString("desired_state") != "stopped" {
-			t.Fatal("expired buffer did not stop in place", id)
+			t.Fatal("overdraft exhaustion did not stop app in place", id)
 		}
 	}
 	wantError(t, h.Op(token, "app.start", map[string]any{"app": ids[0]}), 409, "credits_required")
-	if r := h.Op(token, "credits.buy", nil, "trial-top-up"); r.Status != 200 {
+	// Admin cannot manually adjust further below the overdraft floor.
+	wantError(t, h.Op(admin, "credits.adjust", map[string]any{"account": account.Id, "microcredits": -1_000_000}, "below-floor"), 400, "invalid_input")
+
+	// Buying a pack clears holds and resumes apps without altering volumes/releases.
+	if r := h.Op(token, "credits.buy", nil, "overdraft-top-up"); r.Status != 200 {
 		t.Fatal(r.Raw)
 	}
 	for _, id := range ids {
 		r := appRecord(t, h, id)
 		if r.GetBool("archived") || r.GetString("desired_state") == "stopped" {
-			t.Fatal("top-up did not restore", id)
+			t.Fatal("top-up did not resume held app", id)
 		}
 	}
-	if r := h.Op(admin, "credits.adjust", map[string]any{"account": account.Id, "microcredits": 1 - 500_000_000}, "small-balance"); r.Status != 200 {
+	var holds int
+	if err := h.App.DB().NewQuery("SELECT COUNT(*) FROM drop_credit_holds").Row(&holds); err != nil || holds != 0 {
+		t.Fatalf("holds after top-up: %d, %v", holds, err)
+	}
+
+	// Admin can set a negative target balance down to -overdraft_limit.
+	target := -2_000_000
+	if r := h.Op(admin, "credits.adjust", map[string]any{"account": account.Id, "target_microcredits": target}, "neg-target"); r.Status != 200 {
 		t.Fatal(r.Raw)
 	}
-	now = now.Add(time.Second)
-	send("running", "sleeping")
-	now = now.Add(time.Minute)
-	send("running", "sleeping")
-	view = h.MustOp(token, "credits.get", nil)
-	left := num(view["state"].(map[string]any)["trial_seconds"])
-	if left != 59 {
-		t.Fatalf("buffer consumed %d seconds crossing zero, want 59", left)
+	if got := num(h.MustOp(token, "credits.get", nil)["state"].(map[string]any)["balance"]); got != target {
+		t.Fatalf("target balance = %d, want %d", got, target)
 	}
-	if res := h.Op(token, "credits.buy", nil, "trial-top-up"); !res.Replayed {
-		t.Fatal("expected purchase replay")
+}
+
+func TestNewUserGetsS3Immediately(t *testing.T) {
+	h := droptest.NewHosted(t, droptest.Options{GuardedDB: true})
+	services := dropserver.Services{Releases: h.Releases, Secrets: h.Secrets, AppDomain: droptest.AppDomain, CrewReplicaBucket: "crew-replica-fixture", AWSRegion: "eu-north-1"}
+	dropserver.SetServices(h.App, services)
+	h.Invite("new-user@example.test", "developer")
+	token := h.SignIn("new-user@example.test").Token
+	id := newCrewApp(t, h, token, "new-crew")
+	seedRelease(t, h, token, id, droptest.ELF(4096, 1), true)
+	node, _, agent := h.Node("s3-node", hostA)
+	h.MustOp(h.Token(h.Owner()), "placement.set", map[string]any{"app": id, "node": node})
+
+	// Without buying any credits, the new user's managed app immediately gets S3.
+	d, _ := desired(t, h, agent)
+	if len(d.Apps) != 1 {
+		t.Fatalf("desired: %+v", d)
 	}
-	view = h.MustOp(token, "credits.get", nil)
-	if num(view["state"].(map[string]any)["trial_seconds"]) != left {
-		t.Fatal("replayed top-up reset buffer")
+	a := d.Apps[0]
+	if a.LocalOnly || !a.ProxyOnly || a.CrewReplicaBucket != "crew-replica-fixture" || a.AWSRegion != "eu-north-1" {
+		t.Fatalf("new user should get S3 immediately: %+v", a)
 	}
-	now = now.Add(time.Hour)
-	send("running", "sleeping")
-	for _, id := range ids {
-		r := appRecord(t, h, id)
-		if r.GetBool("archived") || r.GetString("desired_state") != "stopped" {
-			t.Fatal("balance depletion did not suspend", id)
-		}
-	}
-	if r := h.Op(token, "credits.buy", nil, "paid-top-up"); r.Status != 200 {
-		t.Fatal(r.Raw)
-	}
-	for _, id := range ids {
-		if appRecord(t, h, id).GetString("desired_state") == "stopped" {
-			t.Fatal("paid app did not resume")
-		}
+	me := h.MustOp(token, "me", nil)
+	mc, ok := me["credits"].(map[string]any)
+	if !ok || num(mc["balance"]) != 0 || num(mc["available"]) != 500_000_000 || num(mc["overdraft_limit"]) != 500 {
+		t.Fatalf("me.credits: %+v", me)
 	}
 }
 
@@ -174,8 +200,7 @@ func TestCreditHostCounterDelta(t *testing.T) {
 	h.MustOp(h.Token(h.Owner()), "placement.set", map[string]any{"app": app, "node": node})
 	rec := appRecord(t, h, app)
 	nib := rec.GetString("nib_app_id")
-	day := time.Now().UTC().Truncate(24 * time.Hour).Add(24 * time.Hour)
-	at := day.Add(23*time.Hour + 30*time.Minute)
+	at := time.Now().UTC().Truncate(time.Second).Add(time.Hour)
 	dropserver.SetAgentClock(h.App, func() time.Time { return at })
 	send := func(awake, billable int) {
 		row := appReport(nib, nib+"-dep-"+rec.GetString("deployment_seq"), "sleeping")
@@ -191,185 +216,9 @@ func TestCreditHostCounterDelta(t *testing.T) {
 	send(300, 200)
 	send(300, 200)
 	view := h.MustOp(token, "credits.get", nil)
-	if n := num(view["state"].(map[string]any)["trial_seconds"]); n != 200 {
-		t.Fatalf("trial billed %d, want 200", n)
-	}
-	var measured, billable, sampled int
-	err := h.App.DB().NewQuery("SELECT sum(measured),sum(billable),sum(sampled) FROM drop_credit_comparison").Row(&measured, &billable, &sampled)
-	if err != nil || measured != 280 || billable != 190 || sampled != 0 {
-		t.Fatalf("overlap: %d %d %d %v", measured, billable, sampled, err)
-	}
-	// Execute the documented 24-hour comparison query for both sides of
-	// midnight. The interval spans 23:30..00:30, so each day receives half.
-	doc, err := os.ReadFile(filepath.Join(droptest.Root(t), "docs", "agent-api.md"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	_, section, ok := strings.Cut(string(doc), "### Awake accounting")
-	if !ok {
-		t.Fatal("comparison manual missing")
-	}
-	_, code, ok := strings.Cut(section, "```sql\n")
-	if !ok {
-		t.Fatal("comparison query missing")
-	}
-	query, _, _ := strings.Cut(code, "```")
-	query = strings.NewReplacer(":node", "{:node}", ":start", "{:start}").Replace(query)
-	for _, start := range []int64{day.Unix(), day.Add(24 * time.Hour).Unix()} {
-		var appID, dep string
-		var phase1, host, billed float64
-		var gap int
-		if err := h.App.DB().NewQuery(query).Bind(dbx.Params{"node": node, "start": start}).Row(&appID, &dep, &phase1, &host, &billed, &gap); err != nil {
-			t.Fatal(err)
-		}
-		if appID != app || phase1 != 0 || host != 140 || billed != 95 || gap != 3600 {
-			t.Fatalf("window %d: %q %.2f %.2f %.2f gap %d", start, appID, phase1, host, billed, gap)
-		}
-	}
-}
-
-func TestExistingManagedCrewEntersTrial(t *testing.T) {
-	h := droptest.NewHosted(t, droptest.Options{GuardedDB: true})
-	services := dropserver.Services{Releases: h.Releases, Secrets: h.Secrets, AppDomain: droptest.AppDomain, CrewReplicaBucket: "crew-replica-fixture", AWSRegion: "eu-north-1"}
-	dropserver.SetServices(h.App, services)
-	h.Invite("legacy-crew@example.test", "developer")
-	token := h.SignIn("legacy-crew@example.test").Token
-	id := newCrewApp(t, h, token, "existing-crew")
-	seedRelease(t, h, token, id, droptest.ELF(4096, 1), true)
-	node, _, agent := h.Node("legacy-node", hostA)
-	h.MustOp(h.Token(h.Owner()), "placement.set", map[string]any{"app": id, "node": node})
-	before := appRecord(t, h, id)
-	// Recreate the pre-credit schema, preserving the deployed release, volume,
-	// placement and email account, then run the real upgrade twice.
-	db := h.App.DB()
-	for _, trigger := range []string{"drop_credit_create", "drop_credit_execution_create", "drop_credit_execution_update"} {
-		if _, err := db.NewQuery("DROP TRIGGER " + trigger).Execute(); err != nil {
-			t.Fatal(err)
-		}
-	}
-	for _, table := range []string{"settings", "accounts", "ledger", "meter", "comparison", "local_deploy", "holds", "executions", "compute_carry"} {
-		if _, err := db.NewQuery("DROP TABLE drop_credit_" + table).Execute(); err != nil {
-			t.Fatal(err)
-		}
-	}
-	if _, err := db.NewQuery("DELETE FROM _migrations WHERE file IN ('1820002400_credits.js','1820002911_grant_generations.js')").Execute(); err != nil {
-		t.Fatal(err)
-	}
-	for range 2 {
-		if err := h.App.RunAppMigrations(); err != nil {
-			t.Fatal(err)
-		}
-	}
-	view := h.MustOp(token, "credits.get", nil)
-	state := view["state"].(map[string]any)
-	if num(state["balance"]) != 0 || state["paid"] != false || num(state["trial_seconds"]) != 0 || len(view["entries"].([]any)) != 0 {
-		t.Fatalf("upgrade wallet: %v", view)
-	}
-	after := appRecord(t, h, id)
-	for _, field := range []string{"volume_id", "current_release", "owner", "crew_enrollment", "desired_state"} {
-		if before.GetString(field) != after.GetString(field) {
-			t.Fatalf("upgrade changed %s", field)
-		}
-	}
-	if after.GetInt("deployment_seq") != before.GetInt("deployment_seq")+1 {
-		t.Fatal("upgrade must restart managed guest exactly once")
-	}
-	checkStorage := func(paid bool) {
-		t.Helper()
-		d, _ := desired(t, h, agent)
-		if len(d.Apps) != 1 {
-			t.Fatalf("desired: %+v", d)
-		}
-		a := d.Apps[0]
-		if a.LocalOnly == paid || a.ProxyOnly != paid || (a.CrewReplicaBucket != "") != paid || (a.AWSRegion != "") != paid {
-			t.Fatalf("storage entitlement: %+v", a)
-		}
-	}
-	checkStorage(false)
-	// Exhaust the shared buffer with two consecutive observations of the
-	// same running deployment. Capture the release and volume before funding.
-	rec := appRecord(t, h, id)
-	at := time.Now().UTC().Truncate(time.Second)
-	row := appReport(rec.GetString("nib_app_id"), rec.GetString("nib_app_id")+"-dep-"+rec.GetString("deployment_seq"), "running")
-	heartbeat := reportOf(hostA, row)
-	for range 2 {
-		dropserver.SetAgentClock(h.App, func() time.Time { return at })
-		heartbeat["nibrunner"].(map[string]any)["reportedAt"] = at.Format(time.RFC3339)
-		if status, res := report(t, h, agent, heartbeat); status != 200 {
-			t.Fatal(status, res)
-		}
-		at = at.Add(time.Hour)
-	}
-	if appRecord(t, h, id).GetString("desired_state") != "stopped" {
-		t.Fatal("expected a credit hold")
-	}
-	if r := h.Op(token, "credits.buy", nil, "legacy-pack"); r.Status != 200 {
-		t.Fatal(r.Raw)
-	}
-	checkStorage(false)
-	staged := appRecord(t, h, id)
-	if staged.GetInt("deployment_seq") != rec.GetInt("deployment_seq")+1 || staged.GetString("volume_id") != rec.GetString("volume_id") || staged.GetString("current_release") != rec.GetString("current_release") || staged.GetString("desired_state") != "on-request" {
-		t.Fatal("top-up must restore eligibility with one revision on the existing volume and release")
-	}
-	var holds int
-	if err := h.App.DB().NewQuery("SELECT COUNT(*) FROM drop_credit_holds WHERE app={:a}").Bind(dbx.Params{"a": id}).Row(&holds); err != nil || holds != 0 {
-		t.Fatalf("holds after top-up: %d, %v", holds, err)
-	}
-	legacy, raw := desired(t, h, agent)
-	if legacy.Apps[0].DesiredState != "stopped" || strings.Contains(raw, `"deferUntilRequest"`) {
-		t.Fatal("legacy node must retain the stopped app")
-	}
-	heartbeat = reportOf(hostA)
-	heartbeat["nibrunner"].(map[string]any)["versions"].(map[string]any)["deferUntilRequest"] = true
-	if status, res := report(t, h, agent, heartbeat); status != 200 {
-		t.Fatal(status, res)
-	}
-	ready, _ := desired(t, h, agent)
-	next := ready.Apps[0]
-	if next.DesiredState != "on-request" || !next.DeferUntilRequest || !next.LocalOnly || next.ProxyOnly || next.DeploymentID != legacy.Apps[0].DeploymentID {
-		t.Fatal("local configuration must be staged for the next request")
-	}
-	if !h.Op(token, "credits.buy", nil, "legacy-pack").Replayed || appRecord(t, h, id).GetInt("deployment_seq") != staged.GetInt("deployment_seq") {
-		t.Fatal("replayed purchase changed the staged deployment")
-	}
-	// Simulate the already-delivered generation from an older control plane.
-	if _, err := db.NewQuery("DELETE FROM drop_credit_local_deploy").Execute(); err != nil {
-		t.Fatal(err)
-	}
-	checkStorage(false)
-	repaired := appRecord(t, h, id)
-	if repaired.GetInt("deployment_seq") != staged.GetInt("deployment_seq")+1 ||
-		repaired.GetString("volume_id") != staged.GetString("volume_id") ||
-		repaired.GetString("current_release") != staged.GetString("current_release") {
-		t.Fatal("repair must reapply local storage on the same volume and release")
-	}
-	checkStorage(false)
-	if appRecord(t, h, id).GetInt("deployment_seq") != repaired.GetInt("deployment_seq") {
-		t.Fatal("a repeated desired pull redeployed an already repaired app")
-	}
-
-	// Grant-enabled deployments must keep the metered local generation
-	// available until the node can accept an allocation.
-	services.OfflineRetentionDays, services.Replica = 7, &fakeBarrier{}
-	dropserver.SetServices(h.App, services)
-	checkStorage(false)
-	if appRecord(t, h, id).GetInt("deployment_seq") != repaired.GetInt("deployment_seq") {
-		t.Fatal("a node without a grant epoch lost its working local generation")
-	}
-	heartbeat["nibrunner"].(map[string]any)["versions"].(map[string]any)["offlineGrantEpoch"] = strings.Repeat("a", 32)
-	if status, res := report(t, h, agent, heartbeat); status != 200 {
-		t.Fatal(status, res)
-	}
-	checkStorage(true)
-	promoted, _ := desired(t, h, agent)
-	a := promoted.Apps[0]
-	if a.Grant == nil || a.Grant.S3 <= 0 || a.Grant.Deployment != a.DeploymentID ||
-		a.Volume.VolumeID != repaired.GetString("volume_id") {
-		t.Fatalf("wrong storage promotion: %+v", a)
-	}
-	var grants int
-	if err := db.NewQuery("SELECT COUNT(*) FROM drop_offline_grants WHERE app={:a}").Bind(dbx.Params{"a": id}).Row(&grants); err != nil || grants != 1 {
-		t.Fatalf("storage grants after repeated desired pulls: %d, %v", grants, err)
+	expect := -(200 * 1_000_000 / 3600)
+	if got := num(view["state"].(map[string]any)["balance"]); got != expect {
+		t.Fatalf("balance %d, want %d", got, expect)
 	}
 }
 
@@ -404,7 +253,7 @@ func TestDeploymentRatesAndCounterBounds(t *testing.T) {
 	at = at.Add(time.Minute)
 	send(old, 1860)
 	send(old, 1860)
-	at = at.Add(time.Minute)
+	at = at.Add(time.Hour)
 	send(current, 1<<32) // implausible delta, ignored
 	send(current, 120)
 	// 1× for 1860 seconds, 2× for 120 seconds.
@@ -415,49 +264,70 @@ func TestDeploymentRatesAndCounterBounds(t *testing.T) {
 	}
 }
 
-func TestSecondPurchasePreservesPaidIntervalAndResetsOnlyFutureBuffer(t *testing.T) {
+func TestHourlyComputeFlushingAndEarlyOverdraftEnforcement(t *testing.T) {
 	h := droptest.NewHosted(t, droptest.Options{})
-	account, token := h.User("again@example.test", "developer")
+	_, token := h.User("hourly@example.test", "developer")
 	admin := h.Token(h.Owner())
-	node, _, agent := h.Node("purchases", hostA)
-	app := deployedApp(t, h, token, "two-purchases", 1)
+	node, _, agent := h.Node("hourly-node", hostA)
+	cfg := map[string]any{"pack": 500, "cap": 10000, "starting": 0, "overdraft_limit": 1, "euro_micros_per_credit": 10000, "markup_ppm": 1250000, "eur_per_usd_ppm": 1000000}
+	h.MustOp(admin, "credits.configure", cfg)
+
+	app := deployedApp(t, h, token, "hourly-app", 1)
+	h.MustOp(token, "app.set", map[string]any{"app": app, "vcpu": 2})
 	h.MustOp(admin, "placement.set", map[string]any{"app": app, "node": node})
-	r := appRecord(t, h, app)
-	nib := r.GetString("nib_app_id")
-	now := time.Now().UTC().Truncate(time.Second)
-	dropserver.SetAgentClock(h.App, func() time.Time { return now })
-	send := func() {
-		body := reportOf(hostA, appReport(nib, nib+"-dep-"+r.GetString("deployment_seq"), "running"))
-		body["nibrunner"].(map[string]any)["reportedAt"] = now.Format(time.RFC3339)
-		if n, reply := report(t, h, agent, body); n != 200 {
-			t.Fatalf("report %d %v", n, reply)
+	rec := appRecord(t, h, app)
+	nib := rec.GetString("nib_app_id")
+	dep := nib + "-dep-" + rec.GetString("deployment_seq")
+	at := time.Now().UTC().Truncate(time.Second).Add(time.Hour)
+	dropserver.SetAgentClock(h.App, func() time.Time { return at })
+	send := func(phase string, seconds int64) {
+		t.Helper()
+		row := appReport(nib, dep, phase)
+		row["awakeCounter"] = map[string]any{"measuredSeconds": seconds, "billableSeconds": seconds}
+		body := reportOf(hostA, row)
+		body["nibrunner"].(map[string]any)["reportedAt"] = at.Format(time.RFC3339)
+		if status, res := report(t, h, agent, body); status != 200 {
+			t.Fatalf("report %d %v", status, res)
 		}
 	}
-	buy := func(key string) {
-		if res := h.Op(token, "credits.buy", nil, key); res.Status != 200 {
-			t.Fatal(res.Raw)
-		}
+
+	// First report establishes the baseline with 0 seconds.
+	send("running", 0)
+	// Mid-hour wake/sleep cycles update awake status in real time without writing ledger rows.
+	at = at.Add(5 * time.Minute)
+	send("sleeping", 300)
+	view := h.MustOp(token, "credits.get", nil)
+	if num(view["state"].(map[string]any)["awake_rate"]) != 0 || len(view["entries"].([]any)) != 0 {
+		t.Fatalf("expected sleeping status with no mid-hour ledger row: %+v", view)
 	}
-	buy("first")
-	send()
-	now = now.Add(30 * time.Second)
-	buy("second")
-	now = now.Add(30 * time.Second)
-	send()
-	wallet := h.MustOp(token, "credits.get", nil)["state"].(map[string]any)
-	if n := num(wallet["balance"]); n != 1000000000-60*1000000/3600 {
-		t.Fatalf("paid interval lost across second purchase: %v", wallet)
+	at = at.Add(10 * time.Minute)
+	send("running", 300)
+	if got := num(h.MustOp(token, "credits.get", nil)["state"].(map[string]any)["awake_rate"]); got != 2 {
+		t.Fatalf("expected real-time awake rate 2, got %d", got)
 	}
-	now = now.Add(30 * time.Second)
-	buy("third")
-	wallet = h.MustOp(token, "credits.get", nil)["state"].(map[string]any)
-	if res := h.Op(admin, "credits.adjust", map[string]any{"account": account.Id, "microcredits": 1 - num(wallet["balance"])}, "nearly-empty"); res.Status != 200 {
-		t.Fatal(res.Raw)
+	at = at.Add(5 * time.Minute)
+	send("sleeping", 600)
+	if entries := h.MustOp(token, "credits.get", nil)["entries"].([]any); len(entries) != 0 {
+		t.Fatalf("expected no ledger row before 1 hour, got %+v", entries)
 	}
-	now = now.Add(30 * time.Second)
-	send()
-	wallet = h.MustOp(token, "credits.get", nil)["state"].(map[string]any)
-	if n := num(wallet["trial_seconds"]); n != 30 {
-		t.Fatalf("pre-reset seconds debited from fresh buffer: %v", wallet)
+
+	// At 1 hour, a single ledger row flushes the exact 600s accumulated across both sessions.
+	at = at.Add(40 * time.Minute)
+	send("sleeping", 600)
+	view = h.MustOp(token, "credits.get", nil)
+	entries := view["entries"].([]any)
+	expect := -(600 * 2 * 1_000_000 / 3600)
+	if len(entries) != 1 || num(view["state"].(map[string]any)["balance"]) != expect {
+		t.Fatalf("hourly flush entries=%d balance=%d want=%d", len(entries), num(view["state"].(map[string]any)["balance"]), expect)
+	}
+
+	// Approaching the 1-credit overdraft limit mid-hour flushes immediately and stops the app.
+	at = at.Add(25 * time.Minute)
+	send("running", 1800) // +1200s at 2x = 0.6667 credits -> total 1.0000 credit = overdraft limit!
+	if appRecord(t, h, app).GetString("desired_state") != "stopped" {
+		t.Fatal("expected immediate mid-hour flush and credit hold when hitting overdraft floor")
+	}
+	if bal := num(h.MustOp(token, "credits.get", nil)["state"].(map[string]any)["balance"]); bal != -1_000_000 {
+		t.Fatalf("balance at overdraft floor = %d, want -1000000", bal)
 	}
 }

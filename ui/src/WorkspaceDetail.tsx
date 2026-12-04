@@ -1,8 +1,11 @@
 import { useEffect, useRef, useState } from "react";
 import { AppBackupSetting } from "./Backups";
 import { AppSchedulesPanel } from "./Schedules";
-import { op, type App } from "./dropApi";
+import { formatCredits, formatCreditsExact, formatEuro } from "./creditRunway";
+import { op, type App, type AppCreditSummary, type AppS3Summary } from "./dropApi";
 import { message } from "./errors";
+import { viewHashes } from "./routes";
+import { formatBytes } from "./Usage";
 import {
   clearDeploymentStarted,
   deploymentFailed,
@@ -21,10 +24,14 @@ import { productName, Size, useCatalog, type Published } from "./Catalog";
 
 export function OfficialWorkspace({
   app,
+  credits,
+  s3Summary,
   reload,
   showSettings = true,
 }: {
   app: App;
+  credits?: AppCreditSummary;
+  s3Summary?: AppS3Summary;
   reload: () => void;
   showSettings?: boolean;
 }) {
@@ -33,6 +40,8 @@ export function OfficialWorkspace({
   return (
     <WorkspaceDetail
       app={app}
+      credits={credits}
+      s3Summary={s3Summary}
       reload={reload}
       latest={latest}
       loadError={loadError}
@@ -43,6 +52,8 @@ export function OfficialWorkspace({
 
 export function WorkspaceDetail({
   app,
+  credits,
+  s3Summary,
   reload,
   latest,
   loadError,
@@ -50,6 +61,8 @@ export function WorkspaceDetail({
   showSettings = true,
 }: {
   app: App;
+  credits?: AppCreditSummary;
+  s3Summary?: AppS3Summary;
   reload: () => void;
   latest?: Published;
   loadError?: string;
@@ -255,11 +268,122 @@ export function WorkspaceDetail({
         )}
         {showSettings && app.desired_state === "on-request" && !app.archived && (
           <p className="quiet">
-            HTTP traffic wakes this app automatically. Compute charges pause while it sleeps. Stored replicas can
-            still use the app’s S3 allowance.
+            HTTP traffic wakes this app automatically. Compute pauses while it sleeps; S3 storage and backups accrue daily.
           </p>
         )}
       </section>
+      {(app.volume_usage || s3Summary || credits || app.auto_resize || (app.disk_resize?.auto && resizing)) && (() => {
+        const tier = Math.max(1, Math.round(app.disk_mib / 2048), Math.round(app.memory_mib / 256));
+        const vu = app.volume_usage;
+        const diskPct = vu && vu.totalBytes > 0 ? Math.min(100, Math.round((vu.usedBytes / vu.totalBytes) * 100)) : null;
+        const diskHigh = diskPct !== null && diskPct >= 80;
+        const isTiered = Boolean(app.product || app.private_tiered);
+        const euroMicros = credits?.euro_micros_per_credit ?? 10000;
+        const bytesIn = s3Summary ? Math.max(s3Summary.bytes_in, s3Summary.live_bytes_in_today ?? 0) : 0;
+        const bytesOut = s3Summary ? Math.max(s3Summary.bytes_out, s3Summary.live_bytes_out_today ?? 0) : 0;
+        return (
+          <section className="panel workspace-usage-card">
+            <div className="workspace-usage-head">
+              <h2>Usage &amp; storage</h2>
+              {credits && <a href={viewHashes.credits}>Manage credits</a>}
+            </div>
+            {resizing && app.disk_resize?.auto && (
+              <p className="credit-note" role="status">
+                Scaling automatically from {app.disk_resize.from_multiplier ?? tier}× to {app.disk_resize.multiplier}× because local disk reached {app.disk_resize.used_percent ?? 80}%. Your app will restart briefly once the disk is ready.
+              </p>
+            )}
+            {!resizing && app.auto_resize && (
+              <p className="credit-note" role="status" title={app.auto_resize.at ? new Date(app.auto_resize.at * 1000).toLocaleString() : undefined}>
+                Scaled automatically from {app.auto_resize.from_multiplier}× to {app.auto_resize.to_multiplier}× because local disk reached {app.auto_resize.used_percent}%. Compute is now {app.auto_resize.to_multiplier} credits per awake hour.
+              </p>
+            )}
+            <div className={diskHigh ? "workspace-disk-block limit-hard" : "workspace-disk-block"}>
+              <div className="limit-head">
+                <strong>Local disk</strong>
+                <span>
+                  {vu
+                    ? `${formatBytes(vu.usedBytes)} / ${formatBytes(vu.totalBytes)} (${diskPct}%)`
+                    : `${(app.disk_mib / 1024).toFixed(app.disk_mib % 1024 === 0 ? 0 : 1)} GB allocated`}
+                </span>
+              </div>
+              {vu && diskPct !== null && (
+                <div
+                  className="meter"
+                  role="meter"
+                  aria-label="Local disk"
+                  aria-valuemin={0}
+                  aria-valuemax={vu.totalBytes}
+                  aria-valuenow={vu.usedBytes}
+                >
+                  <span className="meter-fill" style={{ width: `${diskPct}%` }} />
+                  {isTiered && tier < 8 && (
+                    <span className="meter-soft" style={{ left: "80%" }} title="Automatic upscale threshold (80%)" />
+                  )}
+                </div>
+              )}
+              <span className="quiet">
+                {isTiered
+                  ? tier >= 8
+                    ? diskHigh
+                      ? "Local disk is near the 16 GB maximum tier (8×)."
+                      : "Maximum local disk tier (8× · 16 GB)."
+                    : "Scales up one tier automatically at 80% disk usage (up to 8× · 16 GB)."
+                  : "Local persistent volume."}
+              </span>
+            </div>
+            {s3Summary && (
+              <div className="workspace-metrics-grid" aria-label="S3 storage and transfer">
+                <div className="workspace-metric">
+                  <span className="workspace-metric-label">S3 stored</span>
+                  <strong>{formatBytes(s3Summary.stored_bytes)}</strong>
+                  <span className="quiet">
+                    {s3Summary.inventory_day ? `Inventory ${s3Summary.inventory_day}` : "Awaiting daily inventory"}
+                  </span>
+                </div>
+                <div className="workspace-metric">
+                  <span className="workspace-metric-label">S3 ingress (upload)</span>
+                  <strong>{formatBytes(bytesIn)}</strong>
+                  <span className="quiet">Free · {s3Summary.month}</span>
+                </div>
+                <div className="workspace-metric">
+                  <span className="workspace-metric-label">S3 egress (download)</span>
+                  <strong>{formatBytes(bytesOut)}</strong>
+                  <span className="quiet">Billed daily · {s3Summary.month}</span>
+                </div>
+              </div>
+            )}
+            {credits && (
+              <div className="workspace-metrics-grid" aria-label="Credits spent by this app">
+                <div className="workspace-metric">
+                  <span className="workspace-metric-label">Compute</span>
+                  <strong title={`${formatCreditsExact(credits.compute)} credits`}>
+                    {formatCredits(credits.compute)} <small>({formatEuro(credits.compute, euroMicros)})</small>
+                  </strong>
+                  <span className="quiet">Only while awake</span>
+                </div>
+                <div className="workspace-metric">
+                  <span className="workspace-metric-label">S3 &amp; egress</span>
+                  <strong title={`${formatCreditsExact(credits.s3)} credits settled`}>
+                    {formatCredits(credits.s3)} <small>({formatEuro(credits.s3, euroMicros)})</small>
+                  </strong>
+                  <span className="quiet">
+                    {(credits.live_s3_today ?? 0) > 0
+                      ? `~${formatCredits(credits.live_s3_today!)} est. today`
+                      : "Settled daily"}
+                  </span>
+                </div>
+                <div className="workspace-metric">
+                  <span className="workspace-metric-label">Backups</span>
+                  <strong title={`${formatCreditsExact(credits.backup_storage)} credits`}>
+                    {formatCredits(credits.backup_storage)} <small>({formatEuro(credits.backup_storage, euroMicros)})</small>
+                  </strong>
+                  <span className="quiet">7-day retention</span>
+                </div>
+              </div>
+            )}
+          </section>
+        );
+      })()}
       {!showSettings && upgradeBanner && (
         <section className="panel">
           {upgradeBanner}
@@ -280,7 +404,7 @@ export function WorkspaceDetail({
             )}
           </p>
           {upgradeBanner}
-          {resizing && (
+          {resizing && !app.disk_resize?.auto && (
             <p role="status">
               Resizing the disk for {app.disk_resize?.multiplier}× resources. Your current configuration stays in
               effect until the node confirms the change.

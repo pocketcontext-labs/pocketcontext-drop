@@ -24,7 +24,6 @@ import (
 	"github.com/pocketcontext-labs/pocketcontext-drop/internal/awsx"
 	"github.com/pocketcontext-labs/pocketcontext-drop/internal/dropapi"
 	"github.com/pocketcontext-labs/pocketcontext-drop/internal/hostservices"
-	"github.com/pocketcontext-labs/pocketcontext-drop/internal/offlinebudget"
 	"github.com/pocketcontext-labs/pocketcontext-drop/internal/render"
 )
 
@@ -247,14 +246,6 @@ func runHostServices(ctx context.Context, c HostServicesConfig, signer *workload
 	region := c.STSRegion
 	creds := &stsSessions{signer: signer, region: region, endpoint: c.STSEndpoint, client: client, now: time.Now}
 	srv.Proxy = &hostservices.Proxy{Upstream: hostservices.Upstream{Endpoint: c.S3Endpoint, Client: client}, Creds: creds, Usage: usage, Logf: logf}
-	if c.nodeConfig.OfflineGrants {
-		store, err := offlinebudget.OpenComputeGuard(c.StateDir, c.nodeConfig.OfflineGrantEpoch)
-		if err != nil {
-			return err
-		}
-		defer store.Close()
-		srv.Proxy.LocalBudget = store
-	}
 	flushed := make(chan struct{})
 	go func() {
 		defer close(flushed)
@@ -418,23 +409,6 @@ func (a *Agent) fence(apps []dropapi.AppReport, rep *nibReported) {
 	if err != nil {
 		a.logf("writing %s: %v", HostServicesAppsFile, err)
 		return
-	}
-	if a.grants != nil && vms.settled {
-		active, err := a.grants.ActiveDeployments()
-		if err != nil {
-			a.logf("reading local grants: %v", err)
-			return
-		}
-		for _, d := range active {
-			// A rejected desired entry retains its existing deployment.
-			kept := slices.Contains(a.host.keep, d.App) || slices.ContainsFunc(a.intents, func(i appIntent) bool { return i.AppID == d.App && i.DeploymentID == d.ID && i.Handoff == 0 })
-			if !kept && vms.deploymentDown(d.App, d.ID) && !slices.ContainsFunc(entries, func(e hostservices.AppEntry) bool { return e.AppID == d.App && e.DeploymentID == d.ID }) {
-				if err := a.grants.CloseDeployment(d.App, d.ID); err != nil {
-					a.logf("closing deployment grant: %v", err)
-					return
-				}
-			}
-		}
 	}
 	for _, in := range a.intents {
 		if in.Handoff <= 0 || !in.Stopped || in.AgentPhase != "" || !vms.down(in.AppID) ||

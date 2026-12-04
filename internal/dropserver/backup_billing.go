@@ -33,7 +33,7 @@ func backupPricing(app core.App, owner string) (backupQuote, error) {
 	if err != nil {
 		return backupQuote{}, err
 	}
-	return backupQuote{backupMonthlyRate(s), max(0, state.Balance-state.Reserved)}, nil
+	return backupQuote{backupMonthlyRate(s), state.Available}, nil
 }
 
 func requireBackupFunds(app core.App, owner string) error {
@@ -41,7 +41,7 @@ func requireBackupFunds(app core.App, owner string) error {
 	if err != nil {
 		return err
 	}
-	if state.Balance <= state.Reserved {
+	if creditBlocked(state) {
 		return Conflict("backup_credits_required", "Add credits to enable or create backups. Existing backups remain available until expiry.")
 	}
 	return nil
@@ -94,13 +94,12 @@ func billBackup(tx core.App, id string, at int64) error {
 	if err = waitExec(tx, "UPDATE drop_backup_meter SET through={:t} WHERE backup={:b}", dbx.Params{"t": b.End, "b": id}); err != nil {
 		return err
 	}
-	spendable := state.Balance - state.Reserved
-	start := max(b.Through, state.FundedAt)
-	if spendable <= 0 || start >= b.End {
+	spendable := state.Available
+	if spendable <= 0 {
 		return nil
 	}
 	s := dropapi.CreditSettings{MarkupPPM: b.Markup, EURPerUSDPPM: b.Exchange, EuroMicrosPerCredit: b.Price}
-	cost := backupByteCost(b.Bytes, start, b.End, s)
+	cost := backupByteCost(b.Bytes, b.Through, b.End, s)
 	var saved string
 	err = tx.DB().NewQuery("SELECT fraction FROM drop_backup_carry WHERE owner={:o}").Bind(dbx.Params{"o": b.Owner}).Row(&saved)
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {

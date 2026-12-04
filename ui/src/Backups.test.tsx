@@ -62,7 +62,7 @@ afterEach(() => {
   pb.authStore.clear();
 });
 
-it("enables daily backups for the selected workspace before queueing a manual capture", async () => {
+it("queues a manual capture even when automatic backups are off, and toggles the schedule independently", async () => {
   const data = snapshot();
   const other = {
     id: "workspace000002",
@@ -83,22 +83,21 @@ it("enables daily backups for the selected workspace before queueing a manual ca
   expect(
     screen.getByText(/Estimated storage through expiry · 0 credits/),
   ).toBeVisible();
-  expect(screen.getByRole("button", { name: "Back up now" })).toBeDisabled();
+  expect(screen.getByRole("button", { name: "Back up now" })).toBeEnabled();
   expect(screen.getByText(/1.5 credits per GiB-month/)).toBeVisible();
-  fireEvent.click(screen.getByRole("switch", { name: /Automatic backups/ }));
-  await waitFor(() =>
-    expect(screen.getByRole("button", { name: "Back up now" })).toBeEnabled(),
-  );
-  expect(op).toHaveBeenCalledWith("backup.configure", {
-    app: other.id,
-    enabled: true,
-  });
   fireEvent.click(screen.getByRole("button", { name: "Back up now" }));
   expect(await screen.findByText("Backup queued.")).toBeVisible();
   expect(op).toHaveBeenCalledWith(
     "backup.create",
     { app: other.id },
     expect.any(String),
+  );
+  fireEvent.click(screen.getByRole("switch", { name: /Automatic backups/ }));
+  await waitFor(() =>
+    expect(op).toHaveBeenCalledWith("backup.configure", {
+      app: other.id,
+      enabled: true,
+    }),
   );
 });
 

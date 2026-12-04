@@ -80,20 +80,6 @@ func replicaBarrier(getenv func(string) string) (*replica.Socket, error) {
 // (DROP_APP_DOMAIN, optional).
 func serveServices(a *args, listenAddr string, getenv func(string) string) (dropserver.Services, error) {
 	s := dropserver.Services{CrewReplicaBucket: getenv("DROP_CREW_REPLICA_BUCKET"), AWSRegion: getenv(awsx.EnvRegion)}
-	if raw := getenv("DROP_OFFLINE_GRANT_RETENTION_DAYS"); raw != "" {
-		n, err := strconv.ParseInt(raw, 10, 64)
-		if err != nil || n < 1 || n > 3660 || getenv(EnvReplicaSocket) == "" {
-			return s, fail(2, "DROP_OFFLINE_GRANT_RETENTION_DAYS requires 1..3660 days and DROP_REPLICA_SOCKET")
-		}
-		s.OfflineRetentionDays = n
-	}
-	if raw := getenv("DROP_S3_RETENTION_GRACE"); raw != "" {
-		grace, err := time.ParseDuration(raw)
-		if err != nil || grace <= 0 || s.OfflineRetentionDays != 7 || s.CrewReplicaBucket == "" {
-			return s, fail(2, "DROP_S3_RETENTION_GRACE requires a positive duration, a replica bucket, and seven-day offline retention")
-		}
-		s.RetentionGrace = grace
-	}
 	s.LegalDocs = dropserver.LegalDocs{TermsURL: getenv("DROP_TERMS_URL"), PrivacyURL: getenv("DROP_PRIVACY_URL"), TermsVersion: getenv("DROP_TERMS_VERSION")}
 	if domain := getenv(EnvAppDomain); domain != "" {
 		if !dropserver.ValidAppDomain(domain) {
@@ -135,9 +121,6 @@ func serveServices(a *args, listenAddr string, getenv func(string) string) (drop
 	usageCfg, err := awsx.UsageConfigFromEnv(getenv, s.AWSRegion, s.CrewReplicaBucket)
 	if err != nil {
 		return s, fail(2, "%v", err)
-	}
-	if s.RetentionGrace > 0 && (!usageCfg.Enabled() || usageCfg.InventoryPrefix == "") {
-		return s, fail(2, "DROP_S3_RETENTION_GRACE requires metering and an all-versions inventory prefix")
 	}
 	stores, err := openServeStores(a, listenAddr)
 	if err != nil {

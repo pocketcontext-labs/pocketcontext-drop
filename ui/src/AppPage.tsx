@@ -14,6 +14,8 @@ import {
   dropApi,
   OpError,
   type App,
+  type AppCreditSummary,
+  type AppS3Summary,
   type AppSettings,
   type AppStatus,
   type DesiredState,
@@ -764,6 +766,8 @@ export default function AppPage({ id, tab, canDeployBinary = false }: { id: stri
 function AppDetailPage({ id, tab, canDeployBinary }: { id: string; tab: AppTab; canDeployBinary: boolean }) {
   const [app, setApp] = useState<App | null>(null);
   const [secrets, setSecrets] = useState<Secret[]>([]);
+  const [credits, setCredits] = useState<AppCreditSummary | undefined>(undefined);
+  const [s3Summary, setS3Summary] = useState<AppS3Summary | undefined>(undefined);
   const [updating, setUpdating] = useState("");
   const [missing, setMissing] = useState(false);
   const [error, setError] = useState("");
@@ -775,6 +779,8 @@ function AppDetailPage({ id, tab, canDeployBinary }: { id: string; tab: AppTab; 
       if (!mounted.current) return;
       setApp(detail.app);
       setSecrets(detail.secrets);
+      setCredits(detail.credits);
+      setS3Summary(detail.s3_summary);
       setError("");
     } catch (e) {
       if (!mounted.current) return;
@@ -813,13 +819,13 @@ function AppDetailPage({ id, tab, canDeployBinary }: { id: string; tab: AppTab; 
     setVersion((v) => v + 1);
   };
   if (app && app.product && !canDeployBinary) {
-    return <OfficialWorkspace app={app} reload={() => void load()} showSettings={false} />;
+    return <OfficialWorkspace app={app} credits={credits} s3Summary={s3Summary} reload={() => void load()} showSettings={false} />;
   }
   if (app && app.developer_private && !canDeployBinary) {
-    return <WorkspaceDetail app={app} reload={() => void load()} showSettings={false} />;
+    return <WorkspaceDetail app={app} credits={credits} s3Summary={s3Summary} reload={() => void load()} showSettings={false} />;
   }
-  if (app?.product) return <OfficialWorkspace app={app} reload={() => void load()} />;
-  if (app?.developer_private) return <WorkspaceDetail app={app} reload={() => void load()}>
+  if (app?.product) return <OfficialWorkspace app={app} credits={credits} s3Summary={s3Summary} reload={() => void load()} />;
+  if (app?.developer_private) return <WorkspaceDetail app={app} credits={credits} s3Summary={s3Summary} reload={() => void load()}>
     <details key={tab} className="panel workspace-tools" open={tab !== "overview"}>
       <summary>Developer tools</summary>
       {canDeployBinary && !app.archived && <div className="row">

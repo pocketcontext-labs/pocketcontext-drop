@@ -79,11 +79,23 @@ func TestCatalogRevocationAndPlacementHeadroom(t *testing.T) {
 	for _, bad := range []any{-1, 0, 9, 12, 4.5} {
 		wantError(t, h.Op(alice, "catalog.install", map[string]any{"product": "crew", "name": "Bad", "multiplier": bad}), 400, dropapi.CodeInvalidInput)
 	}
+	// Exhausting the overdraft limit blocks deploying required-S3 apps; topping up restores eligibility.
+	aliceUser, err := h.App.FindAuthRecordByEmail("users", "alice@example.test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r := h.Op(admin, "credits.adjust", map[string]any{"account": aliceUser.Id, "target_microcredits": -500_000_000}, "exhaust-alice"); r.Status != 200 {
+		t.Fatal(r.Raw)
+	}
 	wantError(t, h.Op(alice, "catalog.install", map[string]any{"product": "crew", "name": "Unpaid", "multiplier": 1}), 409, "storage_credits_required")
 	for i, user := range []string{alice, bob} {
 		if result := h.Op(user, "credits.buy", map[string]any{}, "storage-pack-"+string(rune('a'+i))); result.Status != 200 {
 			t.Fatal(result.Raw)
 		}
+	}
+	// Alice was blocked at -500 credits, so bringing her strictly above €0.00 requires a second pack.
+	if result := h.Op(alice, "credits.buy", map[string]any{}, "storage-pack-alice-positive"); result.Status != 200 {
+		t.Fatal(result.Raw)
 	}
 
 	installArgs := map[string]any{"product": "crew", "name": "Alice Crew", "multiplier": 5}
@@ -220,8 +232,20 @@ func TestCatalogIndependentServicesAndStorageEntitlement(t *testing.T) {
 
 			args := map[string]any{"product": "sample", "name": "Sample App"}
 			if tc.paid {
+				uRec, err := h.App.FindAuthRecordByEmail("users", "manifest@example.test")
+				if err != nil {
+					t.Fatal(err)
+				}
+				if r := h.Op(admin, "credits.adjust", map[string]any{"account": uRec.Id, "target_microcredits": -500_000_000}, "exhaust-storage"); r.Status != 200 {
+					t.Fatal(r.Raw)
+				}
 				wantError(t, h.Op(user, "catalog.install", args), 409, "storage_credits_required")
-				if r := h.Op(user, "credits.buy", nil, "storage"); r.Status != 200 {
+				if r := h.Op(user, "credits.buy", nil, "storage-1"); r.Status != 200 {
+					t.Fatal(r.Raw)
+				}
+				// Still at €0.00 after one pack; must return strictly > €0.00 to unblock.
+				wantError(t, h.Op(user, "catalog.install", args), 409, "storage_credits_required")
+				if r := h.Op(user, "credits.buy", nil, "storage-2"); r.Status != 200 {
 					t.Fatal(r.Raw)
 				}
 			}
@@ -231,17 +255,8 @@ func TestCatalogIndependentServicesAndStorageEntitlement(t *testing.T) {
 				t.Fatal(raw)
 			}
 			got := d.Apps[0]
-			if got.ManagedCrew != tc.storage || got.SignInEmailEnabled != tc.email || (got.CrewOwnerEmail != "" && !got.PrivateOwnerEmail) != tc.owner || got.ProxyOnly || got.LocalOnly != tc.storage || tc.paid && got.DesiredState != "stopped" {
+			if got.ManagedCrew != tc.storage || got.SignInEmailEnabled != tc.email || (got.CrewOwnerEmail != "" && !got.PrivateOwnerEmail) != tc.owner || got.ProxyOnly != tc.storage || got.LocalOnly || got.DesiredState == "stopped" {
 				t.Fatal(raw)
-			}
-			if tc.storage && !tc.paid {
-				if r := h.Op(user, "credits.buy", nil, "later"); r.Status != 200 {
-					t.Fatal(r.Raw)
-				}
-				after, _ := desired(t, h, node)
-				if !after.Apps[0].LocalOnly || after.Apps[0].ProxyOnly || after.Apps[0].DeploymentID == got.DeploymentID {
-					t.Fatal("top-up must keep using local storage until the deployment has a grant")
-				}
 			}
 		})
 	}

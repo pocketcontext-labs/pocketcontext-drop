@@ -42,24 +42,48 @@ type UsageExceeded struct {
 	Created string `json:"created"`
 }
 
+// UsageLiveEstimate is today's ephemeral in-RAM S3 + egress estimate from node
+// proxy counters and the latest known S3 inventory, consolidated into the
+// official ledger once per UTC day from S3 access logs.
+type UsageLiveEstimate struct {
+	Day             string `json:"day"`
+	ClassA          int64  `json:"class_a"`
+	ClassB          int64  `json:"class_b"`
+	BytesOut        int64  `json:"bytes_out"`
+	StoredBytes     int64  `json:"stored_bytes"`
+	EstimatedMicros int64  `json:"estimated_microcredits"`
+	UpdatedAt       int64  `json:"updated_at,omitempty"`
+}
+
+// UsageCreditCost breaks down S3 billing at Drop's configured credit rates.
+type UsageCreditCost struct {
+	ClassA              int64 `json:"class_a"`
+	ClassB              int64 `json:"class_b"`
+	Egress              int64 `json:"egress"`
+	Storage             int64 `json:"storage"`
+	Total               int64 `json:"total"`
+	EuroMicrosPerCredit int64 `json:"euro_micros_per_credit"`
+}
+
 // Usage is the answer of usage.get: the last 24 hours by hour (oldest
 // first, hours without requests left out), the month to date, the latest
-// storage, the limits and an estimated cost (USD, an estimate, never a
-// bill).
+// storage, the limits, credit cost breakdown and today's live proxy estimate.
 type Usage struct {
-	BudgetRefusals int64           `json:"budget_refusals"`
-	App            string          `json:"app"`
-	NibAppID       string          `json:"nib_app_id"`
-	Month          string          `json:"month"` // YYYY-MM, UTC
-	Hourly         []UsageHour     `json:"hourly"`
-	MonthToDate    usage.Counts    `json:"month_to_date"`
-	Stored         *UsageStored    `json:"stored"`
-	Limits         []UsageLimit    `json:"limits"`
-	LimitsOverride usage.Override  `json:"limits_override"`
-	Estimate       usage.Estimate  `json:"estimate"`
-	EstimateNote   string          `json:"estimate_note"`
-	Exceeded       []UsageExceeded `json:"exceeded"`
-	Metered        bool            `json:"metered"` // the server runs the usage collector
+	BudgetRefusals int64              `json:"budget_refusals"`
+	App            string             `json:"app"`
+	NibAppID       string             `json:"nib_app_id"`
+	Month          string             `json:"month"` // YYYY-MM, UTC
+	Hourly         []UsageHour        `json:"hourly"`
+	MonthToDate    usage.Counts       `json:"month_to_date"`
+	Stored         *UsageStored       `json:"stored"`
+	Limits         []UsageLimit       `json:"limits"`
+	LimitsOverride usage.Override     `json:"limits_override"`
+	Estimate       usage.Estimate     `json:"estimate"`
+	CreditEstimate *UsageCreditCost   `json:"credit_estimate,omitempty"`
+	LiveToday      *UsageLiveEstimate `json:"live_today,omitempty"`
+	EstimateNote   string             `json:"estimate_note"`
+	Exceeded       []UsageExceeded    `json:"exceeded"`
+	Metered        bool               `json:"metered"` // the server runs the usage collector
 }
 
 // UsageSetLimitsInput overrides an app's monthly soft limits (hard limits are
@@ -101,27 +125,14 @@ type UsageCollectResult struct {
 	FiltersCreated   int      `json:"filters_created"`
 	FiltersDeleted   int      `json:"filters_deleted"`
 	FiltersFailed    int      `json:"filters_failed"`
-	Alerts           int      `json:"alerts"`
-	Stopped          []string `json:"stopped"`
-	Errors           []string `json:"errors"`
+	Alerts               int      `json:"alerts"`
+	Stopped              []string `json:"stopped"`
+	S3BilledEntries      int      `json:"s3_billed_entries"`
+	S3BilledMicrocredits int64    `json:"s3_billed_microcredits"`
+	Errors               []string `json:"errors"`
 }
 
 // Usage error codes.
 const (
 	CodeUsageUnavailable = "usage_unavailable"
 )
-
-// UsageDailyInput imports a verified day of provider evidence.
-type UsageDailyInput = usage.DailyExports
-
-type UsageSettleDaily struct {
-	App          string `json:"app"`
-	Day          string `json:"day"`
-	LensRevision int64  `json:"final_lens_revision"`
-	CURRevision  int64  `json:"final_cur_revision"`
-}
-
-type UsageEnrollDaily struct {
-	App      string `json:"app"`
-	FirstDay string `json:"first_day"`
-}

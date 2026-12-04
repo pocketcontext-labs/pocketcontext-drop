@@ -33,8 +33,8 @@ jobs:
           python3 -m venv "$RUNNER_TEMP/mail"
           "$RUNNER_TEMP/mail/bin/pip" install aiosmtpd==1.4.6
           sudo apt-get install -y busybox-static e2fsprogs
-      - name: Verify credit exhaustion, shared trial buffer, and automatic resumption with a controlled clock
-        run: go test -count=1 -tags "$(cat build-tags.txt)" ./internal/dropserver -run '^(TestSharedTrialAndPaidSuspension|TestSecondPurchasePreservesPaidIntervalAndResetsOnlyFutureBuffer|TestDeploymentRatesAndCounterBounds)$'
+      - name: Verify negative balance overdraft, immediate S3 access, and automatic resumption with a controlled clock
+        run: go test -count=1 -tags "$(cat build-tags.txt)" ./internal/dropserver -run '^(TestNegativeBalanceAndOverdraftSuspension|TestNewUserGetsS3Immediately|TestDeploymentRatesAndCounterBounds)$'
       - name: Fetch and verify immutable guest fixtures
         run: |
           cd "$RUNNER_TEMP"

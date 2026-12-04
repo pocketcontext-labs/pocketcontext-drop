@@ -6,7 +6,7 @@ import {
   waitFor,
 } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
-import { CreateWorkspace, OfficialCatalog, OfficialReleases, WorkspaceDetail } from "./Catalog";
+import { CreateWorkspace, OfficialCatalog, OfficialReleases, OfficialWorkspace, WorkspaceDetail } from "./Catalog";
 import UserDirectory from "./UserDirectory";
 import DeleteSlider from "./DeleteSlider";
 import * as api from "./dropApi";
@@ -509,4 +509,45 @@ it("shows an empty catalog message when no official releases are published", asy
   expect(await screen.findByText("No official apps are published yet.")).toBeVisible();
   expect(screen.queryByText(/awaiting activation/i)).toBeNull();
   expect(screen.queryByRole("button")).toBeNull();
+});
+
+it("shows local disk usage, S3 ingress/egress/storage, credits breakdown, and auto-scale banner on the app page", async () => {
+  vi.spyOn(api, "op").mockResolvedValue({ releases: [] });
+  const totalBytes = 6 * 1024 ** 3;
+  const usedBytes = 2 * 1024 ** 3;
+  render(
+    <OfficialWorkspace
+      app={{
+        id: "app1", name: "crew", slug: "crew", owner: "u1", owner_email: "u@example.test",
+        nib_app_id: "d-app1", volume_id: "vol1", hostname: "crew.drop.test",
+        desired_state: "on-request", idle_timeout_ms: 300000, vcpu: 1, memory_mib: 768, disk_mib: 6144,
+        http_port: 8080, hook_port: 0, executable_name: "crew", args: [], env: {},
+        health_kind: "tcp", health_path: "/", deployment_seq: 3, deployment_id: "d-app1-dep-3",
+        current_release: "rel1", disk_locked: true, archived: false, archived_at: "",
+        created: "", updated: "", kind: "crew", crew_owner_email: "u@example.test", sign_in_email_enabled: true,
+        product: "crew", installed_version: "0.45.4-drop.17", target_sha256: "sha1", minimum_multiplier: 2,
+        disk_resize_supported: true,
+        volume_usage: { totalBytes, usedBytes, measuredAt: "2026-12-04T22:00:00Z" },
+        auto_resize: { from_multiplier: 2, to_multiplier: 3, used_percent: 82, at: 1_796_420_000 },
+      }}
+      credits={{
+        compute: 25_000_000, s3: 1_200_000, live_s3_today: 500_000, backup_storage: 0,
+        total: 26_200_000, euro_micros_per_credit: 10000,
+      }}
+      s3Summary={{
+        month: "2026-12", stored_bytes: 512 * 1024 ** 2, current_bytes: 512 * 1024 ** 2, noncurrent_bytes: 0,
+        inventory_day: "2026-12-03", bytes_in: 171 * 1024 ** 2, bytes_out: 2 * 1024 ** 2,
+        class_a: 400, class_b: 10, metered: true,
+      }}
+      reload={() => {}}
+    />,
+  );
+  expect(screen.getByRole("heading", { name: "Usage & storage" })).toBeVisible();
+  expect(screen.getByRole("meter", { name: "Local disk" })).toBeInTheDocument();
+  expect(screen.getByText(/Scaled automatically from 2× to 3× because local disk reached 82%/i)).toBeVisible();
+  expect(screen.getByText(/Scales up one tier automatically at 80% disk usage/i)).toBeVisible();
+  expect(screen.getByText("512.0 MB")).toBeVisible();
+  expect(screen.getByText("171.0 MB")).toBeVisible();
+  expect(screen.getByText("2.0 MB")).toBeVisible();
+  expect(screen.getByText(/~0\.5 est\. today/i)).toBeVisible();
 });

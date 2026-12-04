@@ -984,6 +984,45 @@ button.help-tip {
 .workspace-detail .workspace-checks, .workspace-detail .beta-actions { margin-top: 12px; }
 .workspace-checks summary { cursor: pointer; color: var(--muted); }
 .workspace-detail #workspace-size { margin: 4px 0 12px; }
+.workspace-usage-card { display: grid; gap: 14px; }
+.workspace-usage-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+}
+.workspace-usage-head h2 { margin: 0; }
+.workspace-disk-block { display: grid; gap: 4px; }
+.workspace-metrics-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+}
+.workspace-metric {
+  display: grid;
+  gap: 2px;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--bg);
+}
+.workspace-metric-label {
+  font-size: 0.82rem;
+  color: var(--muted);
+}
+.workspace-metric strong {
+  font-size: 1rem;
+  font-variant-numeric: tabular-nums;
+}
+.workspace-metric strong small {
+  font-weight: 400;
+  color: var(--muted);
+}
+@media (max-width: 640px) {
+  .workspace-metrics-grid {
+    grid-template-columns: 1fr;
+  }
+}
 .official-page label.size-label { display: inline; }
 .workspace-delete { border-top: 1px solid var(--border); padding-top: 16px; margin-top: 20px; }
 .workspace-delete > button { background: var(--panel); color: var(--danger); border: 1px solid currentColor; }
@@ -991,6 +1030,14 @@ button.help-tip {
 button.connect-address { width: 100%; min-height: 48px; text-align: start; padding: 10px 14px; }
 .connect-address svg { flex: none; }
 
+.credit-summary-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 12px; margin: 16px 0; }
+.credit-stat { display: grid; gap: 4px; align-content: start; padding: 14px 16px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--bg); }
+.credit-stat-label { font-size: 13px; color: var(--muted); }
+.credit-stat strong { font-size: clamp(20px, 3vw, 26px); font-variant-numeric: tabular-nums; line-height: 1.2; }
+.credit-buy-bar { display: flex; align-items: center; flex-wrap: wrap; gap: 10px 14px; margin: 4px 0 8px; }
+.credit-note { margin: 0 0 14px; padding: 10px 14px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--bg); }
+.credit-note-alert, .credit-banner-alert { border-color: var(--danger); }
+.credit-banner { margin-bottom: 14px; padding: 10px 16px; font-size: 14px; }
 .credit-balance strong { display: block; font-size: clamp(22px, 4vw, 32px); font-variant-numeric: tabular-nums; }
 .credits-page h3, .credit-history { margin-top: 24px; }
 .credit-table { overflow-x: auto; }
@@ -998,6 +1045,9 @@ button.connect-address { width: 100%; min-height: 48px; text-align: start; paddi
 .credit-table th, .credit-table td { text-align: end; padding: 9px 8px; border-bottom: 1px solid var(--border); }
 .credit-table :is(th, td):first-child, .credit-history td:nth-child(2), .credit-history th:nth-child(2) { text-align: start; }
 .credit-table th { font-size: 13px; color: var(--muted); }
+.credit-cell-val { text-align: end; }
+.credit-cell-val small, .credit-hist-amount small { color: var(--muted); }
+.credit-hist-pos { color: var(--accent); font-weight: 600; }
 .credit-history { border-top: 1px solid var(--border); padding-top: 14px; }
 .credit-history summary { cursor: pointer; font-weight: 600; }
 
@@ -1117,13 +1167,31 @@ html { scrollbar-gutter: stable; }
   .credits-page { min-width: 0; }
   .credits-page .row { flex-wrap: wrap; }
   .credit-history .row > label { width: 100%; min-width: 0; }
-  .credit-usage thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
-  .credit-usage :is(table, tbody) { display: block; }
-  .credit-usage tr { display: grid; gap: 4px; padding-block: 10px; border-top: 1px solid var(--border); }
+  .credit-usage thead, .credit-history-table thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  .credit-usage :is(table, tbody), .credit-history-table :is(table, tbody) { display: block; }
+  .credit-usage tr { display: grid; gap: 6px; padding-block: 10px; border-top: 1px solid var(--border); }
   .credit-usage td { padding: 0; border: 0; overflow-wrap: anywhere; }
   .credit-usage td:first-child { font-weight: 600; }
-  .credit-usage td[data-label] { display: flex; justify-content: space-between; gap: 12px; }
-  .credit-usage td[data-label]::before { content: attr(data-label); color: var(--muted); text-align: start; }
+  .credit-usage td[data-label] { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; }
+  .credit-usage td[data-label]::before { content: attr(data-label); color: var(--muted); text-align: start; flex: none; }
+  .credit-history-table tr {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    grid-template-areas:
+      "app amount"
+      "kind amount"
+      "time amount";
+    gap: 2px 12px;
+    padding-block: 10px;
+    border-top: 1px solid var(--border);
+    align-items: center;
+  }
+  .credit-history-table td { padding: 0; border: 0; text-align: start; }
+  .credit-history-table .credit-hist-app { grid-area: app; font-weight: 600; overflow-wrap: anywhere; }
+  .credit-history-table .credit-hist-kind { grid-area: kind; font-size: 13px; color: var(--muted); }
+  .credit-history-table .credit-hist-time { grid-area: time; font-size: 12px; color: var(--muted); }
+  .credit-history-table .credit-hist-amount { grid-area: amount; text-align: end; white-space: nowrap; }
+  .credit-history-table .credit-hist-amount small { display: block; font-size: 12px; }
 }
 
 .app-create-form,

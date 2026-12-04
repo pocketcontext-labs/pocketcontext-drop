@@ -22,14 +22,14 @@ type MeInput struct{}
 
 // Me is the signed-in account. Admin is true for role admin.
 type Me struct {
-	AppDomain             string `json:"app_domain,omitempty"`
-	TrialRemainingSeconds *int64 `json:"trial_remaining_seconds,omitempty"`
-	Hosted                bool   `json:"hosted"`
-	ID                    string `json:"id"`
-	Email                 string `json:"email"`
-	Role                  Role   `json:"role"`
-	Admin                 bool   `json:"admin"`
-	Owner                 bool   `json:"owner"`
+	AppDomain string     `json:"app_domain,omitempty"`
+	Credits   *MeCredits `json:"credits,omitempty"`
+	Hosted    bool       `json:"hosted"`
+	ID        string     `json:"id"`
+	Email     string     `json:"email"`
+	Role      Role       `json:"role"`
+	Admin     bool       `json:"admin"`
+	Owner     bool       `json:"owner"`
 }
 
 // UserListInput selects one page of accounts, newest first.

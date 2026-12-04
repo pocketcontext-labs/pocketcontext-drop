@@ -26,12 +26,16 @@ func usageGet(c *Ctx, in *dropapi.UsageGetInput) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	now := time.Now().UTC()
+	now := agentStateOf(c.App).clock().UTC()
 	month, monthStart, _ := monthBounds(now)
+	settings, err := creditSettings(c.App)
+	if err != nil {
+		return nil, err
+	}
 	out := dropapi.Usage{App: app.Id, NibAppID: app.GetString("nib_app_id"), Month: month,
 		Hourly: []dropapi.UsageHour{}, Limits: []dropapi.UsageLimit{}, Exceeded: []dropapi.UsageExceeded{},
 		Metered:      servicesOf(c.App).metering(),
-		EstimateNote: "Estimated S3 cost of the month to date at list prices (Class A $0.005 per 1,000, Class B $0.0004 per 1,000, egress $0.09 per GB, storage $0.023 per GB-month). An estimate, not a bill."}
+		EstimateNote: "S3 requests, egress, and storage are billed once per UTC day from S3 access logs and daily S3 Inventory (Class A $0.005/1,000, Class B $0.0004/1,000, egress $0.09/GiB, storage $0.023/GiB-month, converted to credits with Drop's configured markup). Today's live figure is an estimate from node proxy counters and reconciles daily."}
 	reported, err := c.App.FindRecordsByFilter("node_reports", "app={:app}", "", 0, 0, dbx.Params{"app": app.Id})
 	if err != nil {
 		return nil, err
@@ -71,6 +75,39 @@ func usageGet(c *Ctx, in *dropapi.UsageGetInput) (any, error) {
 			Soft: limits.Soft(m), Hard: limits.Hard(m), Level: usage.Level(v, limits, m)})
 	}
 	out.Estimate = usage.EstimateCost(period)
+	var latestStored usage.Stored
+	if out.Stored != nil {
+		latestStored = out.Stored.Stored
+	}
+	daysInMonth := daysInUTCMonth(now)
+	classAMicros := floorMicrocredits(dropapi.StorageCost(usage.Counts{ClassA: period.Counts.ClassA}, usage.Stored{}, daysInMonth, settings))
+	classBMicros := floorMicrocredits(dropapi.StorageCost(usage.Counts{ClassB: period.Counts.ClassB}, usage.Stored{}, daysInMonth, settings))
+	egressMicros := floorMicrocredits(dropapi.StorageCost(usage.Counts{BytesOut: period.Counts.BytesOut}, usage.Stored{}, daysInMonth, settings))
+	// Storage component over the month to date uses the latest inventory across
+	// elapsed days of the month (consistent with EstimateCost's month projection
+	// prorated by days elapsed, or full month if viewing monthly storage rate).
+	// For transparency, sum actual app_usage_daily days in this month when present.
+	var monthStoredBytes struct {
+		Current    int64 `db:"current_bytes"`
+		Noncurrent int64 `db:"noncurrent_bytes"`
+	}
+	monthPrefix := month + "-"
+	_ = c.App.DB().NewQuery(`SELECT COALESCE(SUM(current_bytes), 0) AS current_bytes,
+		COALESCE(SUM(noncurrent_bytes), 0) AS noncurrent_bytes
+		FROM app_usage_daily WHERE app = {:app} AND day LIKE {:prefix}`).
+		Bind(dbx.Params{"app": app.Id, "prefix": monthPrefix + "%"}).One(&monthStoredBytes)
+	storageMicros := floorMicrocredits(dropapi.StorageCost(usage.Counts{}, usage.Stored{
+		CurrentBytes: monthStoredBytes.Current, NoncurrentBytes: monthStoredBytes.Noncurrent,
+	}, daysInMonth, settings))
+	out.CreditEstimate = &dropapi.UsageCreditCost{
+		ClassA:              classAMicros,
+		ClassB:              classBMicros,
+		Egress:              egressMicros,
+		Storage:             storageMicros,
+		Total:               classAMicros + classBMicros + egressMicros + storageMicros,
+		EuroMicrosPerCredit: settings.EuroMicrosPerCredit,
+	}
+	out.LiveToday = liveS3EstimateForApp(c.App, app.Id, latestStored, now, settings)
 	events, err := c.App.FindRecordsByFilter("events", "app = {:app} && action = 'app.usage_exceeded' && created >= {:start}", "-created", 50, 0,
 		dbx.Params{"app": app.Id, "start": monthStartDate(monthStart)})
 	if err != nil {
@@ -156,6 +193,7 @@ func usageCollect(c *Ctx, _ *dropapi.UsageCollectInput) (any, error) {
 	if err := WriteEvent(c.App, EventRecord{Actor: c.Auth.Id, Action: "usage.collect", Detail: map[string]any{
 		"objects_processed": r.ObjectsProcessed, "objects_failed": r.ObjectsFailed, "lines": r.Lines, "malformed": r.Malformed,
 		"hours_updated": r.HoursUpdated, "inventory_day": r.InventoryDay, "alerts": r.Alerts, "stopped": len(r.Stopped),
+		"s3_billed_entries": r.S3BilledEntries, "s3_billed_microcredits": r.S3BilledMicrocredits,
 	}}); err != nil {
 		return nil, err
 	}

@@ -19,12 +19,27 @@ type CreditSettings struct {
 	Pack                int64 `db:"pack" json:"pack"`
 	Cap                 int64 `db:"cap" json:"cap"`
 	Starting            int64 `db:"starting" json:"starting"`
+	OverdraftLimit      int64 `db:"overdraft_limit" json:"overdraft_limit"`
 	MarkupPPM           int64 `db:"markup_ppm" json:"markup_ppm"`
 	EURPerUSDPPM        int64 `db:"eur_per_usd_ppm" json:"eur_per_usd_ppm"`
+}
+
+// MeCredits summarizes a customer account's balance, overdraft allowance and
+// current running-cost rate for the UI header and banners.
+type MeCredits struct {
+	Balance             int64 `json:"balance"`
+	Available           int64 `json:"available"`
+	OverdraftLimit      int64 `json:"overdraft_limit"`
+	EuroMicrosPerCredit int64 `json:"euro_micros_per_credit"`
+	DailyCost           int64 `json:"daily_cost"`
+	AwakeRate           int64 `json:"awake_rate"`
+	ActiveRate          int64 `json:"active_rate"`
+	Blocked             bool  `json:"blocked,omitempty"`
 }
 
 type CreditAccountListInput struct {
 	Limit  int    `json:"limit,omitempty"`
 	Offset int    `json:"offset,omitempty"`
 	Query  string `json:"query,omitempty"`
+	Sort   string `json:"sort,omitempty"`
 }

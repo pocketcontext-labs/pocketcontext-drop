@@ -1314,7 +1314,6 @@ export default function Backups({
                   className="primary"
                   disabled={
                     busy ||
-                    !data.policies.some((p) => p.app === app.id) ||
                     data.pricing.available_microcredits <= 0 ||
                     data.jobs.some(
                       (j) => j.app === app.id && j.state === "pending",

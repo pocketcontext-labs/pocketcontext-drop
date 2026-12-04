@@ -5,7 +5,6 @@ import (
 	"net/http"
 	"regexp"
 	"sync"
-	"time"
 
 	"ganigeorgiev.com/pocketbase/pocketbase/core"
 
@@ -22,9 +21,7 @@ import (
 // awsx.SecretWriter (Put and Delete), never a reader, so no operation can
 // read a value back (TestServerNeverReadsSecrets keeps it that way).
 type Services struct {
-	GuestIdentity        *guestlogin.Issuer
-	OfflineRetentionDays int64
-	RetentionGrace       time.Duration
+	GuestIdentity *guestlogin.Issuer
 	// Secrets stores app secret values in SSM, or a fake; nil means this
 	// server has no secret store (plain local serve), and secret writes
 	// answer 503 secrets_unavailable.

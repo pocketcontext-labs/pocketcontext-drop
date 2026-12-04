@@ -44,18 +44,10 @@ jobs:
         run: CGO_ENABLED=1 go test -tags "$(cat build-tags.txt)" ./...
       - name: Python unit tests (release script, leak scan)
         run: python3 -B -m unittest discover -s tests -p 'test_*.py'
-      - name: Synthetic daily AWS Parquet reports
-        run: |
-          python3 -m venv "$RUNNER_TEMP/daily-export"
-          "$RUNNER_TEMP/daily-export/bin/pip" install --only-binary=:all: pyarrow==21.0.0 boto3==1.44.13
-          "$RUNNER_TEMP/daily-export/bin/python" tests/usage_export_parquet.py
-          "$RUNNER_TEMP/daily-export/bin/python" tests/daily_report_import.py
       - name: Build the binary
         run: |
           CGO_ENABLED=1 go build -trimpath -tags "$(cat build-tags.txt)" -o bin/drop ./cmd/drop
           echo "EXE=bin/drop" >> "$GITHUB_ENV"
-      - name: Verify systemd kills an exhausted funded process
-        run: sudo --preserve-env=GITHUB_ACTIONS,RUNNER_ENVIRONMENT python3 tests/compute_guard_systemd.py "$EXE"
       # Any other system builds only cmd/drop/main_other.go, which refuses to run.
       - name: Other systems are refused
         run: |

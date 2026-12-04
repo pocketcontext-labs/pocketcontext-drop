@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState, type FormEvent } from "react";
 import { formatDate } from "./Apps";
+import { formatCredits, formatEuro } from "./creditRunway";
 import {
   dropApi,
   type App,
@@ -197,7 +198,6 @@ export default function UsagePanel({ app }: { app: App }) {
           ))}
         </ul>
       )}
-      {(usage.budget_refusals ?? 0) > 0 && <p role="status">The node has blocked {usage.budget_refusals?.toLocaleString()} storage requests because it could not reserve credits.</p>}
       <h3>This month ({usage.month}, UTC)</h3>
       <ul className="limits">
         {usage.limits.map((l) => (
@@ -229,11 +229,45 @@ export default function UsagePanel({ app }: { app: App }) {
             <span className="quiet">No inventory yet</span>
           )}
         </dd>
-        <dt>Estimated cost</dt>
+        <dt>S3 &amp; egress cost (MTD)</dt>
         <dd>
-          <strong>{usd(usage.estimate.total_usd)}</strong> (Class A {usd(usage.estimate.class_a_usd)}, Class B{" "}
-          {usd(usage.estimate.class_b_usd)}, egress {usd(usage.estimate.egress_usd)}, storage {usd(usage.estimate.storage_usd)})
+          {usage.credit_estimate ? (
+            <>
+              <strong>
+                {formatCredits(usage.credit_estimate.total)} credits (
+                {formatEuro(usage.credit_estimate.total, usage.credit_estimate.euro_micros_per_credit)})
+              </strong>{" "}
+              (Class A {formatCredits(usage.credit_estimate.class_a)}, Class B{" "}
+              {formatCredits(usage.credit_estimate.class_b)}, egress{" "}
+              {formatCredits(usage.credit_estimate.egress)}, storage{" "}
+              {formatCredits(usage.credit_estimate.storage)})
+            </>
+          ) : (
+            <>
+              <strong>{usd(usage.estimate.total_usd)}</strong> (Class A {usd(usage.estimate.class_a_usd)}, Class B{" "}
+              {usd(usage.estimate.class_b_usd)}, egress {usd(usage.estimate.egress_usd)}, storage {usd(usage.estimate.storage_usd)})
+            </>
+          )}
         </dd>
+        {usage.live_today && (
+          <>
+            <dt>Today (live estimate)</dt>
+            <dd>
+              <strong>
+                ~{formatCredits(usage.live_today.estimated_microcredits)} credits
+                {usage.credit_estimate
+                  ? ` (${formatEuro(usage.live_today.estimated_microcredits, usage.credit_estimate.euro_micros_per_credit)})`
+                  : ""}
+              </strong>{" "}
+              · {usage.live_today.class_a.toLocaleString("en-US")} Class A,{" "}
+              {usage.live_today.class_b.toLocaleString("en-US")} Class B,{" "}
+              {formatBytes(usage.live_today.bytes_out)} egress
+              {usage.live_today.stored_bytes > 0 ? `, ${formatBytes(usage.live_today.stored_bytes)} stored` : ""}
+              {" · "}
+              <span className="quiet">Provisional estimate, reconciled daily from S3 logs</span>
+            </dd>
+          </>
+        )}
       </dl>
       <p className="quiet">{usage.estimate_note}</p>
       <h3>Last 24 hours</h3>

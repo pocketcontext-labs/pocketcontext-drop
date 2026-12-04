@@ -275,13 +275,6 @@ func queueCapture(app core.App, a *core.Record) (map[string]string, error) {
 		}
 		digest = d
 	}
-	var enabled int
-	if err := app.DB().NewQuery("SELECT COUNT(*) FROM drop_backup_policies WHERE app={:a}").Bind(dbx.Params{"a": a.Id}).Row(&enabled); err != nil {
-		return nil, err
-	}
-	if enabled == 0 {
-		return nil, Conflict("backups_disabled", "Enable backups for this app first.")
-	}
 	if err := requireBackupFunds(app, a.GetString("owner")); err != nil {
 		return nil, err
 	}

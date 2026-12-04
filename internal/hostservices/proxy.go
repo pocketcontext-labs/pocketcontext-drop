@@ -63,9 +63,6 @@ type Credentials interface {
 
 // Proxy is the S3 proxy shared by every app on the node.
 type Proxy struct {
-	LocalBudget interface {
-		ReserveExchange(id, app, deployment, class string, ceiling, stored int64, writesVersion bool) (func(int64) error, error)
-	}
 	Upstream Upstream
 	Creds    Credentials
 	Usage    *Usage
@@ -80,6 +77,21 @@ type Proxy struct {
 	stored    map[string]*inventory
 	uploads   map[string]map[int]int64 // uploadId → part → bytes
 	uploadKey map[string]string        // uploadId → appId
+}
+
+func (p *Proxy) upstreamClient() *http.Client {
+	p.upstreamOnce.Do(func() {
+		base := p.Upstream.Client
+		if base == nil {
+			base = http.DefaultClient
+		}
+		p.upstreamHTTP = &http.Client{
+			Transport:     base.Transport,
+			Timeout:       base.Timeout,
+			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+		}
+	})
+	return p.upstreamHTTP
 }
 
 type limiter struct {
@@ -142,7 +154,6 @@ func (p *Proxy) ServeApp(w http.ResponseWriter, r *http.Request, app App) {
 	in := &countingReader{r: pl.body}
 	pl.body = in
 	var deleted []string
-	var completeParts []byte
 	switch req.op {
 	case OpPutObject, OpUploadPart:
 		req.size = pl.decoded
@@ -165,7 +176,6 @@ func (p *Proxy) ServeApp(w http.ResponseWriter, r *http.Request, app App) {
 			fail(refuse(http.StatusBadRequest, "MalformedXML", "the part list is too large"))
 			return
 		}
-		completeParts = raw
 		pl.body = bytes.NewReader(raw)
 		pl.length = int64(len(raw))
 	case OpGetObject:
@@ -180,57 +190,12 @@ func (p *Proxy) ServeApp(w http.ResponseWriter, r *http.Request, app App) {
 		fail(refuse(http.StatusServiceUnavailable, "ServiceUnavailable", "Credentials are temporarily unavailable."))
 		return
 	}
-	if app.GrantID != "" && req.op == OpCompleteUpload {
-		size, err := p.completedSize(r, app, req, completeParts, creds)
-		if err != nil {
-			fail(refuse(503, "StorageBudgetUnavailable", "Could not reserve the completed object."))
-			return
-		}
-		req.completedSize = &size
-	}
-	// Bound ordinary XML/error replies; listings may contain 1,000 long keys.
-	limit := int64(64 << 10)
-	if req.op == OpListObjectsV2 || req.op == OpDeleteObjects {
-		limit = 16 << 20
-	}
-	if req.op == OpHeadObject {
-		limit = 0
-	}
-	if req.op == OpGetObject {
-		// HEAD returns the length of the requested range. Bind the GET to the
-		// same object version via ETag so a concurrent replacement cannot
-		// exceed the reserved size.
-		head := r.Clone(r.Context())
-		head.Method = http.MethodHead
-		probe, err := p.Upstream.build(r.Context(), head, &s3Request{op: OpHeadObject, key: req.key}, &payload{hash: emptySHA256}, app.Bucket, app.Region, creds, p.now())
-		if err != nil {
-			fail(refuse(503, "ServiceUnavailable", "Could not prepare storage request."))
-			return
-		}
-		res, err := p.exchange(probe, app, OpHeadObject, 0)
-		if err != nil {
-			fail(refuse(503, "StorageBudgetUnavailable", "Storage budget unavailable or insufficient."))
-			return
-		}
-		res.Body.Close()
-		if res.StatusCode/100 != 2 {
-			w.WriteHeader(res.StatusCode)
-			return
-		}
-		if res.ContentLength < 0 || res.Header.Get("ETag") == "" {
-			fail(refuse(503, "ServiceUnavailable", "Could not verify the object length."))
-			return
-		}
-		limit = max(limit, res.ContentLength)
-		r = r.Clone(r.Context())
-		r.Header.Set("If-Match", res.Header.Get("ETag"))
-	}
 	out, err := p.Upstream.build(r.Context(), r, req, pl, app.Bucket, app.Region, creds, p.now())
 	if err != nil {
 		fail(refuse(http.StatusInternalServerError, "InternalError", "The request could not be signed."))
 		return
 	}
-	resp, err := p.exchange(out, app, req.op, limit)
+	resp, err := p.upstreamClient().Do(out)
 	if err == nil {
 		usage.request(req.op.Class(), in.n)
 	}
@@ -238,7 +203,7 @@ func (p *Proxy) ServeApp(w http.ResponseWriter, r *http.Request, app App) {
 		if r.Context().Err() == nil {
 			p.logf("host services: %s: %s: %v", app.AppID, req.op, err)
 		}
-		fail(refuse(http.StatusServiceUnavailable, "StorageBudgetUnavailable", "Storage is temporarily unavailable or the available credits are insufficient."))
+		fail(refuse(http.StatusServiceUnavailable, "ServiceUnavailable", "Storage is temporarily unavailable."))
 		return
 	}
 	defer resp.Body.Close()
@@ -442,7 +407,7 @@ func (p *Proxy) list(ctx context.Context, app App) (*inventory, error) {
 		if err != nil {
 			return nil, err
 		}
-		resp, err := p.exchange(out, app, OpListObjectsV2, 16<<20)
+		resp, err := p.upstreamClient().Do(out)
 		if err != nil {
 			return nil, err
 		}

@@ -19,7 +19,6 @@
 package agent
 
 import (
-	"errors"
 	"fmt"
 	"net/url"
 	"os"
@@ -193,17 +192,14 @@ func LoadConfig(getenv func(string) string, o Overrides, needServer bool) (Confi
 	if !filepath.IsAbs(c.GuestControlSocket) {
 		return c, fmt.Errorf("%s must be an absolute path", EnvGuestControlSocket)
 	}
+	// Deprecated offline-grant env vars are accepted as no-ops so existing node
+	// environments continue starting cleanly after simplification.
 	if value := getenv(EnvOfflineGrants); value != "" {
 		if c.OfflineGrants, err = strconv.ParseBool(value); err != nil {
 			return c, fmt.Errorf("%s must be true or false", EnvOfflineGrants)
 		}
 	}
-	if c.OfflineGrants {
-		c.OfflineGrantEpoch = getenv("DROP_COMPUTE_GUARD_EPOCH")
-		if !dropapi.GrantIDPattern.MatchString(c.OfflineGrantEpoch) {
-			return c, errors.New("offline grants require a pinned DROP_COMPUTE_GUARD_EPOCH")
-		}
-	}
+	c.OfflineGrantEpoch = getenv("DROP_COMPUTE_GUARD_EPOCH")
 	c.ManifestProbe = true
 	if value := getenv(EnvManifestProbe); value != "" {
 		if c.ManifestProbe, err = strconv.ParseBool(value); err != nil {

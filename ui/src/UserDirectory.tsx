@@ -54,7 +54,7 @@ function CreditCell({ user, editable, refresh }: { user: DirectoryUser; editable
       refresh();
     } catch (e) { setError(message(e)); } finally { setBusy(false); }
   }}>
-    <input type="number" min="0" step="0.000001" required autoFocus disabled={busy}
+    <input type="number" step="0.000001" required autoFocus disabled={busy}
       aria-label={`Credit balance for ${user.email}`} value={draft}
       onChange={event => { setDraft(event.target.value); setKey(crypto.randomUUID()); setError(""); }} />
     <div className="directory-credit-actions">

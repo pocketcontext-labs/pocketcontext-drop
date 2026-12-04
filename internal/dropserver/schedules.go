@@ -89,7 +89,7 @@ func cronSupported(app core.App, a *core.Record) error {
 
 func accountHasFunds(app core.App, owner string) bool {
 	state, err := balanceOf(app, owner)
-	return err == nil && state.Balance > state.Reserved
+	return err == nil && !state.Blocked
 }
 
 func validateCronSpec(app core.App, owner, expr, tz string, now time.Time) (string, string, int64, error) {
