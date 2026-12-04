@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -267,25 +268,42 @@ func checkBackupRoundTrip(t *testing.T, h *droptest.Hosted, alice, bob, node str
 		return w
 	}
 	total := len(zipBytes)
-	c1 := total / 3
-	c2 := (2 * total) / 3
+	chunkCount := 10 // exceeds the per-IP burst of 6 to ensure continuation chunks are not rate-limited
+	step := max(total/chunkCount, 1)
 	// Out-of-order first chunk is rejected with 409 upload_offset_mismatch.
-	if w := sendChunk(chunkedPath, c1, c2-1, total, zipBytes[c1:c2]); w.Code != http.StatusConflict {
+	if w := sendChunk(chunkedPath, step, min(2*step, total)-1, total, zipBytes[step:min(2*step, total)]); w.Code != http.StatusConflict {
 		t.Fatalf("out-of-order chunk status = %d %s, want 409", w.Code, w.Body.String())
 	}
 	// Sequential chunks: intermediate chunks return 202, final chunk returns 200 and cleans up spool file.
-	if w := sendChunk(chunkedPath, 0, c1-1, total, zipBytes[:c1]); w.Code != http.StatusAccepted {
-		t.Fatalf("chunk 1 status = %d %s, want 202", w.Code, w.Body.String())
-	}
-	if w := sendChunk(chunkedPath, c1, c2-1, total, zipBytes[c1:c2]); w.Code != http.StatusAccepted {
-		t.Fatalf("chunk 2 status = %d %s, want 202", w.Code, w.Body.String())
-	}
-	if w := sendChunk(chunkedPath, c2, total-1, total, zipBytes[c2:]); w.Code != http.StatusOK {
-		t.Fatalf("final chunk status = %d %s, want 200", w.Code, w.Body.String())
+	for start, idx := 0, 0; start < total; idx++ {
+		end := min(start+step, total)
+		if idx == chunkCount-1 {
+			end = total
+		}
+		w := sendChunk(chunkedPath, start, end-1, total, zipBytes[start:end])
+		want := http.StatusAccepted
+		if end == total {
+			want = http.StatusOK
+		}
+		if w.Code != want {
+			t.Fatalf("chunk %d (%d-%d/%d) status = %d %s, want %d", idx, start, end-1, total, w.Code, w.Body.String(), want)
+		}
+		start = end
 	}
 	// Token is spent after final chunk and temporary part file is removed.
 	if w := sendChunk(chunkedPath, 0, total-1, total, zipBytes); w.Code != http.StatusNotFound {
 		t.Fatalf("reused chunked token status = %d, want 404", w.Code)
+	}
+	// Unknown tokens carrying Content-Range still hit the per-address rate limit.
+	fakeLimited := 0
+	for range 10 {
+		w := sendChunk(dropapi.UploadRoutePrefix+strings.Repeat("c", 32), 0, 0, 10, []byte("x"))
+		if w.Code == http.StatusTooManyRequests {
+			fakeLimited++
+		}
+	}
+	if fakeLimited == 0 {
+		t.Fatalf("expected fake Content-Range upload probes to be rate-limited")
 	}
 	if _, err := os.Stat(filepath.Join(h.App.DataDir(), ".backup-imports", chunkedID+".part")); !os.IsNotExist(err) {
 		t.Fatalf("expected part file to be removed after completion, err=%v", err)

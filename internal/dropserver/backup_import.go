@@ -47,6 +47,7 @@ type importLinkRow struct {
 	Owner      string `db:"owner"`
 	AccountKey string `db:"account_key"`
 	MaxBytes   int64  `db:"max_bytes"`
+	ExpiresAt  int64  `db:"expires_at"`
 }
 
 func importPartsDir(app core.App) string {
@@ -303,7 +304,7 @@ func backupImportApply(c *Ctx, in *dropapi.BackupImportApplyInput) (any, error) 
 
 func (u *uploader) backupImportUpload(re *core.RequestEvent, hash string) error {
 	var link importLinkRow
-	err := re.App.DB().NewQuery(`SELECT backup_id,owner,account_key,max_bytes FROM drop_backup_import_links
+	err := re.App.DB().NewQuery(`SELECT backup_id,owner,account_key,max_bytes,expires_at FROM drop_backup_import_links
 		WHERE token_hash={:h} AND used_at=0 AND expires_at>unixepoch()`).Bind(dbx.Params{"h": hash}).One(&link)
 	if errors.Is(err, sql.ErrNoRows) {
 		return writeError(re, uploadLinkInvalid())
@@ -441,6 +442,7 @@ func (u *uploader) backupImportUploadChunk(
 	}
 	newSize := curSize + n
 	if newSize < total {
+		u.markChunked(hash, time.Unix(link.ExpiresAt, 0))
 		return re.JSON(http.StatusAccepted, map[string]any{
 			"backup":         link.BackupID,
 			"received_bytes": newSize,
@@ -449,7 +451,8 @@ func (u *uploader) backupImportUploadChunk(
 		})
 	}
 
-	// Final chunk received: remove spool file once verification/storage finishes.
+	// Final chunk received: clear continuation state and remove spool file once verification/storage finishes.
+	defer u.clearChunked(hash)
 	defer os.Remove(partPath)
 	if _, err := f.Seek(0, io.SeekStart); err != nil {
 		return writeError(re, err)

@@ -59,7 +59,8 @@ const (
 type uploader struct {
 	mu       sync.Mutex
 	clients  map[string]*uploadClient
-	inFlight map[string]bool // token hashes being uploaded
+	inFlight map[string]bool      // token hashes being uploaded
+	chunked  map[string]time.Time // active chunked backup import token hashes -> expiry
 	slots    chan struct{}
 	now      func() time.Time
 }
@@ -71,7 +72,7 @@ type uploadClient struct {
 
 func newUploader() *uploader {
 	return &uploader{clients: map[string]*uploadClient{}, inFlight: map[string]bool{},
-		slots: make(chan struct{}, maxConcurrentUploads), now: time.Now}
+		chunked: map[string]time.Time{}, slots: make(chan struct{}, maxConcurrentUploads), now: time.Now}
 }
 
 // allow spends one attempt of a client address: 6 at once, then one every
@@ -114,6 +115,40 @@ func (u *uploader) release(hash string) {
 	u.mu.Lock()
 	defer u.mu.Unlock()
 	delete(u.inFlight, hash)
+}
+
+func (u *uploader) markChunked(hash string, expires time.Time) {
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	now := u.now()
+	if len(u.chunked) > 1024 {
+		for k, exp := range u.chunked {
+			if !exp.After(now) {
+				delete(u.chunked, k)
+			}
+		}
+	}
+	u.chunked[hash] = expires
+}
+
+func (u *uploader) isChunked(hash string) bool {
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	exp, ok := u.chunked[hash]
+	if !ok {
+		return false
+	}
+	if !exp.After(u.now()) {
+		delete(u.chunked, hash)
+		return false
+	}
+	return true
+}
+
+func (u *uploader) clearChunked(hash string) {
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	delete(u.chunked, hash)
 }
 
 // registerUploadRoute adds PUT /api/drop/upload/{token}. PocketBase's global
@@ -176,10 +211,13 @@ func (u *uploader) serve(re *core.RequestEvent) error {
 	if !dropapi.UploadTokenPattern.MatchString(token) {
 		return writeError(re, uploadLinkInvalid())
 	}
-	if !u.allow(re.Request.RemoteAddr) {
+	hash := tokenHash(token)
+	// Continuation chunks of an already-accepted chunked backup import token
+	// do not burn the per-address rate limit; chunk 0 and all unknown tokens do.
+	isChunkContinuation := re.Request.Header.Get("Content-Range") != "" && u.isChunked(hash)
+	if !isChunkContinuation && !u.allow(re.Request.RemoteAddr) {
 		return rateLimited(re, "Too many uploads from this address. Try again shortly.")
 	}
-	hash := tokenHash(token)
 	link, err := usableLink(re.App, hash, u.now())
 	if err != nil {
 		return writeError(re, err)
