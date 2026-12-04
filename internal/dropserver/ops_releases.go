@@ -68,6 +68,9 @@ func setCurrentRelease(tx core.App, app, release *core.Record) (bool, error) {
 	if pendingDiskRequest(app) {
 		return false, resizeBusy()
 	}
+	if appHasPendingRestore(tx, app.Id) {
+		return false, restoreBusy()
+	}
 	if app.GetString("current_release") == release.Id {
 		var needsStorage bool
 		err := tx.DB().NewQuery("SELECT EXISTS(SELECT 1 FROM drop_credit_local_deploy l JOIN drop_credit_accounts c ON c.owner={:owner} WHERE l.app={:app} AND l.seq={:seq} AND c.balance>0)").Bind(dbx.Params{"owner": app.GetString("owner"), "app": app.Id, "seq": app.GetInt("deployment_seq")}).Row(&needsStorage)

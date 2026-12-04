@@ -132,7 +132,7 @@ func reconcileGuestIdentity(app core.App) error {
 			if err != nil {
 				return err
 			}
-			if placement == nil || placement.GetString("moving_to") != "" || pendingDiskRequest(record) {
+			if placement == nil || placement.GetString("moving_to") != "" || pendingDiskRequest(record) || appHasPendingRestore(tx, record.Id) {
 				continue
 			}
 			update, err := applyGuestIdentityConfiguration(tx, record, record.GetString("official_version"))

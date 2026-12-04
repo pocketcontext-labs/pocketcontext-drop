@@ -80,6 +80,9 @@ func (c *Ctx) writableApp(ref string) (*core.Record, error) {
 	if pendingDiskRequest(app) && c.Spec.Name != "app.resize" {
 		return nil, resizeBusy()
 	}
+	if appHasPendingRestore(c.App, app.Id) {
+		return nil, restoreBusy()
+	}
 	if app.GetBool("developer_private") && !isDeveloper(c.Auth) {
 		return nil, Forbidden("Developer access is required to change this custom app.")
 	}

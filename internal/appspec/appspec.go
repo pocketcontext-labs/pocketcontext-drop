@@ -39,6 +39,12 @@ const (
 	MaxDeploymentSeq = 999999999
 	// DefaultExecutable is the default executable name.
 	DefaultExecutable = "server"
+	// Cron webhook schedule limits shared by the control plane and node agent.
+	MaxCronParamsBytes    = 4096
+	MaxCronResponseBytes  = 4096
+	DefaultCronTimeoutSec = 60
+	MaxCronTimeoutSec     = 300
+	MaxSchedulesPerApp    = 10
 )
 
 // Desired states of an app.
@@ -66,6 +72,10 @@ var (
 	HealthPathPattern = regexp.MustCompile(`^/[\x21-\x7e]*$`)
 	// SHA256Pattern is a lower-case hex sha256.
 	SHA256Pattern = regexp.MustCompile(`^[0-9a-f]{64}$`)
+	// RecordIDPattern matches a 15-character lowercase alphanumeric ID.
+	RecordIDPattern = regexp.MustCompile(`^[a-z0-9]{15}$`)
+	// ScheduleNamePattern matches a cron schedule or job name.
+	ScheduleNamePattern = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$`)
 
 	deployTail = regexp.MustCompile(`^-dep-[0-9]{1,9}$`)
 	nibrunRef  = regexp.MustCompile(`\$\{NIBRUN_[^}]*\}`)

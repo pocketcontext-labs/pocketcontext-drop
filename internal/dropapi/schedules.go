@@ -1,16 +1,48 @@
 package dropapi
 
+import "github.com/pocketcontext-labs/pocketcontext-drop/internal/appspec"
+
 const AgentJobsRoute = "/api/drop/agent/jobs"
 
 const (
-	MaxCronParamsBytes     = 4096
-	MaxCronResponseBytes   = 4096
-	DefaultCronTimeoutSec  = 60
-	MaxCronTimeoutSec      = 300
-	MaxSchedulesPerApp     = 10
+	MaxCronParamsBytes     = appspec.MaxCronParamsBytes
+	MaxCronResponseBytes   = appspec.MaxCronResponseBytes
+	DefaultCronTimeoutSec  = appspec.DefaultCronTimeoutSec
+	MaxCronTimeoutSec      = appspec.MaxCronTimeoutSec
+	MaxSchedulesPerApp     = appspec.MaxSchedulesPerApp
 	MinCronIntervalFunded  = 60  // 1 minute
 	MinCronIntervalDefault = 300 // 5 minutes
+	MaxReportCronReceipts  = 64
 )
+
+// DesiredSchedule is one enabled cron webhook schedule synced to a node inside
+// drop.desired/v1 so the node can evaluate and execute it autonomously even
+// while the control plane is unreachable.
+type DesiredSchedule struct {
+	ID         string `json:"id"`
+	Name       string `json:"name"`
+	CronExpr   string `json:"cronExpr"`
+	Timezone   string `json:"timezone"`
+	JobName    string `json:"jobName"`
+	ParamsJSON string `json:"paramsJson,omitempty"`
+	TimeoutSec int    `json:"timeoutSec"`
+}
+
+// CronReceipt reports one completed node-scheduled cron webhook execution back
+// to the control plane inside drop.report/v1.
+type CronReceipt struct {
+	ID           string `json:"id"`
+	ScheduleID   string `json:"scheduleId"`
+	AppID        string `json:"appId"`
+	DeploymentID string `json:"deploymentId"`
+	JobName      string `json:"jobName"`
+	ScheduledAt  int64  `json:"scheduledAt"`
+	FinishedAt   int64  `json:"finishedAt"`
+	Success      bool   `json:"success"`
+	StatusCode   int    `json:"statusCode,omitempty"`
+	DurationMs   int64  `json:"durationMs,omitempty"`
+	Error        string `json:"error,omitempty"`
+}
 
 type ScheduleListInput struct {
 	App string `json:"app,omitempty"`

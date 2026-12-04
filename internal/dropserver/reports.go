@@ -139,20 +139,24 @@ func serveReport(re *core.RequestEvent, state *agentState) error {
 			return nil
 		}
 		publicCustomBefore := jsonMap(fresh, "versions")[dropapi.CustomPublicIngress] == true
+		nodeSchedBefore := jsonMap(fresh, "versions")[dropapi.NodeSchedulerCapability] == true
 		allocatableBefore := normalizedValue(fresh.Get("allocatable"))
 		nodeFields.apply(fresh, now)
 		if err := tx.Save(fresh); err != nil {
 			return err
 		}
 		// An upgraded agent can switch existing custom apps to the public
-		// route without changing their placement, volume or deployment ID.
+		// route or take over node-local cron scheduling without changing its
+		// placement, volume or deployment ID.
 		publicCustomAfter := jsonMap(fresh, "versions")[dropapi.CustomPublicIngress] == true
-		if outcome.resizeFinished || publicCustomBefore != publicCustomAfter || string(allocatableBefore) != string(normalizedValue(fresh.Get("allocatable"))) {
+		nodeSchedAfter := jsonMap(fresh, "versions")[dropapi.NodeSchedulerCapability] == true
+		if outcome.resizeFinished || publicCustomBefore != publicCustomAfter || nodeSchedBefore != nodeSchedAfter || string(allocatableBefore) != string(normalizedValue(fresh.Get("allocatable"))) {
 			_, err = syncNode(tx, fresh)
 		}
 		return err
 	}
-	if len(report.GrantReceipts) > 0 || memory != nil || writeNode || outcome.changes > 0 || len(report.Deleted) > 0 || len(probeAnswers) > 0 || resumed.changed {
+	var acceptedCron []string
+	if len(report.GrantReceipts) > 0 || len(report.CronReceipts) > 0 || memory != nil || writeNode || outcome.changes > 0 || len(report.Deleted) > 0 || len(probeAnswers) > 0 || resumed.changed {
 		err = re.App.RunInTransaction(func(tx core.App) error {
 			if resumed.changed {
 				fresh, err := tx.FindRecordById(dropapi.NodeCollection, node.Id)
@@ -165,6 +169,12 @@ func serveReport(re *core.RequestEvent, state *agentState) error {
 			}
 			if err := reconcileGrantReceipts(tx, node.Id, report.GrantReceipts); err != nil {
 				return err
+			}
+			if len(report.CronReceipts) > 0 {
+				var cerr error
+				if acceptedCron, cerr = reconcileCronReceipts(tx, node.Id, report.CronReceipts, now); cerr != nil {
+					return cerr
+				}
 			}
 			if err := applyReport(tx); err != nil {
 				return err
@@ -214,9 +224,13 @@ func serveReport(re *core.RequestEvent, state *agentState) error {
 			return writeError(re, err)
 		}
 	}
-	return re.JSON(http.StatusOK, dropapi.ReportResult{ClosedGrants: closed,
-		DesiredSeq: int64(current.GetInt("desired_seq")), State: current.GetString("state"),
-		Accepted: outcome.accepted, Ignored: outcome.ignored,
+	return re.JSON(http.StatusOK, dropapi.ReportResult{
+		ClosedGrants:         closed,
+		AcceptedCronReceipts: acceptedCron,
+		DesiredSeq:           int64(current.GetInt("desired_seq")),
+		State:                current.GetString("state"),
+		Accepted:             outcome.accepted,
+		Ignored:              outcome.ignored,
 	})
 }
 
@@ -357,6 +371,9 @@ func checkReport(r *dropapi.Report) error {
 			return reportInvalid(field+".logTail", "A log tail is at most 1024 bytes.")
 		}
 		a.Message = cleanMessage(a.Message)
+	}
+	if err := checkCronReceipts(r.CronReceipts); err != nil {
+		return err
 	}
 	return nil
 }

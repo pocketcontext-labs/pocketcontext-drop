@@ -438,7 +438,8 @@ func (a *Agent) fence(apps []dropapi.AppReport, rep *nibReported) {
 	}
 	for _, in := range a.intents {
 		if in.Handoff <= 0 || !in.Stopped || in.AgentPhase != "" || !vms.down(in.AppID) ||
-			slices.ContainsFunc(entries, func(e hostservices.AppEntry) bool { return e.AppID == in.AppID }) {
+			slices.ContainsFunc(entries, func(e hostservices.AppEntry) bool { return e.AppID == in.AppID }) ||
+			(a.scheduler != nil && a.scheduler.ActiveForApp(in.AppID) > 0) {
 			continue
 		}
 		for i := range apps {

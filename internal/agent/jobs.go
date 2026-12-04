@@ -15,11 +15,83 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/pocketcontext-labs/pocketcontext-drop/internal/appspec"
 	"github.com/pocketcontext-labs/pocketcontext-drop/internal/dropapi"
+	"github.com/pocketcontext-labs/pocketcontext-drop/internal/nodescheduler"
 )
+
+const (
+	maxConcurrentCronJobs   = 4
+	maxConcurrentBackupJobs = 2
+)
+
+// jobPool decouples cron webhook execution from long-running backup captures
+// and restores using separate bounded semaphores, while preventing duplicate
+// dispatch of already in-flight jobs across fallback polls and SSE wakeups.
+type jobPool struct {
+	mu           sync.Mutex
+	inFlight     map[string]struct{}
+	activeScheds map[string]struct{}
+	cronSem      chan struct{}
+	backupSem    chan struct{}
+	wg           sync.WaitGroup
+}
+
+func (p *jobPool) ensureInit() {
+	if p.inFlight == nil {
+		p.inFlight = map[string]struct{}{}
+		p.activeScheds = map[string]struct{}{}
+		p.cronSem = make(chan struct{}, maxConcurrentCronJobs)
+		p.backupSem = make(chan struct{}, maxConcurrentBackupJobs)
+	}
+}
+
+func (p *jobPool) tryAcquire(j dropapi.AgentJob) (release func(), ok bool) {
+	p.mu.Lock()
+	p.ensureInit()
+	if _, busy := p.inFlight[j.ID]; busy {
+		p.mu.Unlock()
+		return nil, false
+	}
+	if j.Kind == "cron" && j.ScheduleID != "" {
+		if _, busy := p.activeScheds[j.ScheduleID]; busy {
+			p.mu.Unlock()
+			return nil, false
+		}
+	}
+	sem := p.backupSem
+	if j.Kind == "cron" {
+		sem = p.cronSem
+	}
+	select {
+	case sem <- struct{}{}:
+	default:
+		p.mu.Unlock()
+		return nil, false
+	}
+	p.inFlight[j.ID] = struct{}{}
+	if j.Kind == "cron" && j.ScheduleID != "" {
+		p.activeScheds[j.ScheduleID] = struct{}{}
+	}
+	p.wg.Add(1)
+	p.mu.Unlock()
+
+	return func() {
+		p.mu.Lock()
+		delete(p.inFlight, j.ID)
+		if j.Kind == "cron" && j.ScheduleID != "" {
+			delete(p.activeScheds, j.ScheduleID)
+		}
+		p.mu.Unlock()
+		<-sem
+		p.wg.Done()
+	}, true
+}
+
+func (p *jobPool) wait() { p.wg.Wait() }
 
 var (
 	backupIDPattern    = regexp.MustCompile("^[a-z0-9]{15}$")
@@ -29,10 +101,12 @@ var (
 // jobLoop dispatches pending cron webhooks, backup captures, and backup restores
 // through NibRunner's local guest-control socket (vsock 51008) and direct
 // presigned S3 transfers. It wakes immediately on SSE nodes/<id> job_seq bumps
-// and also polls every 15 seconds as a fallback.
+// and also polls every 15 seconds as a fallback. Cron jobs and backup jobs run
+// in separate bounded worker pools so a slow backup never stalls cron webhooks.
 func (a *Agent) jobLoop(ctx context.Context) {
 	ticker := time.NewTicker(15 * time.Second)
 	defer ticker.Stop()
+	defer a.jobs.wait()
 	for {
 		select {
 		case <-ctx.Done():
@@ -40,11 +114,19 @@ func (a *Agent) jobLoop(ctx context.Context) {
 		case <-a.jobWake:
 		case <-ticker.C:
 		}
-		a.drainJobs(ctx)
+		a.dispatchJobs(ctx)
 	}
 }
 
+// drainJobs dispatches all currently authorized jobs and waits for them to
+// complete. Used by tests and synchronous callers; jobLoop uses dispatchJobs
+// directly so slow backups never block subsequent cron polls or wakeups.
 func (a *Agent) drainJobs(ctx context.Context) {
+	a.dispatchJobs(ctx)
+	a.jobs.wait()
+}
+
+func (a *Agent) dispatchJobs(ctx context.Context) {
 	q, cancel := context.WithTimeout(ctx, PullTimeout)
 	var list dropapi.AgentJobsResult
 	err := a.client.authed(q, http.MethodGet, dropapi.AgentJobsRoute, nil, &list)
@@ -62,17 +144,25 @@ func (a *Agent) drainJobs(ctx context.Context) {
 		if !a.appliedInstance(j.AppID, j.InstanceID) {
 			continue
 		}
-		timeout := 15 * time.Minute
-		if j.Kind == "cron" {
-			sec := j.TimeoutSec
-			if sec < 1 || sec > dropapi.MaxCronTimeoutSec {
-				sec = dropapi.DefaultCronTimeoutSec
-			}
-			timeout = time.Duration(sec+35) * time.Second
+		release, ok := a.jobs.tryAcquire(j)
+		if !ok {
+			continue
 		}
-		jctx, jcancel := context.WithTimeout(ctx, timeout)
-		a.runJob(jctx, j)
-		jcancel()
+		job := j
+		go func() {
+			defer release()
+			timeout := 15 * time.Minute
+			if job.Kind == "cron" {
+				sec := job.TimeoutSec
+				if sec < 1 || sec > dropapi.MaxCronTimeoutSec {
+					sec = dropapi.DefaultCronTimeoutSec
+				}
+				timeout = time.Duration(sec+35) * time.Second
+			}
+			jctx, jcancel := context.WithTimeout(ctx, timeout)
+			defer jcancel()
+			a.runJob(jctx, job)
+		}()
 	}
 }
 
@@ -138,9 +228,12 @@ func (a *Agent) runJob(ctx context.Context, j dropapi.AgentJob) {
 	}
 }
 
-func (a *Agent) runCronJob(ctx context.Context, j dropapi.AgentJob) {
-	path := dropapi.AgentJobsRoute + "/" + j.ID
-	sec := j.TimeoutSec
+func (a *Agent) dispatchLocalCron(ctx context.Context, run nodescheduler.DueRun, deliveryID string) (int, int64, string, bool) {
+	return a.dispatchCronToGuest(ctx, run.AppID, run.DeploymentID, run.ScheduleID, deliveryID, run.JobName, run.ParamsJSON, run.ScheduledAt, run.TimeoutSec)
+}
+
+func (a *Agent) dispatchCronToGuest(ctx context.Context, appID, deploymentID, scheduleID, deliveryID, jobName, paramsJSON string, scheduledAt int64, timeoutSec int) (int, int64, string, bool) {
+	sec := timeoutSec
 	if sec < 1 || sec > dropapi.MaxCronTimeoutSec {
 		sec = dropapi.DefaultCronTimeoutSec
 	}
@@ -148,30 +241,30 @@ func (a *Agent) runCronJob(ctx context.Context, j dropapi.AgentJob) {
 	defer cancel()
 
 	params := json.RawMessage("{}")
-	if strings.TrimSpace(j.ParamsJSON) != "" && json.Valid([]byte(j.ParamsJSON)) {
-		params = json.RawMessage(j.ParamsJSON)
+	if strings.TrimSpace(paramsJSON) != "" && json.Valid([]byte(paramsJSON)) {
+		params = json.RawMessage(paramsJSON)
 	}
 	body, err := json.Marshal(struct {
 		Job    string          `json:"job"`
 		Params json.RawMessage `json:"params"`
-	}{Job: j.JobName, Params: params})
+	}{Job: jobName, Params: params})
 	if err != nil {
-		return
+		return 0, 0, "invalid_params", false
 	}
 	gc, tr := a.guestControlClient()
 	defer tr.CloseIdleConnections()
 
-	req, err := http.NewRequestWithContext(reqCtx, http.MethodPost, guestControlURL(j.AppID, j.InstanceID, "cron"), bytes.NewReader(body))
+	req, err := http.NewRequestWithContext(reqCtx, http.MethodPost, guestControlURL(appID, deploymentID, "cron"), bytes.NewReader(body))
 	if err != nil {
-		return
+		return 0, 0, "invalid_request", false
 	}
 	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("X-Drop-Delivery-Id", j.ID)
-	if j.ScheduleID != "" {
-		req.Header.Set("X-Drop-Schedule-Id", j.ScheduleID)
+	req.Header.Set("X-Drop-Delivery-Id", deliveryID)
+	if scheduleID != "" {
+		req.Header.Set("X-Drop-Schedule-Id", scheduleID)
 	}
-	if j.ScheduledAt > 0 {
-		req.Header.Set("X-Drop-Scheduled-At", time.Unix(j.ScheduledAt, 0).UTC().Format(time.RFC3339))
+	if scheduledAt > 0 {
+		req.Header.Set("X-Drop-Scheduled-At", time.Unix(scheduledAt, 0).UTC().Format(time.RFC3339))
 	}
 
 	started := time.Now()
@@ -182,17 +275,24 @@ func (a *Agent) runCronJob(ctx context.Context, j dropapi.AgentJob) {
 		if errors.Is(err, context.DeadlineExceeded) || reqCtx.Err() == context.DeadlineExceeded {
 			reason = "timeout"
 		}
-		_ = a.client.authed(ctx, http.MethodPost, path+"/result", dropapi.AgentJobResult{Success: false, DurationMs: dur, Error: reason}, nil)
-		return
+		return 0, dur, reason, false
 	}
 	defer res.Body.Close()
 	snippet, _ := io.ReadAll(io.LimitReader(res.Body, dropapi.MaxCronResponseBytes))
 	if res.StatusCode >= 200 && res.StatusCode < 300 {
-		_ = a.client.authed(ctx, http.MethodPost, path+"/result", dropapi.AgentJobResult{Success: true, StatusCode: res.StatusCode, DurationMs: dur}, nil)
+		return res.StatusCode, dur, "", true
+	}
+	return res.StatusCode, dur, extractGuestError(snippet, res.StatusCode), false
+}
+
+func (a *Agent) runCronJob(ctx context.Context, j dropapi.AgentJob) {
+	path := dropapi.AgentJobsRoute + "/" + j.ID
+	statusCode, dur, reason, ok := a.dispatchCronToGuest(ctx, j.AppID, j.InstanceID, j.ScheduleID, j.ID, j.JobName, j.ParamsJSON, j.ScheduledAt, j.TimeoutSec)
+	if ok {
+		_ = a.client.authed(ctx, http.MethodPost, path+"/result", dropapi.AgentJobResult{Success: true, StatusCode: statusCode, DurationMs: dur}, nil)
 		return
 	}
-	reason := extractGuestError(snippet, res.StatusCode)
-	_ = a.client.authed(ctx, http.MethodPost, path+"/result", dropapi.AgentJobResult{Success: false, StatusCode: res.StatusCode, DurationMs: dur, Error: reason}, nil)
+	_ = a.client.authed(ctx, http.MethodPost, path+"/result", dropapi.AgentJobResult{Success: false, StatusCode: statusCode, DurationMs: dur, Error: reason}, nil)
 }
 
 func extractGuestError(body []byte, status int) string {

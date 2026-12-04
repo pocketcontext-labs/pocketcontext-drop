@@ -181,7 +181,11 @@ func (f *fakeServer) handle(w http.ResponseWriter, r *http.Request) {
 			f.fail(w, status, code)
 			return
 		}
-		f.writeJSON(w, 200, dropapi.ReportResult{DesiredSeq: seq, State: "active", Accepted: len(rep.Apps), Ignored: []string{}})
+		var ackCron []string
+		for _, cr := range rep.CronReceipts {
+			ackCron = append(ackCron, cr.ID)
+		}
+		f.writeJSON(w, 200, dropapi.ReportResult{AcceptedCronReceipts: ackCron, DesiredSeq: seq, State: "active", Accepted: len(rep.Apps), Ignored: []string{}})
 	default:
 		f.fail(w, 404, "not_found")
 	}

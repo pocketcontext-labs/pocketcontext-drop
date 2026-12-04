@@ -52,6 +52,7 @@ func buildDesired(app core.App, node *core.Record) (*dropapi.Desired, error) {
 	}
 	versions := jsonMap(node, "versions")
 	deferSupported := versions["deferUntilRequest"] == true
+	nodeScheduler := versions[dropapi.NodeSchedulerCapability] == true
 	apps := []dropapi.DesiredApp{}
 	for _, p := range placements {
 		record, err := app.FindRecordById("apps", p.GetString("app"))
@@ -101,6 +102,13 @@ func buildDesired(app core.App, node *core.Record) (*dropapi.Desired, error) {
 			}
 			if desired.S3Blocked && versions["centralRetention"] != true {
 				desired.LocalOnly, desired.HostS3, desired.ProxyOnly = true, false, false
+			}
+			if nodeScheduler && desired.DesiredState != appspec.StateStopped && desired.Handoff == 0 && !held[desired.AppID] {
+				scheds, err := desiredSchedulesForApp(app, record)
+				if err != nil {
+					return nil, err
+				}
+				desired.Schedules = scheds
 			}
 			apps = append(apps, desired)
 		}

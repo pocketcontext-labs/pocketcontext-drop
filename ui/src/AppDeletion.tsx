@@ -29,11 +29,13 @@ export function DeleteApp({ app, status, slider = !!(app.product || app.develope
   }, [open, app.id, app.deployment_id, app.disk_resize?.outcome]);
   const unavailable = app.disk_resize?.outcome === "pending" || (open && detail?.app.disk_resize?.outcome === "pending")
     ? "Deletion is available after the disk resize finishes."
-    : !status
-      ? "Waiting for app status before deletion."
-      : deploymentInProgress(status)
-        ? "Deletion is available after deployment finishes."
-        : "";
+    : app.restoring || status?.restoring || (open && detail?.app.restoring)
+      ? "Deletion is available after the backup restore finishes."
+      : !status
+        ? "Waiting for app status before deletion."
+        : deploymentInProgress(status)
+          ? "Deletion is available after deployment finishes."
+          : "";
   const cancel = () => dialog.current?.close();
   async function remove(event?: FormEvent) {
     event?.preventDefault();

@@ -21,6 +21,11 @@ import (
 // builds and serve them with the standard public HTTP route.
 const CustomPublicIngress = "customPublicIngress"
 
+// NodeSchedulerCapability is advertised by agents that persist and execute
+// cron schedules locally from drop.desired/v1 and report CronReceipts in
+// drop.report/v1, independently of control-plane availability.
+const NodeSchedulerCapability = "nodeScheduler"
+
 // Agent routes and the node collection.
 const (
 	AgentDesiredRoute = "/api/drop/agent/desired"
@@ -104,6 +109,9 @@ type DesiredApp struct {
 	// S3 access until NibRunner reports the VM stopped, then cuts it and
 	// reports Fence with the same seq (docs/hosting.md#moves).
 	Handoff int64 `json:"handoff,omitzero"`
+	// Schedules holds the app's enabled cron webhook schedules when the target
+	// node advertises NodeSchedulerCapability.
+	Schedules []DesiredSchedule `json:"schedules,omitempty"`
 }
 
 // DesiredSecret names one secret version; the agent reads its value from SSM
@@ -165,6 +173,9 @@ type Report struct {
 	// Probes answer the finished ProbeJobs of the applied desired document
 	// (probes.go).
 	Probes []ProbeResult `json:"probes,omitempty"`
+	// CronReceipts carry completed node-scheduled cron webhook executions for
+	// asynchronous control-plane reconciliation.
+	CronReceipts []CronReceipt `json:"cronReceipts,omitempty"`
 }
 
 // HostReport is the host part of nibrunner's reported.json. Capacity and
@@ -279,11 +290,12 @@ type AppReport struct {
 // the one it applied; Accepted counts the app reports taken and Ignored
 // lists the appIds not placed on this node.
 type ReportResult struct {
-	ClosedGrants []string `json:"closedGrants,omitempty"`
-	DesiredSeq   int64    `json:"desiredSeq"`
-	State        string   `json:"state"`
-	Accepted     int      `json:"accepted"`
-	Ignored      []string `json:"ignored"`
+	ClosedGrants         []string `json:"closedGrants,omitempty"`
+	AcceptedCronReceipts []string `json:"acceptedCronReceipts,omitempty"`
+	DesiredSeq           int64    `json:"desiredSeq"`
+	State                string   `json:"state"`
+	Accepted             int      `json:"accepted"`
+	Ignored              []string `json:"ignored"`
 }
 
 // LivePhases are the phases that count as a running VM when a report does

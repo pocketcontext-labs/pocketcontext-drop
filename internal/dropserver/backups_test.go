@@ -201,6 +201,8 @@ func checkBackupRoundTrip(t *testing.T, h *droptest.Hosted, alice, bob, node str
 	// Alice applies the imported backup into her existing app with slug confirmation.
 	wantError(t, h.Op(alice, "backup.import_apply", map[string]any{"backup": importID, "target_app": app["id"], "same_app": "wrong-slug"}), 400, dropapi.CodeInvalidInput)
 	applied := h.MustOp(alice, "backup.import_apply", map[string]any{"backup": importID, "target_app": app["id"], "same_app": app["slug"]})
+	wantError(t, h.Op(alice, "app.upgrade", map[string]any{"app": app["id"]}), 409, "restore_in_progress")
+	wantError(t, h.Op(alice, "app.resize", map[string]any{"app": app["id"], "multiplier": 2}), 409, "restore_in_progress")
 	importJobPath := jobs + "/" + applied["job"].(string)
 	if w := h.Request("GET", importJobPath+"/archive", node, ""); w.Code != 200 || !bytes.Equal(w.Body.Bytes(), zipBytes) {
 		t.Fatalf("node download of imported zip failed: %d", w.Code)
@@ -309,6 +311,11 @@ func checkBackupRoundTrip(t *testing.T, h *droptest.Hosted, alice, bob, node str
 	if appResp := h.MustOp(plainUser, "app.get", map[string]any{"app": restoredAppID}); appResp["app"].(map[string]any)["restoring"] != true {
 		t.Fatalf("expected app.get restoring=true while restore is pending, got %v", appResp)
 	}
+	// Mutations that restart or alter the app (upgrade, delete, unplace) must be refused during restore.
+	restoredSlugBeforeCancel := h.MustOp(plainUser, "app.get", map[string]any{"app": restoredAppID})["app"].(map[string]any)["slug"].(string)
+	wantError(t, h.Op(plainUser, "app.upgrade", map[string]any{"app": restoredAppID}), 409, "restore_in_progress")
+	wantError(t, h.Op(plainUser, "app.delete", map[string]any{"app": restoredAppID, "confirm_slug": restoredSlugBeforeCancel}), 409, "restore_in_progress")
+	wantError(t, h.Op(h.Token(h.Owner()), "placement.clear", map[string]any{"app": restoredAppID}), 409, "restore_in_progress")
 	// Cancel the pending restore job and verify restoring clears to false.
 	cancelled := h.MustOp(plainUser, "backup.job_cancel", map[string]any{"job": chunkedApplied["job"]})
 	if cancelled["state"] != "failed" {

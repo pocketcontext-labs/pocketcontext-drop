@@ -99,7 +99,7 @@ import (
 //	             instance's or version's envelope never opens                TestPlatformCredentialsAtStart
 //	Backups &    backup.list/create/restore/delete, schedule.* and archive download  TestOfficialWorkspaceLifecycle (backups_test.go),
 //	schedules    are owner-scoped (404 for another account, 403 for admins);       TestDeleteBackupSettlesBillingAndHandlesDeletedApp,
-//	             /api/drop/agent/jobs* routes are node-scoped and fenced           TestPresignedBackupsAndUnifiedSchedules (schedules_test.go)
+//	             /api/drop/agent/jobs* and CronReceipts are node-scoped and fenced TestPresignedBackupsAndUnifiedSchedules, TestNodeDelegatedCronSchedulingAndIsolation (schedules_test.go)
 //	Browser      #/apps/<not yours> and #/admin/users as a non-admin show      TestTenantReader (tests, CI)
 //	             Not found
 

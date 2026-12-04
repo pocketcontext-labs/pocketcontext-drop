@@ -238,11 +238,29 @@ it("locks Open app while a backup restore is in progress even when phase is runn
     last_seen: "",
   });
 
-  render(<WorkspaceDetail app={{ ...sampleApp, restoring: true }} reload={vi.fn()} showSettings={false} />);
+  render(
+    <WorkspaceDetail
+      app={{ ...sampleApp, target_sha256: "a".repeat(64), restoring: true }}
+      latest={{
+        product: "crew",
+        version: "0.45.4-drop.17",
+        sha256: "b".repeat(64),
+        size_bytes: 1024,
+        published: 1796400000,
+        archived: false,
+        minimum_multiplier: 1,
+        commit_url: "https://github.com/example/crew/commit/bbbb",
+      }}
+      reload={vi.fn()}
+      showSettings={false}
+    />,
+  );
 
   const lockedBtn = await screen.findByRole("button", { name: /Open app/ });
   expect(lockedBtn).toBeDisabled();
   expect(screen.queryByRole("link", { name: /Open app/ })).toBeNull();
+  expect(screen.queryByRole("button", { name: /^Upgrade$/ })).toBeNull();
+  expect(screen.getByText("Deletion is available after the backup restore finishes.")).toBeInTheDocument();
   expect(screen.getAllByText("Restoring").length).toBeGreaterThan(0);
   expect(screen.getAllByText("Restoring backup…").length).toBeGreaterThan(0);
   expect(screen.queryByText(/ready to open/i)).toBeNull();

@@ -363,6 +363,9 @@ func placementSet(c *Ctx, in *dropapi.PlacementSetInput) (any, error) {
 	if pendingDiskRequest(app) {
 		return nil, resizeBusy()
 	}
+	if appHasPendingRestore(c.App, app.Id) {
+		return nil, restoreBusy()
+	}
 	if accountsOf(c.App).hosted {
 		owner, err := c.App.FindRecordById("users", app.GetString("owner"))
 		if err != nil {
@@ -475,6 +478,9 @@ func placementClear(c *Ctx, in *dropapi.PlacementClearInput) (any, error) {
 	if pendingDiskRequest(app) {
 		return nil, resizeBusy()
 	}
+	if appHasPendingRestore(c.App, app.Id) {
+		return nil, restoreBusy()
+	}
 	placement, err := placementOf(c.App, app.Id)
 	if err != nil {
 		return nil, err
@@ -511,6 +517,10 @@ func appHasPendingRestore(app core.App, appID string) bool {
 	_ = app.DB().NewQuery("SELECT EXISTS(SELECT 1 FROM drop_backup_jobs WHERE target={:a} AND kind='restore' AND state='pending')").
 		Bind(dbx.Params{"a": appID}).Row(&n)
 	return n != 0
+}
+
+func restoreBusy() error {
+	return Conflict("restore_in_progress", "Wait for the backup restore to finish before changing this app.")
 }
 
 func appStatus(c *Ctx, in *dropapi.StatusInput) (any, error) {

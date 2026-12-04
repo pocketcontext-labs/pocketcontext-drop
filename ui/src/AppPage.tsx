@@ -275,7 +275,7 @@ function Overview({
               <button
                 type="button"
                 className="secondary"
-                disabled={busy}
+                disabled={busy || Boolean(status?.restoring || app.restoring)}
                 onClick={() => void act("app.stop")}
               >
                 Stop

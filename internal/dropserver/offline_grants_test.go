@@ -112,6 +112,7 @@ func TestDistributedGrantDeliveryAndCumulativeReceipts(t *testing.T) {
 	checkJobs(0)
 	exec("UPDATE drop_backup_jobs SET kind='restore' WHERE id='job'")
 	checkJobs(1)
+	exec("UPDATE drop_backup_jobs SET state='complete' WHERE id='job'")
 	receipt := map[string]any{"id": g.ID, "compute": 100, "s3": 200}
 	var reply map[string]any
 	send := func(agent, host string) int {

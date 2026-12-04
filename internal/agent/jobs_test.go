@@ -14,6 +14,8 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -94,6 +96,7 @@ func TestUnifiedAgentJobsOverGuestControlSocketAndPresignedS3(t *testing.T) {
 	sum := sha256.Sum256([]byte(archiveData))
 	archiveSHA := hex.EncodeToString(sum[:])
 
+	var mu sync.Mutex
 	var cronReceived map[string]any
 	var cronDeliveryHeader string
 	var maxBytesHeader string
@@ -111,29 +114,41 @@ func TestUnifiedAgentJobsOverGuestControlSocketAndPresignedS3(t *testing.T) {
 		}
 		switch sub {
 		case "cron":
+			var parsed map[string]any
+			_ = json.NewDecoder(r.Body).Decode(&parsed)
+			mu.Lock()
 			cronDeliveryHeader = r.Header.Get("X-Drop-Delivery-Id")
-			_ = json.NewDecoder(r.Body).Decode(&cronReceived)
+			cronReceived = parsed
+			mu.Unlock()
 			w.Header().Set("Content-Type", "application/json")
 			_, _ = io.WriteString(w, `{"ok":true}`)
 		case "backup":
+			mu.Lock()
 			maxBytesHeader = r.Header.Get("X-Drop-Max-Bytes")
+			mu.Unlock()
 			w.Header().Set("Content-Type", "application/zip")
 			_, _ = io.WriteString(w, archiveData)
 		case "restore-status":
-			if restoreApplied {
+			mu.Lock()
+			applied := restoreApplied
+			staged := restoreStaged
+			mu.Unlock()
+			if applied {
 				w.WriteHeader(http.StatusOK)
 				return
 			}
-			if restoreStaged {
+			if staged {
 				w.WriteHeader(http.StatusAccepted)
 				return
 			}
 			http.NotFound(w, r)
 		case "restore":
-			restoreMaxBytes = r.Header.Get("X-Drop-Max-Bytes")
 			b, _ := io.ReadAll(r.Body)
+			mu.Lock()
+			restoreMaxBytes = r.Header.Get("X-Drop-Max-Bytes")
 			restoredPayload = string(b)
 			restoreStaged = true
+			mu.Unlock()
 			w.WriteHeader(http.StatusAccepted)
 		default:
 			http.NotFound(w, r)
@@ -155,7 +170,10 @@ func TestUnifiedAgentJobsOverGuestControlSocketAndPresignedS3(t *testing.T) {
 		}
 		switch {
 		case r.Method == http.MethodGet && r.URL.Path == dropapi.AgentJobsRoute:
-			_ = json.NewEncoder(w).Encode(dropapi.AgentJobsResult{Jobs: pendingJobs})
+			mu.Lock()
+			jobsCopy := append([]dropapi.AgentJob(nil), pendingJobs...)
+			mu.Unlock()
+			_ = json.NewEncoder(w).Encode(dropapi.AgentJobsResult{Jobs: jobsCopy})
 		case r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/upload-url"):
 			var in dropapi.AgentJobUploadURLInput
 			_ = json.NewDecoder(r.Body).Decode(&in)
@@ -176,7 +194,9 @@ func TestUnifiedAgentJobsOverGuestControlSocketAndPresignedS3(t *testing.T) {
 			id := strings.TrimSuffix(strings.TrimPrefix(r.URL.Path, dropapi.AgentJobsRoute+"/"), "/result")
 			var res dropapi.AgentJobResult
 			_ = json.NewDecoder(r.Body).Decode(&res)
+			mu.Lock()
 			results[id] = res
+			mu.Unlock()
 			w.WriteHeader(http.StatusNoContent)
 		default:
 			http.NotFound(w, r)
@@ -262,4 +282,124 @@ func TestUnifiedAgentJobsOverGuestControlSocketAndPresignedS3(t *testing.T) {
 	if r := results["resjob000000001"]; !r.Success {
 		t.Fatalf("restore final result = %+v", r)
 	}
+}
+
+func TestJobPoolDecouplesBackupsFromCronsAndDeduplicatesInFlight(t *testing.T) {
+	dir := t.TempDir()
+	desiredPath := filepath.Join(dir, "desired.json")
+	const appID = "d-aaaaaaaaaaaaaaa"
+	const depID = "d-aaaaaaaaaaaaaaa-dep-1"
+	if err := os.WriteFile(desiredPath, []byte(fmt.Sprintf(`{"instances":[{"appId":%q,"deploymentId":%q,"desiredState":"running"}]}`, appID, depID)), 0600); err != nil {
+		t.Fatal(err)
+	}
+
+	sock := filepath.Join(dir, "guest-connections.sock")
+	ln, err := net.Listen("unix", sock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln.Close()
+
+	backupStarted := make(chan struct{}, 2)
+	releaseBackup := make(chan struct{})
+	cronDone := make(chan struct{}, 2)
+	var backupCalls atomic.Int32
+	var cronCalls atomic.Int32
+
+	guestControl := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case strings.HasSuffix(r.URL.Path, "/control/backup"):
+			backupCalls.Add(1)
+			backupStarted <- struct{}{}
+			<-releaseBackup
+			w.WriteHeader(http.StatusInternalServerError)
+		case strings.HasSuffix(r.URL.Path, "/control/cron"):
+			cronCalls.Add(1)
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = io.WriteString(w, `{"ok":true}`)
+		default:
+			http.NotFound(w, r)
+		}
+	})}
+	go func() { _ = guestControl.Serve(ln) }()
+	defer guestControl.Close()
+
+	var mu sync.Mutex
+	var pendingJobs []dropapi.AgentJob
+	cp := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.Method == http.MethodGet && r.URL.Path == dropapi.AgentJobsRoute:
+			mu.Lock()
+			jobsCopy := append([]dropapi.AgentJob(nil), pendingJobs...)
+			mu.Unlock()
+			_ = json.NewEncoder(w).Encode(dropapi.AgentJobsResult{Jobs: jobsCopy})
+		case r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/result"):
+			if strings.Contains(r.URL.Path, "cronjob00000002") {
+				cronDone <- struct{}{}
+			}
+			w.WriteHeader(http.StatusNoContent)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer cp.Close()
+
+	cfg := Config{Server: cp.URL, Desired: desiredPath, StateDir: dir, GuestControlSocket: sock}
+	client := NewClient(cfg, "secret", "test")
+	client.token = "node-test-token"
+	a := &Agent{cfg: cfg, client: client}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+
+	// Start a slow backup capture.
+	mu.Lock()
+	pendingJobs = []dropapi.AgentJob{{
+		ID:         "capjob000000002",
+		Kind:       "backup_capture",
+		AppID:      appID,
+		SourceApp:  appID,
+		InstanceID: depID,
+		BackupID:   "bbbbbbbbbbbbbb2",
+		MaxBytes:   1 << 20,
+	}}
+	mu.Unlock()
+	a.dispatchJobs(ctx)
+	select {
+	case <-backupStarted:
+	case <-ctx.Done():
+		t.Fatal("backup did not start")
+	}
+
+	// Re-dispatching while backup is still running must NOT duplicate it, AND a
+	// newly arrived cron job must run immediately without waiting for the backup.
+	mu.Lock()
+	pendingJobs = append(pendingJobs, dropapi.AgentJob{
+		ID:          "cronjob00000002",
+		Kind:        "cron",
+		AppID:       appID,
+		InstanceID:  depID,
+		ScheduleID:  "sched0000000002",
+		JobName:     "fast-tick",
+		ParamsJSON:  "{}",
+		ScheduledAt: time.Now().Unix(),
+		TimeoutSec:  10,
+	})
+	mu.Unlock()
+	a.dispatchJobs(ctx)
+
+	select {
+	case <-cronDone:
+	case <-ctx.Done():
+		t.Fatal("cron job was blocked by in-flight backup")
+	}
+	if got := backupCalls.Load(); got != 1 {
+		t.Fatalf("in-flight backup dispatched %d times, want 1", got)
+	}
+	if got := cronCalls.Load(); got != 1 {
+		t.Fatalf("cron calls = %d, want 1", got)
+	}
+
+	close(releaseBackup)
+	a.jobs.wait()
 }

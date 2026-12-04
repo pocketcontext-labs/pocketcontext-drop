@@ -150,6 +150,7 @@ export function WorkspaceDetail({
       !latest.archived &&
       !app.archived &&
       !resizing &&
+      !restoring &&
       app.target_sha256 &&
       latest.sha256 !== app.target_sha256,
   );
@@ -168,7 +169,7 @@ export function WorkspaceDetail({
         </div>
         <div className="row">
           {!review ? (
-            <button type="button" className="primary" disabled={busy} onClick={() => setReview(true)}>
+            <button type="button" className="primary" disabled={busy || restoring} onClick={() => setReview(true)}>
               Upgrade
             </button>
           ) : (
@@ -176,7 +177,7 @@ export function WorkspaceDetail({
               <button
                 type="button"
                 className="primary"
-                disabled={busy}
+                disabled={busy || restoring}
                 onClick={() =>
                   void mutate(async () => {
                     await op("app.upgrade", {
@@ -305,6 +306,7 @@ export function WorkspaceDetail({
                   busy ||
                   app.archived ||
                   resizing ||
+                  restoring ||
                   (size === app.memory_mib / 256 &&
                     (!app.disk_resize_supported || size * 2048 === app.disk_mib))
                 }

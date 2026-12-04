@@ -68,6 +68,9 @@ func deleteApp(c *Ctx, in *dropapi.AppDeleteInput) (any, error) {
 	if pendingDiskRequest(a) {
 		return nil, resizeBusy()
 	}
+	if appHasPendingRestore(c.App, a.Id) {
+		return nil, restoreBusy()
+	}
 	if in.ConfirmSlug != a.GetString("slug") {
 		return nil, Invalid("confirm_slug", "Type the app slug exactly.")
 	}

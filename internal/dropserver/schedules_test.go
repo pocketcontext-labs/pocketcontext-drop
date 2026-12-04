@@ -297,3 +297,204 @@ func TestPresignedBackupsAndUnifiedSchedules(t *testing.T) {
 		t.Fatal("deleted schedule still present")
 	}
 }
+
+func TestNodeDelegatedCronSchedulingAndIsolation(t *testing.T) {
+	sock := filepath.Join(t.TempDir(), "probe.sock")
+	ln, err := net.Listen("unix", sock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln.Close()
+
+	h := droptest.NewHosted(t, droptest.Options{ProbeSocket: sock})
+	admin := h.Token(h.Owner())
+	nodeRes := h.MustOp(admin, "node.create", map[string]any{"name": "local-cron-node", "host_id": hostA})
+	nodeID := nodeRes["node"].(map[string]any)["id"].(string)
+	_, nodeToken := h.NodeLogin("local-cron-node", nodeRes["password"].(string))
+	h.MustOp(admin, "node.set_pool", map[string]any{"node": nodeID, "pool": "shared"})
+
+	foreignRes := h.MustOp(admin, "node.create", map[string]any{"name": "foreign-cron-node", "host_id": hostB})
+	_, foreignToken := h.NodeLogin("foreign-cron-node", foreignRes["password"].(string))
+
+	// First report WITHOUT nodeScheduler, then upgrade node to advertise nodeScheduler=true.
+	ready := reportOf(hostA)
+	ready["nibrunner"].(map[string]any)["allocatable"].(map[string]any)["vcpuCount"] = 8
+	ready["nibrunner"].(map[string]any)["versions"].(map[string]any)["cpuQuarterQuota"] = true
+	if code, body := report(t, h, nodeToken, ready); code != 200 {
+		t.Fatalf("initial report: %d %s", code, body)
+	}
+
+	manifest := `{"schema":"drop.manifest/v1","app":"atlas","version":"1.0.0","http_port":8080,"hook_port":8081,"health":"tcp","hooks":["suspend","resume","terminate"],"requires":["persistent_volume"],"optional":["cron_webhook_v1"],"minimum":{"memory_mib":256,"cpu_quarters":1,"disk_mib":1024}}`
+	bin := droptest.ELF(4096, 77)
+	sumBin := sha256.Sum256(bin)
+	digest := hex.EncodeToString(sumBin[:])
+	upPath := h.MustOp(admin, "catalog.upload", map[string]any{
+		"product":    "atlas",
+		"version":    "1.0.0",
+		"commit_url": "https://github.com/example/atlas/commit/" + digest[:40],
+	})["path"].(string)
+	probeDone := make(chan error, 1)
+	go func() {
+		c, err := ln.Accept()
+		if err != nil {
+			probeDone <- err
+			return
+		}
+		defer c.Close()
+		r := bufio.NewReader(c)
+		if _, err = r.ReadString('\n'); err == nil {
+			_, err = io.CopyN(io.Discard, r, int64(len(bin)))
+		}
+		if err == nil {
+			err = json.NewEncoder(c).Encode(map[string]any{"outcome": "success", "manifest": json.RawMessage(manifest)})
+		}
+		probeDone <- err
+	}()
+	if res := h.Upload(upPath, bin); res.Code != 200 {
+		t.Fatal(res.Code, res.Body.String())
+	}
+	if err := <-probeDone; err != nil {
+		t.Fatal(err)
+	}
+	h.MustOp(admin, "catalog.publish", map[string]any{"sha256": digest})
+
+	_, alice := h.User("alice-local-cron@example.test", "user")
+	if r := h.Op(alice, "credits.buy", nil, "fund-local-cron"); r.Status != 200 {
+		t.Fatal(r.Raw)
+	}
+	installed := h.MustOp(alice, "catalog.install", map[string]any{"product": "atlas", "name": "Cron App"})
+	appID := installed["app"].(map[string]any)["id"].(string)
+	nibAppID := "d-" + appID
+
+	created := h.MustOp(alice, "schedule.create", map[string]any{
+		"app":         appID,
+		"name":        "minute-sync",
+		"cron_expr":   "* * * * *",
+		"timezone":    "Europe/Rome",
+		"job":         "sync",
+		"params":      map[string]any{"limit": 25},
+		"timeout_sec": 45,
+	})
+	schedID := created["id"].(string)
+
+	// Before advertising nodeScheduler, desired document omits schedules.
+	w := h.Request("GET", dropapi.AgentDesiredRoute, nodeToken, "")
+	if w.Code != 200 {
+		t.Fatalf("GET desired before capability: %d %s", w.Code, w.Body.String())
+	}
+	var before dropapi.Desired
+	if err := json.Unmarshal(w.Body.Bytes(), &before); err != nil {
+		t.Fatal(err)
+	}
+	if len(before.Apps) != 1 || len(before.Apps[0].Schedules) != 0 {
+		t.Fatalf("expected 0 schedules before nodeScheduler capability, got %+v", before.Apps)
+	}
+
+	// Advertise nodeScheduler=true -> desired_seq bumps and desired document carries the schedule!
+	ready["nibrunner"].(map[string]any)["versions"].(map[string]any)[dropapi.NodeSchedulerCapability] = true
+	code, repBody := report(t, h, nodeToken, ready)
+	if code != 200 {
+		t.Fatalf("capability report: %d %+v", code, repBody)
+	}
+	gotSeq := int64(repBody["desiredSeq"].(float64))
+	if gotSeq <= before.DesiredSeq {
+		t.Fatalf("expected desiredSeq bump on nodeScheduler capability, got %d <= %d", gotSeq, before.DesiredSeq)
+	}
+
+	w = h.Request("GET", dropapi.AgentDesiredRoute, nodeToken, "")
+	if w.Code != 200 {
+		t.Fatalf("GET desired with nodeScheduler: %d %s", w.Code, w.Body.String())
+	}
+	var after dropapi.Desired
+	if err := json.Unmarshal(w.Body.Bytes(), &after); err != nil {
+		t.Fatal(err)
+	}
+	if len(after.Apps) != 1 || len(after.Apps[0].Schedules) != 1 {
+		t.Fatalf("expected 1 synced schedule, got %+v", after.Apps)
+	}
+	gotSched := after.Apps[0].Schedules[0]
+	if gotSched.ID != schedID || gotSched.CronExpr != "* * * * *" || gotSched.Timezone != "Europe/Rome" || gotSched.JobName != "sync" || gotSched.TimeoutSec != 45 {
+		t.Fatalf("unexpected synced schedule: %+v", gotSched)
+	}
+
+	// Central maintainSchedules MUST skip this app because the node owns scheduling!
+	now := time.Now()
+	if _, err := h.App.DB().NewQuery("UPDATE drop_schedules SET next_at={:t} WHERE id={:id}").Bind(dbx.Params{"t": now.Unix() - 10, "id": schedID}).Execute(); err != nil {
+		t.Fatal(err)
+	}
+	if err := dropserver.MaintainSchedulesForTest(context.Background(), h.App, now); err != nil {
+		t.Fatal(err)
+	}
+	if runs := h.MustOp(alice, "schedule.list", map[string]any{"app": appID})["runs"].([]any); len(runs) != 0 {
+		t.Fatalf("central maintainSchedules should skip nodeScheduler nodes, got %d runs", len(runs))
+	}
+
+	// Foreign node cannot submit a CronReceipt for N1's schedule!
+	receipt := dropapi.CronReceipt{
+		ID:           "localrun0000001",
+		ScheduleID:   schedID,
+		AppID:        nibAppID,
+		DeploymentID: after.Apps[0].DeploymentID,
+		JobName:      "sync",
+		ScheduledAt:  now.Unix() - 5,
+		FinishedAt:   now.Unix() - 4,
+		Success:      true,
+		StatusCode:   200,
+		DurationMs:   87,
+	}
+	foreignRep := reportOf(hostB)
+	foreignRep["cronReceipts"] = []dropapi.CronReceipt{receipt}
+	if code, body := report(t, h, foreignToken, foreignRep); code != http.StatusForbidden {
+		t.Fatalf("expected 403 for foreign node cron receipt, got %d %s", code, body)
+	}
+
+	// Assigned node submits the CronReceipt -> accepted, recorded, and idempotent on retry!
+	ready["cronReceipts"] = []dropapi.CronReceipt{receipt}
+	code, repBody = report(t, h, nodeToken, ready)
+	if code != 200 {
+		t.Fatalf("node cron receipt report: %d %+v", code, repBody)
+	}
+	acked, _ := repBody["acceptedCronReceipts"].([]any)
+	if len(acked) != 1 || acked[0] != "localrun0000001" {
+		t.Fatalf("unexpected acceptedCronReceipts: %+v", repBody["acceptedCronReceipts"])
+	}
+	// Duplicate retry must stay idempotent and still ack.
+	code, repBody = report(t, h, nodeToken, ready)
+	if code != 200 {
+		t.Fatalf("duplicate cron receipt report: %d %+v", code, repBody)
+	}
+	slist := h.MustOp(alice, "schedule.list", map[string]any{"app": appID})
+	runs := slist["runs"].([]any)
+	if len(runs) != 1 || runs[0].(map[string]any)["id"] != "localrun0000001" || runs[0].(map[string]any)["state"] != "complete" {
+		t.Fatalf("unexpected reconciled runs: %+v", runs)
+	}
+	schedRow := slist["schedules"].([]any)[0].(map[string]any)
+	if schedRow["last_status"] != "complete" {
+		t.Fatalf("expected last_status=complete, got %+v", schedRow)
+	}
+
+	// Disabling the schedule removes it from desired document.
+	h.MustOp(alice, "schedule.update", map[string]any{"schedule": schedID, "enabled": false})
+	w = h.Request("GET", dropapi.AgentDesiredRoute, nodeToken, "")
+	var disabled dropapi.Desired
+	if err := json.Unmarshal(w.Body.Bytes(), &disabled); err != nil {
+		t.Fatal(err)
+	}
+	if len(disabled.Apps[0].Schedules) != 0 {
+		t.Fatalf("disabled schedule still in desired: %+v", disabled.Apps[0].Schedules)
+	}
+
+	// Deleting the schedule while node was offline still cleanly acks a late receipt from the owning node.
+	h.MustOp(alice, "schedule.delete", map[string]any{"schedule": schedID})
+	late := receipt
+	late.ID = "localrun0000002"
+	ready["cronReceipts"] = []dropapi.CronReceipt{late}
+	code, repBody = report(t, h, nodeToken, ready)
+	if code != 200 {
+		t.Fatalf("late receipt after delete: %d %+v", code, repBody)
+	}
+	acked, _ = repBody["acceptedCronReceipts"].([]any)
+	if len(acked) != 1 || acked[0] != "localrun0000002" {
+		t.Fatalf("expected late receipt ack after delete, got %+v", repBody["acceptedCronReceipts"])
+	}
+}

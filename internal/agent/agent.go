@@ -15,6 +15,7 @@ import (
 	"github.com/pocketcontext-labs/pocketcontext-drop/internal/awsx"
 	"github.com/pocketcontext-labs/pocketcontext-drop/internal/dropapi"
 	"github.com/pocketcontext-labs/pocketcontext-drop/internal/manifestprobe"
+	"github.com/pocketcontext-labs/pocketcontext-drop/internal/nodescheduler"
 	"github.com/pocketcontext-labs/pocketcontext-drop/internal/offlinebudget"
 	"github.com/pocketcontext-labs/pocketcontext-drop/internal/render"
 )
@@ -168,6 +169,9 @@ type Agent struct {
 	reportNow  chan struct{}
 	jobWake    chan struct{}
 	jobSeq     int64
+	jobs       jobPool
+	schedStore *nodescheduler.Store
+	scheduler  *nodescheduler.Runner
 }
 
 // New prepares an agent. version must match dropapi.AgentVersionPattern.
@@ -238,6 +242,33 @@ func (a *Agent) Run(ctx context.Context) error {
 		return err
 	}
 	a.clearProbeFiles()
+	// Start the node-local cron scheduler from persisted scheduler.db BEFORE
+	// signIn so a node reboot during a control-plane outage resumes scheduled
+	// cron execution immediately.
+	if a.cfg.StateDir != "" {
+		a.schedStore, err = nodescheduler.Open(a.cfg.StateDir)
+		if err != nil {
+			return err
+		}
+		defer a.schedStore.Close()
+		a.scheduler = nodescheduler.NewRunner(nodescheduler.RunnerOptions{
+			Store:     a.schedStore,
+			IsApplied: a.appliedInstance,
+			Dispatch:  a.dispatchLocalCron,
+			OnReceipt: a.nudgeReport,
+			Now:       a.now,
+			Logf:      a.logf,
+		})
+		schedCtx, stopSched := context.WithCancel(ctx)
+		defer func() {
+			stopSched()
+			a.scheduler.Wait()
+		}()
+		if count, cerr := a.schedStore.ScheduleCount(); cerr == nil && count > 0 {
+			a.logf("node scheduler: loaded %d persisted cron schedule(s)", count)
+		}
+		go a.scheduler.Run(schedCtx)
+	}
 	if err := a.signIn(ctx); err != nil || ctx.Err() != nil {
 		return err
 	}
@@ -459,6 +490,7 @@ func (a *Agent) reconcile(ctx context.Context) (wrote bool, err error) {
 	}
 	hostApps := map[string]dropapi.DesiredApp{}
 	localOnly := map[string]bool{}
+	schedApps := make([]nodescheduler.SyncApp, 0, len(d.Apps))
 	var guardRep *nibReported
 	for _, app := range d.Apps {
 		id := app.AppID
@@ -521,6 +553,13 @@ func (a *Agent) reconcile(ctx context.Context) (wrote bool, err error) {
 		}
 		intents = append(intents, appIntent{AppID: id, DeploymentID: app.DeploymentID,
 			Stopped: app.DesiredState == appspec.StateStopped, Handoff: app.Handoff})
+		schedApps = append(schedApps, nodescheduler.SyncApp{
+			AppID:        id,
+			DeploymentID: app.DeploymentID,
+			Active:       app.DesiredState != appspec.StateStopped,
+			Handoff:      app.Handoff,
+			Schedules:    app.Schedules,
+		})
 		phases[id] = StateApp{AppID: id, DeploymentID: app.DeploymentID, Phase: "rendered"}
 	}
 	a.secrets.Forget(used)
@@ -582,6 +621,30 @@ func (a *Agent) reconcile(ctx context.Context) (wrote bool, err error) {
 	} else {
 		a.writtenRevision = docField(current, "revision")
 	}
+	if a.schedStore != nil {
+		keepSched := append([]string(nil), keep...)
+		for _, r := range out.Rejected {
+			keepSched = append(keepSched, r.AppID)
+		}
+		if refused, serr := a.schedStore.Sync(schedApps, keepSched, a.now()); serr != nil {
+			a.logf("node scheduler: syncing schedules: %v", serr)
+		} else {
+			for id, reason := range refused {
+				a.logf("node scheduler: refused schedules for %s: %s", id, reason)
+			}
+		}
+		if a.scheduler != nil {
+			for _, sa := range schedApps {
+				if !sa.Active || sa.Handoff > 0 {
+					a.scheduler.CancelApp(sa.AppID)
+				}
+			}
+			for _, id := range out.Tombstoned {
+				a.scheduler.CancelApp(id)
+			}
+			a.scheduler.Notify()
+		}
+	}
 	a.deleted = d.Deleted
 	a.appliedSeq, a.appliedHash = d.DesiredSeq, d.ContentHash
 	a.intents = intents
@@ -639,6 +702,9 @@ func (a *Agent) report(ctx context.Context) error {
 			body.Nibrunner.Versions["offlineGrantEpoch"] = a.grants.Epoch()
 		}
 		body.Nibrunner.Versions[dropapi.CustomPublicIngress] = true
+		if a.schedStore != nil {
+			body.Nibrunner.Versions[dropapi.NodeSchedulerCapability] = true
+		}
 		if a.cfg.PrivateIngress {
 			body.Nibrunner.Versions["privateIngress"] = true
 		}
@@ -647,9 +713,20 @@ func (a *Agent) report(ctx context.Context) error {
 		}
 	}
 	body.Probes = a.probes.answers()
+	if a.schedStore != nil {
+		receipts, rerr := a.schedStore.PendingReceipts(dropapi.MaxReportCronReceipts)
+		if rerr != nil {
+			a.logf("node scheduler: reading pending receipts: %v", rerr)
+		} else {
+			body.CronReceipts = receipts
+		}
+	}
 	body.Deleted = confirmedVolumeRemovals(a.deleted, rep, a.hostID, a.writtenRevision)
 	if usage := hostUsage(filepath.Join(a.cfg.StateDir, HostServicesUsageFile)); len(usage) > 0 {
 		for i := range body.Apps {
+			if body.Apps[i].Tombstone {
+				continue
+			}
 			if u := usage[body.Apps[i].DeploymentID]; u != nil && body.Apps[i].DeploymentID != "" {
 				body.Apps[i].Usage = u
 			}
@@ -683,9 +760,26 @@ func (a *Agent) report(ctx context.Context) error {
 			return err
 		}
 	}
+	if a.schedStore != nil && len(res.AcceptedCronReceipts) > 0 {
+		if err := a.schedStore.AckReceipts(res.AcceptedCronReceipts); err != nil {
+			a.logf("node scheduler: acknowledging receipts: %v", err)
+		} else if len(body.CronReceipts) >= dropapi.MaxReportCronReceipts {
+			a.nudgeReport()
+		}
+	}
 	a.state.LastReportAt = a.now().UTC().Format(time.RFC3339)
 	if res.DesiredSeq > a.appliedSeq {
 		a.pullSoon = true
 	}
 	return nil
+}
+
+func (a *Agent) nudgeReport() {
+	if a.reportNow == nil {
+		return
+	}
+	select {
+	case a.reportNow <- struct{}{}:
+	default:
+	}
 }
