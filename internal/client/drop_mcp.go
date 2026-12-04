@@ -266,7 +266,7 @@ func mcpWriteNames(role dropapi.Role) []string {
 	if role == dropapi.RoleUser {
 		return append([]string{"catalog.install", "app.delete"}, userBackupWrites...)
 	}
-	names := []string{"catalog.install", "app.resize", "app.upgrade", "app.delete"}
+	names := append([]string{"catalog.install", "app.resize", "app.upgrade", "app.delete"}, userBackupWrites...)
 	for _, spec := range dropapi.Specs() {
 		if role == dropapi.RoleDeveloper && (strings.HasPrefix(spec.Name, "developer.") || spec.PrivateOwnerWrite()) && spec.MCP && spec.Allows(role) && !slices.Contains(names, spec.Name) {
 			names = append(names, spec.Name)
@@ -290,7 +290,7 @@ func makeDropMCPServer(api http.Handler, role dropapi.Role) *mcp.Server {
 	names := mcpWriteNames(role)
 	description := dropWriteDescription(names)
 	if role == dropapi.RoleUser {
-		description = userWriteDescription + "\nBackup operations:\n" + dropWriteTable(userBackupWrites)
+		description = userWriteDescription + "\nBackup operations:\n" + userWriteTable(userBackupWrites)
 	} else if role != dropapi.RoleAdmin {
 		description = "Official apps suspend automatically and wake on HTTP requests. Read the catalog before creating or upgrading one. " + description
 	}
@@ -540,12 +540,8 @@ func runDropWriteFor(c *Client, raw json.RawMessage, role dropapi.Role) (any, er
 	if args.IdempotencyKey != "" && !dropapi.IdempotencyKeyPattern.MatchString(args.IdempotencyKey) {
 		return nil, invalidArguments("idempotency_key is 1-128 letters, digits, '.', '_', ':' or '-'.")
 	}
-	if role == dropapi.RoleUser && args.Op == "catalog.install" {
-		var install struct {
-			Product string `json:"product"`
-			Name    string `json:"name"`
-		}
-		if err := decodeArguments(input, &install, "{product, name}"); err != nil {
+	if role == dropapi.RoleUser {
+		if err := decodeUserWriteInput(args.Op, input); err != nil {
 			return nil, err
 		}
 	}

@@ -113,12 +113,13 @@ func backupList(c *Ctx, _ *dropapi.MeInput) (any, error) {
 		Name     string `json:"name"`
 		Slug     string `json:"slug"`
 		Product  string `json:"product,omitempty"`
-		MaxBytes int64  `json:"max_bytes"`
+		MaxBytes int64  `json:"max_bytes,omitempty"`
 	}
 	type importProduct struct {
 		Product           string `json:"product"`
-		MinimumMultiplier int    `json:"minimum_multiplier"`
+		MinimumMultiplier int    `json:"minimum_multiplier,omitempty"`
 	}
+	showSizing := isDeveloper(c.Auth) || hostedAdmin(c.App, c.Auth)
 	eligible := []eligibleApp{}
 	importProducts := []importProduct{}
 	if servicesOf(c.App).Backups != nil {
@@ -134,7 +135,11 @@ func backupList(c *Ctx, _ *dropapi.MeInput) (any, error) {
 						prod = m.App
 					}
 				}
-				eligible = append(eligible, eligibleApp{ID: a.Id, Name: a.GetString("name"), Slug: a.GetString("slug"), Product: prod, MaxBytes: appMaxBackupBytes(a)})
+				item := eligibleApp{ID: a.Id, Name: a.GetString("name"), Slug: a.GetString("slug"), Product: prod}
+				if showSizing {
+					item.MaxBytes = appMaxBackupBytes(a)
+				}
+				eligible = append(eligible, item)
 			}
 		}
 		var activeReleases []struct {
@@ -148,7 +153,11 @@ func backupList(c *Ctx, _ *dropapi.MeInput) (any, error) {
 		}
 		for _, rel := range activeReleases {
 			if m, merr := approvedManifest(c.App, rel.Digest); merr == nil && slices.Contains(m.Optional, "platform_backup_v1") {
-				importProducts = append(importProducts, importProduct{Product: rel.Product, MinimumMultiplier: max(1, rel.Minimum)})
+				item := importProduct{Product: rel.Product}
+				if showSizing {
+					item.MinimumMultiplier = max(1, rel.Minimum)
+				}
+				importProducts = append(importProducts, item)
 			}
 		}
 	}
@@ -354,15 +363,39 @@ func resolveBackupProduct(app core.App, b backupRow) string {
 	return "crew"
 }
 
+func autoBackupMultiplier(minMult int, archiveBytes int64) int {
+	m := max(1, minMult)
+	if archiveBytes > 0 {
+		// Leave ~2x disk headroom on the 2 GiB-per-multiplier volume for unpacked SQLite + WAL + attachments.
+		const diskPerUnit = int64(2048) * appspec.MiB
+		needed := int((archiveBytes*2 + diskPerUnit - 1) / diskPerUnit)
+		if needed > m {
+			m = needed
+		}
+	}
+	if m > 8 {
+		m = 8
+	}
+	return m
+}
+
 func applyBackupRestore(c *Ctx, b backupRow, sameApp, targetApp, newName string, multiplier *int) (any, error) {
+	if multiplier != nil {
+		if !isDeveloper(c.Auth) {
+			return nil, Forbidden("Only developer accounts can choose an explicit app size.")
+		}
+		if !slices.Contains(resourceMultipliers, *multiplier) {
+			return nil, Invalid("multiplier", "Choose a resource multiplier from 1 to 8.")
+		}
+	}
 	product := resolveBackupProduct(c.App, b)
 	target := b.App
 	if newName != "" {
-		mult := max(1, b.Multiplier)
+		mult := autoBackupMultiplier(max(1, b.Multiplier), b.Bytes)
 		if multiplier != nil {
 			mult = *multiplier
 		}
-		install := &dropapi.CatalogInstall{Product: product, Name: newName, Multiplier: &mult}
+		install := &dropapi.CatalogInstall{Product: product, Name: newName}
 		if b.Origin != "external" && b.Release != "" {
 			// Prefer the latest active release for forward-compatible restores, falling
 			// back to the captured release if no current release is active.
@@ -371,7 +404,7 @@ func applyBackupRestore(c *Ctx, b backupRow, sameApp, targetApp, newName string,
 				install.AllowArchived = true
 			}
 		}
-		out, err := catalogInstall(c, install)
+		out, err := installCatalogApp(c, install, &mult)
 		if err != nil {
 			return nil, err
 		}

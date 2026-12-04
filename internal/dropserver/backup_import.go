@@ -88,12 +88,16 @@ func backupImportBegin(c *Ctx, in *dropapi.BackupImportBeginInput) (any, error) 
 		}
 		product = r.Product
 		releaseSHA = r.Digest
-		multiplier = r.Minimum
 		if in.Multiplier != nil {
+			if !isDeveloper(c.Auth) {
+				return nil, Forbidden("Only developer accounts can choose an explicit app size.")
+			}
 			if !slices.Contains(resourceMultipliers, *in.Multiplier) {
 				return nil, Invalid("multiplier", "Choose a resource multiplier from 1 to 8.")
 			}
 			multiplier = *in.Multiplier
+		} else {
+			multiplier = autoBackupMultiplier(r.Minimum, in.Bytes)
 		}
 		diskBytes := int64(multiplier) * 2048 * appspec.MiB
 		if diskBytes > 0 && diskBytes < maxBytes {

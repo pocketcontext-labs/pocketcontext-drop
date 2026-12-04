@@ -1,10 +1,27 @@
 package client
 
-import "net/http"
+import (
+	"fmt"
+	"net/http"
+	"reflect"
+	"strings"
+
+	"github.com/pocketcontext-labs/pocketcontext-drop/internal/dropapi"
+)
 
 const userWriteDescription = "catalog.install takes {product, name}. Drop selects the release and resources. app.delete takes {app, confirm_slug}. Obtain explicit confirmation and the exact slug from the person before permanently deleting the app. Use its immutable ID for app. Reuse idempotency_key when retrying the same request."
 
-var userBackupWrites = []string{"backup.configure", "backup.create", "backup.restore", "schedule.create", "schedule.update", "schedule.delete", "schedule.run"}
+var userBackupWrites = []string{
+	"backup.configure",
+	"backup.create",
+	"backup.restore",
+	"backup.import_begin",
+	"backup.import_apply",
+	"schedule.create",
+	"schedule.update",
+	"schedule.delete",
+	"schedule.run",
+}
 
 func userCanRead(what string) bool {
 	switch what {
@@ -17,6 +34,69 @@ func userCanRead(what string) bool {
 
 func mcpUserForbidden() *toolError {
 	return &toolError{Status: http.StatusForbidden, Code: "forbidden", Message: "This operation is unavailable for your account role."}
+}
+
+// userInputFields filters out developer-only sizing parameters (multiplier) from
+// MCP op signatures presented to standard user accounts.
+func userInputFields(fields []inputField) []inputField {
+	out := make([]inputField, 0, len(fields))
+	for _, f := range fields {
+		if f.name == "multiplier" {
+			continue
+		}
+		out = append(out, f)
+	}
+	return out
+}
+
+func userWriteTable(names []string) string {
+	lines := make([]string, 0, len(names))
+	for _, name := range names {
+		spec, _ := dropapi.Lookup(name)
+		sig := inputSignature(userInputFields(inputFields(reflect.TypeOf(spec.Input))))
+		lines = append(lines, fmt.Sprintf("- %s %s: %s", spec.Name, sig, spec.Summary))
+	}
+	return strings.Join(lines, "\n")
+}
+
+// decodeUserWriteInput enforces the reduced user-role input surface on MCP
+// writes where Drop chooses release and sizing automatically.
+func decodeUserWriteInput(op string, input []byte) error {
+	switch op {
+	case "catalog.install":
+		var v struct {
+			Product string `json:"product"`
+			Name    string `json:"name"`
+		}
+		return decodeArguments(input, &v, "{product, name}")
+	case "backup.restore":
+		var v struct {
+			Backup    string `json:"backup"`
+			SameApp   string `json:"same_app,omitempty"`
+			TargetApp string `json:"target_app,omitempty"`
+			NewName   string `json:"new_name,omitempty"`
+		}
+		return decodeArguments(input, &v, "{backup, same_app?, target_app?, new_name?}")
+	case "backup.import_begin":
+		var v struct {
+			Product   string `json:"product,omitempty"`
+			TargetApp string `json:"target_app,omitempty"`
+			Name      string `json:"name,omitempty"`
+			Bytes     int64  `json:"bytes"`
+			SHA256    string `json:"sha256,omitempty"`
+		}
+		return decodeArguments(input, &v, "{product?, target_app?, name?, bytes, sha256?}")
+	case "backup.import_apply":
+		var v struct {
+			Backup    string `json:"backup"`
+			SameApp   string `json:"same_app,omitempty"`
+			TargetApp string `json:"target_app,omitempty"`
+			NewName   string `json:"new_name,omitempty"`
+		}
+		return decodeArguments(input, &v, "{backup, same_app?, target_app?, new_name?}")
+	default:
+		return nil
+	}
 }
 
 func userFields(value any, fields ...string) map[string]any {
@@ -51,6 +131,26 @@ func userReadResult(what string, result any) any {
 			}
 		}
 		return map[string]any{"products": products}
+	case "backups":
+		clean, ok := redactSecrets(result).(map[string]any)
+		if !ok {
+			return redactSecrets(result)
+		}
+		if apps, ok := clean["eligible_apps"].([]any); ok {
+			filtered := make([]map[string]any, 0, len(apps))
+			for _, app := range apps {
+				filtered = append(filtered, userFields(app, "id", "name", "slug", "product"))
+			}
+			clean["eligible_apps"] = filtered
+		}
+		if prods, ok := clean["import_products"].([]any); ok {
+			filtered := make([]map[string]any, 0, len(prods))
+			for _, prod := range prods {
+				filtered = append(filtered, userFields(prod, "product"))
+			}
+			clean["import_products"] = filtered
+		}
+		return clean
 	case "status":
 		return userFields(result, "app", "phase", "hostname", "url_ready")
 	default:

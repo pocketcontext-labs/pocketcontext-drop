@@ -338,3 +338,55 @@ it("disables backup deletion while a restore is pending and lets owners cancel",
     expect.anything(),
   );
 });
+
+it("hides Resources for standard users and shows it for developers in restore and import dialogs", async () => {
+  const data = {
+    ...snapshot(),
+    import_products: [{ product: "crew", minimum_multiplier: 2 }],
+  };
+  const op = vi.spyOn(operations, "op").mockResolvedValue(data);
+
+  // Standard user: no Resources selector in Restore or Import dialogs.
+  const { unmount } = render(<Backups developer={false} />);
+  fireEvent.click(await screen.findByRole("button", { name: "Restore" }));
+  let dialog = within(screen.getByRole("dialog"));
+  expect(dialog.queryByLabelText("Resources")).toBeNull();
+  fireEvent.click(dialog.getByRole("button", { name: "Restore into new app" }));
+  await waitFor(() =>
+    expect(op).toHaveBeenCalledWith(
+      "backup.restore",
+      { backup: ready.id, new_name: `${ready.name} restored` },
+      expect.any(String),
+    ),
+  );
+  fireEvent.click(await screen.findByRole("button", { name: "Import backup" }));
+  dialog = within(screen.getByRole("dialog"));
+  fireEvent.change(dialog.getByLabelText("Destination"), {
+    target: { value: "new" },
+  });
+  expect(dialog.queryByLabelText("Resources")).toBeNull();
+  unmount();
+
+  // Developer: sees Resources selector in both Restore and Import dialogs and sends chosen multiplier.
+  op.mockClear();
+  render(<Backups developer={true} />);
+  fireEvent.click(await screen.findByRole("button", { name: "Restore" }));
+  dialog = within(screen.getByRole("dialog"));
+  fireEvent.change(dialog.getByLabelText("Resources"), {
+    target: { value: "4" },
+  });
+  fireEvent.click(dialog.getByRole("button", { name: "Restore into new app" }));
+  await waitFor(() =>
+    expect(op).toHaveBeenCalledWith(
+      "backup.restore",
+      { backup: ready.id, new_name: `${ready.name} restored`, multiplier: 4 },
+      expect.any(String),
+    ),
+  );
+  fireEvent.click(await screen.findByRole("button", { name: "Import backup" }));
+  dialog = within(screen.getByRole("dialog"));
+  fireEvent.change(dialog.getByLabelText("Destination"), {
+    target: { value: "new" },
+  });
+  expect(dialog.getByLabelText("Resources")).toBeVisible();
+});

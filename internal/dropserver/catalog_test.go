@@ -27,13 +27,17 @@ func TestCatalogWorkspaceLifecycle(t *testing.T) {
 	defer ln.Close()
 	h := droptest.NewHosted(t, droptest.Options{ProbeSocket: sock})
 	admin := h.Token(h.Owner())
-	_, alice := h.User("alice@example.test", "user")
-	_, bob := h.User("bob@example.test", "user")
+	_, alice := h.User("alice@example.test", "developer")
+	_, bob := h.User("bob@example.test", "developer")
+	_, standardUser := h.User("standard@example.test", "user")
 	node := h.MustOp(admin, "node.create", map[string]any{"name": "official-node", "host_id": hostA})
 	h.MustOp(admin, "node.set_pool", map[string]any{"node": "official-node", "pool": "shared"})
 	_, nodeToken := h.NodeLogin("official-node", node["password"].(string))
 	ready := reportOf(hostA)
-	ready["nibrunner"].(map[string]any)["allocatable"].(map[string]any)["vcpuCount"] = 8
+	ready["nibrunner"].(map[string]any)["capacity"].(map[string]any)["vcpuCount"] = 16
+	ready["nibrunner"].(map[string]any)["capacity"].(map[string]any)["memoryMib"] = 32768
+	ready["nibrunner"].(map[string]any)["allocatable"].(map[string]any)["vcpuCount"] = 16
+	ready["nibrunner"].(map[string]any)["allocatable"].(map[string]any)["memoryMib"] = 32768
 	ready["nibrunner"].(map[string]any)["versions"].(map[string]any)["cpuQuarterQuota"] = true
 	if code, body := report(t, h, nodeToken, ready); code != 200 {
 		t.Fatal(body)
@@ -113,6 +117,12 @@ func TestCatalogWorkspaceLifecycle(t *testing.T) {
 	if resized["memory_mib"] != float64(512) {
 		t.Fatal(resized)
 	}
+	// Standard users cannot pass explicit multiplier or release selection and cannot call app.resize.
+	wantError(t, h.Op(standardUser, "catalog.install", map[string]any{"product": "atlas", "name": "No Size", "multiplier": 2}), 403, dropapi.CodeForbidden)
+	wantError(t, h.Op(standardUser, "catalog.install", map[string]any{"product": "atlas", "name": "No Pin", "sha256": atlas}), 403, dropapi.CodeForbidden)
+	userApp := appOf(t, h.MustOp(standardUser, "catalog.install", map[string]any{"product": "atlas", "name": "Auto Sized"}))
+	wantError(t, h.Op(standardUser, "app.resize", map[string]any{"app": userApp["id"], "multiplier": 2}), 403, dropapi.CodeForbidden)
+
 	a, b := create(alice, "atlas", "Research"), create(bob, "atlas", "Library")
 	if a["product"] != "atlas" || a["name"] != "Research" {
 		t.Fatal(a)
@@ -177,7 +187,7 @@ func TestCatalogWorkspaceLifecycle(t *testing.T) {
 			t.Fatal("customer saw retired atlas release without a newer forward release")
 		}
 	}
-	_, eve := h.User("eve@example.test", "user")
+	_, eve := h.User("eve@example.test", "developer")
 	choose := map[string]any{"product": "atlas", "name": "Selected version", "multiplier": 1, "sha256": crew}
 	wantError(t, h.Op(eve, "catalog.install", choose), 409, "release_unavailable")
 	choose["sha256"] = newVersion
@@ -262,7 +272,10 @@ func TestCatalogEmptyActivation(t *testing.T) {
 	node := h.MustOp(admin, "node.create", map[string]any{"name": "official-node", "host_id": hostA})
 	_, nodeToken := h.NodeLogin("official-node", node["password"].(string))
 	ready := reportOf(hostA)
-	ready["nibrunner"].(map[string]any)["allocatable"].(map[string]any)["vcpuCount"] = 8
+	ready["nibrunner"].(map[string]any)["capacity"].(map[string]any)["vcpuCount"] = 16
+	ready["nibrunner"].(map[string]any)["capacity"].(map[string]any)["memoryMib"] = 32768
+	ready["nibrunner"].(map[string]any)["allocatable"].(map[string]any)["vcpuCount"] = 16
+	ready["nibrunner"].(map[string]any)["allocatable"].(map[string]any)["memoryMib"] = 32768
 	ready["nibrunner"].(map[string]any)["versions"].(map[string]any)["cpuQuarterQuota"] = true
 	if code, body := report(t, h, nodeToken, ready); code != 200 {
 		t.Fatal(body)
@@ -306,7 +319,7 @@ func TestCatalogEmptyActivation(t *testing.T) {
 			}
 		}
 	}
-	wantError(t, h.Op(alice, "catalog.install", map[string]any{"product": "crew", "name": "Workspace", "multiplier": 1}), http.StatusConflict, "release_unavailable")
+	wantError(t, h.Op(alice, "catalog.install", map[string]any{"product": "crew", "name": "Workspace"}), http.StatusConflict, "release_unavailable")
 	wantError(t, h.Op(alice, "app.create", map[string]any{"name": "Legacy3", "slug": "legacy-3"}), http.StatusBadRequest, dropapi.CodeUnknownOp)
 	wantError(t, h.Op(alice, "developer.create", map[string]any{"name": "Legacy3", "slug": "legacy-3"}), http.StatusBadRequest, dropapi.CodeUnknownOp)
 
@@ -380,9 +393,8 @@ func TestCatalogEmptyActivation(t *testing.T) {
 		t.Fatalf("post-publish catalog.list releases: %v", rows)
 	}
 	installed := appOf(t, restarted.MustOp(restartedAlice, "catalog.install", map[string]any{
-		"product":    "crew",
-		"name":       "First Workspace",
-		"multiplier": 1,
+		"product": "crew",
+		"name":    "First Workspace",
 	}))
 	if installed["product"] != "crew" || installed["target_sha256"] != digest {
 		t.Fatalf("post-publish catalog.install: %v", installed)

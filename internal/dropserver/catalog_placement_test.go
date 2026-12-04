@@ -61,8 +61,9 @@ func TestCatalogRevocationAndPlacementHeadroom(t *testing.T) {
 
 	h := droptest.NewHosted(t, droptest.Options{ProbeSocket: sock})
 	admin := h.Token(h.Owner())
-	_, alice := h.User("alice@example.test", "user")
-	_, bob := h.User("bob@example.test", "user")
+	_, alice := h.User("alice@example.test", "developer")
+	_, bob := h.User("bob@example.test", "developer")
+	_, plainUser := h.User("plain@example.test", "user")
 	body := droptest.ELF(4096, 7)
 	digest := sha(body)
 	ref := map[string]any{"sha256": digest}
@@ -74,6 +75,7 @@ func TestCatalogRevocationAndPlacementHeadroom(t *testing.T) {
 	stageOfficialManifest(t, h, ln, admin, "crew", "0.45.4-drop.4", body, json.RawMessage(validCrewManifest))
 	h.MustOp(admin, "catalog.publish", ref)
 
+	wantError(t, h.Op(plainUser, "catalog.install", map[string]any{"product": "crew", "name": "User Sized", "multiplier": 2}), 403, dropapi.CodeForbidden)
 	for _, bad := range []any{-1, 0, 9, 12, 4.5} {
 		wantError(t, h.Op(alice, "catalog.install", map[string]any{"product": "crew", "name": "Bad", "multiplier": bad}), 400, dropapi.CodeInvalidInput)
 	}
@@ -216,7 +218,7 @@ func TestCatalogIndependentServicesAndStorageEntitlement(t *testing.T) {
 			digest := stageOfficialManifest(t, h, ln, admin, "sample", "1", body, rawManifest)
 			h.MustOp(admin, "catalog.publish", map[string]any{"sha256": digest, "prefix": "sample"})
 
-			args := map[string]any{"product": "sample", "name": "Sample App", "multiplier": 1}
+			args := map[string]any{"product": "sample", "name": "Sample App"}
 			if tc.paid {
 				wantError(t, h.Op(user, "catalog.install", args), 409, "storage_credits_required")
 				if r := h.Op(user, "credits.buy", nil, "storage"); r.Status != 200 {

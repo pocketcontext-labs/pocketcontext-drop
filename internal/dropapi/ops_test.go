@@ -69,7 +69,8 @@ func TestNamesByRole(t *testing.T) {
 func TestAppAndSecretSpecs(t *testing.T) {
 	for _, s := range Specs() {
 		if strings.HasPrefix(s.Name, "app.") || strings.HasPrefix(s.Name, "secret.") {
-			if !s.Allows(RoleUser) || !s.Allows(RoleDeveloper) {
+			wantUser := s.Name != "app.resize"
+			if s.Allows(RoleUser) != wantUser || !s.Allows(RoleDeveloper) {
 				t.Errorf("%s has incorrect tenant permissions", s.Name)
 			}
 			if s.SecretInput != (s.Name == "secret.set") {

@@ -259,7 +259,17 @@ func selectedCatalogRelease(app core.App, in *dropapi.CatalogInstall) (catalogRe
 }
 
 func catalogInstall(c *Ctx, in *dropapi.CatalogInstall) (any, error) {
+	if !isDeveloper(c.Auth) && (in.Multiplier != nil || in.SHA256 != "" || in.AllowArchived) {
+		return nil, Forbidden("Only developer accounts can choose an explicit release or app size.")
+	}
 	if in.Multiplier != nil && !slices.Contains(resourceMultipliers, *in.Multiplier) {
+		return nil, Invalid("multiplier", "Choose a resource multiplier from 1 to 8.")
+	}
+	return installCatalogApp(c, in, in.Multiplier)
+}
+
+func installCatalogApp(c *Ctx, in *dropapi.CatalogInstall, explicitMultiplier *int) (any, error) {
+	if explicitMultiplier != nil && !slices.Contains(resourceMultipliers, *explicitMultiplier) {
 		return nil, Invalid("multiplier", "Choose a resource multiplier from 1 to 8.")
 	}
 	r, err := selectedCatalogRelease(c.App, in)
@@ -275,8 +285,8 @@ func catalogInstall(c *Ctx, in *dropapi.CatalogInstall) (any, error) {
 	}
 	port, hook := m.HTTPPort, m.HookPort
 	multiplier := r.Minimum
-	if in.Multiplier != nil {
-		multiplier = *in.Multiplier
+	if explicitMultiplier != nil {
+		multiplier = *explicitMultiplier
 	}
 	cpu, mem, disk := (multiplier+3)/4, multiplier*256, multiplier*2048
 	if err := allowRequiredStorage(c.App, c.Auth.Id, m); err != nil {

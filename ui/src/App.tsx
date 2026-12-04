@@ -154,7 +154,7 @@ function Workspace({
   } else if (view === "custom-new") {
     page = developer ? <CreateWorkspace privateBuild /> : <NotFound />;
   } else if (view === "backups") {
-    page = <Backups key={hash} initialApp={new URLSearchParams(hash.split("?")[1]).get("app") || ""} />;
+    page = <Backups key={hash} initialApp={new URLSearchParams(hash.split("?")[1]).get("app") || ""} developer={developer} />;
   } else if (view === "schedules") {
     page = <Schedules key={hash} initialApp={new URLSearchParams(hash.split("?")[1]).get("app") || ""} />;
   } else if (view === "credits") {

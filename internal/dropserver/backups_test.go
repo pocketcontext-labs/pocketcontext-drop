@@ -203,13 +203,44 @@ func checkBackupRoundTrip(t *testing.T, h *droptest.Hosted, alice, bob, node str
 	if w := h.Request("POST", importJobPath+"/result", node, `{"success":true}`); w.Code != http.StatusNoContent {
 		t.Fatalf("import restore result failed: %d %s", w.Code, w.Body.String())
 	}
-	// Alice can also import into a brand-new app.
-	appliedNew := h.MustOp(alice, "backup.import_apply", map[string]any{"backup": importID, "new_name": "Imported Crew"})
+	// Alice can also import into a brand-new app with an explicit developer multiplier.
+	appliedNew := h.MustOp(alice, "backup.import_apply", map[string]any{"backup": importID, "new_name": "Imported Crew", "multiplier": 1})
 	if appliedNew["app"] == app["id"] {
 		t.Fatalf("expected new app for new_name import, got %v", appliedNew)
+	}
+	if importedApp := h.MustOp(alice, "app.get", map[string]any{"app": appliedNew["app"]})["app"].(map[string]any); importedApp["memory_mib"] != float64(256) {
+		t.Fatalf("expected developer multiplier=1 (256 MiB), got %v", importedApp["memory_mib"])
 	}
 	newJobPath := jobs + "/" + appliedNew["job"].(string)
 	if w := h.Request("POST", newJobPath+"/result", node, `{"success":true}`); w.Code != http.StatusNoContent {
 		t.Fatalf("new app import restore result failed: %d %s", w.Code, w.Body.String())
+	}
+
+	// Standard users see no sizing metadata in backup.list, cannot pass explicit
+	// multiplier on import/restore, and succeed when letting Drop auto-size.
+	_, plainUser := h.User("plain-backup@example.test", "user")
+	if r := h.Op(plainUser, "credits.buy", map[string]any{}, "plain-backup-credits"); r.Status != 200 {
+		t.Fatal(r.Raw)
+	}
+	plainList := h.MustOp(plainUser, "backup.list", nil)
+	plainProds := plainList["import_products"].([]any)
+	if len(plainProds) == 0 {
+		t.Fatalf("expected crew in user import_products, got %v", plainProds)
+	}
+	if _, has := plainProds[0].(map[string]any)["minimum_multiplier"]; has {
+		t.Fatalf("user backup.list leaked minimum_multiplier: %v", plainProds[0])
+	}
+	wantError(t, h.Op(plainUser, "backup.import_begin", map[string]any{"product": "crew", "bytes": len(zipBytes), "multiplier": 4}), 403, dropapi.CodeForbidden)
+	plainBegan := h.MustOp(plainUser, "backup.import_begin", map[string]any{"product": "crew", "bytes": len(zipBytes)})
+	plainImportID := plainBegan["backup"].(string)
+	plainProxy := plainBegan["proxy_upload"].(map[string]any)["path"].(string)
+	if w := h.Request("PUT", plainProxy, "", string(zipBytes)); w.Code != 200 {
+		t.Fatalf("user portable backup proxy upload failed: %d %s", w.Code, w.Body.String())
+	}
+	wantError(t, h.Op(plainUser, "backup.import_apply", map[string]any{"backup": plainImportID, "new_name": "Blocked Size", "multiplier": 4}), 403, dropapi.CodeForbidden)
+	wantError(t, h.Op(plainUser, "backup.restore", map[string]any{"backup": plainImportID, "new_name": "Blocked Restore", "multiplier": 4}), 403, dropapi.CodeForbidden)
+	plainApplied := h.MustOp(plainUser, "backup.import_apply", map[string]any{"backup": plainImportID, "new_name": "Auto Sized Import"})
+	if plainApplied["app"] == "" {
+		t.Fatalf("expected auto-sized user app, got %v", plainApplied)
 	}
 }

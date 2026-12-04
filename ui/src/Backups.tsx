@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { pb } from "./api";
+import { Size } from "./Catalog";
 import { CronSchedulePicker } from "./CronSchedulePicker";
 import { describeCron, localTimezone, previewCron } from "./cron";
 import DeleteSlider from "./DeleteSlider";
@@ -17,7 +18,7 @@ interface Workspace {
 }
 interface ImportProduct {
   product: string;
-  minimum_multiplier: number;
+  minimum_multiplier?: number;
 }
 interface Backup {
   id: string;
@@ -418,12 +419,14 @@ function ImportBackupDialog({
   apps,
   products,
   initialAppId,
+  developer,
   close,
   onImported,
 }: {
   apps: Workspace[];
   products: ImportProduct[];
   initialAppId: string;
+  developer: boolean;
   close: () => void;
   onImported: () => void;
 }) {
@@ -437,6 +440,9 @@ function ImportBackupDialog({
   const [slugConfirm, setSlugConfirm] = useState("");
   const [product, setProduct] = useState(products[0]?.product || "crew");
   const [newName, setNewName] = useState("");
+  const [multiplier, setMultiplier] = useState(
+    products[0]?.minimum_multiplier || 2,
+  );
   const [file, setFile] = useState<File | null>(null);
   const [busy, setBusy] = useState(false);
   const [status, setStatus] = useState("");
@@ -453,13 +459,6 @@ function ImportBackupDialog({
   const selectedApp = apps.find((a) => a.id === targetAppId) || apps[0];
   const minMultiplier =
     products.find((p) => p.product === product)?.minimum_multiplier || 2;
-  const effectiveMultiplier = Math.min(
-    8,
-    Math.max(
-      minMultiplier,
-      file ? Math.ceil((file.size * 2) / (2 * 1024 * 1024 * 1024)) : 1,
-    ),
-  );
 
   async function applyImport(backupId: string) {
     setStatus("Starting restore…");
@@ -473,7 +472,7 @@ function ImportBackupDialog({
         : {
             backup: backupId,
             new_name: newName.trim(),
-            multiplier: effectiveMultiplier,
+            ...(developer ? { multiplier } : {}),
           };
     await op("backup.import_apply", applyInput, crypto.randomUUID());
     onImported();
@@ -504,7 +503,7 @@ function ImportBackupDialog({
               product,
               name: newName.trim(),
               bytes: file.size,
-              multiplier: effectiveMultiplier,
+              ...(developer ? { multiplier } : {}),
               ...(sha256 ? { sha256 } : {}),
             };
       const began = await op<ImportBeginResult>(
@@ -676,7 +675,13 @@ function ImportBackupDialog({
               <select
                 value={product}
                 disabled={busy || !!pendingManual}
-                onChange={(e) => setProduct(e.target.value)}
+                onChange={(e) => {
+                  const next = e.target.value;
+                  setProduct(next);
+                  const found = products.find((p) => p.product === next);
+                  if (found?.minimum_multiplier)
+                    setMultiplier(found.minimum_multiplier);
+                }}
               >
                 {products.map((p) => (
                   <option key={p.product} value={p.product}>
@@ -695,6 +700,13 @@ function ImportBackupDialog({
                 required
               />
             </label>
+            {developer && (
+              <Size
+                value={multiplier}
+                recommended={minMultiplier}
+                onChange={setMultiplier}
+              />
+            )}
           </>
         )}
         {pendingManual && (
@@ -753,11 +765,15 @@ function ImportBackupDialog({
 function RestoreDialog({
   backup,
   source,
+  products,
+  developer,
   close,
   onQueued,
 }: {
   backup: Backup;
   source?: Workspace;
+  products: ImportProduct[];
+  developer: boolean;
   close: () => void;
   onQueued: () => void;
 }) {
@@ -765,6 +781,10 @@ function RestoreDialog({
   const [target, setTarget] = useState("new");
   const [name, setName] = useState(backup.name + " restored");
   const [slug, setSlug] = useState("");
+  const minMultiplier =
+    products.find((p) => p.product === (backup.product || source?.product))
+      ?.minimum_multiplier || 2;
+  const [multiplier, setMultiplier] = useState(minMultiplier);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const attempt = useRef({ input: "", key: "" });
@@ -777,7 +797,11 @@ function RestoreDialog({
     setError("");
     const input = same
       ? { backup: backup.id, same_app: slug }
-      : { backup: backup.id, new_name: name.trim() };
+      : {
+          backup: backup.id,
+          new_name: name.trim(),
+          ...(developer ? { multiplier } : {}),
+        };
     const serialized = JSON.stringify(input);
     if (attempt.current.input !== serialized)
       attempt.current = { input: serialized, key: crypto.randomUUID() };
@@ -840,15 +864,24 @@ function RestoreDialog({
             </label>
           </>
         ) : (
-          <label>
-            New app name
-            <input
-              value={name}
-              onChange={(e) => setName(e.target.value)}
-              required
-              disabled={busy}
-            />
-          </label>
+          <>
+            <label>
+              New app name
+              <input
+                value={name}
+                onChange={(e) => setName(e.target.value)}
+                required
+                disabled={busy}
+              />
+            </label>
+            {developer && (
+              <Size
+                value={multiplier}
+                recommended={minMultiplier}
+                onChange={setMultiplier}
+              />
+            )}
+          </>
         )}
         {error && <p role="alert">{error}</p>}
         <div className="backup-actions">
@@ -953,7 +986,13 @@ function DeleteBackupDialog({
   );
 }
 
-export default function Backups({ initialApp = "" }: { initialApp?: string }) {
+export default function Backups({
+  initialApp = "",
+  developer = false,
+}: {
+  initialApp?: string;
+  developer?: boolean;
+}) {
   const { data, error, refresh } = useBackups();
   const [selected, setSelected] = useState(initialApp);
   const [restore, setRestore] = useState<Backup | null>(null);
@@ -1209,6 +1248,8 @@ export default function Backups({ initialApp = "" }: { initialApp?: string }) {
         <RestoreDialog
           backup={restore}
           source={apps.find((a) => a.id === restore.app)}
+          products={data?.import_products ?? []}
+          developer={developer}
           close={() => setRestore(null)}
           onQueued={() => {
             setFeedback("Restore queued.");
@@ -1222,6 +1263,7 @@ export default function Backups({ initialApp = "" }: { initialApp?: string }) {
           apps={apps}
           products={data.import_products ?? []}
           initialAppId={app?.id ?? ""}
+          developer={developer}
           close={() => setImporting(false)}
           onImported={() => {
             setFeedback("Import queued.");
