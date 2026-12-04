@@ -38,6 +38,18 @@ func issueOwnerGrants(tx core.App, owner string, now time.Time, retention int64)
 	if err != nil {
 		return err
 	}
+	// Closing a prior grant frees reserved balance; settle any deferred compute
+	// seconds that were held only while the wallet was fully reserved so new
+	// grants are not blocked until the next credit purchase or daily settlement.
+	if state.Pending != 0 && state.Balance > state.Reserved {
+		if err := settleWalletChange(tx, owner, state); err != nil {
+			return err
+		}
+		state, err = balanceOf(tx, owner)
+		if err != nil {
+			return err
+		}
+	}
 	if state.Pending != 0 || state.Balance == 0 {
 		return nil
 	}
@@ -111,6 +123,7 @@ func reconcileGrantReceipts(tx core.App, node string, rs []dropapi.GrantReceipt)
 	if len(rs) > dropapi.MaxReportApps {
 		return Invalid("grantReceipts", "Too many grant receipts.")
 	}
+	closedOwners := map[string]struct{}{}
 	for _, r := range rs {
 		var row struct {
 			Owner      string `db:"owner"`
@@ -143,6 +156,20 @@ func reconcileGrantReceipts(tx core.App, node string, rs []dropapi.GrantReceipt)
 		params["compute"], params["s3"], params["closed"] = max(row.Compute, r.Compute), max(row.S3, r.S3), r.Closed
 		if _, err := tx.DB().NewQuery("UPDATE drop_offline_grants SET compute_spent={:compute},s3_spent={:s3},closed={:closed} WHERE id={:id} AND node={:node}").Bind(params).Execute(); err != nil {
 			return err
+		}
+		if r.Closed {
+			closedOwners[row.Owner] = struct{}{}
+		}
+	}
+	for owner := range closedOwners {
+		before, err := balanceOf(tx, owner)
+		if err != nil {
+			return err
+		}
+		if before.Pending > 0 && before.Balance > before.Reserved {
+			if err := settleWalletChange(tx, owner, before); err != nil {
+				return err
+			}
 		}
 	}
 	return nil

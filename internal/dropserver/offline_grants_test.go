@@ -213,5 +213,71 @@ func TestDistributedGrantDeliveryAndCumulativeReceipts(t *testing.T) {
 	if moved == nil || moved.Grant == nil || moved.Grant.ID == next.ID || moved.Grant.Node != a {
 		t.Fatalf("target did not receive independent spending authority: %+v", moved)
 	}
+}
 
+func TestGrantClosureSettlesDeferredPendingComputeForNewApps(t *testing.T) {
+	h := droptest.NewHosted(t, droptest.Options{})
+	owner, token := h.User("pending-grant@example.test", "developer")
+	admin := h.Token(h.Owner())
+	if r := h.Op(admin, "credits.adjust", map[string]any{"account": owner.Id, "microcredits": 6000000}, "pending-grant-fixture"); r.Status != 200 {
+		t.Fatal(r)
+	}
+	nodeID, _, agentToken := h.Node("grant-pending", hostA)
+	body := reportOf(hostA)
+	body["nibrunner"].(map[string]any)["versions"].(map[string]any)["offlineGrantEpoch"] = strings.Repeat("c", 32)
+	if status, msg := report(t, h, agentToken, body); status != 200 {
+		t.Fatalf("report %d %v", status, msg)
+	}
+	barrier := &fakeBarrier{}
+	dropserver.SetServices(h.App, dropserver.Services{
+		AppDomain:            droptest.AppDomain,
+		Secrets:              h.Secrets,
+		Releases:             h.Releases,
+		OfflineRetentionDays: 7,
+		Replica:              barrier,
+	})
+
+	app1 := deployedApp(t, h, token, "pending-first", 1)
+	h.MustOp(admin, "placement.set", map[string]any{"app": app1, "node": nodeID})
+	d1, _ := desired(t, h, agentToken)
+	if len(d1.Apps) != 1 || d1.Apps[0].Grant == nil {
+		t.Fatalf("expected grant for app1, got %+v", d1.Apps)
+	}
+	g1 := d1.Apps[0].Grant
+
+	// Simulate a straggler metered compute interval deferred while g1 reserved 100% of the wallet.
+	if _, err := h.App.DB().NewQuery(
+		"INSERT INTO drop_credit_pending_compute(source,owner,app,at,seconds,units) VALUES('straggler',{:o},{:a},unixepoch(),35,2)",
+	).Bind(dbx.Params{"o": owner.Id, "a": app1}).Execute(); err != nil {
+		t.Fatal(err)
+	}
+
+	// Archive app1 and close g1 via receipt; pending compute must settle automatically.
+	h.MustOp(token, "app.archive", map[string]any{"app": app1})
+	closeBody := reportOf(hostA)
+	closeBody["nibrunner"].(map[string]any)["versions"].(map[string]any)["offlineGrantEpoch"] = strings.Repeat("c", 32)
+	closeBody["grantReceipts"] = []map[string]any{{"id": g1.ID, "compute": 100, "s3": 200, "closed": true}}
+	if status, msg := report(t, h, agentToken, closeBody); status != 200 {
+		t.Fatalf("close receipt %d %v", status, msg)
+	}
+	var remaining int64
+	if err := h.App.DB().NewQuery("SELECT COALESCE(SUM(seconds),0) FROM drop_credit_pending_compute WHERE owner={:o}").Bind(dbx.Params{"o": owner.Id}).Row(&remaining); err != nil {
+		t.Fatal(err)
+	}
+	if remaining != 0 {
+		t.Fatalf("expected deferred pending compute to settle on grant closure, remaining=%d", remaining)
+	}
+
+	// Also verify a pre-existing deferred row settles inside issueOwnerGrants when a new app is created.
+	if _, err := h.App.DB().NewQuery(
+		"INSERT INTO drop_credit_pending_compute(source,owner,app,at,seconds,units) VALUES('preexisting',{:o},{:a},unixepoch(),20,2)",
+	).Bind(dbx.Params{"o": owner.Id, "a": app1}).Execute(); err != nil {
+		t.Fatal(err)
+	}
+	app2 := deployedApp(t, h, token, "pending-second", 2)
+	h.MustOp(admin, "placement.set", map[string]any{"app": app2, "node": nodeID})
+	d2, _ := desired(t, h, agentToken)
+	if len(d2.Apps) != 1 || d2.Apps[0].Grant == nil || d2.Apps[0].Grant.S3 <= 0 {
+		t.Fatalf("expected app2 to receive S3 offline grant after settling pending compute, got %+v", d2.Apps)
+	}
 }
