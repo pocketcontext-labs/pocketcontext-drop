@@ -47,12 +47,21 @@ func flattenSignedHeaders(h http.Header) map[string]string {
 	}
 	out := make(map[string]string, len(h))
 	for k, vals := range h {
-		if len(vals) == 0 || strings.EqualFold(k, "Host") {
+		if len(vals) == 0 || strings.EqualFold(k, "Host") || strings.EqualFold(k, "Content-Length") {
 			continue
 		}
-		out[k] = strings.Join(vals, ",")
+		setHeaderCaseInsensitive(out, k, strings.Join(vals, ","))
 	}
 	return out
+}
+
+func setHeaderCaseInsensitive(headers map[string]string, name, value string) {
+	for k := range headers {
+		if strings.EqualFold(k, name) {
+			delete(headers, k)
+		}
+	}
+	headers[name] = value
 }
 
 // PresignBackupPut signs an immutable SHA-256-verified PutObject request.
@@ -86,9 +95,9 @@ func (s *S3BlobStore) PresignBackupPut(ctx context.Context, key string, size int
 	if headers == nil {
 		headers = map[string]string{}
 	}
-	headers["Content-Type"] = "application/zip"
-	headers["If-None-Match"] = "*"
-	headers["x-amz-checksum-sha256"] = b64
+	setHeaderCaseInsensitive(headers, "Content-Type", "application/zip")
+	setHeaderCaseInsensitive(headers, "If-None-Match", "*")
+	setHeaderCaseInsensitive(headers, "X-Amz-Checksum-Sha256", b64)
 	return PresignedRequest{URL: req.URL, Method: req.Method, Headers: headers}, nil
 }
 

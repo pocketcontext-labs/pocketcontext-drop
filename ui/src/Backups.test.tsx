@@ -390,3 +390,74 @@ it("hides Resources for standard users and shows it for developers in restore an
   });
   expect(dialog.getByLabelText("Resources")).toBeVisible();
 });
+
+it("uploads archives larger than chunk_bytes in sequential same-origin Content-Range chunks", async () => {
+  const data = {
+    ...snapshot(),
+    import_products: [{ product: "crew" }],
+  };
+  const op = vi
+    .spyOn(operations, "op")
+    .mockImplementation(async (name, input) => {
+      if (name === "backup.list") return structuredClone(data);
+      if (name === "backup.import_begin") {
+        expect(input).toEqual({ product: "crew", name: "Large Crew", bytes: 10 });
+        return {
+          backup: "imp000000000001",
+          product: "crew",
+          max_bytes: 1024,
+          expires_at: "2026-12-04T12:00:00Z",
+          proxy_upload: {
+            path: "/api/drop/upload/chunktoken1234567890123456789012",
+            method: "PUT",
+            max_bytes: 1024,
+            chunk_bytes: 4,
+          },
+        };
+      }
+      if (name === "backup.import_apply") {
+        expect(input).toEqual({ backup: "imp000000000001", new_name: "Large Crew" });
+        return { backup: "imp000000000001", job: "job1", app: "app1" };
+      }
+      return {};
+    });
+  const ranges: string[] = [];
+  const fetcher = vi.fn(async (_url: string, init?: RequestInit) => {
+    const h = (init?.headers ?? {}) as Record<string, string>;
+    ranges.push(h["Content-Range"] || "");
+    const done = ranges.length === 3;
+    return new Response(
+      JSON.stringify(done ? { state: "ready" } : { state: "uploading" }),
+      { status: done ? 200 : 202 },
+    );
+  });
+  vi.stubGlobal("fetch", fetcher);
+
+  render(<Backups developer={false} />);
+  fireEvent.click(await screen.findByRole("button", { name: "Import backup" }));
+  const dialog = within(screen.getByRole("dialog"));
+  const file = new File([new Uint8Array(10)], "crew-backup.zip", {
+    type: "application/zip",
+  });
+  fireEvent.change(dialog.getByLabelText("Backup archive (.zip)"), {
+    target: { files: [file] },
+  });
+  fireEvent.change(dialog.getByLabelText("Destination"), {
+    target: { value: "new" },
+  });
+  fireEvent.change(dialog.getByLabelText("New app name"), {
+    target: { value: "Large Crew" },
+  });
+  fireEvent.submit(
+    dialog.getByRole("button", { name: "Upload & import" }).closest("form")!,
+  );
+
+  await waitFor(() =>
+    expect(op).toHaveBeenCalledWith(
+      "backup.import_apply",
+      { backup: "imp000000000001", new_name: "Large Crew" },
+      expect.any(String),
+    ),
+  );
+  expect(ranges).toEqual(["bytes 0-3/10", "bytes 4-7/10", "bytes 8-9/10"]);
+});

@@ -7,8 +7,13 @@ import (
 	"encoding/hex"
 	"io"
 	"net/http"
+	"strings"
 	"testing"
 	"time"
+
+	"github.com/aws/aws-sdk-go-v2/aws"
+	"github.com/aws/aws-sdk-go-v2/credentials"
+	"github.com/aws/aws-sdk-go-v2/service/s3"
 )
 
 func TestPresignedFakeBackupRoundTrip(t *testing.T) {
@@ -81,5 +86,40 @@ func TestPresignedFakeBackupRoundTrip(t *testing.T) {
 	}
 	if cd := gresp.Header.Get("Content-Disposition"); cd != `attachment; filename="my-app-backup.zip"` {
 		t.Fatalf("Content-Disposition = %q", cd)
+	}
+}
+
+func TestS3PresignBackupPutHasUniqueHeaders(t *testing.T) {
+	cfg := aws.Config{
+		Region:      "eu-north-1",
+		Credentials: credentials.NewStaticCredentialsProvider("AKIAIOSFODNN7EXAMPLE", "wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY", ""),
+	}
+	store := &S3BlobStore{
+		api:    s3.NewFromConfig(cfg),
+		bucket: "example-backups",
+	}
+	sum := sha256.Sum256([]byte("payload"))
+	req, err := store.PresignBackupPut(context.Background(), "backups/aaaaaaaaaaaaaaa/bbbbbbbbbbbbbbb", 7, hex.EncodeToString(sum[:]), 5*time.Minute)
+	if err != nil {
+		t.Fatal(err)
+	}
+	seen := map[string]string{}
+	for k, v := range req.Headers {
+		lower := strings.ToLower(k)
+		if lower == "host" || lower == "content-length" {
+			t.Fatalf("unexpected header %q in presigned PUT headers: %v", k, req.Headers)
+		}
+		if prev, dup := seen[lower]; dup {
+			t.Fatalf("duplicate case-variant header %q and %q in %v", prev, k, req.Headers)
+		}
+		seen[lower] = k
+		if v == "" {
+			t.Fatalf("empty value for header %q", k)
+		}
+	}
+	for _, want := range []string{"content-type", "if-none-match", "x-amz-checksum-sha256"} {
+		if _, ok := seen[want]; !ok {
+			t.Fatalf("missing required header %q in %v", want, req.Headers)
+		}
 	}
 }

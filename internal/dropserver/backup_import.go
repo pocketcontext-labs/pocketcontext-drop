@@ -7,10 +7,14 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"os"
+	"path/filepath"
+	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -22,7 +26,16 @@ import (
 	"github.com/pocketcontext-labs/pocketcontext-drop/internal/dropapi"
 )
 
-const importLinkTTL = 15 * time.Minute
+const (
+	importLinkTTL       = time.Hour
+	importChunkBytes    = 16 << 20 // 16 MiB per chunk: smooth progress and well below Cloudflare's 100 MiB body limit
+	importMaxChunkBytes = dropapi.MaxLegacyBackupProxyBytes
+)
+
+var (
+	contentRangePattern = regexp.MustCompile(`^bytes (\d+)-(\d+)/(\d+)$`)
+	safeBackupIDPattern = regexp.MustCompile(`^[a-z0-9]{15}$`)
+)
 
 func init() {
 	register("backup.import_begin", backupImportBegin)
@@ -34,6 +47,52 @@ type importLinkRow struct {
 	Owner      string `db:"owner"`
 	AccountKey string `db:"account_key"`
 	MaxBytes   int64  `db:"max_bytes"`
+}
+
+func importPartsDir(app core.App) string {
+	return filepath.Join(app.DataDir(), ".backup-imports")
+}
+
+func importPartPath(app core.App, backupID string) (string, error) {
+	if !safeBackupIDPattern.MatchString(backupID) {
+		return "", errors.New("invalid backup identifier")
+	}
+	return filepath.Join(importPartsDir(app), backupID+".part"), nil
+}
+
+func pruneStaleImportParts(app core.App, now time.Time) {
+	dir := importPartsDir(app)
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return
+	}
+	cutoff := now.Add(-2 * time.Hour)
+	for _, entry := range entries {
+		if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".part") {
+			continue
+		}
+		info, err := entry.Info()
+		if err != nil {
+			continue
+		}
+		if info.ModTime().Before(cutoff) {
+			_ = os.Remove(filepath.Join(dir, entry.Name()))
+		}
+	}
+}
+
+func parseContentRange(raw string) (start, end, total int64, ok bool) {
+	m := contentRangePattern.FindStringSubmatch(strings.TrimSpace(raw))
+	if len(m) != 4 {
+		return 0, 0, 0, false
+	}
+	s, err1 := strconv.ParseInt(m[1], 10, 64)
+	e, err2 := strconv.ParseInt(m[2], 10, 64)
+	t, err3 := strconv.ParseInt(m[3], 10, 64)
+	if err1 != nil || err2 != nil || err3 != nil || s < 0 || e < s || t < 1 || e >= t {
+		return 0, 0, 0, false
+	}
+	return s, e, t, true
 }
 
 func backupImportBegin(c *Ctx, in *dropapi.BackupImportBeginInput) (any, error) {
@@ -126,9 +185,6 @@ func backupImportBegin(c *Ctx, in *dropapi.BackupImportBeginInput) (any, error) 
 	if in.SHA256 != "" && !appspec.SHA256Pattern.MatchString(in.SHA256) {
 		return nil, Invalid("sha256", "Provide a 64-character lowercase SHA-256 hex digest.")
 	}
-	if in.Bytes > dropapi.MaxLegacyBackupProxyBytes && in.SHA256 == "" {
-		return nil, Invalid("sha256", "Archives larger than 90 MiB require sha256 for direct object-storage upload.")
-	}
 
 	backupID := core.GenerateDefaultRandomId()
 	now := agentStateOf(c.App).clock()
@@ -169,30 +225,25 @@ func backupImportBegin(c *Ctx, in *dropapi.BackupImportBeginInput) (any, error) 
 		}
 	}
 
-	if in.Bytes <= dropapi.MaxLegacyBackupProxyBytes {
-		token := security.RandomString(dropapi.UploadTokenLength)
-		err = waitExec(c.App, `INSERT INTO drop_backup_import_links(token_hash,backup_id,owner,account_key,max_bytes,expires_at,used_at)
-			VALUES({:h},{:b},{:o},{:k},{:m},{:e},0)`,
-			dbx.Params{
-				"h": tokenHash(token),
-				"b": backupID,
-				"o": c.Auth.Id,
-				"k": tokenHash(c.Auth.TokenKey()),
-				"m": min(maxBytes, dropapi.MaxLegacyBackupProxyBytes),
-				"e": now.Add(importLinkTTL).Unix(),
-			})
-		if err != nil {
-			return nil, err
-		}
-		result["proxy_upload"] = map[string]any{
-			"path":      dropapi.UploadRoutePrefix + token,
-			"method":    http.MethodPut,
-			"max_bytes": min(maxBytes, dropapi.MaxLegacyBackupProxyBytes),
-		}
+	token := security.RandomString(dropapi.UploadTokenLength)
+	err = waitExec(c.App, `INSERT INTO drop_backup_import_links(token_hash,backup_id,owner,account_key,max_bytes,expires_at,used_at)
+		VALUES({:h},{:b},{:o},{:k},{:m},{:e},0)`,
+		dbx.Params{
+			"h": tokenHash(token),
+			"b": backupID,
+			"o": c.Auth.Id,
+			"k": tokenHash(c.Auth.TokenKey()),
+			"m": maxBytes,
+			"e": now.Add(importLinkTTL).Unix(),
+		})
+	if err != nil {
+		return nil, err
 	}
-
-	if result["upload"] == nil && result["proxy_upload"] == nil {
-		return nil, Conflict("presign_unavailable", "Direct backup upload is unavailable for archives larger than 90 MiB.")
+	result["proxy_upload"] = map[string]any{
+		"path":        dropapi.UploadRoutePrefix + token,
+		"method":      http.MethodPut,
+		"max_bytes":   maxBytes,
+		"chunk_bytes": int64(importChunkBytes),
 	}
 
 	c.Event(Event{App: targetAppID, Detail: map[string]any{"backup": backupID, "product": product, "bytes": in.Bytes}})
@@ -289,11 +340,17 @@ func (u *uploader) backupImportUpload(re *core.RequestEvent, hash string) error 
 		return writeError(re, uploadLinkInvalid())
 	}
 	maxBytes := link.MaxBytes
-	if maxBytes <= 0 || maxBytes > dropapi.MaxLegacyBackupProxyBytes {
-		maxBytes = dropapi.MaxLegacyBackupProxyBytes
+	if maxBytes <= 0 || maxBytes > dropapi.MaxBackupBytes {
+		maxBytes = dropapi.MaxBackupBytes
 	}
-	if re.Request.ContentLength > maxBytes {
-		return writeError(re, &dropapi.Error{Status: http.StatusRequestEntityTooLarge, Code: "archive_too_large", Message: "Backup archive exceeds the upload size limit."})
+
+	if cr := strings.TrimSpace(re.Request.Header.Get("Content-Range")); cr != "" {
+		return u.backupImportUploadChunk(re, hash, link, store, expected.Bytes, expected.SHA256, expected.Product, maxBytes, cr)
+	}
+
+	singleCap := min(maxBytes, importMaxChunkBytes)
+	if re.Request.ContentLength > singleCap || (expected.Bytes > singleCap) {
+		return writeError(re, &dropapi.Error{Status: http.StatusRequestEntityTooLarge, Code: "archive_too_large", Message: "Single-request uploads are limited to 90 MiB; send chunked Content-Range PUT requests."})
 	}
 
 	f, err := os.CreateTemp("", "drop-backup-import-*")
@@ -305,24 +362,125 @@ func (u *uploader) backupImportUpload(re *core.RequestEvent, hash string) error 
 		return writeError(re, err)
 	}
 	h := sha256.New()
-	n, err := io.Copy(io.MultiWriter(f, h), io.LimitReader(re.Request.Body, maxBytes+1))
+	n, err := io.Copy(io.MultiWriter(f, h), io.LimitReader(re.Request.Body, singleCap+1))
 	if err != nil {
 		return writeError(re, Invalid("archive", "Backup upload was interrupted. Try again."))
 	}
 	if n == 0 {
 		return writeError(re, Invalid("archive", "Backup archive is empty."))
 	}
-	if n > maxBytes {
+	if n > singleCap {
 		return writeError(re, &dropapi.Error{Status: http.StatusRequestEntityTooLarge, Code: "archive_too_large", Message: "Backup archive exceeds the upload size limit."})
 	}
 	digest := hex.EncodeToString(h.Sum(nil))
-	if expected.Bytes > 0 && n != expected.Bytes {
+	return finalizeBackupImportUpload(re, hash, link, store, f, n, digest, expected.Bytes, expected.SHA256, expected.Product)
+}
+
+func (u *uploader) backupImportUploadChunk(
+	re *core.RequestEvent,
+	hash string,
+	link importLinkRow,
+	store awsx.BackupStore,
+	expectedBytes int64,
+	expectedSHA256 string,
+	expectedProduct string,
+	maxBytes int64,
+	rawRange string,
+) error {
+	start, end, total, ok := parseContentRange(rawRange)
+	if !ok {
+		return writeError(re, Invalid("content_range", "Provide a valid Content-Range header (bytes start-end/total)."))
+	}
+	if total > maxBytes {
+		return writeError(re, &dropapi.Error{Status: http.StatusRequestEntityTooLarge, Code: "archive_too_large", Message: "Backup archive exceeds the destination size limit."})
+	}
+	if expectedBytes > 0 && total != expectedBytes {
 		return writeError(re, Invalid("archive", "Uploaded archive size does not match the registered import."))
 	}
-	if expected.SHA256 != "" && digest != expected.SHA256 {
+	chunkLen := end - start + 1
+	if chunkLen > importMaxChunkBytes {
+		return writeError(re, &dropapi.Error{Status: http.StatusRequestEntityTooLarge, Code: "chunk_too_large", Message: "Upload chunk exceeds the 90 MiB per-request limit."})
+	}
+	if re.Request.ContentLength >= 0 && re.Request.ContentLength != chunkLen {
+		return writeError(re, Invalid("content_range", "Chunk length does not match Content-Range."))
+	}
+
+	if err := os.MkdirAll(importPartsDir(re.App), 0700); err != nil {
+		return writeError(re, err)
+	}
+	partPath, err := importPartPath(re.App, link.BackupID)
+	if err != nil {
+		return writeError(re, err)
+	}
+	f, err := os.OpenFile(partPath, os.O_CREATE|os.O_RDWR, 0600)
+	if err != nil {
+		return writeError(re, err)
+	}
+	defer f.Close()
+
+	st, err := f.Stat()
+	if err != nil {
+		return writeError(re, err)
+	}
+	curSize := st.Size()
+	if start != curSize {
+		return writeError(re, &dropapi.Error{
+			Status:  http.StatusConflict,
+			Code:    "upload_offset_mismatch",
+			Message: fmt.Sprintf("Expected next chunk starting at byte %d.", curSize),
+			Data:    map[string]any{"received_bytes": curSize},
+		})
+	}
+	if _, err := f.Seek(curSize, io.SeekStart); err != nil {
+		return writeError(re, err)
+	}
+	n, err := io.Copy(f, io.LimitReader(re.Request.Body, chunkLen+1))
+	if err != nil || n != chunkLen {
+		_ = f.Truncate(curSize)
+		return writeError(re, Invalid("archive", "Backup chunk upload was interrupted. Retry this chunk."))
+	}
+	newSize := curSize + n
+	if newSize < total {
+		return re.JSON(http.StatusAccepted, map[string]any{
+			"backup":         link.BackupID,
+			"received_bytes": newSize,
+			"total_bytes":    total,
+			"state":          "uploading",
+		})
+	}
+
+	// Final chunk received: remove spool file once verification/storage finishes.
+	defer os.Remove(partPath)
+	if _, err := f.Seek(0, io.SeekStart); err != nil {
+		return writeError(re, err)
+	}
+	h := sha256.New()
+	if _, err := io.Copy(h, f); err != nil {
+		return writeError(re, err)
+	}
+	digest := hex.EncodeToString(h.Sum(nil))
+	return finalizeBackupImportUpload(re, hash, link, store, f, total, digest, expectedBytes, expectedSHA256, expectedProduct)
+}
+
+func finalizeBackupImportUpload(
+	re *core.RequestEvent,
+	hash string,
+	link importLinkRow,
+	store awsx.BackupStore,
+	f *os.File,
+	n int64,
+	digest string,
+	expectedBytes int64,
+	expectedSHA256 string,
+	expectedProduct string,
+) error {
+	if expectedBytes > 0 && n != expectedBytes {
+		return writeError(re, Invalid("archive", "Uploaded archive size does not match the registered import."))
+	}
+	if expectedSHA256 != "" && digest != expectedSHA256 {
 		return writeError(re, Invalid("archive", "Uploaded archive checksum does not match."))
 	}
-	if err := verifyPortableZipManifest(f, n, expected.Product); err != nil {
+	if err := verifyPortableZipManifest(f, n, expectedProduct); err != nil {
 		return writeError(re, Invalid("archive", err.Error()))
 	}
 	if _, err := f.Seek(0, io.SeekStart); err != nil {

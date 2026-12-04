@@ -4,7 +4,11 @@ import (
 	"archive/zip"
 	"bytes"
 	"context"
+	"fmt"
 	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"testing"
 	"time"
 
@@ -242,5 +246,52 @@ func checkBackupRoundTrip(t *testing.T, h *droptest.Hosted, alice, bob, node str
 	plainApplied := h.MustOp(plainUser, "backup.import_apply", map[string]any{"backup": plainImportID, "new_name": "Auto Sized Import"})
 	if plainApplied["app"] == "" {
 		t.Fatalf("expected auto-sized user app, got %v", plainApplied)
+	}
+
+	// Chunked same-origin upload via Content-Range (works for any archive up to 5 GiB without S3 CORS).
+	chunkedBegan := h.MustOp(plainUser, "backup.import_begin", map[string]any{"product": "crew", "bytes": len(zipBytes)})
+	chunkedID := chunkedBegan["backup"].(string)
+	chunkedProxy := chunkedBegan["proxy_upload"].(map[string]any)
+	chunkedPath := chunkedProxy["path"].(string)
+	if chunkedProxy["chunk_bytes"].(float64) <= 0 {
+		t.Fatalf("expected positive chunk_bytes in proxy_upload: %v", chunkedProxy)
+	}
+	sendChunk := func(path string, start, end, total int, body []byte) *httptest.ResponseRecorder {
+		r := httptest.NewRequest(http.MethodPut, "https://"+droptest.Domain+path, bytes.NewReader(body))
+		r.TLS, r.Host = nil, droptest.Domain
+		r.RemoteAddr = "198.51.100.77:40000"
+		r.Header.Set("Content-Type", "application/octet-stream")
+		r.Header.Set("Content-Range", fmt.Sprintf("bytes %d-%d/%d", start, end, total))
+		w := httptest.NewRecorder()
+		h.Server.Public().ServeHTTP(w, r)
+		return w
+	}
+	total := len(zipBytes)
+	c1 := total / 3
+	c2 := (2 * total) / 3
+	// Out-of-order first chunk is rejected with 409 upload_offset_mismatch.
+	if w := sendChunk(chunkedPath, c1, c2-1, total, zipBytes[c1:c2]); w.Code != http.StatusConflict {
+		t.Fatalf("out-of-order chunk status = %d %s, want 409", w.Code, w.Body.String())
+	}
+	// Sequential chunks: intermediate chunks return 202, final chunk returns 200 and cleans up spool file.
+	if w := sendChunk(chunkedPath, 0, c1-1, total, zipBytes[:c1]); w.Code != http.StatusAccepted {
+		t.Fatalf("chunk 1 status = %d %s, want 202", w.Code, w.Body.String())
+	}
+	if w := sendChunk(chunkedPath, c1, c2-1, total, zipBytes[c1:c2]); w.Code != http.StatusAccepted {
+		t.Fatalf("chunk 2 status = %d %s, want 202", w.Code, w.Body.String())
+	}
+	if w := sendChunk(chunkedPath, c2, total-1, total, zipBytes[c2:]); w.Code != http.StatusOK {
+		t.Fatalf("final chunk status = %d %s, want 200", w.Code, w.Body.String())
+	}
+	// Token is spent after final chunk and temporary part file is removed.
+	if w := sendChunk(chunkedPath, 0, total-1, total, zipBytes); w.Code != http.StatusNotFound {
+		t.Fatalf("reused chunked token status = %d, want 404", w.Code)
+	}
+	if _, err := os.Stat(filepath.Join(h.App.DataDir(), ".backup-imports", chunkedID+".part")); !os.IsNotExist(err) {
+		t.Fatalf("expected part file to be removed after completion, err=%v", err)
+	}
+	chunkedApplied := h.MustOp(plainUser, "backup.import_apply", map[string]any{"backup": chunkedID, "new_name": "Chunked Crew"})
+	if chunkedApplied["job"] == "" {
+		t.Fatalf("expected restore job after chunked import, got %v", chunkedApplied)
 	}
 }

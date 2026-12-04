@@ -399,6 +399,7 @@ interface ImportBeginResult {
     path: string;
     method: string;
     max_bytes: number;
+    chunk_bytes?: number;
   };
   upload?: {
     url: string;
@@ -407,12 +408,15 @@ interface ImportBeginResult {
   };
 }
 
-async function fileSHA256Hex(file: File): Promise<string> {
-  const buf = await file.arrayBuffer();
-  const digest = await crypto.subtle.digest("SHA-256", buf);
-  return Array.from(new Uint8Array(digest))
-    .map((b) => b.toString(16).padStart(2, "0"))
-    .join("");
+async function readUploadError(res: Response): Promise<string> {
+  let detail = `Upload failed (${res.status}).`;
+  try {
+    const body = (await res.json()) as { message?: string };
+    if (body?.message) detail = body.message;
+  } catch {
+    // Keep default detail.
+  }
+  return detail;
 }
 
 function ImportBackupDialog({
@@ -446,11 +450,11 @@ function ImportBackupDialog({
   const [file, setFile] = useState<File | null>(null);
   const [busy, setBusy] = useState(false);
   const [status, setStatus] = useState("");
-  const [error, setError] = useState("");
-  const [pendingManual, setPendingManual] = useState<{
-    backup: string;
-    curl: string;
+  const [progress, setProgress] = useState<{
+    uploaded: number;
+    total: number;
   } | null>(null);
+  const [error, setError] = useState("");
 
   useEffect(() => {
     dialog.current?.showModal();
@@ -483,28 +487,20 @@ function ImportBackupDialog({
     if (!file) return;
     setBusy(true);
     setError("");
-    setPendingManual(null);
+    setProgress(null);
     try {
-      const needsHash = file.size > 90 * 1024 * 1024;
-      let sha256 = "";
-      if (needsHash) {
-        setStatus("Computing SHA-256 checksum…");
-        sha256 = await fileSHA256Hex(file);
-      }
       setStatus("Preparing upload…");
       const beginInput =
         mode === "existing" && selectedApp
           ? {
               target_app: selectedApp.id,
               bytes: file.size,
-              ...(sha256 ? { sha256 } : {}),
             }
           : {
               product,
               name: newName.trim(),
               bytes: file.size,
               ...(developer ? { multiplier } : {}),
-              ...(sha256 ? { sha256 } : {}),
             };
       const began = await op<ImportBeginResult>(
         "backup.import_begin",
@@ -512,56 +508,87 @@ function ImportBackupDialog({
       );
 
       if (began.proxy_upload && file.size <= began.proxy_upload.max_bytes) {
-        setStatus(`Uploading ${size(file.size)}…`);
-        const res = await fetch(began.proxy_upload.path, {
-          method: began.proxy_upload.method || "PUT",
-          headers: { "Content-Type": "application/zip" },
-          body: file,
-        });
-        if (!res.ok) {
-          let detail = `Upload failed (${res.status}).`;
-          try {
-            const body = (await res.json()) as { message?: string };
-            if (body?.message) detail = body.message;
-          } catch {
-            // Keep default detail.
+        const method = began.proxy_upload.method || "PUT";
+        const chunkBytes = Math.min(
+          began.proxy_upload.chunk_bytes || 16 * 1024 * 1024,
+          90 * 1024 * 1024,
+        );
+        setProgress({ uploaded: 0, total: file.size });
+
+        if (file.size <= chunkBytes) {
+          setStatus(`Uploading ${size(file.size)}…`);
+          const res = await fetch(began.proxy_upload.path, {
+            method,
+            headers: { "Content-Type": "application/zip" },
+            body: file,
+          });
+          if (!res.ok) {
+            throw new Error(await readUploadError(res));
           }
-          throw new Error(detail);
+          setProgress({ uploaded: file.size, total: file.size });
+        } else {
+          for (let offset = 0; offset < file.size; ) {
+            const end = Math.min(offset + chunkBytes, file.size);
+            const isFinal = end === file.size;
+            const pct = Math.floor((offset / file.size) * 100);
+            setStatus(
+              isFinal
+                ? `Uploading final chunk (${pct}%) and verifying archive…`
+                : `Uploading ${size(offset)} of ${size(file.size)} (${pct}%)…`,
+            );
+            const chunk = file.slice(offset, end);
+            let res: Response | null = null;
+            for (let attempt = 0; attempt < 3; attempt++) {
+              try {
+                res = await fetch(began.proxy_upload.path, {
+                  method,
+                  headers: {
+                    "Content-Type": "application/octet-stream",
+                    "Content-Range": `bytes ${offset}-${end - 1}/${file.size}`,
+                  },
+                  body: chunk,
+                });
+                if (res.status < 500 || attempt === 2) break;
+              } catch (err) {
+                if (attempt === 2) throw err;
+              }
+            }
+            if (!res || (!res.ok && res.status !== 202)) {
+              throw new Error(
+                res ? await readUploadError(res) : "Upload failed.",
+              );
+            }
+            offset = end;
+            setProgress({ uploaded: offset, total: file.size });
+          }
         }
         await applyImport(began.backup);
         return;
       }
 
       if (began.upload) {
-        setStatus(`Uploading ${size(file.size)} directly to storage…`);
-        try {
-          const res = await fetch(began.upload.url, {
-            method: began.upload.method || "PUT",
-            headers: began.upload.headers || {},
-            body: file,
-          });
-          if (!res.ok && res.status !== 412) {
-            throw new Error(`Direct storage upload failed (${res.status}).`);
-          }
-          await applyImport(began.backup);
-          return;
-        } catch {
-          const headerFlags = Object.entries(began.upload.headers || {})
-            .map(([k, v]) => `-H '${k}: ${v}'`)
-            .join(" ");
-          setPendingManual({
-            backup: began.backup,
-            curl: `curl -fT '${file.name}' ${headerFlags} '${began.upload.url}'`,
-          });
-          setStatus("");
-          return;
+        setStatus(`Uploading ${size(file.size)}…`);
+        const headers: Record<string, string> = {};
+        for (const [k, v] of Object.entries(began.upload.headers || {})) {
+          if (k.toLowerCase() !== "content-length") headers[k] = v;
         }
+        const res = await fetch(began.upload.url, {
+          method: began.upload.method || "PUT",
+          headers,
+          body: file,
+        });
+        if (!res.ok && res.status !== 412) {
+          throw new Error(`Storage upload failed (${res.status}).`);
+        }
+        await applyImport(began.backup);
+        return;
       }
 
       throw new Error("No upload channel is available for this archive size.");
     } catch (e) {
       setError(message(e));
       setStatus("");
+      setProgress(null);
     } finally {
       setBusy(false);
     }
@@ -602,7 +629,7 @@ function ImportBackupDialog({
           <input
             type="file"
             accept=".zip,application/zip"
-            disabled={busy || !!pendingManual}
+            disabled={busy}
             onChange={(e) => {
               const f = e.target.files?.[0] ?? null;
               setFile(f);
@@ -620,7 +647,7 @@ function ImportBackupDialog({
           Destination
           <select
             value={mode}
-            disabled={busy || !!pendingManual}
+            disabled={busy}
             onChange={(e) => {
               setMode(e.target.value as "existing" | "new");
               setError("");
@@ -640,7 +667,7 @@ function ImportBackupDialog({
               Target app
               <select
                 value={selectedApp.id}
-                disabled={busy || !!pendingManual}
+                disabled={busy}
                 onChange={(e) => {
                   setTargetAppId(e.target.value);
                   setSlugConfirm("");
@@ -662,7 +689,7 @@ function ImportBackupDialog({
               <input
                 autoComplete="off"
                 value={slugConfirm}
-                disabled={busy || !!pendingManual}
+                disabled={busy}
                 onChange={(e) => setSlugConfirm(e.target.value)}
                 required
               />
@@ -674,7 +701,7 @@ function ImportBackupDialog({
               Product
               <select
                 value={product}
-                disabled={busy || !!pendingManual}
+                disabled={busy}
                 onChange={(e) => {
                   const next = e.target.value;
                   setProduct(next);
@@ -694,7 +721,7 @@ function ImportBackupDialog({
               New app name
               <input
                 value={newName}
-                disabled={busy || !!pendingManual}
+                disabled={busy}
                 placeholder="My Crew"
                 onChange={(e) => setNewName(e.target.value)}
                 required
@@ -709,16 +736,12 @@ function ImportBackupDialog({
             )}
           </>
         )}
-        {pendingManual && (
-          <div>
-            <p>
-              This archive is larger than 90 MiB. Upload it from your terminal
-              using the signed command below, then click Continue import:
-            </p>
-            <pre style={{ overflowX: "auto", fontSize: "0.8rem" }}>
-              <code>{pendingManual.curl}</code>
-            </pre>
-          </div>
+        {progress && (
+          <progress
+            className="backup-upload-progress"
+            max={progress.total}
+            value={progress.uploaded}
+          />
         )}
         {status && <p role="status">{status}</p>}
         {error && <p role="alert">{error}</p>}
@@ -731,31 +754,9 @@ function ImportBackupDialog({
           >
             Cancel
           </button>
-          {pendingManual ? (
-            <button
-              type="button"
-              className="primary"
-              disabled={busy}
-              onClick={async () => {
-                setBusy(true);
-                setError("");
-                try {
-                  await applyImport(pendingManual.backup);
-                } catch (e) {
-                  setError(message(e));
-                  setStatus("");
-                } finally {
-                  setBusy(false);
-                }
-              }}
-            >
-              Continue import
-            </button>
-          ) : (
-            <button type="submit" className="primary" disabled={!canSubmit}>
-              {busy ? "Importing…" : "Upload & import"}
-            </button>
-          )}
+          <button type="submit" className="primary" disabled={!canSubmit}>
+            {busy ? "Importing…" : "Upload & import"}
+          </button>
         </div>
       </form>
     </dialog>

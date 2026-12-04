@@ -46,6 +46,7 @@ func nextBackupTime(app core.App, appID string, now time.Time) int64 {
 }
 
 func maintainBackups(ctx context.Context, app core.App, now time.Time) error {
+	pruneStaleImportParts(app, now)
 	if err := maintainBackupBilling(ctx, app, now); err != nil {
 		return err
 	}
