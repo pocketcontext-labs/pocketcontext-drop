@@ -19,6 +19,7 @@ func init() {
 	register("backup.configure", backupConfigure)
 	register("backup.create", backupCreate)
 	register("backup.restore", backupRestore)
+	register("backup.job_cancel", backupJobCancel)
 	register("backup.delete", backupDelete)
 }
 
@@ -438,8 +439,47 @@ func applyBackupRestore(c *Ctx, b backupRow, sameApp, targetApp, newName string,
 	if targetProduct == "" && b.Release != "" && currentDigest != b.Release {
 		return nil, Conflict("backup_release_mismatch", "Restore into a new app with the matching release.")
 	}
+	if newName == "" && b.Bytes > 0 {
+		// Require ~2x archive headroom on the target volume for staging and unpacked data.
+		needMiB := max(int64(1), (b.Bytes*2+appspec.MiB-1)/appspec.MiB)
+		if diskMiB := int64(a.GetInt("disk_mib")); diskMiB > 0 && diskMiB < needMiB {
+			return nil, Conflict(
+				"backup_disk_too_small",
+				fmt.Sprintf("This backup needs at least %d MiB of disk, but this app has %d MiB. Resize the app first or restore into a new app.", needMiB, diskMiB),
+			)
+		}
+	}
 	c.Event(Event{App: a.Id, Detail: map[string]any{"backup": b.ID, "origin": b.Origin}})
 	return queueBackupJob(c.App, a, b.ID, "restore")
+}
+
+func backupJobCancel(c *Ctx, in *dropapi.BackupJobCancelInput) (any, error) {
+	if in.Job == "" {
+		return nil, Invalid("job", "Choose a restore job to cancel.")
+	}
+	var row struct {
+		Target string `db:"target"`
+		Owner  string `db:"owner"`
+		Kind   string `db:"kind"`
+		State  string `db:"state"`
+	}
+	err := c.App.DB().NewQuery(`SELECT j.target,b.owner,j.kind,j.state
+		FROM drop_backup_jobs j JOIN drop_backups b ON b.id=j.backup_id
+		WHERE j.id={:j}`).Bind(dbx.Params{"j": in.Job}).One(&row)
+	if errors.Is(err, sql.ErrNoRows) || (!c.Admin && row.Owner != c.Auth.Id) {
+		return nil, NotFound("Backup job")
+	}
+	if err != nil {
+		return nil, err
+	}
+	if row.Kind != "restore" || row.State != "pending" {
+		return nil, Conflict("backup_job_not_cancellable", "Only a pending restore can be cancelled.")
+	}
+	if err := waitExec(c.App, "UPDATE drop_backup_jobs SET state='failed',error='cancelled' WHERE id={:j} AND state='pending'", dbx.Params{"j": in.Job}); err != nil {
+		return nil, err
+	}
+	c.Event(Event{App: row.Target, Detail: map[string]any{"job": in.Job}})
+	return map[string]any{"job": in.Job, "app": row.Target, "state": "failed"}, nil
 }
 
 func backupDelete(c *Ctx, in *dropapi.BackupDeleteInput) (any, error) {

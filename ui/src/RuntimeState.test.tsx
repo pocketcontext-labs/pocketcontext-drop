@@ -244,4 +244,6 @@ it("locks Open app while a backup restore is in progress even when phase is runn
   expect(lockedBtn).toBeDisabled();
   expect(screen.queryByRole("link", { name: /Open app/ })).toBeNull();
   expect(screen.getAllByText("Restoring").length).toBeGreaterThan(0);
+  expect(screen.getAllByText("Restoring backup…").length).toBeGreaterThan(0);
+  expect(screen.queryByText(/ready to open/i)).toBeNull();
 });

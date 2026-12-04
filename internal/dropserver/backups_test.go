@@ -309,6 +309,23 @@ func checkBackupRoundTrip(t *testing.T, h *droptest.Hosted, alice, bob, node str
 	if appResp := h.MustOp(plainUser, "app.get", map[string]any{"app": restoredAppID}); appResp["app"].(map[string]any)["restoring"] != true {
 		t.Fatalf("expected app.get restoring=true while restore is pending, got %v", appResp)
 	}
+	// Cancel the pending restore job and verify restoring clears to false.
+	cancelled := h.MustOp(plainUser, "backup.job_cancel", map[string]any{"job": chunkedApplied["job"]})
+	if cancelled["state"] != "failed" {
+		t.Fatalf("expected cancelled state=failed, got %v", cancelled)
+	}
+	if st := h.MustOp(plainUser, "status", map[string]any{"app": restoredAppID}); st["restoring"] == true {
+		t.Fatalf("expected status.restoring=false after cancel, got %v", st)
+	}
+	// Disk-size pre-check: an existing app with less than 2x backup size headroom is refused early.
+	if _, err := h.App.DB().NewQuery("UPDATE apps SET disk_mib=1 WHERE id={:a}").Bind(dbx.Params{"a": restoredAppID}).Execute(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.App.DB().NewQuery("UPDATE drop_backups SET bytes={:b} WHERE id={:id}").Bind(dbx.Params{"b": int64(2 << 20), "id": chunkedID}).Execute(); err != nil {
+		t.Fatal(err)
+	}
+	restoredSlug := h.MustOp(plainUser, "app.get", map[string]any{"app": restoredAppID})["app"].(map[string]any)["slug"].(string)
+	wantError(t, h.Op(plainUser, "backup.restore", map[string]any{"backup": chunkedID, "same_app": restoredSlug, "target_app": restoredAppID}), 409, "backup_disk_too_small")
 
 	// Generic non-SQLite drop-backup/v1 archive (manifest.json + dump.sql, no local/data.db)
 	// must also be accepted by the control plane so any app format works on Drop.

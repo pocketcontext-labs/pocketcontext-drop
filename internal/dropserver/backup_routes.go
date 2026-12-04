@@ -25,13 +25,15 @@ const (
 	presignOwnerTTL = 5 * time.Minute
 )
 
-const authorizedBackupJobs = `SELECT j.id,j.kind,a.nib_app_id AS app_id,b.source_app,j.instance_id,j.backup_id,b.sha256,b.bytes,
+const authorizedBackupJobs = `SELECT j.id,j.kind,a.nib_app_id AS app_id,b.source_app,
+	CASE WHEN j.kind='restore' THEN a.nib_app_id||'-dep-'||CAST(a.deployment_seq AS INTEGER) ELSE j.instance_id END AS instance_id,
+	j.backup_id,b.sha256,b.bytes,
 	CASE WHEN a.disk_mib > 0 AND (CAST(a.disk_mib AS INTEGER) * 1048576) < 5368709120 THEN CAST(a.disk_mib AS INTEGER) * 1048576 ELSE 5368709120 END AS max_bytes
 	FROM drop_backup_jobs j JOIN drop_backups b ON b.id=j.backup_id
 	JOIN apps a ON a.id=j.target AND a.owner=b.owner
 	JOIN placements p ON p.app=a.id AND p.node=j.node JOIN users u ON u.id=a.owner
 	WHERE j.node={:node} AND j.state='pending' AND NOT a.deleting AND NOT a.archived AND NOT u.suspended
-	AND a.desired_state!='stopped' AND j.instance_id=a.nib_app_id||'-dep-'||CAST(a.deployment_seq AS INTEGER)
+	AND a.desired_state!='stopped' AND (j.kind='restore' OR j.instance_id=a.nib_app_id||'-dep-'||CAST(a.deployment_seq AS INTEGER))
 	AND NOT EXISTS(SELECT 1 FROM drop_credit_holds h WHERE h.app=a.id)
 	AND (j.kind='restore' OR EXISTS(SELECT 1 FROM drop_backup_policies policy JOIN drop_credit_accounts ON drop_credit_accounts.owner=a.owner
 		WHERE policy.app=a.id AND drop_credit_accounts.balance>(` + creditReservedSQL + `)))`

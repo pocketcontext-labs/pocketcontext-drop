@@ -61,6 +61,10 @@ type BackupDeleteInput struct {
 	Backup string `json:"backup"`
 }
 
+type BackupJobCancelInput struct {
+	Job string `json:"job"`
+}
+
 type BackupImportBeginInput struct {
 	Product    string `json:"product,omitempty"`
 	TargetApp  string `json:"target_app,omitempty"`

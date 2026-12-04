@@ -9,6 +9,7 @@ export const OPS = [
   "backup.configure",
   "backup.create",
   "backup.restore",
+  "backup.job_cancel",
   "backup.delete",
   "backup.import_begin",
   "backup.import_apply",

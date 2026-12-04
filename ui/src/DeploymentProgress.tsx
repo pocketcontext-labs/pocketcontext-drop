@@ -18,6 +18,7 @@ export function progressCells(status?: AppStatus | null): {
 } {
   if (!status) return { lit: 2, active: 2, tone: "deploying" };
   if (deploymentFailed(status)) return { lit: 9, active: null, tone: "failed" };
+  if (status.restoring) return { lit: 9, active: 9, tone: "deploying" };
   switch (status.phase) {
     case "unplaced":
       return { lit: 2, active: 2, tone: "deploying" };
@@ -104,6 +105,13 @@ function describeEvent(ev: EventEntry): { src: string; cat: LogCategory; msg: st
           ? `Triggered rollout ${d.deployment_id}`
           : "Triggered release rollout",
       };
+    case "backup.restore":
+    case "backup.import_apply":
+      return {
+        src: "[backup]",
+        cat: "deploy",
+        msg: "Queued backup restore",
+      };
     case "app.phase": {
       const phase = typeof d.phase === "string" ? d.phase : "updated";
       const prev = typeof d.previous_phase === "string" ? `${d.previous_phase} → ` : "";
@@ -130,6 +138,7 @@ function phaseHeadline(status: AppStatus | null | undefined, settledSec: string 
     if (status.phase === "secret_failed") return "Secret setup failed";
     return "Deployment needs attention";
   }
+  if (status.restoring) return "Restoring backup…";
   switch (status.phase) {
     case "unplaced":
       return "Waiting for a node assignment…";
@@ -237,6 +246,14 @@ function buildSteps(app: App, status?: AppStatus | null): StepItem[] {
       label: `health check`,
       detail: status.last_exit_code !== null ? `exit ${status.last_exit_code}` : phase,
     });
+  } else if (status?.restoring) {
+    steps.push({
+      id: "online",
+      category: "phase",
+      kind: "running",
+      label: "Restoring backup…",
+      detail: "app locked until restore finishes",
+    });
   } else if (live) {
     steps.push({
       id: "online",
@@ -272,9 +289,10 @@ export default function DeploymentProgress({
   const [events, setEvents] = useState<EventEntry[]>([]);
   const [copied, setCopied] = useState(false);
 
+  const restoring = Boolean(status?.restoring);
   const deploying = !status || deploymentInProgress(status);
   const failed = Boolean(status && deploymentFailed(status));
-  const live = Boolean(status && (status.phase === "running" || status.phase === "sleeping"));
+  const live = Boolean(status && !restoring && (status.phase === "running" || status.phase === "sleeping"));
 
   const [elapsedMs, setElapsedMs] = useState(() => Math.max(0, Date.now() - startedAt));
   const [settledElapsedMs, setSettledElapsedMs] = useState<number | null>(null);
@@ -407,7 +425,7 @@ export default function DeploymentProgress({
           </div>
           <div className="deploy-meta">
             <span>{completedSteps} / {totalSteps}</span>
-            <span className="deploy-clock">{displayElapsed}</span>
+            {!restoring && <span className="deploy-clock">{displayElapsed}</span>}
             {deploying && (
               <button type="button" className="deploy-ghost-btn" onClick={onRefresh}>
                 Refresh

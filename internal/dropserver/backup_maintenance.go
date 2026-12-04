@@ -50,7 +50,7 @@ func maintainBackups(ctx context.Context, app core.App, now time.Time) error {
 	if err := maintainBackupBilling(ctx, app, now); err != nil {
 		return err
 	}
-	p := dbx.Params{"now": now.Unix(), "expiry": now.Add(-24 * time.Hour).Unix(), "upload_expiry": now.Add(-time.Hour).Unix(), "retention": now.Add(-7 * 24 * time.Hour).Unix()}
+	p := dbx.Params{"now": now.Unix(), "expiry": now.Add(-24 * time.Hour).Unix(), "restore_expiry": now.Add(-30 * time.Minute).Unix(), "upload_expiry": now.Add(-time.Hour).Unix(), "retention": now.Add(-7 * 24 * time.Hour).Unix()}
 	if err := app.RunInTransaction(func(tx core.App) error {
 		if err := waitExec(tx, "DELETE FROM drop_backup_import_links WHERE expires_at < {:now} OR used_at > 0", p); err != nil {
 			return err
@@ -58,10 +58,10 @@ func maintainBackups(ctx context.Context, app core.App, now time.Time) error {
 		if err := waitExec(tx, "UPDATE drop_backups SET state='expiring' WHERE state='uploading' AND created < {:upload_expiry}", p); err != nil {
 			return err
 		}
-		if err := waitExec(tx, `UPDATE drop_backup_jobs SET state='failed',error='target_unavailable' WHERE state='pending' AND
-			(created < {:expiry} OR NOT EXISTS(SELECT 1 FROM apps a JOIN placements p ON p.app=a.id WHERE
+		if err := waitExec(tx, `UPDATE drop_backup_jobs SET state='failed',error=CASE WHEN kind='restore' AND created < {:restore_expiry} THEN 'restore_timeout' ELSE 'target_unavailable' END WHERE state='pending' AND
+			((kind='restore' AND created < {:restore_expiry}) OR (kind!='restore' AND created < {:expiry}) OR NOT EXISTS(SELECT 1 FROM apps a JOIN placements p ON p.app=a.id WHERE
 			a.id=drop_backup_jobs.target AND p.node=drop_backup_jobs.node AND NOT a.deleting AND NOT a.archived
-			AND drop_backup_jobs.instance_id=a.nib_app_id||'-dep-'||CAST(a.deployment_seq AS INTEGER)))`, p); err != nil {
+			AND (drop_backup_jobs.kind='restore' OR drop_backup_jobs.instance_id=a.nib_app_id||'-dep-'||CAST(a.deployment_seq AS INTEGER))))`, p); err != nil {
 			return err
 		}
 		return waitExec(tx, `UPDATE drop_backups SET state='failed' WHERE state='pending' AND EXISTS

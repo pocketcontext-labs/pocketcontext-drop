@@ -1368,7 +1368,28 @@ export default function Backups({
                         Restoring…
                       </span>
                     </div>
-                    <a href={appHash(j.app)}>View app</a>
+                    <div className="backup-actions">
+                      <a href={appHash(j.app)}>View app</a>
+                      <button
+                        type="button"
+                        className="secondary"
+                        disabled={busy}
+                        onClick={async () => {
+                          setBusy(true);
+                          setFailure("");
+                          try {
+                            await op("backup.job_cancel", { job: j.id });
+                            await refresh();
+                          } catch (e) {
+                            setFailure(message(e));
+                          } finally {
+                            setBusy(false);
+                          }
+                        }}
+                      >
+                        Cancel
+                      </button>
+                    </div>
                   </div>
                 ))}
             </section>

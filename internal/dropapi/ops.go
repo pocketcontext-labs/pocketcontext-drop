@@ -95,6 +95,7 @@ var specs = []Spec{
 	{Name: "backup.configure", Role: RoleUser, MCP: true, Input: &BackupPolicyInput{}, Summary: "Enable, disable or schedule backups for a supported app."},
 	{Name: "backup.create", Role: RoleUser, MCP: true, Input: &BackupAppInput{}, Summary: "Capture a backup of a supported app."},
 	{Name: "backup.restore", Role: RoleUser, MCP: true, Input: &BackupRestoreInput{}, Summary: "Restore a backup into its original or a new app."},
+	{Name: "backup.job_cancel", Role: RoleUser, Input: &BackupJobCancelInput{}, Summary: "Cancel a pending backup restore job."},
 	{Name: "backup.delete", Role: RoleUser, Input: &BackupDeleteInput{}, Summary: "Permanently delete a backup."},
 	{Name: "backup.import_begin", Role: RoleUser, MCP: true, OnceResult: true, Input: &BackupImportBeginInput{}, Summary: "Start importing a portable backup archive from another environment."},
 	{Name: "backup.import_apply", Role: RoleUser, MCP: true, Input: &BackupImportApplyInput{}, Summary: "Verify an uploaded portable backup archive and restore it into a new or existing app."},
