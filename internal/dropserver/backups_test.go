@@ -1,6 +1,8 @@
 package dropserver_test
 
 import (
+	"archive/zip"
+	"bytes"
 	"context"
 	"net/http"
 	"testing"
@@ -12,6 +14,30 @@ import (
 	"github.com/pocketcontext-labs/pocketcontext-drop/internal/dropserver"
 	"github.com/pocketcontext-labs/pocketcontext-drop/internal/droptest"
 )
+
+func syntheticPortableZip(t *testing.T, product string) []byte {
+	t.Helper()
+	var buf bytes.Buffer
+	zw := zip.NewWriter(&buf)
+	mw, err := zw.Create("manifest.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := mw.Write([]byte(`{"format":"drop-backup/v1","app":"` + product + `","version":"0.45.4","created_at":"2026-12-04T08:00:00Z"}`)); err != nil {
+		t.Fatal(err)
+	}
+	dw, err := zw.Create("local/data.db")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := dw.Write([]byte("SQLite format 3\x00synthetic")); err != nil {
+		t.Fatal(err)
+	}
+	if err := zw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	return buf.Bytes()
+}
 
 // Exercise owner isolation and node transfer via the normal hosted route allowlist.
 func checkBackupRoundTrip(t *testing.T, h *droptest.Hosted, alice, bob, node string, app map[string]any) {
@@ -137,5 +163,48 @@ func checkBackupRoundTrip(t *testing.T, h *droptest.Hosted, alice, bob, node str
 	}
 	if err := dropserver.MaintainBackupsForTest(context.Background(), h.App, now.Add(8*24*time.Hour)); err != nil {
 		t.Fatal(err)
+	}
+
+	// External portable backup import: isolation, manifest validation, proxy upload, and restore.
+	zipBytes := syntheticPortableZip(t, "crew")
+	badZipBytes := syntheticPortableZip(t, "atlas")
+	wantError(t, h.Op(bob, "backup.import_begin", map[string]any{"target_app": app["id"], "bytes": len(zipBytes)}), 404, dropapi.CodeNotFound)
+	wantError(t, h.Op(h.Token(h.Owner()), "backup.import_begin", map[string]any{"product": "crew", "bytes": len(zipBytes)}), 403, dropapi.CodeForbidden)
+
+	began := h.MustOp(alice, "backup.import_begin", map[string]any{"target_app": app["id"], "bytes": len(zipBytes)})
+	importID := began["backup"].(string)
+	proxyPath := began["proxy_upload"].(map[string]any)["path"].(string)
+
+	// Wrong product manifest is rejected without consuming the upload link.
+	if w := h.Request("PUT", proxyPath, "", string(badZipBytes)); w.Code != 400 {
+		t.Fatalf("wrong product zip accepted: %d %s", w.Code, w.Body.String())
+	}
+	// Valid ZIP uploads cleanly and spends the one-time token.
+	if w := h.Request("PUT", proxyPath, "", string(zipBytes)); w.Code != 200 {
+		t.Fatalf("portable backup proxy upload failed: %d %s", w.Code, w.Body.String())
+	}
+	if w := h.Request("PUT", proxyPath, "", string(zipBytes)); w.Code != 404 {
+		t.Fatalf("reused import link accepted: %d %s", w.Code, w.Body.String())
+	}
+	// Another user cannot apply Alice's uploaded backup.
+	wantError(t, h.Op(bob, "backup.import_apply", map[string]any{"backup": importID, "new_name": "Stolen"}), 404, dropapi.CodeNotFound)
+	// Alice applies the imported backup into her existing app with slug confirmation.
+	wantError(t, h.Op(alice, "backup.import_apply", map[string]any{"backup": importID, "target_app": app["id"], "same_app": "wrong-slug"}), 400, dropapi.CodeInvalidInput)
+	applied := h.MustOp(alice, "backup.import_apply", map[string]any{"backup": importID, "target_app": app["id"], "same_app": app["slug"]})
+	importJobPath := jobs + "/" + applied["job"].(string)
+	if w := h.Request("GET", importJobPath+"/archive", node, ""); w.Code != 200 || !bytes.Equal(w.Body.Bytes(), zipBytes) {
+		t.Fatalf("node download of imported zip failed: %d", w.Code)
+	}
+	if w := h.Request("POST", importJobPath+"/result", node, `{"success":true}`); w.Code != http.StatusNoContent {
+		t.Fatalf("import restore result failed: %d %s", w.Code, w.Body.String())
+	}
+	// Alice can also import into a brand-new app.
+	appliedNew := h.MustOp(alice, "backup.import_apply", map[string]any{"backup": importID, "new_name": "Imported Crew"})
+	if appliedNew["app"] == app["id"] {
+		t.Fatalf("expected new app for new_name import, got %v", appliedNew)
+	}
+	newJobPath := jobs + "/" + appliedNew["job"].(string)
+	if w := h.Request("POST", newJobPath+"/result", node, `{"success":true}`); w.Code != http.StatusNoContent {
+		t.Fatalf("new app import restore result failed: %d %s", w.Code, w.Body.String())
 	}
 }

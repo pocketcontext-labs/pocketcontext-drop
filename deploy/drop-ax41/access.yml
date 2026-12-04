@@ -51,6 +51,12 @@ Resources:
       BucketEncryption:
         ServerSideEncryptionConfiguration:
           - ServerSideEncryptionByDefault: {SSEAlgorithm: AES256}
+      CorsConfiguration:
+        CorsRules:
+          - AllowedOrigins: ['https://drop.pocketcontext.com']
+            AllowedMethods: [PUT]
+            AllowedHeaders: ['Content-Type', 'If-None-Match', 'x-amz-checksum-sha256']
+            MaxAge: 3600
   ServerWorkspaceBackups:
     Type: AWS::IAM::Policy
     Properties:

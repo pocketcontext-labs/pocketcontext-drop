@@ -12,7 +12,12 @@ interface Workspace {
   id: string;
   name: string;
   slug: string;
+  product?: string;
   max_bytes?: number;
+}
+interface ImportProduct {
+  product: string;
+  minimum_multiplier: number;
 }
 interface Backup {
   id: string;
@@ -21,6 +26,8 @@ interface Backup {
   state: string;
   created: number;
   bytes: number;
+  product?: string;
+  origin?: string;
   microcredits_per_gib_month?: number;
   ready_at?: number;
 }
@@ -32,6 +39,7 @@ interface BackupPolicy {
 }
 interface BackupList {
   eligible_apps: Workspace[];
+  import_products?: ImportProduct[];
   backups: Backup[];
   policies: BackupPolicy[];
   jobs: {
@@ -381,6 +389,380 @@ async function download(backup: Backup) {
   window.setTimeout(() => URL.revokeObjectURL(url), 30_000);
 }
 
+interface ImportBeginResult {
+  backup: string;
+  product: string;
+  max_bytes: number;
+  expires_at: string;
+  proxy_upload?: {
+    path: string;
+    method: string;
+    max_bytes: number;
+  };
+  upload?: {
+    url: string;
+    method: string;
+    headers?: Record<string, string>;
+  };
+}
+
+async function fileSHA256Hex(file: File): Promise<string> {
+  const buf = await file.arrayBuffer();
+  const digest = await crypto.subtle.digest("SHA-256", buf);
+  return Array.from(new Uint8Array(digest))
+    .map((b) => b.toString(16).padStart(2, "0"))
+    .join("");
+}
+
+function ImportBackupDialog({
+  apps,
+  products,
+  initialAppId,
+  close,
+  onImported,
+}: {
+  apps: Workspace[];
+  products: ImportProduct[];
+  initialAppId: string;
+  close: () => void;
+  onImported: () => void;
+}) {
+  const dialog = useRef<HTMLDialogElement>(null);
+  const [mode, setMode] = useState<"existing" | "new">(
+    apps.length > 0 ? "existing" : "new",
+  );
+  const [targetAppId, setTargetAppId] = useState(
+    initialAppId || apps[0]?.id || "",
+  );
+  const [slugConfirm, setSlugConfirm] = useState("");
+  const [product, setProduct] = useState(products[0]?.product || "crew");
+  const [newName, setNewName] = useState("");
+  const [multiplier, setMultiplier] = useState(
+    products[0]?.minimum_multiplier || 2,
+  );
+  const [file, setFile] = useState<File | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [status, setStatus] = useState("");
+  const [error, setError] = useState("");
+  const [pendingManual, setPendingManual] = useState<{
+    backup: string;
+    curl: string;
+  } | null>(null);
+
+  useEffect(() => {
+    dialog.current?.showModal();
+  }, []);
+
+  const selectedApp = apps.find((a) => a.id === targetAppId) || apps[0];
+
+  async function applyImport(backupId: string) {
+    setStatus("Starting restore…");
+    const applyInput =
+      mode === "existing" && selectedApp
+        ? {
+            backup: backupId,
+            target_app: selectedApp.id,
+            same_app: slugConfirm.trim(),
+          }
+        : {
+            backup: backupId,
+            new_name: newName.trim(),
+            multiplier,
+          };
+    await op("backup.import_apply", applyInput, crypto.randomUUID());
+    onImported();
+    dialog.current?.close();
+  }
+
+  async function submit() {
+    if (!file) return;
+    setBusy(true);
+    setError("");
+    setPendingManual(null);
+    try {
+      const needsHash = file.size > 90 * 1024 * 1024;
+      let sha256 = "";
+      if (needsHash) {
+        setStatus("Computing SHA-256 checksum…");
+        sha256 = await fileSHA256Hex(file);
+      }
+      setStatus("Preparing upload…");
+      const beginInput =
+        mode === "existing" && selectedApp
+          ? {
+              target_app: selectedApp.id,
+              bytes: file.size,
+              ...(sha256 ? { sha256 } : {}),
+            }
+          : {
+              product,
+              name: newName.trim(),
+              bytes: file.size,
+              multiplier,
+              ...(sha256 ? { sha256 } : {}),
+            };
+      const began = await op<ImportBeginResult>(
+        "backup.import_begin",
+        beginInput,
+      );
+
+      if (began.proxy_upload && file.size <= began.proxy_upload.max_bytes) {
+        setStatus(`Uploading ${size(file.size)}…`);
+        const res = await fetch(began.proxy_upload.path, {
+          method: began.proxy_upload.method || "PUT",
+          headers: { "Content-Type": "application/zip" },
+          body: file,
+        });
+        if (!res.ok) {
+          let detail = `Upload failed (${res.status}).`;
+          try {
+            const body = (await res.json()) as { message?: string };
+            if (body?.message) detail = body.message;
+          } catch {
+            // Keep default detail.
+          }
+          throw new Error(detail);
+        }
+        await applyImport(began.backup);
+        return;
+      }
+
+      if (began.upload) {
+        setStatus(`Uploading ${size(file.size)} directly to storage…`);
+        try {
+          const res = await fetch(began.upload.url, {
+            method: began.upload.method || "PUT",
+            headers: began.upload.headers || {},
+            body: file,
+          });
+          if (!res.ok && res.status !== 412) {
+            throw new Error(`Direct storage upload failed (${res.status}).`);
+          }
+          await applyImport(began.backup);
+          return;
+        } catch {
+          const headerFlags = Object.entries(began.upload.headers || {})
+            .map(([k, v]) => `-H '${k}: ${v}'`)
+            .join(" ");
+          setPendingManual({
+            backup: began.backup,
+            curl: `curl -fT '${file.name}' ${headerFlags} '${began.upload.url}'`,
+          });
+          setStatus("");
+          return;
+        }
+      }
+
+      throw new Error("No upload channel is available for this archive size.");
+    } catch (e) {
+      setError(message(e));
+      setStatus("");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  const canSubmit =
+    !!file &&
+    !busy &&
+    (mode === "existing"
+      ? !!selectedApp && slugConfirm.trim() === selectedApp.slug
+      : !!product && newName.trim().length > 0);
+
+  return (
+    <dialog
+      ref={dialog}
+      className="backup-dialog"
+      aria-labelledby="backup-import-title"
+      onClose={close}
+      onClick={busy ? undefined : closeOnBackdropClick}
+      onCancel={(event) => {
+        if (busy) event.preventDefault();
+      }}
+    >
+      <h2 id="backup-import-title">Import backup (.zip)</h2>
+      <p className="quiet">
+        Upload a portable backup ZIP exported from a self-hosted instance or
+        another Drop workspace.
+      </p>
+      <form
+        className="backup-restore-form"
+        onSubmit={(event) => {
+          event.preventDefault();
+          void submit();
+        }}
+      >
+        <label>
+          Backup archive (.zip)
+          <input
+            type="file"
+            accept=".zip,application/zip"
+            disabled={busy || !!pendingManual}
+            onChange={(e) => {
+              const f = e.target.files?.[0] ?? null;
+              setFile(f);
+              setError("");
+            }}
+            required
+          />
+        </label>
+        {file && (
+          <p className="quiet">
+            Selected {file.name} ({size(file.size)})
+          </p>
+        )}
+        <label>
+          Destination
+          <select
+            value={mode}
+            disabled={busy || !!pendingManual}
+            onChange={(e) => {
+              setMode(e.target.value as "existing" | "new");
+              setError("");
+            }}
+          >
+            {apps.length > 0 && (
+              <option value="existing">Replace an existing app</option>
+            )}
+            {products.length > 0 && (
+              <option value="new">Create a new app</option>
+            )}
+          </select>
+        </label>
+        {mode === "existing" && selectedApp ? (
+          <>
+            <label>
+              Target app
+              <select
+                value={selectedApp.id}
+                disabled={busy || !!pendingManual}
+                onChange={(e) => {
+                  setTargetAppId(e.target.value);
+                  setSlugConfirm("");
+                }}
+              >
+                {apps.map((a) => (
+                  <option key={a.id} value={a.id}>
+                    {a.name} · {a.slug}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <p>
+              This replaces the current contents of {selectedApp.name} with the
+              uploaded backup.
+            </p>
+            <label>
+              Enter the app slug to confirm <code>{selectedApp.slug}</code>
+              <input
+                autoComplete="off"
+                value={slugConfirm}
+                disabled={busy || !!pendingManual}
+                onChange={(e) => setSlugConfirm(e.target.value)}
+                required
+              />
+            </label>
+          </>
+        ) : (
+          <>
+            <label>
+              Product
+              <select
+                value={product}
+                disabled={busy || !!pendingManual}
+                onChange={(e) => {
+                  const nextProd = e.target.value;
+                  setProduct(nextProd);
+                  const found = products.find((p) => p.product === nextProd);
+                  if (found) setMultiplier(found.minimum_multiplier);
+                }}
+              >
+                {products.map((p) => (
+                  <option key={p.product} value={p.product}>
+                    {p.product}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label>
+              New app name
+              <input
+                value={newName}
+                disabled={busy || !!pendingManual}
+                placeholder="My Crew"
+                onChange={(e) => setNewName(e.target.value)}
+                required
+              />
+            </label>
+            <label>
+              Size
+              <select
+                value={multiplier}
+                disabled={busy || !!pendingManual}
+                onChange={(e) => setMultiplier(Number(e.target.value))}
+              >
+                {[1, 2, 3, 4, 5, 6, 7, 8].map((m) => (
+                  <option key={m} value={m}>
+                    {m}× ({m * 2} GiB disk)
+                  </option>
+                ))}
+              </select>
+            </label>
+          </>
+        )}
+        {pendingManual && (
+          <div>
+            <p>
+              This archive is larger than 90 MiB. Upload it from your terminal
+              using the signed command below, then click Continue import:
+            </p>
+            <pre style={{ overflowX: "auto", fontSize: "0.8rem" }}>
+              <code>{pendingManual.curl}</code>
+            </pre>
+          </div>
+        )}
+        {status && <p role="status">{status}</p>}
+        {error && <p role="alert">{error}</p>}
+        <div className="backup-actions">
+          <button
+            type="button"
+            className="secondary"
+            disabled={busy}
+            onClick={() => dialog.current?.close()}
+          >
+            Cancel
+          </button>
+          {pendingManual ? (
+            <button
+              type="button"
+              className="primary"
+              disabled={busy}
+              onClick={async () => {
+                setBusy(true);
+                setError("");
+                try {
+                  await applyImport(pendingManual.backup);
+                } catch (e) {
+                  setError(message(e));
+                  setStatus("");
+                } finally {
+                  setBusy(false);
+                }
+              }}
+            >
+              Continue import
+            </button>
+          ) : (
+            <button type="submit" className="primary" disabled={!canSubmit}>
+              {busy ? "Importing…" : "Upload & import"}
+            </button>
+          )}
+        </div>
+      </form>
+    </dialog>
+  );
+}
+
 function RestoreDialog({
   backup,
   source,
@@ -589,6 +971,7 @@ export default function Backups({ initialApp = "" }: { initialApp?: string }) {
   const [selected, setSelected] = useState(initialApp);
   const [restore, setRestore] = useState<Backup | null>(null);
   const [deleting, setDeleting] = useState<Backup | null>(null);
+  const [importing, setImporting] = useState(false);
   const [busy, setBusy] = useState(false);
   const [feedback, setFeedback] = useState("");
   const [failure, setFailure] = useState("");
@@ -634,37 +1017,49 @@ export default function Backups({ initialApp = "" }: { initialApp?: string }) {
             Automatic copies kept for 7 days. Restore anytime or download a ZIP.
           </p>
         </div>
-        {data && app && (
+        {data && (app || (data.import_products?.length ?? 0) > 0) && (
           <div className="backups-header-controls">
-            <select
-              aria-label="App"
-              value={app.id}
-              onChange={(e) => {
-                setSelected(e.target.value);
-                setFailure("");
-                setFeedback("");
-              }}
-            >
-              {apps.map((a) => (
-                <option key={a.id} value={a.id}>
-                  {a.name} · {a.slug}
-                </option>
-              ))}
-            </select>
+            {app && (
+              <>
+                <select
+                  aria-label="App"
+                  value={app.id}
+                  onChange={(e) => {
+                    setSelected(e.target.value);
+                    setFailure("");
+                    setFeedback("");
+                  }}
+                >
+                  {apps.map((a) => (
+                    <option key={a.id} value={a.id}>
+                      {a.name} · {a.slug}
+                    </option>
+                  ))}
+                </select>
+                <button
+                  type="button"
+                  className="primary"
+                  disabled={
+                    busy ||
+                    !data.policies.some((p) => p.app === app.id) ||
+                    data.pricing.available_microcredits <= 0 ||
+                    data.jobs.some(
+                      (j) => j.app === app.id && j.state === "pending",
+                    )
+                  }
+                  onClick={() => void capture()}
+                >
+                  Back up now
+                </button>
+              </>
+            )}
             <button
               type="button"
-              className="primary"
-              disabled={
-                busy ||
-                !data.policies.some((p) => p.app === app.id) ||
-                data.pricing.available_microcredits <= 0 ||
-                data.jobs.some(
-                  (j) => j.app === app.id && j.state === "pending",
-                )
-              }
-              onClick={() => void capture()}
+              className="secondary"
+              disabled={busy}
+              onClick={() => setImporting(true)}
             >
-              Back up now
+              Import backup
             </button>
           </div>
         )}
@@ -830,6 +1225,19 @@ export default function Backups({ initialApp = "" }: { initialApp?: string }) {
           close={() => setRestore(null)}
           onQueued={() => {
             setFeedback("Restore queued.");
+            setFailure("");
+            void refresh();
+          }}
+        />
+      )}
+      {importing && data && (
+        <ImportBackupDialog
+          apps={apps}
+          products={data.import_products ?? []}
+          initialAppId={app?.id ?? ""}
+          close={() => setImporting(false)}
+          onImported={() => {
+            setFeedback("Import queued.");
             setFailure("");
             void refresh();
           }}

@@ -9,6 +9,11 @@ const BackupDownloadPrefix = "/api/drop/backups/"
 const MaxBackupBytes int64 = 5 << 30
 const MaxLegacyBackupProxyBytes int64 = MaxReleaseBytes
 
+// ExternalSourceAppID is the reserved wire-compatible source app identifier sent
+// to node agents when restoring an archive imported from outside Drop. It matches
+// appspec.AppIDPattern so existing node agents accept external imports cleanly.
+const ExternalSourceAppID = "d-external0000000"
+
 type BackupJob struct {
 	ID         string `json:"id" db:"id"`
 	Kind       string `json:"kind" db:"kind"`
@@ -45,11 +50,30 @@ type BackupPolicyInput struct {
 
 type BackupRestoreInput struct {
 	Backup string `json:"backup"`
-	// SameApp requires explicitly confirming the source app's slug. NewName provisions a fresh workspace.
-	SameApp string `json:"same_app,omitempty"`
-	NewName string `json:"new_name,omitempty"`
+	// SameApp requires explicitly confirming the target app's slug. NewName provisions a fresh workspace.
+	SameApp    string `json:"same_app,omitempty"`
+	TargetApp  string `json:"target_app,omitempty"`
+	NewName    string `json:"new_name,omitempty"`
+	Multiplier *int   `json:"multiplier,omitempty"`
 }
 
 type BackupDeleteInput struct {
 	Backup string `json:"backup"`
+}
+
+type BackupImportBeginInput struct {
+	Product    string `json:"product,omitempty"`
+	TargetApp  string `json:"target_app,omitempty"`
+	Name       string `json:"name,omitempty"`
+	Bytes      int64  `json:"bytes"`
+	SHA256     string `json:"sha256,omitempty"`
+	Multiplier *int   `json:"multiplier,omitempty"`
+}
+
+type BackupImportApplyInput struct {
+	Backup     string `json:"backup"`
+	SameApp    string `json:"same_app,omitempty"`
+	TargetApp  string `json:"target_app,omitempty"`
+	NewName    string `json:"new_name,omitempty"`
+	Multiplier *int   `json:"multiplier,omitempty"`
 }

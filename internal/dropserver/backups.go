@@ -40,6 +40,21 @@ type backupInfo struct {
 	Created int64  `db:"created" json:"created"`
 	SHA256  string `db:"sha256" json:"sha256,omitempty"`
 	Bytes   int64  `db:"bytes" json:"bytes"`
+	Product string `db:"product" json:"product,omitempty"`
+	Origin  string `db:"origin" json:"origin,omitempty"`
+}
+
+type backupRow struct {
+	ID         string `db:"id"`
+	App        string `db:"app"`
+	Name       string `db:"name"`
+	Release    string `db:"release_sha"`
+	Multiplier int    `db:"multiplier"`
+	State      string `db:"state"`
+	SHA256     string `db:"sha256"`
+	Bytes      int64  `db:"bytes"`
+	Product    string `db:"product"`
+	Origin     string `db:"origin"`
 }
 
 type backupPolicy struct {
@@ -71,9 +86,9 @@ func appMaxBackupBytes(a *core.Record) int64 {
 func backupList(c *Ctx, _ *dropapi.MeInput) (any, error) {
 	p := dbx.Params{"o": c.Auth.Id}
 	backups := []backupInfo{}
-	if err := c.App.DB().NewQuery(`SELECT b.id,b.app,b.name,b.state,b.created,b.sha256,b.bytes,COALESCE(m.ready_at,0) AS ready_at,
+	if err := c.App.DB().NewQuery(`SELECT b.id,b.app,b.name,b.state,b.created,b.sha256,b.bytes,b.product,b.origin,COALESCE(m.ready_at,0) AS ready_at,
       COALESCE(m.markup,0) AS markup, COALESCE(m.exchange,0) AS exchange, COALESCE(m.price,0) AS price
-      FROM drop_backups b LEFT JOIN drop_backup_meter m ON m.backup=b.id WHERE b.owner={:o} AND b.state!='expiring' ORDER BY b.created DESC,b.id DESC LIMIT 500`).Bind(p).All(&backups); err != nil {
+      FROM drop_backups b LEFT JOIN drop_backup_meter m ON m.backup=b.id WHERE b.owner={:o} AND b.state NOT IN ('expiring','uploading') ORDER BY b.created DESC,b.id DESC LIMIT 500`).Bind(p).All(&backups); err != nil {
 		return nil, err
 	}
 	for i := range backups {
@@ -97,9 +112,15 @@ func backupList(c *Ctx, _ *dropapi.MeInput) (any, error) {
 		ID       string `json:"id"`
 		Name     string `json:"name"`
 		Slug     string `json:"slug"`
+		Product  string `json:"product,omitempty"`
 		MaxBytes int64  `json:"max_bytes"`
 	}
+	type importProduct struct {
+		Product           string `json:"product"`
+		MinimumMultiplier int    `json:"minimum_multiplier"`
+	}
 	eligible := []eligibleApp{}
+	importProducts := []importProduct{}
 	if servicesOf(c.App).Backups != nil {
 		apps, err := c.App.FindRecordsByFilter("apps", "owner = {:o} && archived = false && deleting = false", "name", 500, 0, p)
 		if err != nil {
@@ -107,7 +128,26 @@ func backupList(c *Ctx, _ *dropapi.MeInput) (any, error) {
 		}
 		for _, a := range apps {
 			if backupSupported(c.App, a) == nil {
-				eligible = append(eligible, eligibleApp{ID: a.Id, Name: a.GetString("name"), Slug: a.GetString("slug"), MaxBytes: appMaxBackupBytes(a)})
+				prod := a.GetString("official_product")
+				if prod == "" {
+					if m, _, merr := appRuntimeManifest(c.App, a); merr == nil {
+						prod = m.App
+					}
+				}
+				eligible = append(eligible, eligibleApp{ID: a.Id, Name: a.GetString("name"), Slug: a.GetString("slug"), Product: prod, MaxBytes: appMaxBackupBytes(a)})
+			}
+		}
+		var activeReleases []struct {
+			Product string `db:"product"`
+			Digest  string `db:"sha256"`
+			Minimum int    `db:"minimum_multiplier"`
+		}
+		if err := c.App.DB().NewQuery(`SELECT product,sha256,minimum_multiplier FROM drop_official_releases
+			WHERE published > 0 AND archived = 0 ORDER BY product ASC`).All(&activeReleases); err == nil {
+			for _, rel := range activeReleases {
+				if m, merr := approvedManifest(c.App, rel.Digest); merr == nil && slices.Contains(m.Optional, "platform_backup_v1") {
+					importProducts = append(importProducts, importProduct{Product: rel.Product, MinimumMultiplier: max(1, rel.Minimum)})
+				}
 			}
 		}
 	}
@@ -119,7 +159,7 @@ func backupList(c *Ctx, _ *dropapi.MeInput) (any, error) {
 			return nil, err
 		}
 	}
-	return map[string]any{"pricing": pricing, "eligible_apps": eligible, "backups": backups, "policies": policies, "jobs": jobs}, nil
+	return map[string]any{"pricing": pricing, "eligible_apps": eligible, "import_products": importProducts, "backups": backups, "policies": policies, "jobs": jobs}, nil
 }
 
 func backupSupported(app core.App, a *core.Record) error {
@@ -234,9 +274,15 @@ func queueCapture(app core.App, a *core.Record) (map[string]string, error) {
 	if err := requireBackupFunds(app, a.GetString("owner")); err != nil {
 		return nil, err
 	}
+	product := a.GetString("official_product")
+	if product == "" {
+		if m, _, merr := appRuntimeManifest(app, a); merr == nil {
+			product = m.App
+		}
+	}
 	id := core.GenerateDefaultRandomId()
-	err := waitExec(app, `INSERT INTO drop_backups(id,owner,app,source_app,name,release_sha,multiplier,state,created)
-		VALUES({:b},{:o},{:a},{:s},{:n},{:r},{:m},'pending',unixepoch())`, dbx.Params{"b": id, "o": a.GetString("owner"), "a": a.Id, "s": a.GetString("nib_app_id"), "n": a.GetString("name"), "r": digest, "m": max(1, a.GetInt("memory_mib")/256)})
+	err := waitExec(app, `INSERT INTO drop_backups(id,owner,app,source_app,name,release_sha,multiplier,state,created,product,origin)
+		VALUES({:b},{:o},{:a},{:s},{:n},{:r},{:m},'pending',unixepoch(),{:p},'capture')`, dbx.Params{"b": id, "o": a.GetString("owner"), "a": a.Id, "s": a.GetString("nib_app_id"), "n": a.GetString("name"), "r": digest, "m": max(1, a.GetInt("memory_mib")/256), "p": product})
 	if err != nil {
 		return nil, err
 	}
@@ -272,48 +318,94 @@ func backupRestore(c *Ctx, in *dropapi.BackupRestoreInput) (any, error) {
 	if (in.SameApp == "") == (in.NewName == "") {
 		return nil, Invalid("backup", "Provide the original slug for replacement or the name for a new app.")
 	}
-	var b struct {
-		App        string `db:"app"`
-		Release    string `db:"release_sha"`
-		Multiplier int    `db:"multiplier"`
-	}
-	err := c.App.DB().NewQuery("SELECT app,release_sha,multiplier FROM drop_backups WHERE id={:b} AND owner={:o} AND state='ready' AND created > unixepoch()-604800").Bind(dbx.Params{"b": in.Backup, "o": c.Auth.Id}).One(&b)
+	var b backupRow
+	err := c.App.DB().NewQuery(`SELECT id,app,name,release_sha,multiplier,state,sha256,bytes,product,origin
+		FROM drop_backups WHERE id={:b} AND owner={:o} AND state='ready' AND created > unixepoch()-604800`).
+		Bind(dbx.Params{"b": in.Backup, "o": c.Auth.Id}).One(&b)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, NotFound("Backup")
 	}
 	if err != nil {
 		return nil, err
 	}
-	target := b.App
-	if in.NewName != "" {
-		product := "crew"
-		if src, serr := c.App.FindRecordById("apps", b.App); serr == nil && src.GetString("official_product") != "" {
-			product = src.GetString("official_product")
-		} else if m, merr := approvedManifest(c.App, b.Release); merr == nil && m.App != "" {
-			product = m.App
+	return applyBackupRestore(c, b, in.SameApp, in.TargetApp, in.NewName, in.Multiplier)
+}
+
+func resolveBackupProduct(app core.App, b backupRow) string {
+	if b.Product != "" {
+		return b.Product
+	}
+	if b.App != "" {
+		if src, err := app.FindRecordById("apps", b.App); err == nil {
+			if p := src.GetString("official_product"); p != "" {
+				return p
+			}
+			if m, _, err := appRuntimeManifest(app, src); err == nil && m.App != "" {
+				return m.App
+			}
 		}
-		out, err := catalogInstall(c, &dropapi.CatalogInstall{Product: product, SHA256: b.Release, Name: in.NewName, Multiplier: &b.Multiplier, AllowArchived: true})
+	}
+	if b.Release != "" {
+		if m, err := approvedManifest(app, b.Release); err == nil && m.App != "" {
+			return m.App
+		}
+	}
+	return "crew"
+}
+
+func applyBackupRestore(c *Ctx, b backupRow, sameApp, targetApp, newName string, multiplier *int) (any, error) {
+	product := resolveBackupProduct(c.App, b)
+	target := b.App
+	if newName != "" {
+		mult := max(1, b.Multiplier)
+		if multiplier != nil {
+			mult = *multiplier
+		}
+		install := &dropapi.CatalogInstall{Product: product, Name: newName, Multiplier: &mult}
+		if b.Origin != "external" && b.Release != "" {
+			// Prefer the latest active release for forward-compatible restores, falling
+			// back to the captured release if no current release is active.
+			if _, err := selectedCatalogRelease(c.App, &dropapi.CatalogInstall{Product: product}); err != nil {
+				install.SHA256 = b.Release
+				install.AllowArchived = true
+			}
+		}
+		out, err := catalogInstall(c, install)
 		if err != nil {
 			return nil, err
 		}
 		target = out.(dropapi.AppResult).App.ID
+	} else if targetApp != "" {
+		target = targetApp
+	} else if target == "" && sameApp != "" {
+		target = sameApp
 	}
 	a, err := c.LoadOwned("apps", target, "owner", "App")
 	if err != nil {
 		return nil, err
 	}
-	if in.SameApp != "" && a.GetString("slug") != in.SameApp {
-		return nil, Invalid("same_app", "Enter the original app slug to confirm replacement.")
+	if sameApp != "" && a.GetString("slug") != sameApp {
+		return nil, Invalid("same_app", "Enter the target app slug to confirm replacement.")
 	}
 	if err = backupSupported(c.App, a); err != nil {
 		return nil, err
 	}
-	_, currentDigest, merr := appRuntimeManifest(c.App, a)
-	if merr != nil || currentDigest != b.Release {
+	m, currentDigest, merr := appRuntimeManifest(c.App, a)
+	if merr != nil {
+		return nil, Conflict("backup_release_mismatch", "Restore into an app with a compatible product release.")
+	}
+	targetProduct := a.GetString("official_product")
+	if targetProduct == "" {
+		targetProduct = m.App
+	}
+	if targetProduct != "" && product != "" && targetProduct != product {
+		return nil, Conflict("backup_release_mismatch", "This backup belongs to a different product and cannot be restored into this app.")
+	}
+	if targetProduct == "" && b.Release != "" && currentDigest != b.Release {
 		return nil, Conflict("backup_release_mismatch", "Restore into a new app with the matching release.")
 	}
-	c.Event(Event{App: a.Id, Detail: map[string]any{"backup": in.Backup}})
-	return queueBackupJob(c.App, a, in.Backup, "restore")
+	c.Event(Event{App: a.Id, Detail: map[string]any{"backup": b.ID, "origin": b.Origin}})
+	return queueBackupJob(c.App, a, b.ID, "restore")
 }
 
 func backupDelete(c *Ctx, in *dropapi.BackupDeleteInput) (any, error) {
@@ -351,7 +443,7 @@ func backupDelete(c *Ctx, in *dropapi.BackupDeleteInput) (any, error) {
 			return nil, err
 		}
 	}
-	r, err := c.App.DB().NewQuery("UPDATE drop_backups SET state='expiring' WHERE id={:b} AND owner={:o} AND state IN ('ready','failed')").Bind(p).Execute()
+	r, err := c.App.DB().NewQuery("UPDATE drop_backups SET state='expiring' WHERE id={:b} AND owner={:o} AND state IN ('uploading','ready','failed')").Bind(p).Execute()
 	if err != nil {
 		return nil, err
 	}

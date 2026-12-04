@@ -131,7 +131,7 @@ func (a *Agent) runJob(ctx context.Context, j dropapi.AgentJob) {
 		}
 		a.runBackupCapture(ctx, j)
 	case "backup_restore":
-		if !backupIDPattern.MatchString(j.BackupID) || !appspec.AppIDPattern.MatchString(j.SourceApp) || j.Bytes < 1 || j.Bytes > dropapi.MaxBackupBytes || !appspec.SHA256Pattern.MatchString(j.SHA256) {
+		if !backupIDPattern.MatchString(j.BackupID) || (j.SourceApp != "external" && !appspec.AppIDPattern.MatchString(j.SourceApp)) || j.Bytes < 1 || j.Bytes > dropapi.MaxBackupBytes || !appspec.SHA256Pattern.MatchString(j.SHA256) {
 			return
 		}
 		a.runBackupRestore(ctx, j)

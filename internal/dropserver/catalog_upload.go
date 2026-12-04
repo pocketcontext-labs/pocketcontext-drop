@@ -31,7 +31,7 @@ func loadCandidateLink(app core.App, hash string) (candidateLink, error) {
 func (u *uploader) candidateOrProbe(re *core.RequestEvent, hash string) error {
 	link, err := loadCandidateLink(re.App, hash)
 	if errors.Is(err, sql.ErrNoRows) {
-		return writeError(re, uploadLinkInvalid())
+		return u.backupImportUpload(re, hash)
 	}
 	if err != nil {
 		return writeError(re, err)

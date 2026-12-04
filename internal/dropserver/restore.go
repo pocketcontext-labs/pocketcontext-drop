@@ -23,7 +23,10 @@ func InvalidateNodeTokens(app core.App) error {
 		if err := waitExec(tx, "UPDATE drop_backup_jobs SET state='failed' WHERE state='pending'", nil); err != nil {
 			return err
 		}
-		if err := waitExec(tx, "UPDATE drop_backups SET state='failed' WHERE state='pending'", nil); err != nil {
+		if err := waitExec(tx, "UPDATE drop_backups SET state='failed' WHERE state IN ('pending','uploading')", nil); err != nil {
+			return err
+		}
+		if err := waitExec(tx, "DELETE FROM drop_backup_import_links", nil); err != nil {
 			return err
 		}
 		if err := waitExec(tx, "DELETE FROM drop_backup_policies", nil); err != nil {
