@@ -437,9 +437,6 @@ function ImportBackupDialog({
   const [slugConfirm, setSlugConfirm] = useState("");
   const [product, setProduct] = useState(products[0]?.product || "crew");
   const [newName, setNewName] = useState("");
-  const [multiplier, setMultiplier] = useState(
-    products[0]?.minimum_multiplier || 2,
-  );
   const [file, setFile] = useState<File | null>(null);
   const [busy, setBusy] = useState(false);
   const [status, setStatus] = useState("");
@@ -454,6 +451,15 @@ function ImportBackupDialog({
   }, []);
 
   const selectedApp = apps.find((a) => a.id === targetAppId) || apps[0];
+  const minMultiplier =
+    products.find((p) => p.product === product)?.minimum_multiplier || 2;
+  const effectiveMultiplier = Math.min(
+    8,
+    Math.max(
+      minMultiplier,
+      file ? Math.ceil((file.size * 2) / (2 * 1024 * 1024 * 1024)) : 1,
+    ),
+  );
 
   async function applyImport(backupId: string) {
     setStatus("Starting restore…");
@@ -467,7 +473,7 @@ function ImportBackupDialog({
         : {
             backup: backupId,
             new_name: newName.trim(),
-            multiplier,
+            multiplier: effectiveMultiplier,
           };
     await op("backup.import_apply", applyInput, crypto.randomUUID());
     onImported();
@@ -498,7 +504,7 @@ function ImportBackupDialog({
               product,
               name: newName.trim(),
               bytes: file.size,
-              multiplier,
+              multiplier: effectiveMultiplier,
               ...(sha256 ? { sha256 } : {}),
             };
       const began = await op<ImportBeginResult>(
@@ -670,12 +676,7 @@ function ImportBackupDialog({
               <select
                 value={product}
                 disabled={busy || !!pendingManual}
-                onChange={(e) => {
-                  const nextProd = e.target.value;
-                  setProduct(nextProd);
-                  const found = products.find((p) => p.product === nextProd);
-                  if (found) setMultiplier(found.minimum_multiplier);
-                }}
+                onChange={(e) => setProduct(e.target.value)}
               >
                 {products.map((p) => (
                   <option key={p.product} value={p.product}>
@@ -693,20 +694,6 @@ function ImportBackupDialog({
                 onChange={(e) => setNewName(e.target.value)}
                 required
               />
-            </label>
-            <label>
-              Size
-              <select
-                value={multiplier}
-                disabled={busy || !!pendingManual}
-                onChange={(e) => setMultiplier(Number(e.target.value))}
-              >
-                {[1, 2, 3, 4, 5, 6, 7, 8].map((m) => (
-                  <option key={m} value={m}>
-                    {m}× ({m * 2} GiB disk)
-                  </option>
-                ))}
-              </select>
             </label>
           </>
         )}
