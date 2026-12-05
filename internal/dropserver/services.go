@@ -12,6 +12,7 @@ import (
 	"github.com/pocketcontext-labs/pocketcontext-drop/internal/dnsx"
 	"github.com/pocketcontext-labs/pocketcontext-drop/internal/dropapi"
 	"github.com/pocketcontext-labs/pocketcontext-drop/internal/guestlogin"
+	"github.com/pocketcontext-labs/pocketcontext-drop/internal/polarx"
 	"github.com/pocketcontext-labs/pocketcontext-drop/internal/replica"
 )
 
@@ -70,6 +71,20 @@ type Services struct {
 	// NewDNS builds the zone provider from a stored dns credential
 	// (dnsx.NewCloudflareToken when nil; tests supply a fake).
 	NewDNS func(zoneID, token string) (dnsx.Provider, error)
+	// Polar configures Polar.sh checkout and webhook handling (POLAR_*); nil
+	// disables Polar billing and keeps simulated credits.buy available.
+	Polar       *polarx.Config
+	PolarClient polarx.Client
+}
+
+func (s Services) polarClient() polarx.Client {
+	if s.PolarClient != nil {
+		return s.PolarClient
+	}
+	if s.Polar != nil {
+		return polarx.NewHTTPClient(s.Polar)
+	}
+	return nil
 }
 
 // metering reports whether the usage collector runs on this server.

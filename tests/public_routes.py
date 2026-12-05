@@ -136,6 +136,8 @@ def main():
                 ('POST', '/mcp', HOSTED_DOMAIN, (401,)),
                 ('POST', '/api/drop/op', HOSTED_DOMAIN, (401,)),
                 ('GET', '/api/drop/me', HOSTED_DOMAIN, (401,)),
+                ('POST', '/api/billing/checkout', HOSTED_DOMAIN, (401,)),
+                ('POST', '/api/webhooks/polar', HOSTED_DOMAIN, (503,)),
             ):
                 status, _ = request(port, method, path, host=host)
                 if status not in expected:

@@ -1034,7 +1034,13 @@ button.connect-address { width: 100%; min-height: 48px; text-align: start; paddi
 .credit-stat { display: grid; gap: 4px; align-content: start; padding: 14px 16px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--bg); }
 .credit-stat-label { font-size: 13px; color: var(--muted); }
 .credit-stat strong { font-size: clamp(20px, 3vw, 26px); font-variant-numeric: tabular-nums; line-height: 1.2; }
+.credit-buy-section { margin: 4px 0 12px; }
 .credit-buy-bar { display: flex; align-items: center; flex-wrap: wrap; gap: 10px 14px; margin: 4px 0 8px; }
+.credit-legal-note { margin: 4px 0 0; font-size: 13px; }
+.credit-orders { margin-top: 20px; }
+.credit-withdraw-confirm { margin: 10px 0 14px; border-color: var(--danger); }
+.credit-withdraw-confirm h4 { margin: 0 0 8px; }
+.credit-withdraw-confirm p { margin: 0 0 8px; }
 .credit-note { margin: 0 0 14px; padding: 10px 14px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--bg); }
 .credit-note-alert, .credit-banner-alert { border-color: var(--danger); }
 .credit-banner { margin-bottom: 14px; padding: 10px 16px; font-size: 14px; }

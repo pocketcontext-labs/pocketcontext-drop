@@ -8,10 +8,35 @@ import {
   formatEuro,
   formatSignedCredits,
 } from "./creditRunway";
-import { op } from "./dropApi";
+import { createBillingCheckout, op } from "./dropApi";
 import { message } from "./errors";
+import { browserNavigation } from "./routes";
 
 interface Account { id: string; email: string; balance: number; blocked?: boolean; purchases: number; s3_30d?: number }
+interface BillingPack { pack: string; amount_cents: number; credits: number }
+interface BillingOrder {
+  order_id: string;
+  amount_cents: number;
+  net_amount_cents: number;
+  tax_amount_cents: number;
+  total_amount_cents: number;
+  refunded_cents: number;
+  remaining_microcredits: number;
+  refundable_cents: number;
+  withdrawable: boolean;
+  withdrawal_deadline: number;
+  withdrawal_status?: string;
+  withdrawal_requested_at?: number;
+  expires_at: number;
+  created: number;
+}
+interface WithdrawalReceipt {
+  order_id: string;
+  refund_id: string;
+  refunded_cents: number;
+  withdrawn_at: number;
+  confirmation_email_sent: boolean;
+}
 interface Ledger {
   account: string;
   state: {
@@ -23,10 +48,14 @@ interface Ledger {
     active_rate?: number;
     live_s3_today?: number;
     live_s3_updated?: number;
+    next_expiry_at?: number;
+    next_expiry_microcredits?: number;
     blocked?: boolean;
     paid?: boolean;
   };
   settings: { pack: number; euro_micros_per_credit: number; overdraft_limit?: number };
+  billing?: { provider: string; environment: string; packs: BillingPack[] };
+  orders?: BillingOrder[];
   has_more: boolean;
   entries: { id: number; kind: string; delta: number; app: string; created: number }[];
   apps: { id: string; name: string; awake?: boolean; rate: number; tier_rate?: number; compute: number; s3: number; live_s3?: number; backup_storage?: number }[];
@@ -36,6 +65,8 @@ const entryLabel = (kind: string) => ({
   s3: "S3 & egress",
   backup_storage: "Backup storage",
   purchase: "Purchase",
+  refund: "Refund",
+  expiry: "Expired credits",
   adjustment: "Adjustment",
 }[kind] ?? kind);
 
@@ -46,6 +77,34 @@ const formatEntryTime = (unix: number) =>
     hour: "2-digit",
     minute: "2-digit",
   });
+
+const formatValidThroughDate = (expiresUnix: number) =>
+  new Date(Math.max(0, expiresUnix - 1) * 1000).toLocaleDateString(undefined, {
+    year: "numeric",
+    month: "short",
+    day: "numeric",
+    timeZone: "UTC",
+  });
+
+const euroCentsFormat = new Intl.NumberFormat(undefined, { style: "currency", currency: "EUR" });
+const formatCents = (cents: number) => euroCentsFormat.format(cents / 100);
+
+function orderStatusLabel(o: BillingOrder): string {
+  switch (o.withdrawal_status) {
+    case "refunded": return "Refunded";
+    case "partially_refunded": return "Partially refunded";
+    case "requested": return "Withdrawal submitted";
+    default:
+      if (o.remaining_microcredits <= 0) return "Fully used";
+      return "Paid";
+  }
+}
+
+function checkoutIdFromHash(hash: string): string {
+  const idx = hash.indexOf("?");
+  if (idx < 0) return "";
+  return (new URLSearchParams(hash.slice(idx + 1)).get("checkout_id") || "").trim();
+}
 
 export default function Credits({ admin, onPurchase }: { admin: boolean; onPurchase?: () => void }) {
   const [page, setPage] = useState<{ accounts: Account[]; has_more: boolean; offset: number; query: string; sort: string } | null>(null);
@@ -63,13 +122,36 @@ export default function Credits({ admin, onPurchase }: { admin: boolean; onPurch
   const [kind, setKind] = useState("");
   const [historyLoading, setHistoryLoading] = useState(true);
   const [error, setError] = useState("");
+  const [checkoutNotice, setCheckoutNotice] = useState("");
+  const [withdrawalOrder, setWithdrawalOrder] = useState<BillingOrder | null>(null);
+  const [withdrawalReceipt, setWithdrawalReceipt] = useState<WithdrawalReceipt | null>(null);
+  const [portalBusy, setPortalBusy] = useState(false);
   const [delta, setDelta] = useState("");
   const [busy, setBusy] = useState(false);
+  const [buyingPack, setBuyingPack] = useState("");
   const [version, setVersion] = useState(0);
   const pending = useRef<{ intent: string; key: string } | null>(null);
   const refresh = useCallback(() => setVersion(v => v + 1), []);
   const supportsHistoryFilters = useRef<boolean | undefined>(undefined);
   const pageSize = 25;
+  useEffect(() => {
+    if (admin) return;
+    const checkoutId = checkoutIdFromHash(window.location.hash);
+    if (!checkoutId) return;
+    setCheckoutNotice("Payment received — updating your credit balance…");
+    const t1 = window.setTimeout(() => {
+      window.dispatchEvent(new Event("drop-credits-changed"));
+      refresh();
+      onPurchase?.();
+    }, 1500);
+    const t2 = window.setTimeout(() => {
+      window.dispatchEvent(new Event("drop-credits-changed"));
+      refresh();
+      onPurchase?.();
+      setCheckoutNotice("");
+    }, 5000);
+    return () => { window.clearTimeout(t1); window.clearTimeout(t2); };
+  }, [admin, onPurchase, refresh]);
   useEffect(() => {
     if (!admin) return;
     let active = true;
@@ -132,6 +214,58 @@ export default function Credits({ admin, onPurchase }: { admin: boolean; onPurch
     finally { setBusy(false); }
   }
 
+  async function startPolarCheckout(pack: string) {
+    if (!data || busy) return;
+    setBusy(true);
+    setBuyingPack(pack);
+    setError("");
+    try {
+      const checkout = await createBillingCheckout(pack);
+      browserNavigation.assign(checkout.checkout_url);
+    } catch (e) {
+      setError(message(e));
+      setBusy(false);
+      setBuyingPack("");
+    }
+  }
+
+  async function openBillingPortal() {
+    if (portalBusy || busy) return;
+    setPortalBusy(true);
+    setError("");
+    try {
+      const res = await op<{ portal_url: string }>("billing.portal", {});
+      browserNavigation.assign(res.portal_url);
+    } catch (e) {
+      setError(message(e));
+      setPortalBusy(false);
+    }
+  }
+
+  async function confirmWithdrawal() {
+    if (!withdrawalOrder || busy) return;
+    setBusy(true);
+    setError("");
+    try {
+      const receipt = await op<WithdrawalReceipt>("billing.withdraw", {
+        order_id: withdrawalOrder.order_id,
+        confirm: true,
+      });
+      setWithdrawalReceipt(receipt);
+      setWithdrawalOrder(null);
+      window.dispatchEvent(new Event("drop-credits-changed"));
+      refresh();
+      window.setTimeout(() => {
+        window.dispatchEvent(new Event("drop-credits-changed"));
+        refresh();
+      }, 2000);
+    } catch (e) {
+      setError(message(e));
+    } finally {
+      setBusy(false);
+    }
+  }
+
   const euroMicros = data?.settings.euro_micros_per_credit ?? 0;
   const euro = (micro: number) => formatEuro(micro, euroMicros);
   const overdraftLimit = data?.state.overdraft_limit ?? data?.settings.overdraft_limit ?? 0;
@@ -153,6 +287,15 @@ export default function Credits({ admin, onPurchase }: { admin: boolean; onPurch
   return <section className="panel wide credits-page">
     <h2>Credits</h2>
     {error && <p role="alert">{error}</p>}
+    {checkoutNotice && <p className="credit-note" role="status">{checkoutNotice}</p>}
+    {withdrawalReceipt && (
+      <div className="credit-note" role="status">
+        <strong>Withdrawal confirmed (§ 356a BGB)</strong> — Order <code>{withdrawalReceipt.order_id}</code> ({formatCents(withdrawalReceipt.refunded_cents)} refund submitted, ref <code>{withdrawalReceipt.refund_id}</code>) on {new Date(withdrawalReceipt.withdrawn_at * 1000).toLocaleString()}.
+        {withdrawalReceipt.confirmation_email_sent
+          ? " A confirmation email has been sent to your account address."
+          : " Your credit balance will update automatically once Polar completes the refund."}
+      </div>
+    )}
     {admin && <fieldset className="credit-account-picker">
       <legend>Account</legend>
       <div className="row">
@@ -203,6 +346,11 @@ export default function Credits({ admin, onPurchase }: { admin: boolean; onPurch
               Try apps, S3 files, backups, and restores up to −{euro(overdraftLimit * 1_000_000)} before buying credits.
             </span>
           )}
+          {(data.state.next_expiry_at ?? 0) > 0 && (data.state.next_expiry_microcredits ?? 0) > 0 && (
+            <span className="quiet" title={`Valid through ${formatValidThroughDate(data.state.next_expiry_at!)} UTC (§ 195, § 199 BGB)`}>
+              {formatCredits(data.state.next_expiry_microcredits!)} credits valid through {formatValidThroughDate(data.state.next_expiry_at!)}
+            </span>
+          )}
         </div>
         <div className="credit-stat">
           <span className="credit-stat-label">Estimated time left <HelpTip topic="days left">Estimated from your available credits (including the negative balance allowance) divided by your recent daily running costs, or by active app rates if no costs have posted yet. Sleeping apps use zero compute credits.</HelpTip></span>
@@ -234,12 +382,106 @@ export default function Credits({ admin, onPurchase }: { admin: boolean; onPurch
           <label className="credit-adjustment">Adjustment in credits <input type="number" step="0.000001" value={delta} onChange={e => setDelta(e.target.value)} /></label>
           <button className="primary" disabled={busy || !Number(delta)} onClick={() => void submit()}>Apply adjustment</button>
         </div>
+      ) : data.billing?.provider === "polar" && data.billing.packs.length > 0 ? (
+        <div className="credit-buy-section">
+          <div className="credit-buy-bar">
+            {data.billing.packs.map((p, index) => (
+              <button
+                key={p.pack}
+                className={index === 0 ? "primary" : "secondary"}
+                disabled={busy || portalBusy}
+                onClick={() => void startPolarCheckout(p.pack)}
+              >
+                {buyingPack === p.pack
+                  ? "Redirecting…"
+                  : `Buy ${p.credits} credits (${euro(p.credits * 1_000_000)})`}
+              </button>
+            ))}
+            {(data.orders?.length ?? 0) > 0 && (
+              <button
+                className="secondary"
+                disabled={busy || portalBusy}
+                onClick={() => void openBillingPortal()}
+              >
+                {portalBusy ? "Opening portal…" : "Invoices & receipts"}
+              </button>
+            )}
+          </div>
+          <p className="quiet credit-legal-note">
+            {data.billing.environment === "sandbox" ? "Polar Sandbox checkout (Merchant of Record)." : "Checkout via Polar (Merchant of Record)."}{" "}
+            Purchased credits remain valid through Dec 31 of the 3rd calendar year after purchase (§ 195 BGB). Consumers have a 14-day statutory right of withdrawal for unused credits (§ 355 BGB).
+          </p>
+        </div>
       ) : (
         <div className="credit-buy-bar">
           <button className="primary" disabled={busy} onClick={() => void submit()}>
             Buy {data.settings.pack} credits ({euro(data.settings.pack * 1_000_000)})
           </button>
           <span className="quiet">Simulated purchase · no payment collected.</span>
+        </div>
+      )}
+
+      {(data.orders?.length ?? 0) > 0 && (
+        <div className="credit-orders">
+          <h3>Purchases &amp; statutory withdrawal</h3>
+          {withdrawalOrder && !admin && (
+            <div className="credit-note credit-withdraw-confirm" role="region" aria-label="Confirm contract withdrawal">
+              <h4>Confirm contract withdrawal (§ 356a BGB)</h4>
+              <p>
+                Order <code>{withdrawalOrder.order_id}</code> (purchased {formatEntryTime(withdrawalOrder.created)}):
+                {" "}refund of <strong>{formatCents(withdrawalOrder.refundable_cents)}</strong> for unused credits
+                {withdrawalOrder.refundable_cents < withdrawalOrder.amount_cents
+                  ? ` (proportional deduction for already-used compute/storage under § 357a Abs. 2 BGB from the ${formatCents(withdrawalOrder.amount_cents)} pack).`
+                  : "."}
+              </p>
+              <p className="quiet">
+                No reason is required. An immediate confirmation will be sent by email upon submission (§ 356a Abs. 4 BGB), and Polar will refund your original payment method.
+              </p>
+              <div className="row">
+                <button className="danger" disabled={busy} onClick={() => void confirmWithdrawal()}>
+                  {busy ? "Submitting withdrawal…" : "Confirm withdrawal"}
+                </button>
+                <button className="secondary" disabled={busy} onClick={() => setWithdrawalOrder(null)}>
+                  Keep purchase
+                </button>
+              </div>
+            </div>
+          )}
+          <div className="credit-table credit-orders-table"><table><thead><tr>
+            <th>Date</th>
+            <th>Order</th>
+            <th>Paid</th>
+            <th>Unused</th>
+            <th>Valid through</th>
+            <th>Status</th>
+          </tr></thead><tbody>
+            {data.orders!.map(o => (
+              <tr key={o.order_id}>
+                <td data-label="Date" title={new Date(o.created * 1000).toLocaleString()}>{formatEntryTime(o.created)}</td>
+                <td data-label="Order"><code title={o.order_id}>{o.order_id.slice(0, 8)}…</code></td>
+                <td data-label="Paid" title={o.tax_amount_cents > 0 ? `Net ${formatCents(o.net_amount_cents)} + VAT ${formatCents(o.tax_amount_cents)}` : undefined}>
+                  {formatCents(o.total_amount_cents || o.amount_cents)}
+                </td>
+                <td data-label="Unused">
+                  {formatCredits(o.remaining_microcredits)} <small>({formatCents(o.refundable_cents)})</small>
+                </td>
+                <td data-label="Valid through">{o.expires_at > 0 ? formatValidThroughDate(o.expires_at) : "—"}</td>
+                <td data-label="Status">
+                  {!admin && o.withdrawable ? (
+                    <button
+                      className="secondary"
+                      disabled={busy}
+                      onClick={() => { setError(""); setWithdrawalOrder(o); }}
+                    >
+                      Withdraw from contract
+                    </button>
+                  ) : (
+                    <span className="quiet">{orderStatusLabel(o)}</span>
+                  )}
+                </td>
+              </tr>
+            ))}
+          </tbody></table></div>
         </div>
       )}
 
@@ -292,7 +534,7 @@ export default function Credits({ admin, onPurchase }: { admin: boolean; onPurch
         }} /></label>
         <label>Entry type <select value={kind} onChange={e => {
           setHistoryLoading(true); setKind(e.target.value); setCursors([0]);
-        }}><option value="">All types</option><option value="compute">App runtime</option><option value="s3">S3 &amp; egress</option><option value="backup_storage">Backup storage</option><option value="purchase">Purchase</option><option value="adjustment">Adjustment</option></select></label>
+        }}><option value="">All types</option><option value="compute">App runtime</option><option value="s3">S3 &amp; egress</option><option value="backup_storage">Backup storage</option><option value="purchase">Purchase</option><option value="refund">Refund</option><option value="expiry">Expired credits</option><option value="adjustment">Adjustment</option></select></label>
       </div>
       {historyLoading ? <p role="status">Loading transactions…</p> : data.entries.length ? <div className="credit-table credit-history-table"><table><thead><tr><th>Time</th><th>App</th><th>Entry</th><th>Credits</th></tr></thead><tbody>{data.entries.map(e => {
         const appLabel = e.app ? (appNames.get(e.app) || "Deleted app") : "Account";

@@ -2801,6 +2801,76 @@
  },
  {
   "method": "DELETE",
+  "path": "/api/billing/checkout",
+  "allow": false
+ },
+ {
+  "method": "GET",
+  "path": "/api/billing/checkout",
+  "allow": false
+ },
+ {
+  "method": "HEAD",
+  "path": "/api/billing/checkout",
+  "allow": false
+ },
+ {
+  "method": "OPTIONS",
+  "path": "/api/billing/checkout",
+  "allow": false
+ },
+ {
+  "method": "PATCH",
+  "path": "/api/billing/checkout",
+  "allow": false
+ },
+ {
+  "method": "POST",
+  "path": "/api/billing/checkout",
+  "allow": true
+ },
+ {
+  "method": "PUT",
+  "path": "/api/billing/checkout",
+  "allow": false
+ },
+ {
+  "method": "DELETE",
+  "path": "/api/webhooks/polar",
+  "allow": false
+ },
+ {
+  "method": "GET",
+  "path": "/api/webhooks/polar",
+  "allow": false
+ },
+ {
+  "method": "HEAD",
+  "path": "/api/webhooks/polar",
+  "allow": false
+ },
+ {
+  "method": "OPTIONS",
+  "path": "/api/webhooks/polar",
+  "allow": false
+ },
+ {
+  "method": "PATCH",
+  "path": "/api/webhooks/polar",
+  "allow": false
+ },
+ {
+  "method": "POST",
+  "path": "/api/webhooks/polar",
+  "allow": true
+ },
+ {
+  "method": "PUT",
+  "path": "/api/webhooks/polar",
+  "allow": false
+ },
+ {
+  "method": "DELETE",
   "path": "/api/drop/upload/AbCdEfGhIjKlMnOpQrStUvWxYz012345",
   "allow": false
  },

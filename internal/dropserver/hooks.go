@@ -39,6 +39,7 @@ func Hooks() appserver.Hooks {
 				registerAgentRoutes(e)
 				registerBackupRoutes(e)
 				registerGuestIdentityRoutes(e)
+				registerBillingRoutes(e)
 				return e.Next()
 			})
 			return nil
@@ -71,6 +72,7 @@ func Hooks() appserver.Hooks {
 			workers.Go(func() { runDNSSync(ctx, app) })
 			workers.Go(func() { runPlatformCredentialRetry(ctx, app) })
 			workers.Go(func() { runMoveTimeouts(ctx, app) })
+			workers.Go(func() { runCreditExpiry(ctx, app) })
 			runOpKeyPruning(ctx, app)
 			workers.Wait()
 		},

@@ -66,6 +66,11 @@ The service reads these variables from its environment (never from the project):
 | `DROP_REPLICA_SOCKET` | optional: the control socket of the Litestream process that replicates the control-plane database; turns on the [durability barrier](#durability-barrier) |
 | `DROP_REPLICA_TIMEOUT` | with `DROP_REPLICA_SOCKET`: the longest one wait for the replica, a duration from `1s` to `60s` (default `5s`) |
 | `DROP_CONTROL_LIVE_DB` | optional, with `DROP_REPLICA_SOCKET`: the database path Litestream follows; serve refuses to start when it is not the server's private working database |
+| `POLAR_ENVIRONMENT` | optional: `sandbox` (default when Polar is configured) or `production` |
+| `POLAR_API_BASE_URL` | optional: Polar API base URL (`https://sandbox-api.polar.sh/v1` for sandbox, `https://api.polar.sh/v1` for production) |
+| `POLAR_ACCESS_TOKEN` | with Polar billing: organization access token (`polar_oat_...`) used by `POST /api/billing/checkout` |
+| `POLAR_WEBHOOK_SECRET` | with Polar billing: Standard Webhooks signing secret (`whsec_...` / `polar_whs_...`) verifying `POST /api/webhooks/polar` |
+| `POLAR_PRODUCT_ID_5EUR` | with Polar billing: required Polar product ID for the €5 (500 cents) credit pack; `POLAR_PRODUCT_ID_15EUR` (€15) and `POLAR_PRODUCT_ID_50EUR` (€50) are optional |
 
 The `DROP_SMTP_*` variables are optional when the SMTP account is stored as the `smtp` [platform credential](#platform-credentials): with none of them set the server starts without SMTP and sends no email (never through a local `sendmail`) until one is stored; once any of them is set, core requires and checks them all as before. A stored credential takes precedence. Keep an environment password in a root-owned environment file read by the service manager. The environment settings change only the server's memory; they are never saved into the database.
 

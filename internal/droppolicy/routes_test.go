@@ -51,6 +51,7 @@ var routePaths = []string{
 	"/api/drop/agent/jobs", "/api/drop/agent/jobs/aaaaaaaaaaaaaaa/upload-url", "/api/drop/agent/jobs/aaaaaaaaaaaaaaa/download-url", "/api/drop/agent/jobs/aaaaaaaaaaaaaaa/result",
 	"/api/drop/agent/backup-jobs", "/api/drop/agent/backup-jobs/aaaaaaaaaaaaaaa/archive", "/api/drop/agent/backup-jobs/aaaaaaaaaaaaaaa/result", "/api/drop/backups/aaaaaaaaaaaaaaa/download",
 	"/api/drop/me", "/api/drop/op", "/api/drop/agent/desired", "/api/drop/agent/report",
+	"/api/billing/checkout", "/api/webhooks/polar",
 	"/api/drop/upload/AbCdEfGhIjKlMnOpQrStUvWxYz012345",
 	"/api/drop/upload/AbCdEfGhIjKlMnOpQrStUvWxYz01234", "/api/drop/upload/AbCdEfGhIjKlMnOpQrStUvWxYz0123456",
 	"/api/drop/upload/AbCdEfGhIjKlMnOpQrStUvWxYz01234-", "/api/drop/upload/", "/api/drop/upload",
@@ -160,6 +161,8 @@ var frozenAllowed = []string{
 	"POST /api/drop/op",
 	"GET /api/drop/agent/desired", "HEAD /api/drop/agent/desired",
 	"POST /api/drop/agent/report",
+	// Polar billing: authenticated checkout creation and HMAC-signed webhook delivery.
+	"POST /api/billing/checkout", "POST /api/webhooks/polar",
 	// The one anonymous write: a 32-character one-time upload token.
 	"PUT /api/drop/upload/AbCdEfGhIjKlMnOpQrStUvWxYz012345",
 	// Record reads the collection rules decide.

@@ -40,6 +40,8 @@ export const OPS = [
   "developer.upload_link",
   "developer.deploy",
   "credits.buy",
+  "billing.withdraw",
+  "billing.portal",
   "credits.adjust",
   "credits.configure",
   "me",
@@ -378,6 +380,39 @@ export class OpError extends Error {
     message: string,
   ) {
     super(message);
+  }
+}
+
+export interface BillingCheckout {
+  checkout_id: string;
+  checkout_url: string;
+  pack: string;
+  amount_cents: number;
+  currency: string;
+  environment: string;
+}
+
+/** Start a Polar hosted checkout session for a prepaid credit pack. */
+export async function createBillingCheckout(pack = "5eur"): Promise<BillingCheckout> {
+  try {
+    return await pb.send<BillingCheckout>("/api/billing/checkout", {
+      method: "POST",
+      body: { pack },
+    });
+  } catch (error) {
+    const e = error as {
+      status?: number;
+      response?: { code?: unknown; message?: unknown };
+    };
+    const message =
+      typeof e.response?.message === "string" && e.response.message
+        ? e.response.message
+        : "Something went wrong. Please retry.";
+    throw new OpError(
+      e.status ?? 0,
+      typeof e.response?.code === "string" ? e.response.code : "",
+      message,
+    );
   }
 }
 

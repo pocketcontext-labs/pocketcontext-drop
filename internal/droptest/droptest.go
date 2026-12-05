@@ -39,6 +39,7 @@ import (
 	"github.com/pocketcontext-labs/pocketcontext-drop/internal/appconfig"
 	"github.com/pocketcontext-labs/pocketcontext-drop/internal/awsx"
 	"github.com/pocketcontext-labs/pocketcontext-drop/internal/dropserver"
+	"github.com/pocketcontext-labs/pocketcontext-drop/internal/polarx"
 )
 
 // Domain is the synthetic hosted domain; OwnerEmail its OWNER_EMAIL;
@@ -82,6 +83,10 @@ type Options struct {
 	// Database starts the server from a copy of this database file (a
 	// Snapshot of another test server), as a restore from the replica does.
 	Database string
+
+	// Polar enables Polar billing on the test server with an optional fake client.
+	Polar       *polarx.Config
+	PolarClient polarx.Client
 }
 
 // UsageConfig is the synthetic metering configuration of Options.Usage.
@@ -106,8 +111,10 @@ type Hosted struct {
 	// Keys is the in-memory fake KMS of the platform credentials.
 	Keys *awsx.MemKeyService
 	// Usage is the in-memory usage store with Options.Usage.
-	Usage  *awsx.MemUsageStore
-	mail   chan Mail
+	Usage *awsx.MemUsageStore
+	// PolarClient is the fake Polar client when Options.Polar is set without a custom PolarClient.
+	PolarClient *polarx.FakeClient
+	mail        chan Mail
 	client atomic.Int64
 }
 
@@ -281,6 +288,15 @@ func NewHosted(t *testing.T, opts Options) *Hosted {
 	if opts.Usage {
 		h.Usage = awsx.NewMemUsageStore()
 		services.Usage, services.UsageConfig = h.Usage, UsageConfig
+	}
+	if opts.Polar != nil {
+		services.Polar = opts.Polar
+		if opts.PolarClient != nil {
+			services.PolarClient = opts.PolarClient
+		} else {
+			h.PolarClient = polarx.NewFakeClient()
+			services.PolarClient = h.PolarClient
+		}
 	}
 	dropserver.SetServices(app, services)
 	// A late priority captures the email after core rendered the code email;

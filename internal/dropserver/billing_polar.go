@@ -1,0 +1,950 @@
+package dropserver
+
+import (
+	"bytes"
+	"context"
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"net/mail"
+	"net/url"
+	"strconv"
+	"strings"
+	"time"
+
+	"ganigeorgiev.com/pocketbase/dbx"
+	"ganigeorgiev.com/pocketbase/pocketbase/core"
+	"ganigeorgiev.com/pocketbase/pocketbase/tools/mailer"
+	"golang.org/x/time/rate"
+
+	"github.com/pocketcontext-labs/pocketcontext-drop/internal/dropapi"
+	"github.com/pocketcontext-labs/pocketcontext-drop/internal/polarx"
+)
+
+const (
+	maxCheckoutRequestBytes    = 4 << 10
+	maxPolarWebhookBytes       = 1 << 20
+	statutoryWithdrawalSeconds = 14 * 86400
+)
+
+func init() {
+	register("billing.withdraw", billingWithdraw)
+	register("billing.portal", billingPortal)
+}
+
+type polarCheckoutInput struct {
+	Pack       string `json:"pack"`
+	SuccessURL string `json:"success_url,omitempty"`
+}
+
+func registerBillingRoutes(e *core.ServeEvent) {
+	checkoutLimiter := newClientLimiter(rate.Every(2*time.Second), 10)
+	webhookLimiter := newClientLimiter(rate.Every(100*time.Millisecond), 60)
+
+	e.Router.POST(dropapi.BillingCheckoutRoute, func(re *core.RequestEvent) error {
+		return handleBillingCheckout(re, checkoutLimiter)
+	})
+	e.Router.POST(dropapi.PolarWebhookRoute, func(re *core.RequestEvent) error {
+		return handlePolarWebhook(re, webhookLimiter)
+	})
+}
+
+func handleBillingCheckout(re *core.RequestEvent, limiter *clientLimiter) error {
+	re.Response.Header().Set("Cache-Control", "no-store")
+	if !limiter.allow(re.Request.RemoteAddr, time.Now()) {
+		return rateLimited(re, "Too many checkout requests. Try again shortly.")
+	}
+	if re.Auth == nil {
+		return writeError(re, &dropapi.Error{Status: http.StatusUnauthorized, Code: dropapi.CodeUnauthenticated, Message: "Sign in first."})
+	}
+	if re.Auth.Collection().Name != "users" {
+		return writeError(re, Forbidden("Only Drop customer accounts can start a billing checkout."))
+	}
+	account, err := re.App.FindRecordById("users", re.Auth.Id)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return writeError(re, err)
+	}
+	if account == nil || account.TokenKey() != re.Auth.TokenKey() {
+		return writeError(re, &dropapi.Error{Status: http.StatusUnauthorized, Code: dropapi.CodeUnauthenticated, Message: "Sign in first."})
+	}
+	if account.GetBool("suspended") {
+		return writeError(re, &dropapi.Error{Status: http.StatusForbidden, Code: dropapi.CodeSuspended, Message: "This account is suspended."})
+	}
+	if hostedAdmin(re.App, account) {
+		return writeError(re, Forbidden("Administrator accounts do not hold customer credit wallets."))
+	}
+
+	svc := servicesOf(re.App)
+	if svc.Polar == nil || svc.polarClient() == nil {
+		return writeError(re, &dropapi.Error{
+			Status:  http.StatusServiceUnavailable,
+			Code:    "billing_unavailable",
+			Message: "Polar billing is not configured on this server.",
+		})
+	}
+
+	raw, err := io.ReadAll(io.LimitReader(re.Request.Body, maxCheckoutRequestBytes+1))
+	if err != nil {
+		return writeError(re, Invalid("request", "Could not read checkout request."))
+	}
+	if len(raw) > maxCheckoutRequestBytes {
+		return writeError(re, &dropapi.Error{Status: http.StatusRequestEntityTooLarge, Code: dropapi.CodeInvalidInput, Message: "Checkout request is too large."})
+	}
+	var in polarCheckoutInput
+	if len(bytes.TrimSpace(raw)) > 0 {
+		dec := json.NewDecoder(bytes.NewReader(raw))
+		dec.DisallowUnknownFields()
+		if err := dec.Decode(&in); err != nil {
+			return writeError(re, Invalid("request", "Send a valid JSON object with an optional pack (5eur, 15eur, or 50eur)."))
+		}
+		var trailing any
+		if err := dec.Decode(&trailing); err != io.EOF {
+			return writeError(re, Invalid("request", "Send a single JSON object."))
+		}
+	}
+
+	slug := strings.ToLower(strings.TrimSpace(in.Pack))
+	if slug == "" {
+		slug = polarx.Pack5EUR
+	}
+	pack, ok := svc.Polar.PackBySlug(slug)
+	if !ok {
+		return writeError(re, Invalid("pack", "Choose a configured credit pack (5eur, 15eur, or 50eur)."))
+	}
+
+	domain := accountsOf(re.App).domain
+	successURL, err := resolveCheckoutSuccessURL(in.SuccessURL, domain)
+	if err != nil {
+		return writeError(re, err)
+	}
+
+	if err := expireOwnerCredits(re.App, account.Id, agentStateOf(re.App).clock().Unix()); err != nil {
+		return writeError(re, err)
+	}
+	settings, err := creditSettings(re.App)
+	if err != nil {
+		return writeError(re, err)
+	}
+	state, err := balanceOf(re.App, account.Id)
+	if err != nil {
+		return writeError(re, err)
+	}
+	deltaMicros, err := centsToMicrocredits(pack.AmountCents, settings)
+	if err != nil {
+		return writeError(re, err)
+	}
+	if state.Balance+deltaMicros > settings.Cap*microcredits {
+		return writeError(re, Conflict("credit_cap", fmt.Sprintf("This pack would exceed the balance cap of %d credits.", settings.Cap)))
+	}
+
+	checkout, err := svc.polarClient().CreateCheckout(re.Request.Context(), polarx.CheckoutRequest{
+		ProductID:          pack.ProductID,
+		ExternalCustomerID: account.Id,
+		CustomerEmail:      account.Email(),
+		SuccessURL:         successURL,
+		Metadata: map[string]string{
+			"user_id":      account.Id,
+			"pack":         pack.Slug,
+			"amount_cents": strconv.FormatInt(pack.AmountCents, 10),
+			"environment":  svc.Polar.Environment,
+		},
+	})
+	if err != nil {
+		re.App.Logger().Error("Polar checkout creation failed", "error", err.Error(), "pack", pack.Slug, "owner", account.Id)
+		return writeError(re, &dropapi.Error{
+			Status:  http.StatusBadGateway,
+			Code:    "billing_upstream_error",
+			Message: "Could not start checkout with Polar. Please retry.",
+		})
+	}
+
+	if err := re.App.RunInTransaction(func(tx core.App) error {
+		_, err := tx.DB().NewQuery(`INSERT OR REPLACE INTO drop_polar_checkouts(checkout_id,owner,product_id,pack,amount_cents,environment)
+			VALUES({:id},{:owner},{:product},{:pack},{:cents},{:env})`).Bind(dbx.Params{
+			"id":      checkout.ID,
+			"owner":   account.Id,
+			"product": pack.ProductID,
+			"pack":    pack.Slug,
+			"cents":   pack.AmountCents,
+			"env":     svc.Polar.Environment,
+		}).Execute()
+		if err != nil {
+			return err
+		}
+		return WriteEvent(tx, EventRecord{
+			Actor:       account.Id,
+			SubjectUser: account.Id,
+			Action:      "billing.checkout_created",
+			Detail: map[string]any{
+				"checkout_id":  checkout.ID,
+				"pack":         pack.Slug,
+				"amount_cents": pack.AmountCents,
+				"environment":  svc.Polar.Environment,
+			},
+		})
+	}); err != nil {
+		return writeError(re, err)
+	}
+
+	return re.JSON(http.StatusOK, map[string]any{
+		"checkout_id":  checkout.ID,
+		"checkout_url": checkout.URL,
+		"pack":         pack.Slug,
+		"amount_cents": pack.AmountCents,
+		"currency":     "eur",
+		"environment":  svc.Polar.Environment,
+	})
+}
+
+func resolveCheckoutSuccessURL(raw, domain string) (string, error) {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		if domain == "" {
+			return "", nil
+		}
+		return "https://" + domain + "/#/credits?checkout_id={CHECKOUT_ID}", nil
+	}
+	u, err := url.Parse(raw)
+	if err != nil || u.Scheme != "https" || u.Host == "" {
+		return "", Invalid("success_url", "success_url must be an https URL on this Drop origin.")
+	}
+	if domain != "" && !strings.EqualFold(u.Host, domain) {
+		return "", Invalid("success_url", "success_url must stay on this Drop origin.")
+	}
+	return u.String(), nil
+}
+
+func handlePolarWebhook(re *core.RequestEvent, limiter *clientLimiter) error {
+	re.Response.Header().Set("Cache-Control", "no-store")
+	if !limiter.allow(re.Request.RemoteAddr, time.Now()) {
+		return rateLimited(re, "Too many webhook requests.")
+	}
+	svc := servicesOf(re.App)
+	if svc.Polar == nil {
+		return writeError(re, &dropapi.Error{
+			Status:  http.StatusServiceUnavailable,
+			Code:    "billing_unavailable",
+			Message: "Polar billing is not configured on this server.",
+		})
+	}
+
+	rawBody, err := io.ReadAll(io.LimitReader(re.Request.Body, maxPolarWebhookBytes+1))
+	if err != nil {
+		return writeError(re, Invalid("request", "Could not read webhook body."))
+	}
+	if len(rawBody) > maxPolarWebhookBytes {
+		return writeError(re, &dropapi.Error{Status: http.StatusRequestEntityTooLarge, Code: dropapi.CodeInvalidInput, Message: "Webhook body exceeds limit."})
+	}
+
+	now := agentStateOf(re.App).clock()
+	webhookID, err := polarx.VerifyWebhookSignature(rawBody, re.Request.Header, svc.Polar.WebhookSecret, now)
+	if err != nil {
+		return writeError(re, &dropapi.Error{
+			Status:  http.StatusUnauthorized,
+			Code:    "invalid_signature",
+			Message: "Webhook signature verification failed.",
+		})
+	}
+
+	ev, err := polarx.ParseWebhookEvent(rawBody)
+	if err != nil {
+		return writeError(re, Invalid("payload", "Malformed webhook JSON payload."))
+	}
+
+	switch ev.Type {
+	case polarx.EventOrderPaid:
+		return handlePolarOrderPaid(re, svc.Polar, webhookID, ev)
+	case polarx.EventOrderRefunded:
+		return handlePolarOrderRefunded(re, svc.Polar, webhookID, ev)
+	default:
+		return re.JSON(http.StatusOK, map[string]any{
+			"received": true,
+			"ignored":  true,
+			"event":    ev.Type,
+		})
+	}
+}
+
+func handlePolarOrderPaid(re *core.RequestEvent, cfg *polarx.Config, webhookID string, ev polarx.WebhookEvent) error {
+	order, err := polarx.ParseOrderData(ev)
+	if err != nil {
+		return writeError(re, Invalid("data", "Invalid Polar order payload."))
+	}
+	if order.Currency != "" && !strings.EqualFold(order.Currency, "eur") {
+		return writeError(re, Invalid("currency", "Only EUR orders are supported."))
+	}
+	owner, err := order.ResolvedUserID()
+	if err != nil {
+		return writeError(re, Invalid("metadata", "Order is missing a valid customer user_id."))
+	}
+	account, err := re.App.FindRecordById("users", owner)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return writeError(re, err)
+	}
+	if account == nil || hostedAdmin(re.App, account) {
+		return writeError(re, NotFound("Account"))
+	}
+	pack, ok := cfg.PackByProductID(order.ProductID)
+	if !ok {
+		return writeError(re, Invalid("product_id", "Unrecognized Polar product ID."))
+	}
+
+	externalEventID := "polar:order.paid:" + order.ID
+	duplicate := false
+	var appliedMicros int64
+	nowUnix := agentStateOf(re.App).clock().Unix()
+	expiresAt := creditExpiryAt(nowUnix)
+
+	err = re.App.RunInTransaction(func(tx core.App) error {
+		var existing int
+		if err := tx.DB().NewQuery("SELECT COUNT(*) FROM credit_transactions WHERE external_event_id={:e}").
+			Bind(dbx.Params{"e": externalEventID}).Row(&existing); err != nil {
+			return err
+		}
+		if existing > 0 {
+			duplicate = true
+			return nil
+		}
+
+		if err := reconcileAndExpireCreditsTx(tx, owner, nowUnix); err != nil {
+			return err
+		}
+		settings, err := creditSettings(tx)
+		if err != nil {
+			return err
+		}
+		before, err := balanceOf(tx, owner)
+		if err != nil {
+			return err
+		}
+		deltaMicros, err := centsToMicrocredits(pack.AmountCents, settings)
+		if err != nil {
+			return err
+		}
+		appliedMicros = deltaMicros
+
+		_, err = tx.DB().Insert("credit_transactions", dbx.Params{
+			"external_event_id":  externalEventID,
+			"webhook_id":         webhookID,
+			"provider":           "polar",
+			"environment":        cfg.Environment,
+			"event_type":         polarx.EventOrderPaid,
+			"order_id":           order.ID,
+			"checkout_id":        order.CheckoutID,
+			"product_id":         order.ProductID,
+			"owner":              owner,
+			"currency":           "eur",
+			"amount_cents":       pack.AmountCents,
+			"net_amount_cents":   order.NetAmount,
+			"tax_amount_cents":   order.TaxAmount,
+			"total_amount_cents": order.TotalAmount,
+			"microcredits_delta": deltaMicros,
+			"ledger_source":      externalEventID,
+			"disputed":           0,
+			"expires_at":         expiresAt,
+			"created":            nowUnix,
+		}).Execute()
+		if err != nil {
+			if isUniqueConstraintError(err) {
+				duplicate = true
+				return nil
+			}
+			return err
+		}
+
+		if err := appendCreditAt(tx, owner, "", "purchase", externalEventID, deltaMicros, nowUnix); err != nil {
+			return err
+		}
+		if err := reconcileAndExpireCreditsTx(tx, owner, nowUnix); err != nil {
+			return err
+		}
+		if err := settleWalletChange(tx, owner, before); err != nil {
+			return err
+		}
+		return WriteEvent(tx, EventRecord{
+			SubjectUser: owner,
+			Action:      "billing.polar_order_paid",
+			Detail: map[string]any{
+				"order_id":     order.ID,
+				"checkout_id":  order.CheckoutID,
+				"product_id":   order.ProductID,
+				"pack":         pack.Slug,
+				"amount_cents": pack.AmountCents,
+				"microcredits": deltaMicros,
+				"expires_at":   expiresAt,
+				"environment":  cfg.Environment,
+			},
+		})
+	})
+	if err != nil {
+		return writeError(re, err)
+	}
+
+	return re.JSON(http.StatusOK, map[string]any{
+		"received":     true,
+		"event":        polarx.EventOrderPaid,
+		"order_id":     order.ID,
+		"duplicate":    duplicate,
+		"amount_cents": pack.AmountCents,
+		"microcredits": appliedMicros,
+		"expires_at":   expiresAt,
+	})
+}
+
+func handlePolarOrderRefunded(re *core.RequestEvent, cfg *polarx.Config, webhookID string, ev polarx.WebhookEvent) error {
+	order, err := polarx.ParseOrderData(ev)
+	if err != nil {
+		return writeError(re, Invalid("data", "Invalid Polar order payload."))
+	}
+
+	duplicate := false
+	ignored := false
+	disputed := false
+	var deductedCents int64
+	var deductedMicros int64
+
+	err = re.App.RunInTransaction(func(tx core.App) error {
+		var orig struct {
+			Owner          string `db:"owner"`
+			ProductID      string `db:"product_id"`
+			AmountCents    int64  `db:"amount_cents"`
+			NetAmountCents int64  `db:"net_amount_cents"`
+		}
+		err := tx.DB().NewQuery(`SELECT owner, product_id, amount_cents, net_amount_cents
+			FROM credit_transactions
+			WHERE order_id={:oid} AND event_type={:et}
+			LIMIT 1`).Bind(dbx.Params{"oid": order.ID, "et": polarx.EventOrderPaid}).One(&orig)
+		if errors.Is(err, sql.ErrNoRows) {
+			ignored = true
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+
+		var targetRefundCents int64
+		switch {
+		case strings.EqualFold(order.Status, "refunded"):
+			// Full refund always claws back 100% of the credited pack (handles both
+			// tax-exclusive and tax-inclusive Polar products cleanly).
+			targetRefundCents = orig.AmountCents
+		case order.RefundedAmount > 0:
+			if orig.NetAmountCents > 0 && orig.NetAmountCents != orig.AmountCents {
+				// Tax-inclusive or discounted order: scale proportionally by refunded_amount / net_amount.
+				targetRefundCents = (order.RefundedAmount*orig.AmountCents + orig.NetAmountCents/2) / orig.NetAmountCents
+			} else {
+				targetRefundCents = order.RefundedAmount
+			}
+		default:
+			ignored = true
+			return nil
+		}
+		if targetRefundCents > orig.AmountCents {
+			targetRefundCents = orig.AmountCents
+		}
+
+		var alreadyRefunded int64
+		if err := tx.DB().NewQuery(`SELECT COALESCE(-SUM(amount_cents), 0)
+			FROM credit_transactions
+			WHERE order_id={:oid} AND event_type={:et}`).
+			Bind(dbx.Params{"oid": order.ID, "et": polarx.EventOrderRefunded}).Row(&alreadyRefunded); err != nil {
+			return err
+		}
+		deductCents := targetRefundCents - alreadyRefunded
+		if deductCents <= 0 {
+			duplicate = true
+			return nil
+		}
+
+		externalEventID := fmt.Sprintf("polar:order.refunded:%s:%d", order.ID, targetRefundCents)
+		var existing int
+		if err := tx.DB().NewQuery("SELECT COUNT(*) FROM credit_transactions WHERE external_event_id={:e}").
+			Bind(dbx.Params{"e": externalEventID}).Row(&existing); err != nil {
+			return err
+		}
+		if existing > 0 {
+			duplicate = true
+			return nil
+		}
+
+		nowUnix := agentStateOf(tx).clock().Unix()
+		if err := reconcileAndExpireCreditsTx(tx, orig.Owner, nowUnix); err != nil {
+			return err
+		}
+		settings, err := creditSettings(tx)
+		if err != nil {
+			return err
+		}
+		before, err := balanceOf(tx, orig.Owner)
+		if err != nil {
+			return err
+		}
+		deltaMicros, err := centsToMicrocredits(deductCents, settings)
+		if err != nil {
+			return err
+		}
+		deltaMicros = -deltaMicros
+		disputedFlag := 0
+		if before.Balance+deltaMicros <= 0 {
+			disputedFlag = 1
+			disputed = true
+		}
+
+		_, err = tx.DB().Insert("credit_transactions", dbx.Params{
+			"external_event_id":  externalEventID,
+			"webhook_id":         webhookID,
+			"provider":           "polar",
+			"environment":        cfg.Environment,
+			"event_type":         polarx.EventOrderRefunded,
+			"order_id":           order.ID,
+			"checkout_id":        order.CheckoutID,
+			"product_id":         orig.ProductID,
+			"owner":              orig.Owner,
+			"currency":           "eur",
+			"amount_cents":       -deductCents,
+			"net_amount_cents":   order.NetAmount,
+			"tax_amount_cents":   order.TaxAmount,
+			"total_amount_cents": order.TotalAmount,
+			"microcredits_delta": deltaMicros,
+			"ledger_source":      externalEventID,
+			"disputed":           disputedFlag,
+			"expires_at":         0,
+			"created":            nowUnix,
+		}).Execute()
+		if err != nil {
+			if isUniqueConstraintError(err) {
+				duplicate = true
+				return nil
+			}
+			return err
+		}
+
+		if err := appendCreditAt(tx, orig.Owner, "", "refund", externalEventID, deltaMicros, nowUnix); err != nil {
+			return err
+		}
+		if err := reconcileAndExpireCreditsTx(tx, orig.Owner, nowUnix); err != nil {
+			return err
+		}
+		if err := settleWalletChange(tx, orig.Owner, before); err != nil {
+			return err
+		}
+		if _, err := tx.DB().NewQuery("UPDATE drop_billing_withdrawals SET status='refunded' WHERE order_id={:oid}").
+			Bind(dbx.Params{"oid": order.ID}).Execute(); err != nil {
+			return err
+		}
+
+		deductedCents = deductCents
+		deductedMicros = deltaMicros
+		return WriteEvent(tx, EventRecord{
+			SubjectUser: orig.Owner,
+			Action:      "billing.polar_order_refunded",
+			Detail: map[string]any{
+				"order_id":       order.ID,
+				"refunded_cents": deductCents,
+				"microcredits":   deltaMicros,
+				"disputed":       disputed,
+				"environment":    cfg.Environment,
+			},
+		})
+	})
+	if err != nil {
+		return writeError(re, err)
+	}
+
+	return re.JSON(http.StatusOK, map[string]any{
+		"received":       true,
+		"event":          polarx.EventOrderRefunded,
+		"order_id":       order.ID,
+		"duplicate":      duplicate,
+		"ignored":        ignored,
+		"refunded_cents": deductedCents,
+		"microcredits":   deductedMicros,
+		"disputed":       disputed,
+	})
+}
+
+func centsToMicrocredits(cents int64, settings dropapi.CreditSettings) (int64, error) {
+	if cents <= 0 || settings.EuroMicrosPerCredit <= 0 {
+		return 0, Invalid("amount_cents", "Invalid credit amount or exchange rate.")
+	}
+	// 1 EUR cent = 10,000 micro-euros; 1 credit = 1,000,000 microcredits.
+	return (cents * 10_000 * microcredits) / settings.EuroMicrosPerCredit, nil
+}
+
+func isUniqueConstraintError(err error) bool {
+	if err == nil {
+		return false
+	}
+	return strings.Contains(strings.ToLower(err.Error()), "unique constraint failed")
+}
+
+// polarOrderView summarizes one Polar credit purchase for the Credits UI,
+// including German B2C statutory withdrawal eligibility (§ 355, § 356a BGB)
+// and 3-year end-of-year credit validity (§ 195, § 199 Abs. 1 BGB).
+type polarOrderView struct {
+	OrderID               string `json:"order_id"`
+	AmountCents           int64  `json:"amount_cents"`
+	NetAmountCents        int64  `json:"net_amount_cents"`
+	TaxAmountCents        int64  `json:"tax_amount_cents"`
+	TotalAmountCents      int64  `json:"total_amount_cents"`
+	RefundedCents         int64  `json:"refunded_cents"`
+	RemainingMicrocredits int64  `json:"remaining_microcredits"`
+	RefundableCents       int64  `json:"refundable_cents"`
+	Withdrawable          bool   `json:"withdrawable"`
+	WithdrawalDeadline    int64  `json:"withdrawal_deadline"`
+	WithdrawalStatus      string `json:"withdrawal_status,omitempty"`
+	WithdrawalRequestedAt int64  `json:"withdrawal_requested_at,omitempty"`
+	ExpiresAt             int64  `json:"expires_at"`
+	Created               int64  `json:"created"`
+}
+
+func customerPolarOrders(app core.App, owner string, now int64, settings dropapi.CreditSettings) ([]polarOrderView, error) {
+	var paid []struct {
+		ExternalEventID  string `db:"external_event_id"`
+		OrderID          string `db:"order_id"`
+		AmountCents      int64  `db:"amount_cents"`
+		NetAmountCents   int64  `db:"net_amount_cents"`
+		TaxAmountCents   int64  `db:"tax_amount_cents"`
+		TotalAmountCents int64  `db:"total_amount_cents"`
+		ExpiresAt        int64  `db:"expires_at"`
+		Created          int64  `db:"created"`
+	}
+	err := app.DB().NewQuery(`SELECT external_event_id, order_id, amount_cents, net_amount_cents, tax_amount_cents, total_amount_cents, expires_at, created
+		FROM credit_transactions
+		WHERE owner={:o} AND event_type={:et}
+		ORDER BY created DESC, id DESC
+		LIMIT 50`).Bind(dbx.Params{"o": owner, "et": polarx.EventOrderPaid}).All(&paid)
+	if err != nil {
+		return nil, err
+	}
+	polarReady := servicesOf(app).Polar != nil && servicesOf(app).polarClient() != nil
+	out := make([]polarOrderView, 0, len(paid))
+	for _, p := range paid {
+		var refundedCents int64
+		if err := app.DB().NewQuery(`SELECT COALESCE(-SUM(amount_cents), 0)
+			FROM credit_transactions
+			WHERE order_id={:oid} AND event_type={:et}`).
+			Bind(dbx.Params{"oid": p.OrderID, "et": polarx.EventOrderRefunded}).Row(&refundedCents); err != nil {
+			return nil, err
+		}
+		var remainingMicros int64
+		if err := app.DB().NewQuery(`SELECT COALESCE(remaining_microcredits, 0)
+			FROM drop_credit_lots
+			WHERE source={:s} AND expired_at=0`).
+			Bind(dbx.Params{"s": p.ExternalEventID}).Row(&remainingMicros); err != nil && !errors.Is(err, sql.ErrNoRows) {
+			return nil, err
+		}
+		var wd struct {
+			Status  string `db:"status"`
+			Created int64  `db:"created"`
+		}
+		hasWithdrawal := true
+		if err := app.DB().NewQuery("SELECT status, created FROM drop_billing_withdrawals WHERE order_id={:oid}").
+			Bind(dbx.Params{"oid": p.OrderID}).One(&wd); errors.Is(err, sql.ErrNoRows) {
+			hasWithdrawal = false
+		} else if err != nil {
+			return nil, err
+		}
+
+		unrefunded := max(int64(0), p.AmountCents-refundedCents)
+		unusedCents := microcreditsToCentsFloor(remainingMicros, settings)
+		refundableCents := min(unrefunded, unusedCents)
+		deadline := p.Created + statutoryWithdrawalSeconds
+
+		status := ""
+		switch {
+		case refundedCents >= p.AmountCents:
+			status = "refunded"
+		case refundedCents > 0:
+			status = "partially_refunded"
+		case hasWithdrawal:
+			status = wd.Status
+		}
+
+		out = append(out, polarOrderView{
+			OrderID:               p.OrderID,
+			AmountCents:           p.AmountCents,
+			NetAmountCents:        p.NetAmountCents,
+			TaxAmountCents:        p.TaxAmountCents,
+			TotalAmountCents:      p.TotalAmountCents,
+			RefundedCents:         refundedCents,
+			RemainingMicrocredits: remainingMicros,
+			RefundableCents:       refundableCents,
+			Withdrawable:          polarReady && now <= deadline && !hasWithdrawal && refundableCents > 0 && refundedCents < p.AmountCents,
+			WithdrawalDeadline:    deadline,
+			WithdrawalStatus:      status,
+			WithdrawalRequestedAt: wd.Created,
+			ExpiresAt:             p.ExpiresAt,
+			Created:               p.Created,
+		})
+	}
+	return out, nil
+}
+
+func microcreditsToCentsFloor(micros int64, settings dropapi.CreditSettings) int64 {
+	if micros <= 0 || settings.EuroMicrosPerCredit <= 0 {
+		return 0
+	}
+	return (micros * settings.EuroMicrosPerCredit) / (10_000 * microcredits)
+}
+
+// billingWithdraw exercises the statutory 14-day German/EU B2C withdrawal right
+// (§ 355, § 356 Abs. 4, § 356a, § 357a Abs. 2 BGB) for unused credits of a
+// Polar order, issuing the refund via Polar and sending an immediate durable
+// email confirmation.
+func billingWithdraw(c *Ctx, in *dropapi.BillingWithdrawInput) (any, error) {
+	if hostedAdmin(c.App, c.Auth) {
+		return nil, Forbidden("Administrator accounts do not hold customer credit wallets.")
+	}
+	orderID := strings.TrimSpace(in.OrderID)
+	if orderID == "" || len(orderID) > 128 {
+		return nil, Invalid("order_id", "Provide the Polar order ID to withdraw from.")
+	}
+	if !in.Confirm {
+		return nil, Invalid("confirm", "Confirm the withdrawal before submitting.")
+	}
+	svc := servicesOf(c.App)
+	if svc.Polar == nil || svc.polarClient() == nil {
+		return nil, &dropapi.Error{
+			Status:  http.StatusServiceUnavailable,
+			Code:    "billing_unavailable",
+			Message: "Polar billing is not configured on this server.",
+		}
+	}
+
+	now := agentStateOf(c.App).clock().Unix()
+	if err := expireOwnerCredits(c.App, c.Auth.Id, now); err != nil {
+		return nil, err
+	}
+
+	var orig struct {
+		ExternalEventID  string `db:"external_event_id"`
+		OrderID          string `db:"order_id"`
+		AmountCents      int64  `db:"amount_cents"`
+		NetAmountCents   int64  `db:"net_amount_cents"`
+		TaxAmountCents   int64  `db:"tax_amount_cents"`
+		TotalAmountCents int64  `db:"total_amount_cents"`
+		Created          int64  `db:"created"`
+	}
+	err := c.App.DB().NewQuery(`SELECT external_event_id, order_id, amount_cents, net_amount_cents, tax_amount_cents, total_amount_cents, created
+		FROM credit_transactions
+		WHERE owner={:o} AND order_id={:oid} AND event_type={:et}
+		LIMIT 1`).Bind(dbx.Params{"o": c.Auth.Id, "oid": orderID, "et": polarx.EventOrderPaid}).One(&orig)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, NotFound("Order")
+	}
+	if err != nil {
+		return nil, err
+	}
+
+	if now > orig.Created+statutoryWithdrawalSeconds {
+		return nil, Conflict("withdrawal_window_expired", "The 14-day statutory withdrawal period for this order has ended.")
+	}
+
+	var existingWD int
+	if err := c.App.DB().NewQuery("SELECT COUNT(*) FROM drop_billing_withdrawals WHERE order_id={:oid}").
+		Bind(dbx.Params{"oid": orderID}).Row(&existingWD); err != nil {
+		return nil, err
+	}
+	if existingWD > 0 {
+		return nil, Conflict("withdrawal_already_requested", "A withdrawal for this order has already been submitted.")
+	}
+
+	var alreadyRefunded int64
+	if err := c.App.DB().NewQuery(`SELECT COALESCE(-SUM(amount_cents), 0)
+		FROM credit_transactions
+		WHERE order_id={:oid} AND event_type={:et}`).
+		Bind(dbx.Params{"oid": orderID, "et": polarx.EventOrderRefunded}).Row(&alreadyRefunded); err != nil {
+		return nil, err
+	}
+	if alreadyRefunded >= orig.AmountCents {
+		return nil, Conflict("already_refunded", "This order has already been fully refunded.")
+	}
+
+	settings, err := creditSettings(c.App)
+	if err != nil {
+		return nil, err
+	}
+	var remainingMicros int64
+	if err := c.App.DB().NewQuery(`SELECT COALESCE(remaining_microcredits, 0)
+		FROM drop_credit_lots
+		WHERE source={:s} AND expired_at=0`).
+		Bind(dbx.Params{"s": orig.ExternalEventID}).Row(&remainingMicros); err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return nil, err
+	}
+
+	unrefunded := orig.AmountCents - alreadyRefunded
+	unusedCents := microcreditsToCentsFloor(remainingMicros, settings)
+	refundableCents := min(unrefunded, unusedCents)
+	if refundableCents <= 0 {
+		return nil, Conflict("order_fully_consumed", "All credits from this purchase have already been used, so the withdrawal right has expired under § 356 Abs. 4 BGB.")
+	}
+
+	// Polar's POST /v1/refunds/ expects the excl.-tax amount in cents.
+	var polarNetCents int64
+	if refundableCents == orig.AmountCents && alreadyRefunded == 0 {
+		if orig.NetAmountCents > 0 {
+			polarNetCents = orig.NetAmountCents
+		} else {
+			polarNetCents = orig.AmountCents
+		}
+	} else if orig.NetAmountCents > 0 && orig.NetAmountCents != orig.AmountCents {
+		polarNetCents = (refundableCents*orig.NetAmountCents + orig.AmountCents/2) / orig.AmountCents
+		if polarNetCents < 1 {
+			polarNetCents = 1
+		}
+		if polarNetCents > orig.NetAmountCents {
+			polarNetCents = orig.NetAmountCents
+		}
+	} else {
+		polarNetCents = refundableCents
+	}
+
+	ctx := context.Background()
+	if c.Request != nil {
+		ctx = c.Request.Context()
+	}
+	refund, err := svc.polarClient().CreateRefund(ctx, polarx.RefundRequest{
+		OrderID:        orderID,
+		Amount:         polarNetCents,
+		Reason:         "customer_request",
+		RevokeBenefits: false,
+		Comment:        "Statutory EU/DE withdrawal (§ 356a BGB)",
+		Metadata: map[string]string{
+			"user_id":        c.Auth.Id,
+			"withdrawal_bgb": "356a",
+		},
+	})
+	if err != nil {
+		c.App.Logger().Error("Polar refund request failed", "error", err.Error(), "order_id", orderID, "owner", c.Auth.Id)
+		return nil, &dropapi.Error{
+			Status:  http.StatusBadGateway,
+			Code:    "billing_upstream_error",
+			Message: "Could not submit the refund to Polar. Ensure the Polar token has refunds:write scope and retry.",
+		}
+	}
+
+	if err := c.App.RunInTransaction(func(tx core.App) error {
+		_, err := tx.DB().Insert("drop_billing_withdrawals", dbx.Params{
+			"order_id":             orderID,
+			"owner":                c.Auth.Id,
+			"refund_id":            refund.ID,
+			"refunded_cents":       refundableCents,
+			"polar_net_cents":      polarNetCents,
+			"status":               "requested",
+			"confirmation_sent_at": 0,
+			"created":              now,
+		}).Execute()
+		if err != nil {
+			if isUniqueConstraintError(err) {
+				return Conflict("withdrawal_already_requested", "A withdrawal for this order has already been submitted.")
+			}
+			return err
+		}
+		return WriteEvent(tx, EventRecord{
+			Actor:       c.Auth.Id,
+			SubjectUser: c.Auth.Id,
+			Action:      "billing.withdrawal_submitted",
+			Detail: map[string]any{
+				"order_id":        orderID,
+				"refund_id":       refund.ID,
+				"refunded_cents":  refundableCents,
+				"polar_net_cents": polarNetCents,
+				"environment":     svc.Polar.Environment,
+			},
+		})
+	}); err != nil {
+		return nil, err
+	}
+
+	// § 356a Abs. 4 BGB: immediately send a durable-medium confirmation of the
+	// withdrawal receipt (date/time, order ID, refunded EUR amount).
+	confirmationSent := false
+	if err := sendWithdrawalConfirmationEmail(c.App, c.Auth.Email(), orderID, refund.ID, refundableCents, now); err == nil {
+		confirmationSent = true
+		_, _ = c.App.DB().NewQuery("UPDATE drop_billing_withdrawals SET confirmation_sent_at={:at} WHERE order_id={:oid}").
+			Bind(dbx.Params{"at": now, "oid": orderID}).Execute()
+	} else {
+		c.App.Logger().Warn("Withdrawal confirmation email could not be sent", "error", err.Error(), "order_id", orderID)
+	}
+
+	return map[string]any{
+		"order_id":               orderID,
+		"refund_id":              refund.ID,
+		"refunded_cents":         refundableCents,
+		"currency":               "eur",
+		"status":                 "requested",
+		"withdrawn_at":           now,
+		"confirmation_email_sent": confirmationSent,
+	}, nil
+}
+
+func sendWithdrawalConfirmationEmail(app core.App, recipient, orderID, refundID string, refundedCents, at int64) error {
+	if recipient == "" || app.Settings().Meta.SenderAddress == "" {
+		return errors.New("mailer sender or recipient missing")
+	}
+	ts := time.Unix(at, 0).UTC().Format(time.RFC3339)
+	eur := fmt.Sprintf("€%.2f", float64(refundedCents)/100.0)
+	body := fmt.Sprintf(
+		"We confirm receipt of your statutory contract withdrawal (§ 356a BGB).\n\n"+
+			"Received at (UTC): %s\n"+
+			"Account: %s\n"+
+			"Order ID: %s\n"+
+			"Refund reference: %s\n"+
+			"Refund amount (unused credits): %s\n\n"+
+			"The refund has been submitted to Polar (Merchant of Record) and will be returned to your original payment method. "+
+			"Your PocketContext Drop credit balance will update automatically once Polar confirms the refund.",
+		ts, recipient, orderID, refundID, eur,
+	)
+	msg := &mailer.Message{
+		From:    mail.Address{Name: app.Settings().Meta.SenderName, Address: app.Settings().Meta.SenderAddress},
+		To:      []mail.Address{{Address: recipient}},
+		Subject: "Confirmation of your PocketContext Drop withdrawal",
+		Text:    body,
+	}
+	return app.NewMailClient().Send(msg)
+}
+
+// billingPortal creates a short-lived Polar Customer Portal link for the
+// authenticated customer so they can view orders and download VAT invoices.
+// The returned URL contains a short-lived session token and is never stored.
+func billingPortal(c *Ctx, _ *dropapi.MeInput) (any, error) {
+	if hostedAdmin(c.App, c.Auth) {
+		return nil, Forbidden("Administrator accounts do not hold customer credit wallets.")
+	}
+	svc := servicesOf(c.App)
+	if svc.Polar == nil || svc.polarClient() == nil {
+		return nil, &dropapi.Error{
+			Status:  http.StatusServiceUnavailable,
+			Code:    "billing_unavailable",
+			Message: "Polar billing is not configured on this server.",
+		}
+	}
+	returnURL := ""
+	if domain := accountsOf(c.App).domain; domain != "" {
+		returnURL = "https://" + domain + "/#/credits"
+	}
+	ctx := context.Background()
+	if c.Request != nil {
+		ctx = c.Request.Context()
+	}
+	session, err := svc.polarClient().CreateCustomerSession(ctx, polarx.CustomerSessionRequest{
+		ExternalCustomerID: c.Auth.Id,
+		ReturnURL:          returnURL,
+	})
+	if err != nil {
+		c.App.Logger().Error("Polar customer portal session failed", "error", err.Error(), "owner", c.Auth.Id)
+		return nil, &dropapi.Error{
+			Status:  http.StatusBadGateway,
+			Code:    "billing_upstream_error",
+			Message: "Could not open the Polar Customer Portal. Ensure you have at least one Polar order and the token has customer_sessions:write scope.",
+		}
+	}
+	return map[string]any{
+		"portal_url":  session.CustomerPortalURL,
+		"environment": svc.Polar.Environment,
+	}, nil
+}

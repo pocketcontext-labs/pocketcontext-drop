@@ -100,6 +100,12 @@ import (
 //	Backups &    backup.list/create/restore/delete, schedule.* and archive download  TestOfficialWorkspaceLifecycle (backups_test.go),
 //	schedules    are owner-scoped (404 for another account, 403 for admins);       TestDeleteBackupSettlesBillingAndHandlesDeletedApp,
 //	             /api/drop/agent/jobs* and CronReceipts are node-scoped and fenced TestPresignedBackupsAndUnifiedSchedules, TestNodeDelegatedCronSchedulingAndIsolation (schedules_test.go)
+//	Polar        POST /api/billing/checkout: anonymous 401, node/admin/suspended   TestPolarCheckoutAuthAndValidation,
+//	billing      403, same-origin success_url; POST /api/webhooks/polar: Standard  TestPolarWebhookOrderPaidIdempotentAndResumesHeldApps,
+//	             Webhooks HMAC verified, idempotent by external_event_id;          TestPolarWebhookOrderRefundedDeductsFlagsDisputedAndEnforcesOverdraft,
+//	             billing.withdraw/portal owner-scoped (404 other user, 403 admin); TestGermanB2CStatutoryWithdrawalAndPortal,
+//	             private billing tables 404 on records API; § 195/199 BGB expiry;  TestPolarCreditsExpireAfterThreeYearsEndOfYearFIFO,
+//	             Polar tokens, webhook secrets & portal tokens never leak          TestPolarSecretsNeverLeak (billing_polar_test.go)
 //	Browser      #/apps/<not yours> and #/admin/users as a non-admin show      TestTenantReader (tests, CI)
 //	             Not found
 

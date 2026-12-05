@@ -27,16 +27,18 @@ func creditSettings(app core.App) (dropapi.CreditSettings, error) {
 }
 
 type creditAccount struct {
-	Balance        int64 `db:"balance" json:"balance"`
-	Available      int64 `db:"-" json:"available"`
-	OverdraftLimit int64 `db:"-" json:"overdraft_limit"`
-	DailyCost      int64 `db:"-" json:"daily_cost"`
-	AwakeRate      int64 `db:"-" json:"awake_rate"`
-	ActiveRate     int64 `db:"-" json:"active_rate"`
-	LiveS3Today    int64 `db:"-" json:"live_s3_today,omitempty"`
-	LiveS3Updated  int64 `db:"-" json:"live_s3_updated,omitempty"`
-	Blocked        bool  `db:"blocked" json:"blocked,omitempty"`
-	Paid           bool  `db:"paid" json:"paid"`
+	Balance                int64 `db:"balance" json:"balance"`
+	Available              int64 `db:"-" json:"available"`
+	OverdraftLimit         int64 `db:"-" json:"overdraft_limit"`
+	DailyCost              int64 `db:"-" json:"daily_cost"`
+	AwakeRate              int64 `db:"-" json:"awake_rate"`
+	ActiveRate             int64 `db:"-" json:"active_rate"`
+	LiveS3Today            int64 `db:"-" json:"live_s3_today,omitempty"`
+	LiveS3Updated          int64 `db:"-" json:"live_s3_updated,omitempty"`
+	NextExpiryAt           int64 `db:"-" json:"next_expiry_at,omitempty"`
+	NextExpiryMicrocredits int64 `db:"-" json:"next_expiry_microcredits,omitempty"`
+	Blocked                bool  `db:"blocked" json:"blocked,omitempty"`
+	Paid                   bool  `db:"paid" json:"paid"`
 }
 
 func balanceOf(app core.App, owner string) (creditAccount, error) {
@@ -120,11 +122,22 @@ func creditsGet(c *Ctx, in *dropapi.CreditViewInput) (any, error) {
 	if account, err := c.App.FindRecordById("users", owner); err != nil || hostedAdmin(c.App, account) {
 		return nil, NotFound("Account")
 	}
+	now := agentStateOf(c.App).clock().Unix()
+	if err := expireOwnerCredits(c.App, owner, now); err != nil {
+		return nil, err
+	}
 	state, err := balanceOf(c.App, owner)
 	if err != nil {
 		return nil, err
 	}
-	now := agentStateOf(c.App).clock().Unix()
+	lots, err := openCreditLots(c.App, owner)
+	if err != nil {
+		return nil, err
+	}
+	if len(lots) > 0 {
+		state.NextExpiryAt = lots[0].ExpiresAt
+		state.NextExpiryMicrocredits = lots[0].RemainingMicrocredits
+	}
 	state.DailyCost, state.AwakeRate, state.ActiveRate, err = accountBurnSummary(c.App, owner, now)
 	if err != nil {
 		return nil, err
@@ -149,7 +162,7 @@ func creditsGet(c *Ctx, in *dropapi.CreditViewInput) (any, error) {
  created FROM drop_credit_ledger l WHERE owner={:o} AND ({:before}=0 OR id<{:before}) AND ({:kind}='' OR kind={:kind}))
  SELECT v.* FROM visible v LEFT JOIN apps a ON a.id=v.app
  WHERE {:q}='' OR instr(lower(v.app),{:q})>0 OR instr(lower(a.name),{:q})>0 OR instr(lower(a.slug),{:q})>0 OR instr(lower(v.kind),{:q})>0
- OR instr(CASE v.kind WHEN 's3' THEN 's3 & egress storage' WHEN 'backup_storage' THEN 'backup storage' WHEN 'compute' THEN 'app runtime' ELSE '' END,{:q})>0
+ OR instr(CASE v.kind WHEN 's3' THEN 's3 & egress storage' WHEN 'backup_storage' THEN 'backup storage' WHEN 'compute' THEN 'app runtime' WHEN 'expiry' THEN 'expired credits' WHEN 'refund' THEN 'refund' ELSE '' END,{:q})>0
  ORDER BY v.id DESC LIMIT {:limit}`).Bind(params).All(&entries)
 	if err != nil {
 		return nil, err
@@ -197,7 +210,36 @@ func creditsGet(c *Ctx, in *dropapi.CreditViewInput) (any, error) {
 			}
 		}
 	}
-	return map[string]any{"account": owner, "state": state, "settings": s, "entries": entries, "apps": apps, "has_more": hasMore}, nil
+	orders, err := customerPolarOrders(c.App, owner, now, s)
+	if err != nil {
+		return nil, err
+	}
+	resp := map[string]any{"account": owner, "state": state, "settings": s, "entries": entries, "apps": apps, "lots": lots, "orders": orders, "has_more": hasMore}
+	if polarCfg := servicesOf(c.App).Polar; polarCfg != nil {
+		type billingPack struct {
+			Pack        string `json:"pack"`
+			AmountCents int64  `json:"amount_cents"`
+			Credits     int64  `json:"credits"`
+		}
+		packs := make([]billingPack, 0, len(polarCfg.Packs()))
+		for _, p := range polarCfg.Packs() {
+			micros, err := centsToMicrocredits(p.AmountCents, s)
+			if err != nil {
+				return nil, err
+			}
+			packs = append(packs, billingPack{
+				Pack:        p.Slug,
+				AmountCents: p.AmountCents,
+				Credits:     micros / microcredits,
+			})
+		}
+		resp["billing"] = map[string]any{
+			"provider":    "polar",
+			"environment": polarCfg.Environment,
+			"packs":       packs,
+		}
+	}
+	return resp, nil
 }
 
 func creditsConfigure(c *Ctx, s *dropapi.CreditSettings) (any, error) {
@@ -264,6 +306,9 @@ func creditsConfigure(c *Ctx, s *dropapi.CreditSettings) (any, error) {
 }
 
 func creditsBuy(c *Ctx, _ *dropapi.MeInput) (any, error) {
+	if servicesOf(c.App).Polar != nil {
+		return nil, Conflict("polar_billing_enabled", "Simulated credit purchases are disabled while Polar billing is active. Use POST /api/billing/checkout.")
+	}
 	s, err := creditSettings(c.App)
 	if err != nil {
 		return nil, err
@@ -298,6 +343,10 @@ func creditChange(c *Ctx, owner, kind string, delta int64, s dropapi.CreditSetti
 	if c.creditKey == "" {
 		return nil, Invalid("idempotency_key", "Supply a unique idempotency key for this transaction.")
 	}
+	now := agentStateOf(c.App).clock().Unix()
+	if err := reconcileAndExpireCreditsTx(c.App, owner, now); err != nil {
+		return nil, err
+	}
 	state, err := balanceOf(c.App, owner)
 	if err != nil {
 		return nil, err
@@ -320,6 +369,9 @@ func creditChange(c *Ctx, owner, kind string, delta int64, s dropapi.CreditSetti
 	if err := appendCredit(c.App, owner, "", kind, c.creditKey, delta); err != nil {
 		return nil, err
 	}
+	if err := reconcileAndExpireCreditsTx(c.App, owner, now); err != nil {
+		return nil, err
+	}
 	if err := settleWalletChange(c.App, owner, state); err != nil {
 		return nil, err
 	}
@@ -328,7 +380,11 @@ func creditChange(c *Ctx, owner, kind string, delta int64, s dropapi.CreditSetti
 }
 
 func appendCredit(tx core.App, owner, app, kind, source string, delta int64) error {
-	_, err := tx.DB().Insert("drop_credit_ledger", dbx.Params{"owner": owner, "app": app, "kind": kind, "source": source, "delta": delta}).Execute()
+	return appendCreditAt(tx, owner, app, kind, source, delta, agentStateOf(tx).clock().Unix())
+}
+
+func appendCreditAt(tx core.App, owner, app, kind, source string, delta, created int64) error {
+	_, err := tx.DB().Insert("drop_credit_ledger", dbx.Params{"owner": owner, "app": app, "kind": kind, "source": source, "delta": delta, "created": created}).Execute()
 	return err
 }
 
@@ -363,7 +419,11 @@ func creditsAccounts(c *Ctx, in *dropapi.CreditAccountListInput) (any, error) {
 	default:
 		return nil, Invalid("sort", "Choose email, balance_asc, blocked, or s3_30d.")
 	}
-	since30d := agentStateOf(c.App).clock().Unix() - 30*86400
+	now := agentStateOf(c.App).clock().Unix()
+	if err := ExpireAllCredits(c.App, now); err != nil {
+		return nil, err
+	}
+	since30d := now - 30*86400
 	err = c.App.DB().NewQuery(`SELECT u.id, u.email, c.balance,
 	 CASE WHEN c.blocked=1 OR c.balance<=-(SELECT overdraft_limit*1000000 FROM drop_credit_settings WHERE id=1) THEN 1 ELSE 0 END AS blocked,
 	 COALESCE((SELECT sum(l.delta) FROM drop_credit_ledger l WHERE l.owner=u.id AND l.kind='purchase'),0) AS purchases,

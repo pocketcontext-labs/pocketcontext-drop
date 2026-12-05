@@ -126,6 +126,8 @@ var specs = []Spec{
 	{Name: "developer.upload_link", Role: RoleDeveloper, MCP: true, OnceResult: true, Input: &ReleaseUploadLinkInput{}, Summary: "Create a one-time PUT URL for a custom app you own. Upload your Linux executable directly, then use developer.deploy."},
 	{Name: "developer.deploy", Role: RoleDeveloper, MCP: true, Input: &ReleaseDeployInput{}, Summary: "Place your custom app and deploy one of its uploaded releases by immutable release ID."},
 	{Name: "credits.buy", Role: RoleUser, Input: &MeInput{}, Summary: "Buy one simulated credit pack."},
+	{Name: "billing.withdraw", Role: RoleUser, Standalone: true, Input: &BillingWithdrawInput{}, Summary: "Exercise the 14-day statutory withdrawal right for unused credits of a Polar purchase."},
+	{Name: "billing.portal", Role: RoleUser, Standalone: true, Input: &MeInput{}, Summary: "Create a short-lived Polar Customer Portal link for viewing orders and VAT invoices."},
 	{Name: "credits.adjust", Role: RoleAdmin, Input: &CreditAdjustment{}, Summary: "Record a signed adjustment to an account balance."},
 	{Name: "credits.configure", Role: RoleAdmin, Input: &CreditSettings{}, Summary: "Set the simulated pack, cap, credit value, starting grant, overdraft limit and storage pricing conversions."},
 	{Name: "me", Role: RoleUser, Read: true, Input: &MeInput{},

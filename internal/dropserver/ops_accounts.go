@@ -44,6 +44,10 @@ func me(c *Ctx) (dropapi.Me, error) {
 		out.AppDomain = domain
 	}
 	if !out.Admin {
+		now := agentStateOf(c.App).clock().Unix()
+		if err := expireOwnerCredits(c.App, c.Auth.Id, now); err != nil {
+			return out, err
+		}
 		state, err := balanceOf(c.App, c.Auth.Id)
 		if err != nil {
 			return out, err
@@ -52,7 +56,6 @@ func me(c *Ctx) (dropapi.Me, error) {
 		if err != nil {
 			return out, err
 		}
-		now := agentStateOf(c.App).clock().Unix()
 		dailyCost, awakeRate, activeRate, err := accountBurnSummary(c.App, c.Auth.Id, now)
 		if err != nil {
 			return out, err

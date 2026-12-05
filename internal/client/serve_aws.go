@@ -12,6 +12,7 @@ import (
 	"github.com/pocketcontext-labs/pocketcontext-drop/internal/dnsx"
 	"github.com/pocketcontext-labs/pocketcontext-drop/internal/dropapi"
 	"github.com/pocketcontext-labs/pocketcontext-drop/internal/dropserver"
+	"github.com/pocketcontext-labs/pocketcontext-drop/internal/polarx"
 	"github.com/pocketcontext-labs/pocketcontext-drop/internal/replica"
 )
 
@@ -179,6 +180,15 @@ func serveServices(a *args, listenAddr string, getenv func(string) string) (drop
 			s.Usage = store
 		}
 		log.Printf("drop: usage metering on (log bucket %s, prefix %s)", usageCfg.LogBucket, usageCfg.LogPrefix)
+	}
+	polarCfg, err := polarx.ConfigFromEnv(getenv)
+	if err != nil {
+		return s, fail(2, "%v", err)
+	}
+	if polarCfg != nil {
+		s.Polar = polarCfg
+		s.PolarClient = polarx.NewHTTPClient(polarCfg)
+		log.Printf("drop: Polar billing on (environment %s, %d credit pack(s))", polarCfg.Environment, len(polarCfg.Packs()))
 	}
 	return s, nil
 }

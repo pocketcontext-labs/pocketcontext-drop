@@ -2,9 +2,10 @@ import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/re
 import { afterEach, expect, it, vi } from "vitest";
 import Credits from "./Credits";
 import { computeRunway, formatCredits, formatSignedCredits } from "./creditRunway";
-import { op } from "./dropApi";
+import { createBillingCheckout, op } from "./dropApi";
+import { browserNavigation } from "./routes";
 
-vi.mock("./dropApi", () => ({ op: vi.fn() }));
+vi.mock("./dropApi", () => ({ op: vi.fn(), createBillingCheckout: vi.fn() }));
 afterEach(cleanup);
 
 it("searches and pages customer credit accounts for admins", async () => {
@@ -105,4 +106,125 @@ it("displays S3 & egress charges, live estimate, and > €0.00 unblock message w
   expect(screen.getByText(/Today’s live S3 estimate: ~1\.5 credits/i)).toBeVisible();
   expect(screen.getByRole("option", { name: "S3 & egress" })).toBeInTheDocument();
   expect(screen.getByText(/~1\.5 est\. today/i)).toBeVisible();
+});
+
+it("starts Polar checkout, opens Invoices portal, and completes 2-step § 356a BGB withdrawal", async () => {
+  const assignSpy = vi.spyOn(browserNavigation, "assign").mockImplementation(() => {});
+  vi.mocked(op).mockImplementation(async (name) => {
+    if (name === "billing.portal") {
+      return { portal_url: "https://sandbox.polar.sh/org/portal?token=polar_cst_ui" };
+    }
+    if (name === "billing.withdraw") {
+      return {
+        order_id: "ord_ui_withdraw_1",
+        refund_id: "ref_ui_1",
+        refunded_cents: 500,
+        withdrawn_at: 1_796_456_000,
+        confirmation_email_sent: true,
+      };
+    }
+    return {
+      account: "self",
+      state: {
+        balance: 500_000_000,
+        available: 1_000_000_000,
+        overdraft_limit: 500,
+        next_expiry_at: 1_893_456_000,
+        next_expiry_microcredits: 500_000_000,
+      },
+      apps: [],
+      settings: { pack: 500, euro_micros_per_credit: 10000, overdraft_limit: 500 },
+      billing: {
+        provider: "polar",
+        environment: "sandbox",
+        packs: [
+          { pack: "5eur", amount_cents: 500, credits: 500 },
+          { pack: "15eur", amount_cents: 1500, credits: 1500 },
+        ],
+      },
+      orders: [
+        {
+          order_id: "ord_ui_withdraw_1",
+          amount_cents: 500,
+          net_amount_cents: 420,
+          tax_amount_cents: 80,
+          total_amount_cents: 500,
+          refunded_cents: 0,
+          remaining_microcredits: 500_000_000,
+          refundable_cents: 500,
+          withdrawable: true,
+          withdrawal_deadline: 1_797_664_000,
+          expires_at: 1_893_456_000,
+          created: 1_796_455_000,
+        },
+      ],
+      has_more: false,
+      entries: [
+        { id: 12, kind: "refund", delta: -500_000_000, app: "", created: 1_796_455_772 },
+        { id: 11, kind: "expiry", delta: -100_000_000, app: "", created: 1_796_455_000 },
+      ],
+    };
+  });
+  vi.mocked(createBillingCheckout).mockResolvedValue({
+    checkout_id: "chk_ui_1",
+    checkout_url: "https://sandbox.polar.sh/checkout/chk_ui_1",
+    pack: "15eur",
+    amount_cents: 1500,
+    currency: "eur",
+    environment: "sandbox",
+  });
+
+  render(<Credits admin={false} />);
+  expect(await screen.findByText(/Polar Sandbox checkout/i)).toBeVisible();
+  expect(screen.getByText(/500 credits valid through/i)).toBeVisible();
+  expect(screen.getByRole("option", { name: "Refund" })).toBeInTheDocument();
+  expect(screen.getByRole("option", { name: "Expired credits" })).toBeInTheDocument();
+
+  // Step 1 -> Step 2 statutory withdrawal flow (§ 356a BGB).
+  fireEvent.click(screen.getByRole("button", { name: "Withdraw from contract" }));
+  expect(await screen.findByText(/Confirm contract withdrawal \(§ 356a BGB\)/i)).toBeVisible();
+  fireEvent.click(screen.getByRole("button", { name: "Confirm withdrawal" }));
+  await waitFor(() => expect(op).toHaveBeenCalledWith("billing.withdraw", { order_id: "ord_ui_withdraw_1", confirm: true }));
+  expect(await screen.findByText(/Withdrawal confirmed \(§ 356a BGB\)/i)).toBeVisible();
+
+  // Invoices & receipts opens Polar Customer Portal.
+  fireEvent.click(screen.getByRole("button", { name: "Invoices & receipts" }));
+  await waitFor(() => expect(op).toHaveBeenCalledWith("billing.portal", {}));
+  await waitFor(() => expect(assignSpy).toHaveBeenCalledWith("https://sandbox.polar.sh/org/portal?token=polar_cst_ui"));
+  assignSpy.mockRestore();
+});
+
+it("starts Polar checkout when clicking a Buy credits pack button", async () => {
+  const assignSpy = vi.spyOn(browserNavigation, "assign").mockImplementation(() => {});
+  vi.mocked(op).mockImplementation(async () => ({
+    account: "self",
+    state: { balance: 0, available: 500_000_000, overdraft_limit: 500 },
+    apps: [],
+    settings: { pack: 500, euro_micros_per_credit: 10000, overdraft_limit: 500 },
+    billing: {
+      provider: "polar",
+      environment: "sandbox",
+      packs: [
+        { pack: "5eur", amount_cents: 500, credits: 500 },
+        { pack: "15eur", amount_cents: 1500, credits: 1500 },
+      ],
+    },
+    orders: [],
+    has_more: false,
+    entries: [],
+  }));
+  vi.mocked(createBillingCheckout).mockResolvedValue({
+    checkout_id: "chk_ui_1",
+    checkout_url: "https://sandbox.polar.sh/checkout/chk_ui_1",
+    pack: "15eur",
+    amount_cents: 1500,
+    currency: "eur",
+    environment: "sandbox",
+  });
+
+  render(<Credits admin={false} />);
+  fireEvent.click(await screen.findByRole("button", { name: /Buy 1500 credits/i }));
+  await waitFor(() => expect(createBillingCheckout).toHaveBeenCalledWith("15eur"));
+  await waitFor(() => expect(assignSpy).toHaveBeenCalledWith("https://sandbox.polar.sh/checkout/chk_ui_1"));
+  assignSpy.mockRestore();
 });

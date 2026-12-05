@@ -77,6 +77,10 @@ func PublicRoute(method, p string) bool {
 		// report (node tokens only). A node token reaches nothing else.
 		case dropapi.NodeAuthRoute, dropapi.NodeRefreshRoute, dropapi.AgentReportRoute:
 			return true
+		// Polar billing: authenticated customer checkout creation and Standard
+		// Webhooks signed Polar event delivery (internal/dropserver/billing_polar.go).
+		case dropapi.BillingCheckoutRoute, dropapi.PolarWebhookRoute:
+			return true
 		}
 	}
 	// One-time release uploads: anonymous, scoped to one link by its token

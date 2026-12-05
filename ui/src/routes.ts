@@ -57,7 +57,7 @@ export function viewFromHash(hash: string): View {
   if(hash===viewHashes["admin-releases"])return "admin-releases";
   if (hash === viewHashes.backups || hash.startsWith(viewHashes.backups + "?")) return "backups";
   if (hash === viewHashes.schedules || hash.startsWith(viewHashes.schedules + "?")) return "schedules";
-  if (hash === viewHashes.credits) return "credits";
+  if (hash === viewHashes.credits || hash.startsWith(viewHashes.credits + "?")) return "credits";
   if (/^#\/connect(?:\?.*)?$/.test(hash)) return "connect";
   if (hash === viewHashes["admin-waitlist"]) return "admin-waitlist";
   if (/^#\/admin\/users(?:\?.*)?$/.test(hash)) return "admin-users";
@@ -143,6 +143,7 @@ const signinHash = (target: string) =>
 /** Seam for tests: jsdom cannot perform this navigation. */
 export const browserNavigation = {
   replace: (target: string) => location.replace(target),
+  assign: (target: string) => location.assign(target),
 };
 
 // An emailed sign-in link usually opens in a new tab, so the place to return
@@ -186,6 +187,7 @@ function isStoredReturn(hash: string): boolean {
     hash === viewHashes.catalog ||
     hash === viewHashes.backups ||
     hash === viewHashes.schedules ||
+    hash === viewHashes.credits ||
     hash === viewHashes.connect ||
     hash === viewHashes["admin-waitlist"] ||
     hash === viewHashes["admin-users"] ||

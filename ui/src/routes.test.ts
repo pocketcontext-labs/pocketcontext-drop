@@ -20,6 +20,8 @@ describe("routes", () => {
     expect(viewFromHash("#/backups")).toBe("backups");
     expect(viewFromHash("#/schedules")).toBe("schedules");
     expect(viewFromHash("#/schedules?app=app000000000001")).toBe("schedules");
+    expect(viewFromHash("#/credits")).toBe("credits");
+    expect(viewFromHash("#/credits?checkout_id=chk_123")).toBe("credits");
     expect(viewFromHash("#/apps")).toBe("apps");
     expect(viewFromHash("#/admin/users")).toBe("admin-users");
     expect(viewFromHash("#/admin/nodes")).toBe("admin-nodes");

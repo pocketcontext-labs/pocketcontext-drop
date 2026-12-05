@@ -1,5 +1,13 @@
 package dropapi
 
+const (
+	// BillingCheckoutRoute creates a Polar hosted checkout session for the
+	// authenticated customer account.
+	BillingCheckoutRoute = "/api/billing/checkout"
+	// PolarWebhookRoute receives Standard Webhooks signed events from Polar.
+	PolarWebhookRoute = "/api/webhooks/polar"
+)
+
 type CreditViewInput struct {
 	Account string `json:"account,omitempty"`
 	Before  int64  `json:"before,omitempty"`
@@ -42,4 +50,12 @@ type CreditAccountListInput struct {
 	Offset int    `json:"offset,omitempty"`
 	Query  string `json:"query,omitempty"`
 	Sort   string `json:"sort,omitempty"`
+}
+
+// BillingWithdrawInput exercises the statutory 14-day EU/German withdrawal
+// right (§ 355, § 356a BGB) for unused credits of a Polar order. No reason is
+// required.
+type BillingWithdrawInput struct {
+	OrderID string `json:"order_id"`
+	Confirm bool   `json:"confirm"`
 }

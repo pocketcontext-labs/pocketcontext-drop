@@ -16,6 +16,9 @@ func creditBlocked(state creditAccount) bool {
 }
 
 func allowCreditDeployment(app core.App, owner string) error {
+	if err := reconcileAndExpireCreditsTx(app, owner, agentStateOf(app).clock().Unix()); err != nil {
+		return err
+	}
 	state, err := balanceOf(app, owner)
 	if err != nil {
 		return err
