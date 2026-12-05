@@ -44,14 +44,26 @@ func TestGuestIdentityRequiresCurrentWorkspaceOwner(t *testing.T) {
 		ClientID: id, RedirectURI: callback, Nonce: "nonce",
 		Challenge: base64.RawURLEncoding.EncodeToString(digest[:]),
 	}
+	dropserver.SetServices(h.App, dropserver.Services{GuestIdentity: issuer, AppDomain: "example.test"})
+	input := map[string]any{
+		"client_id": id, "redirect_uri": callback, "code_challenge": request.Challenge, "nonce": request.Nonce,
+	}
+	// Without identity_login_v1 in the release manifest, even an atlas app is rejected (no legacy fallback).
+	wantError(t, h.Op(token, "identity.authorize", input), 404, dropapi.CodeNotFound)
+
+	rel, err := h.App.FindRecordById("releases", workspace.GetString("current_release"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	rel.Set("private_manifest", `{"schema":"drop.manifest/v1","app":"atlas","version":"0.26.0","http_port":8080,"hook_port":0,"health":"tcp","hooks":[],"requires":["persistent_volume"],"optional":["identity_login_v1"],"minimum":{"memory_mib":256,"cpu_quarters":1,"disk_mib":1024}}`)
+	if err := h.App.Save(rel); err != nil {
+		t.Fatal(err)
+	}
+
 	for _, subject := range []string{other.Id, h.Owner().Id} {
 		if _, err := issuer.Issue(request, subject); !errors.Is(err, guestlogin.ErrInvalidRequest) {
 			t.Fatalf("issued a code to a non-owner: %v", err)
 		}
-	}
-	dropserver.SetServices(h.App, dropserver.Services{GuestIdentity: issuer, AppDomain: "example.test"})
-	input := map[string]any{
-		"client_id": id, "redirect_uri": callback, "code_challenge": request.Challenge, "nonce": request.Nonce,
 	}
 	wantError(t, h.Op(otherToken, "identity.authorize", input), 404, dropapi.CodeNotFound)
 	wantError(t, h.Op(h.Token(h.Owner()), "identity.authorize", input), 403, dropapi.CodeForbidden)

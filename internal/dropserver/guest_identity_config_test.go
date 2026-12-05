@@ -37,9 +37,15 @@ func TestGuestIdentityConfigurationFollowsRegistration(t *testing.T) {
 	}
 	SetServices(app, Services{GuestIdentity: issuer, AppDomain: "example.test"})
 
+	m := dropapi.AppManifest{
+		Schema:   "drop.manifest/v1",
+		App:      "atlas",
+		Version:  "0.26.0",
+		Optional: []string{featureIdentityLogin},
+	}
 	checkChange := func(want bool) {
 		t.Helper()
-		got, err := applyGuestIdentityConfiguration(app, record, "0.25.0-drop.5")
+		got, err := applyGuestIdentityForManifest(app, record, &m)
 		if got != want || err != nil {
 			t.Fatalf("configuration changed=%t, want %t: %v", got, want, err)
 		}
@@ -62,38 +68,6 @@ func TestGuestIdentityConfigurationFollowsRegistration(t *testing.T) {
 		t.Fatal("disabling sign-in did not restore the original environment")
 	}
 	checkChange(false)
-}
-
-func TestSupportsGuestIdentityVersions(t *testing.T) {
-	cases := []struct {
-		product, version string
-		want             bool
-	}{
-		{"crew", "0.45.4-drop.8", false},
-		{"crew", "0.45.4-drop.9", true},
-		{"crew", "0.45.4-drop.17", true},
-		{"crew", "0.45.4", false},
-		{"crew", "0.45.3", false},
-		{"crew", "0.45.5", true},
-		{"crew", "0.46.0", true},
-		{"crew", "0.46.0-rc.1", true},
-		{"crew", "1.0.0", true},
-		{"crew", "v0.46.0", false},
-		{"crew", "bad", false},
-		{"atlas", "0.25.0-drop.2", false},
-		{"atlas", "0.25.0-drop.3", true},
-		{"atlas", "0.25.0-drop.5", true},
-		{"atlas", "0.25.0", false},
-		{"atlas", "0.24.9", false},
-		{"atlas", "0.25.1", true},
-		{"atlas", "0.26.0", true},
-		{"other", "1.0.0", false},
-	}
-	for _, tc := range cases {
-		if got := supportsGuestIdentity(tc.product, tc.version); got != tc.want {
-			t.Errorf("supportsGuestIdentity(%q, %q) = %t, want %t", tc.product, tc.version, got, tc.want)
-		}
-	}
 }
 
 func TestManifestIdentityLoginV1(t *testing.T) {
@@ -134,10 +108,10 @@ func TestManifestIdentityLoginV1(t *testing.T) {
 
 	// Required identity_login_v1 fails when issuer is absent; optional simply omits config.
 	SetServices(app, Services{AppDomain: "example.test"})
-	if _, err := applyGuestIdentityForManifest(app, record, &mReq, "1.0.0"); err == nil {
+	if _, err := applyGuestIdentityForManifest(app, record, &mReq); err == nil {
 		t.Fatal("expected error when identity_login_v1 is required and issuer is unconfigured")
 	}
-	if changed, err := applyGuestIdentityForManifest(app, record, &mOpt, "1.0.0"); err != nil || changed {
+	if changed, err := applyGuestIdentityForManifest(app, record, &mOpt); err != nil || changed {
 		t.Fatalf("optional without issuer: changed=%t err=%v", changed, err)
 	}
 
@@ -151,16 +125,19 @@ func TestManifestIdentityLoginV1(t *testing.T) {
 	}
 	SetServices(app, Services{GuestIdentity: issuer, AppDomain: "example.test"})
 
-	changed, err := applyGuestIdentityForManifest(app, record, &mOpt, "1.0.0")
+	changed, err := applyGuestIdentityForManifest(app, record, &mOpt)
 	if err != nil || !changed {
 		t.Fatalf("expected identity_login_v1 injection: changed=%t err=%v", changed, err)
 	}
 	if appEnv(record)[guestIdentityEnvName] == "" {
 		t.Fatal("expected POCKETCONTEXT_IDENTITY_LOGIN to be set")
 	}
-	// Switching to a manifest without identity_login_v1 removes it cleanly.
-	noIdentity := dropapi.AppManifest{Schema: "drop.manifest/v1", App: "customapp", Version: "1.0.1"}
-	changed, err = applyGuestIdentityForManifest(app, record, &noIdentity, "1.0.1")
+	// Switching to a manifest without identity_login_v1 removes it cleanly,
+	// even if official_product is crew or atlas (no legacy product fallback).
+	record.Set("official_product", "crew")
+	record.Set("sign_in_email_enabled", true)
+	noIdentity := dropapi.AppManifest{Schema: "drop.manifest/v1", App: "crew", Version: "0.45.4-drop.11"}
+	changed, err = applyGuestIdentityForManifest(app, record, &noIdentity)
 	if err != nil || !changed {
 		t.Fatalf("expected identity removal: changed=%t err=%v", changed, err)
 	}

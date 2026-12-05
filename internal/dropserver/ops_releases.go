@@ -198,7 +198,7 @@ func releaseDeploy(c *Ctx, in *dropapi.ReleaseDeployInput) (any, error) {
 			}
 		}
 	}
-	identityChanged, err := applyGuestIdentityForManifest(c.App, app, manifestPtr, "")
+	identityChanged, err := applyGuestIdentityForManifest(c.App, app, manifestPtr)
 	if err != nil {
 		return nil, err
 	}

@@ -6,10 +6,10 @@ export function appURL(hostname?: string): string {
   return "https://" + hostname;
 }
 
-/** Official workspaces configured for this Drop can start federated sign-in directly. */
+/** Apps configured with this Drop's managed identity env can start federated sign-in directly. */
 export function appOpenURL(app: App): string {
   const url = appURL(app.hostname);
-  if (!url || app.archived || (app.product !== "crew" && app.product !== "atlas")) return url;
+  if (!url || app.archived) return url;
   try {
     const configuration = JSON.parse(app.env.POCKETCONTEXT_IDENTITY_LOGIN ?? "null");
     if (configuration?.issuer === location.origin) return url + "/api/drop/sign-in";

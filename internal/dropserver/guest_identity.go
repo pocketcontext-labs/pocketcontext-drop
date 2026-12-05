@@ -5,7 +5,6 @@ import (
 	"errors"
 	"net/http"
 	"slices"
-	"strconv"
 	"strings"
 
 	"ganigeorgiev.com/pocketbase/pocketbase/core"
@@ -71,79 +70,7 @@ func guestIdentityCallback(app core.App, workspace *core.Record) string {
 	if m := appManifestForIdentity(app, workspace); m != nil && manifestDeclaresGuestIdentity(*m) {
 		return callback
 	}
-	// Legacy fallback for pre-manifest Crew and Atlas releases.
-	switch workspace.GetString("official_product") {
-	case "crew", "atlas":
-		if !workspace.GetBool("sign_in_email_enabled") {
-			return ""
-		}
-		return callback
-	default:
-		return ""
-	}
-}
-
-// Earlier Crew and Atlas guest binaries predate the identity_login_v1 manifest
-// capability. Keep version matching only as a fallback for those releases.
-func supportsGuestIdentity(product, version string) bool {
-	switch product {
-	case "crew":
-		return meetsGuestIdentityVersion(version, 0, 45, 4, 9)
-	case "atlas":
-		return meetsGuestIdentityVersion(version, 0, 25, 0, 3)
-	default:
-		return false
-	}
-}
-
-func meetsGuestIdentityVersion(version string, minMajor, minMinor, minPatch, minDrop int) bool {
-	core, suffix, ok := splitSemverCore(version)
-	if !ok {
-		return false
-	}
-	if core[0] != minMajor {
-		return core[0] > minMajor
-	}
-	if core[1] != minMinor {
-		return core[1] > minMinor
-	}
-	if core[2] != minPatch {
-		return core[2] > minPatch
-	}
-	number, ok := strings.CutPrefix(suffix, "-drop.")
-	if !ok {
-		return false
-	}
-	n, err := strconv.Atoi(number)
-	return err == nil && n >= minDrop
-}
-
-func splitSemverCore(version string) ([3]int, string, bool) {
-	var out [3]int
-	corePart, suffix := version, ""
-	if i := strings.IndexAny(version, "-+"); i >= 0 {
-		corePart, suffix = version[:i], version[i:]
-	}
-	parts := strings.Split(corePart, ".")
-	if len(parts) != 3 {
-		return out, "", false
-	}
-	for i, part := range parts {
-		if part == "" {
-			return out, "", false
-		}
-		for j := 0; j < len(part); j++ {
-			if part[j] < '0' || part[j] > '9' {
-				return out, "", false
-			}
-		}
-		n, err := strconv.Atoi(part)
-		if err != nil {
-			return out, "", false
-		}
-		out[i] = n
-	}
-	return out, suffix, true
+	return ""
 }
 
 func init() {
@@ -171,13 +98,9 @@ func authorizeGuestIdentity(c *Ctx, input *dropapi.IdentityAuthorizeInput) (any,
 	return map[string]string{"code": code}, nil
 }
 
-// applyGuestIdentityConfiguration updates an app's managed identity environment
-// using its verified release manifest (or legacy Crew/Atlas fallback).
-func applyGuestIdentityConfiguration(app core.App, workspace *core.Record, version string) (bool, error) {
-	return applyGuestIdentityForManifest(app, workspace, nil, version)
-}
-
-func applyGuestIdentityForManifest(app core.App, workspace *core.Record, manifest *dropapi.AppManifest, version string) (bool, error) {
+// applyGuestIdentityForManifest updates an app's managed identity environment
+// strictly from its verified release manifest's identity_login_v1 declaration.
+func applyGuestIdentityForManifest(app core.App, workspace *core.Record, manifest *dropapi.AppManifest) (bool, error) {
 	if manifest == nil {
 		manifest = appManifestForIdentity(app, workspace)
 	}
@@ -186,19 +109,11 @@ func applyGuestIdentityForManifest(app core.App, workspace *core.Record, manifes
 		return false, Conflict("identity_unavailable", "This release requires Drop sign-in, which is not enabled on this Drop server.")
 	}
 	var config string
-	if issuer != nil {
-		var eligible bool
-		if manifest != nil && manifestDeclaresGuestIdentity(*manifest) {
-			eligible = managedAppCallback(app, workspace) != ""
-		} else {
-			eligible = supportsGuestIdentity(workspace.GetString("official_product"), version) && guestIdentityCallback(app, workspace) != ""
-		}
-		if eligible {
-			var err error
-			config, err = issuer.GuestConfiguration(workspace.GetString("owner"))
-			if err != nil {
-				return false, err
-			}
+	if issuer != nil && manifest != nil && manifestDeclaresGuestIdentity(*manifest) && managedAppCallback(app, workspace) != "" {
+		var err error
+		config, err = issuer.GuestConfiguration(workspace.GetString("owner"))
+		if err != nil {
+			return false, err
 		}
 	}
 	env := appEnv(workspace)
@@ -237,7 +152,7 @@ func reconcileGuestIdentity(app core.App) error {
 				continue
 			}
 			m := appManifestForIdentity(tx, record)
-			update, err := applyGuestIdentityForManifest(tx, record, m, record.GetString("official_version"))
+			update, err := applyGuestIdentityForManifest(tx, record, m)
 			if err != nil {
 				return err
 			}

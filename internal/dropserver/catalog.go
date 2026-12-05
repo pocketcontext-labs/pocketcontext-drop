@@ -343,7 +343,7 @@ func installCatalogRelease(c *Ctx, a *core.Record, r catalogRelease) (any, error
 	if m, err := approvedManifest(c.App, r.Digest); err == nil && m.Schema != "" {
 		manifestPtr = &m
 	}
-	identityChanged, err := applyGuestIdentityForManifest(c.App, a, manifestPtr, r.Version)
+	identityChanged, err := applyGuestIdentityForManifest(c.App, a, manifestPtr)
 	if err != nil {
 		return nil, err
 	}

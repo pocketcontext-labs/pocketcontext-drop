@@ -375,7 +375,7 @@ func (u *uploader) serve(re *core.RequestEvent) error {
 			if err := allowCreditDeployment(tx, app.GetString("owner")); err != nil {
 				return err
 			}
-			identityChanged, err := applyGuestIdentityForManifest(tx, app, manifest, "")
+			identityChanged, err := applyGuestIdentityForManifest(tx, app, manifest)
 			if err != nil {
 				return err
 			}
