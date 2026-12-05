@@ -62,3 +62,35 @@ func TestGuestIdentityConfigurationFollowsRegistration(t *testing.T) {
 	}
 	checkChange(false)
 }
+
+func TestSupportsGuestIdentityVersions(t *testing.T) {
+	cases := []struct {
+		product, version string
+		want             bool
+	}{
+		{"crew", "0.45.4-drop.8", false},
+		{"crew", "0.45.4-drop.9", true},
+		{"crew", "0.45.4-drop.17", true},
+		{"crew", "0.45.4", false},
+		{"crew", "0.45.3", false},
+		{"crew", "0.45.5", true},
+		{"crew", "0.46.0", true},
+		{"crew", "0.46.0-rc.1", true},
+		{"crew", "1.0.0", true},
+		{"crew", "v0.46.0", false},
+		{"crew", "bad", false},
+		{"atlas", "0.25.0-drop.2", false},
+		{"atlas", "0.25.0-drop.3", true},
+		{"atlas", "0.25.0-drop.5", true},
+		{"atlas", "0.25.0", false},
+		{"atlas", "0.24.9", false},
+		{"atlas", "0.25.1", true},
+		{"atlas", "0.26.0", true},
+		{"other", "1.0.0", false},
+	}
+	for _, tc := range cases {
+		if got := supportsGuestIdentity(tc.product, tc.version); got != tc.want {
+			t.Errorf("supportsGuestIdentity(%q, %q) = %t, want %t", tc.product, tc.version, got, tc.want)
+		}
+	}
+}

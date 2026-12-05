@@ -51,16 +51,62 @@ func guestIdentityCallback(app core.App, workspace *core.Record) string {
 func supportsGuestIdentity(product, version string) bool {
 	switch product {
 	case "crew":
-		number, ok := strings.CutPrefix(version, "0.45.4-drop.")
-		n, err := strconv.Atoi(number)
-		return ok && err == nil && n >= 9
+		return meetsGuestIdentityVersion(version, 0, 45, 4, 9)
 	case "atlas":
-		number, ok := strings.CutPrefix(version, "0.25.0-drop.")
-		n, err := strconv.Atoi(number)
-		return ok && err == nil && n >= 3
+		return meetsGuestIdentityVersion(version, 0, 25, 0, 3)
 	default:
 		return false
 	}
+}
+
+func meetsGuestIdentityVersion(version string, minMajor, minMinor, minPatch, minDrop int) bool {
+	core, suffix, ok := splitSemverCore(version)
+	if !ok {
+		return false
+	}
+	if core[0] != minMajor {
+		return core[0] > minMajor
+	}
+	if core[1] != minMinor {
+		return core[1] > minMinor
+	}
+	if core[2] != minPatch {
+		return core[2] > minPatch
+	}
+	number, ok := strings.CutPrefix(suffix, "-drop.")
+	if !ok {
+		return false
+	}
+	n, err := strconv.Atoi(number)
+	return err == nil && n >= minDrop
+}
+
+func splitSemverCore(version string) ([3]int, string, bool) {
+	var out [3]int
+	corePart, suffix := version, ""
+	if i := strings.IndexAny(version, "-+"); i >= 0 {
+		corePart, suffix = version[:i], version[i:]
+	}
+	parts := strings.Split(corePart, ".")
+	if len(parts) != 3 {
+		return out, "", false
+	}
+	for i, part := range parts {
+		if part == "" {
+			return out, "", false
+		}
+		for j := 0; j < len(part); j++ {
+			if part[j] < '0' || part[j] > '9' {
+				return out, "", false
+			}
+		}
+		n, err := strconv.Atoi(part)
+		if err != nil {
+			return out, "", false
+		}
+		out[i] = n
+	}
+	return out, suffix, true
 }
 
 func init() {
