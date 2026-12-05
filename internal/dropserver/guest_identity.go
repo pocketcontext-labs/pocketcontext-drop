@@ -4,6 +4,7 @@ import (
 	"crypto/rsa"
 	"errors"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -12,6 +13,27 @@ import (
 	"github.com/pocketcontext-labs/pocketcontext-drop/internal/dropapi"
 	"github.com/pocketcontext-labs/pocketcontext-drop/internal/guestlogin"
 )
+
+const (
+	featureIdentityLogin = "identity_login_v1"
+	guestIdentityEnvName = "POCKETCONTEXT_IDENTITY_LOGIN"
+)
+
+func manifestDeclaresGuestIdentity(m dropapi.AppManifest) bool {
+	return slices.Contains(m.Requires, featureIdentityLogin) || slices.Contains(m.Optional, featureIdentityLogin)
+}
+
+func manifestRequiresGuestIdentity(m dropapi.AppManifest) bool {
+	return slices.Contains(m.Requires, featureIdentityLogin)
+}
+
+func appManifestForIdentity(app core.App, workspace *core.Record) *dropapi.AppManifest {
+	m, _, err := appRuntimeManifest(app, workspace)
+	if err != nil || m.Schema == "" {
+		return nil
+	}
+	return &m
+}
 
 // NewGuestIdentityIssuer uses the application record ID as the client ID.
 func NewGuestIdentityIssuer(app core.App, origin, keyID string, key *rsa.PrivateKey) (*guestlogin.Issuer, error) {
@@ -29,13 +51,8 @@ func NewGuestIdentityIssuer(app core.App, origin, keyID string, key *rsa.Private
 	})
 }
 
-func guestIdentityCallback(app core.App, workspace *core.Record) string {
-	switch workspace.GetString("official_product") {
-	case "crew", "atlas":
-	default:
-		return ""
-	}
-	if workspace.GetBool("archived") || workspace.GetBool("deleting") || !workspace.GetBool("sign_in_email_enabled") {
+func managedAppCallback(app core.App, workspace *core.Record) string {
+	if workspace.GetBool("archived") || workspace.GetBool("deleting") {
 		return ""
 	}
 	host, domain := workspace.GetString("hostname"), servicesOf(app).AppDomain
@@ -46,8 +63,28 @@ func guestIdentityCallback(app core.App, workspace *core.Record) string {
 	return "https://" + host + "/"
 }
 
-// Earlier guest binaries ignore the identity settings. Do not generate an
-// Open app sign-in link for those releases.
+func guestIdentityCallback(app core.App, workspace *core.Record) string {
+	callback := managedAppCallback(app, workspace)
+	if callback == "" {
+		return ""
+	}
+	if m := appManifestForIdentity(app, workspace); m != nil && manifestDeclaresGuestIdentity(*m) {
+		return callback
+	}
+	// Legacy fallback for pre-manifest Crew and Atlas releases.
+	switch workspace.GetString("official_product") {
+	case "crew", "atlas":
+		if !workspace.GetBool("sign_in_email_enabled") {
+			return ""
+		}
+		return callback
+	default:
+		return ""
+	}
+}
+
+// Earlier Crew and Atlas guest binaries predate the identity_login_v1 manifest
+// capability. Keep version matching only as a fallback for those releases.
 func supportsGuestIdentity(product, version string) bool {
 	switch product {
 	case "crew":
@@ -134,26 +171,44 @@ func authorizeGuestIdentity(c *Ctx, input *dropapi.IdentityAuthorizeInput) (any,
 	return map[string]string{"code": code}, nil
 }
 
-// applyGuestIdentityConfiguration updates only the official release's
-// environment. The caller saves it with the associated deployment revision.
+// applyGuestIdentityConfiguration updates an app's managed identity environment
+// using its verified release manifest (or legacy Crew/Atlas fallback).
 func applyGuestIdentityConfiguration(app core.App, workspace *core.Record, version string) (bool, error) {
-	const envName = "POCKETCONTEXT_IDENTITY_LOGIN"
+	return applyGuestIdentityForManifest(app, workspace, nil, version)
+}
+
+func applyGuestIdentityForManifest(app core.App, workspace *core.Record, manifest *dropapi.AppManifest, version string) (bool, error) {
+	if manifest == nil {
+		manifest = appManifestForIdentity(app, workspace)
+	}
+	issuer := servicesOf(app).GuestIdentity
+	if manifest != nil && manifestRequiresGuestIdentity(*manifest) && issuer == nil {
+		return false, Conflict("identity_unavailable", "This release requires Drop sign-in, which is not enabled on this Drop server.")
+	}
 	var config string
-	if supportsGuestIdentity(workspace.GetString("official_product"), version) && guestIdentityCallback(app, workspace) != "" {
-		var err error
-		config, err = servicesOf(app).GuestIdentity.GuestConfiguration(workspace.GetString("owner"))
-		if err != nil {
-			return false, err
+	if issuer != nil {
+		var eligible bool
+		if manifest != nil && manifestDeclaresGuestIdentity(*manifest) {
+			eligible = managedAppCallback(app, workspace) != ""
+		} else {
+			eligible = supportsGuestIdentity(workspace.GetString("official_product"), version) && guestIdentityCallback(app, workspace) != ""
+		}
+		if eligible {
+			var err error
+			config, err = issuer.GuestConfiguration(workspace.GetString("owner"))
+			if err != nil {
+				return false, err
+			}
 		}
 	}
 	env := appEnv(workspace)
-	if env[envName] == config {
+	if env[guestIdentityEnvName] == config {
 		return false, nil
 	}
 	if config == "" {
-		delete(env, envName)
+		delete(env, guestIdentityEnvName)
 	} else {
-		env[envName] = config
+		env[guestIdentityEnvName] = config
 	}
 	workspace.Set("env", env)
 	return true, nil
@@ -167,7 +222,7 @@ func reconcileGuestIdentity(app core.App) error {
 	}
 	return app.RunInTransaction(func(tx core.App) error {
 		apps, err := tx.FindRecordsByFilter("apps",
-			`(official_product = 'crew' || official_product = 'atlas') && archived = false && deleting = false && official_target = official_installed && official_installed != ''`,
+			`archived = false && deleting = false && ((official_target = official_installed && official_installed != '') || (developer_private = true && current_release != ''))`,
 			"", 0, 0)
 		if err != nil {
 			return err
@@ -181,7 +236,8 @@ func reconcileGuestIdentity(app core.App) error {
 			if placement == nil || placement.GetString("moving_to") != "" || pendingDiskRequest(record) || appHasPendingRestore(tx, record.Id) {
 				continue
 			}
-			update, err := applyGuestIdentityConfiguration(tx, record, record.GetString("official_version"))
+			m := appManifestForIdentity(tx, record)
+			update, err := applyGuestIdentityForManifest(tx, record, m, record.GetString("official_version"))
 			if err != nil {
 				return err
 			}

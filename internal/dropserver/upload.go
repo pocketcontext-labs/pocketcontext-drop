@@ -375,10 +375,20 @@ func (u *uploader) serve(re *core.RequestEvent) error {
 			if err := allowCreditDeployment(tx, app.GetString("owner")); err != nil {
 				return err
 			}
+			identityChanged, err := applyGuestIdentityForManifest(tx, app, manifest, "")
+			if err != nil {
+				return err
+			}
 			if deployed, err = setCurrentRelease(tx, app, release); err != nil {
 				return err
 			}
-			if deployed {
+			if !deployed && identityChanged {
+				if err := bumpDeployment(tx, app); err != nil {
+					return err
+				}
+				deployed = true
+			}
+			if deployed || identityChanged {
 				if err := tx.Save(app); err != nil {
 					return err
 				}

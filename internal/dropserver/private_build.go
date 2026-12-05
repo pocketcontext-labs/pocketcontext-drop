@@ -272,6 +272,9 @@ func privateBuildCreate(c *Ctx, in *dropapi.PrivateBuildCreate) (any, error) {
 	if err := checkPrivateManifest(c.App, a, r); err != nil {
 		return nil, err
 	}
+	if _, err := applyGuestIdentityForManifest(c.App, a, &m, m.Version); err != nil {
+		return nil, err
+	}
 	if _, err := setCurrentRelease(c.App, a, r); err != nil {
 		return nil, err
 	}

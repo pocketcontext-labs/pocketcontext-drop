@@ -89,3 +89,61 @@ func TestGuestIdentityRequiresCurrentWorkspaceOwner(t *testing.T) {
 		t.Fatalf("redeemed a code after workspace archive: %v", err)
 	}
 }
+
+func TestManifestDrivenGuestIdentityForCustomAppAndEnvProtection(t *testing.T) {
+	h := droptest.NewHosted(t, droptest.Options{})
+	_, token := h.User("dev-identity@example.test", "developer")
+	_, otherToken := h.User("other-dev@example.test", "developer")
+	id := deployedApp(t, h, token, "dev-identity", 1)
+	workspace := appRecord(t, h, id)
+	const hostname = "dev-identity.example.test"
+	workspace.Set("hostname", hostname)
+	workspace.Set("developer_private", true)
+	workspace.Set("sign_in_email_enabled", false)
+	if err := h.App.Save(workspace); err != nil {
+		t.Fatal(err)
+	}
+	rel, err := h.App.FindRecordById("releases", workspace.GetString("current_release"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	rel.Set("private_manifest", `{"schema":"drop.manifest/v1","app":"dev-identity","version":"1.0.0","http_port":8080,"hook_port":0,"health":"tcp","hooks":[],"requires":["persistent_volume"],"optional":["identity_login_v1"],"minimum":{"memory_mib":256,"cpu_quarters":1,"disk_mib":1024}}`)
+	if err := h.App.Save(rel); err != nil {
+		t.Fatal(err)
+	}
+
+	key, err := rsa.GenerateKey(rand.Reader, 2048)
+	if err != nil {
+		t.Fatal(err)
+	}
+	issuer, err := dropserver.NewGuestIdentityIssuer(h.App, "https://issuer.example.test", "active", key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dropserver.SetServices(h.App, dropserver.Services{GuestIdentity: issuer, AppDomain: "example.test"})
+
+	// Non-Crew/non-Atlas custom developer app declaring identity_login_v1 authorizes its owner.
+	callback := "https://" + hostname + "/"
+	verifier := strings.Repeat("y", 43)
+	digest := sha256.Sum256([]byte(verifier))
+	input := map[string]any{
+		"client_id": id, "redirect_uri": callback,
+		"code_challenge": base64.RawURLEncoding.EncodeToString(digest[:]), "nonce": "n2",
+	}
+	wantError(t, h.Op(otherToken, "identity.authorize", input), 404, dropapi.CodeNotFound)
+	code := h.MustOp(token, "identity.authorize", input)["code"].(string)
+	if _, err := issuer.Redeem(id, callback, code, verifier); err != nil {
+		t.Fatalf("redeem custom app code: %v", err)
+	}
+
+	// Users cannot spoof or remove POCKETCONTEXT_IDENTITY_LOGIN via app.set or secret.set.
+	wantError(t, h.Op(token, "app.set", map[string]any{
+		"app": id, "env": map[string]any{"set": map[string]string{"POCKETCONTEXT_IDENTITY_LOGIN": "{}"}},
+	}), 400, dropapi.CodeInvalidInput)
+	wantError(t, h.Op(token, "app.set", map[string]any{
+		"app": id, "env": map[string]any{"unset": []string{"POCKETCONTEXT_IDENTITY_LOGIN"}},
+	}), 400, dropapi.CodeInvalidInput)
+	wantError(t, h.Op(token, "secret.set", map[string]any{
+		"app": id, "name": "POCKETCONTEXT_IDENTITY_LOGIN", "value": "spoof",
+	}), 400, dropapi.CodeInvalidInput)
+}

@@ -338,7 +338,11 @@ func installCatalogRelease(c *Ctx, a *core.Record, r catalogRelease) (any, error
 	if a.GetString("beta_digest") != "" {
 		a.Set("beta_digest", r.Digest)
 	}
-	identityChanged, err := applyGuestIdentityConfiguration(c.App, a, r.Version)
+	var manifestPtr *dropapi.AppManifest
+	if m, err := approvedManifest(c.App, r.Digest); err == nil && m.Schema != "" {
+		manifestPtr = &m
+	}
+	identityChanged, err := applyGuestIdentityForManifest(c.App, a, manifestPtr, r.Version)
 	if err != nil {
 		return nil, err
 	}

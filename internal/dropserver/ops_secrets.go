@@ -123,6 +123,9 @@ func secretSet(c *Ctx, in *dropapi.SecretSetInput) (any, error) {
 	if app.GetString("beta_digest") != "" || app.GetString("official_product") != "" {
 		return nil, Forbidden("Drop manages the environment for this Beta deployment.")
 	}
+	if in.Name == guestIdentityEnvName {
+		return nil, Invalid("name", "name: "+guestIdentityEnvName+" is managed by Drop.")
+	}
 	if reason := appspec.CheckAppEnvName(in.Name, app.GetString("crew_enrollment") != ""); reason != "" {
 		return nil, Invalid("name", "name: "+reason+".")
 	}

@@ -179,6 +179,7 @@ func releaseDeploy(c *Ctx, in *dropapi.ReleaseDeployInput) (any, error) {
 	if err != nil || release.GetString("app") != app.Id {
 		return nil, NotFound("Release")
 	}
+	var manifestPtr *dropapi.AppManifest
 	if app.GetBool("developer_private") {
 		if err := placeApp(c, app); err != nil {
 			return nil, err
@@ -191,12 +192,27 @@ func releaseDeploy(c *Ctx, in *dropapi.ReleaseDeployInput) (any, error) {
 		if err := checkPrivateManifest(c.App, app, release); err != nil {
 			return nil, err
 		}
+		if raw := release.GetString("private_manifest"); raw != "" && raw != "null" {
+			if m, err := parseAppManifest([]byte(raw)); err == nil && m.Schema != "" {
+				manifestPtr = &m
+			}
+		}
+	}
+	identityChanged, err := applyGuestIdentityForManifest(c.App, app, manifestPtr, "")
+	if err != nil {
+		return nil, err
 	}
 	bumped, err := setCurrentRelease(c.App, app, release)
 	if err != nil {
 		return nil, err
 	}
-	if bumped {
+	if !bumped && identityChanged {
+		if err := bumpDeployment(c.App, app); err != nil {
+			return nil, err
+		}
+		bumped = true
+	}
+	if bumped || identityChanged {
 		if err := c.App.Save(app); err != nil {
 			return nil, err
 		}
@@ -259,6 +275,9 @@ func checkPrivateManifest(tx core.App, app, release *core.Record) error {
 	}
 	if slices.Contains(manifest.Requires, "sign_in_email") && !app.GetBool("sign_in_email_enabled") {
 		return Invalid("sign_in_email_enabled", "The release requires owner email sign-in.")
+	}
+	if manifestRequiresGuestIdentity(manifest) && servicesOf(tx).GuestIdentity == nil {
+		return Conflict("identity_unavailable", "This release requires Drop sign-in, which is not enabled on this Drop server.")
 	}
 	app.Set("required_s3", slices.Contains(manifest.Requires, "s3_replica"))
 	if err := allowRequiredStorage(tx, app.GetString("owner"), manifest); err != nil {

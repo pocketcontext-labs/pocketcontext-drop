@@ -560,6 +560,9 @@ func createApp(c *Ctx, in *dropapi.AppCreateInput, features runtimeFeatures) (an
 	if s.healthKind == appspec.HealthHTTP && s.healthPath == "" {
 		s.healthPath = "/"
 	}
+	if _, reserved := in.Env[guestIdentityEnvName]; reserved {
+		return nil, Invalid("env", "env: "+guestIdentityEnvName+" is managed by Drop.")
+	}
 	if err := s.check(nil); err != nil {
 		return nil, err
 	}
@@ -705,12 +708,18 @@ func appSet(c *Ctx, in *dropapi.AppSetInput) (any, error) {
 	if in.Env != nil {
 		set, unset := in.Env.Set, in.Env.Unset
 		for _, name := range unset {
+			if name == guestIdentityEnvName {
+				return nil, Invalid("env", "env: "+guestIdentityEnvName+" is managed by Drop.")
+			}
 			if _, both := set[name]; both {
 				return nil, Invalid("env", "env: "+name+" is both set and unset.")
 			}
 			delete(s.env, name)
 		}
 		for name, value := range set {
+			if name == guestIdentityEnvName {
+				return nil, Invalid("env", "env: "+guestIdentityEnvName+" is managed by Drop.")
+			}
 			s.env[name] = value
 		}
 		// Names only: values may be sensitive even when not secret.
