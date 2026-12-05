@@ -601,7 +601,14 @@ type polarOrderView struct {
 	Created               int64  `json:"created"`
 }
 
-func customerPolarOrders(app core.App, owner string, now int64, settings dropapi.CreditSettings) ([]polarOrderView, error) {
+func customerPolarOrdersPage(app core.App, owner string, now int64, settings dropapi.CreditSettings, limit, offset int) ([]polarOrderView, int, bool, error) {
+	var total int
+	if err := app.DB().NewQuery(`SELECT COUNT(*)
+		FROM credit_transactions
+		WHERE owner={:o} AND event_type={:et}`).
+		Bind(dbx.Params{"o": owner, "et": polarx.EventOrderPaid}).Row(&total); err != nil {
+		return nil, 0, false, err
+	}
 	var paid []struct {
 		ExternalEventID  string `db:"external_event_id"`
 		OrderID          string `db:"order_id"`
@@ -616,9 +623,13 @@ func customerPolarOrders(app core.App, owner string, now int64, settings dropapi
 		FROM credit_transactions
 		WHERE owner={:o} AND event_type={:et}
 		ORDER BY created DESC, id DESC
-		LIMIT 50`).Bind(dbx.Params{"o": owner, "et": polarx.EventOrderPaid}).All(&paid)
+		LIMIT {:l} OFFSET {:off}`).Bind(dbx.Params{"o": owner, "et": polarx.EventOrderPaid, "l": limit + 1, "off": offset}).All(&paid)
 	if err != nil {
-		return nil, err
+		return nil, 0, false, err
+	}
+	hasMore := len(paid) > limit
+	if hasMore {
+		paid = paid[:limit]
 	}
 	polarReady := servicesOf(app).Polar != nil && servicesOf(app).polarClient() != nil
 	out := make([]polarOrderView, 0, len(paid))
@@ -628,14 +639,14 @@ func customerPolarOrders(app core.App, owner string, now int64, settings dropapi
 			FROM credit_transactions
 			WHERE order_id={:oid} AND event_type={:et}`).
 			Bind(dbx.Params{"oid": p.OrderID, "et": polarx.EventOrderRefunded}).Row(&refundedCents); err != nil {
-			return nil, err
+			return nil, 0, false, err
 		}
 		var remainingMicros int64
 		if err := app.DB().NewQuery(`SELECT COALESCE(remaining_microcredits, 0)
 			FROM drop_credit_lots
 			WHERE source={:s} AND expired_at=0`).
 			Bind(dbx.Params{"s": p.ExternalEventID}).Row(&remainingMicros); err != nil && !errors.Is(err, sql.ErrNoRows) {
-			return nil, err
+			return nil, 0, false, err
 		}
 		var wd struct {
 			Status  string `db:"status"`
@@ -646,7 +657,7 @@ func customerPolarOrders(app core.App, owner string, now int64, settings dropapi
 			Bind(dbx.Params{"oid": p.OrderID}).One(&wd); errors.Is(err, sql.ErrNoRows) {
 			hasWithdrawal = false
 		} else if err != nil {
-			return nil, err
+			return nil, 0, false, err
 		}
 
 		unrefunded := max(int64(0), p.AmountCents-refundedCents)
@@ -681,7 +692,7 @@ func customerPolarOrders(app core.App, owner string, now int64, settings dropapi
 			Created:               p.Created,
 		})
 	}
-	return out, nil
+	return out, total, hasMore, nil
 }
 
 func microcreditsToCentsFloor(micros int64, settings dropapi.CreditSettings) int64 {

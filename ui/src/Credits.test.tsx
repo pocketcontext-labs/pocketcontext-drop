@@ -8,25 +8,55 @@ import { browserNavigation } from "./routes";
 vi.mock("./dropApi", () => ({ op: vi.fn(), createBillingCheckout: vi.fn() }));
 afterEach(cleanup);
 
-it("searches and pages customer credit accounts for admins", async () => {
+it("searches, filters, pages, and drills into customer credit accounts for admins", async () => {
   vi.mocked(op).mockImplementation(async (name, input) => {
-    const query = (input as { query?: string; offset?: number } | undefined) ?? {};
+    const req = (input as { query?: string; offset?: number; status?: string; sort?: string; account?: string } | undefined) ?? {};
     if (name === "credits.accounts") return {
-      accounts: [{ id: "u1", email: `${query.query || "user"}-${query.offset || 0}@example.test`, balance: 0, purchases: 0 }],
-      has_more: (query.offset || 0) === 0,
+      accounts: [{
+        id: "u1",
+        email: `${req.query || "user"}-${req.offset || 0}@example.test`,
+        balance: req.status === "blocked" ? -500_000_000 : 500_000_000,
+        blocked: req.status === "blocked",
+        purchases: 1_000_000_000,
+      }],
+      total: 1420,
+      has_more: (req.offset || 0) === 0,
+      summary: { total_accounts: 1420, blocked_accounts: 7, overdraft_accounts: 19, disputed_accounts: 2 },
     };
-    return { account: "self", state: { balance: 0, available: 500_000_000, overdraft_limit: 500 }, settings: { pack: 500, euro_micros_per_credit: 10000, overdraft_limit: 500 }, entries: [], apps: [] };
+    return {
+      account: req.account || "u1",
+      state: { balance: 500_000_000, available: 1_000_000_000, overdraft_limit: 500 },
+      settings: { pack: 500, euro_micros_per_credit: 10000, overdraft_limit: 500 },
+      entries: [],
+      apps: [],
+      orders: [],
+      has_more: false,
+    };
   });
   render(<Credits admin />);
-  await waitFor(() => expect(screen.getByRole("option", { name: /user-0@example\.test/ })).toBeInTheDocument());
+  expect(await screen.findByText("user-0@example.test")).toBeVisible();
+  expect(screen.getByText(/Page 1 of 57 · 1–1 of 1,420/i)).toBeVisible();
   expect(op).toHaveBeenCalledWith("credits.accounts", { offset: 0, limit: 25, query: "" });
   expect(vi.mocked(op).mock.calls.filter(([name]) => name === "credits.accounts")).toHaveLength(1);
+
+  // Page forward.
   fireEvent.click(screen.getByRole("button", { name: "Next" }));
   await waitFor(() => expect(op).toHaveBeenCalledWith("credits.accounts", { offset: 25, limit: 25, query: "" }));
+
+  // Search by email / order ID and filter by status + sort.
   fireEvent.change(screen.getByLabelText("Find an account"), { target: { value: "sample@" } });
   await waitFor(() => expect(op).toHaveBeenCalledWith("credits.accounts", { offset: 0, limit: 25, query: "sample@" }));
+  fireEvent.change(screen.getByLabelText("Status"), { target: { value: "blocked" } });
+  await waitFor(() => expect(op).toHaveBeenCalledWith("credits.accounts", { offset: 0, limit: 25, query: "sample@", status: "blocked" }));
   fireEvent.change(screen.getByLabelText("Sort by"), { target: { value: "balance_asc" } });
-  await waitFor(() => expect(op).toHaveBeenCalledWith("credits.accounts", { offset: 0, limit: 25, query: "sample@", sort: "balance_asc" }));
+  await waitFor(() => expect(op).toHaveBeenCalledWith("credits.accounts", { offset: 0, limit: 25, query: "sample@", status: "blocked", sort: "balance_asc" }));
+
+  // Drill into customer detail and return to list.
+  fireEvent.click(screen.getByRole("button", { name: "Inspect" }));
+  expect(await screen.findByRole("button", { name: "← All accounts" })).toBeVisible();
+  await waitFor(() => expect(op).toHaveBeenCalledWith("credits.get", { account: "u1", before: 0 }));
+  fireEvent.click(screen.getByRole("button", { name: "← All accounts" }));
+  expect(await screen.findByLabelText("Find an account")).toBeVisible();
 });
 
 it("pages and filters transaction history through the server", async () => {

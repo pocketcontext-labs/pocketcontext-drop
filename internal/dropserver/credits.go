@@ -135,8 +135,16 @@ func creditsGet(c *Ctx, in *dropapi.CreditViewInput) (any, error) {
 		return nil, err
 	}
 	if len(lots) > 0 {
-		state.NextExpiryAt = lots[0].ExpiresAt
-		state.NextExpiryMicrocredits = lots[0].RemainingMicrocredits
+		nextExp := lots[0].ExpiresAt
+		var expiringSum int64
+		for _, lot := range lots {
+			if lot.ExpiresAt != nextExp {
+				break
+			}
+			expiringSum += lot.RemainingMicrocredits
+		}
+		state.NextExpiryAt = nextExp
+		state.NextExpiryMicrocredits = expiringSum
 	}
 	state.DailyCost, state.AwakeRate, state.ActiveRate, err = accountBurnSummary(c.App, owner, now)
 	if err != nil {
@@ -210,11 +218,32 @@ func creditsGet(c *Ctx, in *dropapi.CreditViewInput) (any, error) {
 			}
 		}
 	}
-	orders, err := customerPolarOrders(c.App, owner, now, s)
+	ordersLimit := in.OrdersLimit
+	if ordersLimit == 0 {
+		ordersLimit = 10
+	}
+	if ordersLimit < 1 || ordersLimit > 50 {
+		return nil, Invalid("orders_limit", "Choose between 1 and 50 orders per page.")
+	}
+	if in.OrdersOffset < 0 || in.OrdersOffset > 100_000 {
+		return nil, Invalid("orders_offset", "Choose a non-negative orders offset.")
+	}
+	orders, ordersTotal, ordersHasMore, err := customerPolarOrdersPage(c.App, owner, now, s, ordersLimit, in.OrdersOffset)
 	if err != nil {
 		return nil, err
 	}
-	resp := map[string]any{"account": owner, "state": state, "settings": s, "entries": entries, "apps": apps, "lots": lots, "orders": orders, "has_more": hasMore}
+	resp := map[string]any{
+		"account":         owner,
+		"state":           state,
+		"settings":        s,
+		"entries":         entries,
+		"apps":            apps,
+		"lots":            lots,
+		"orders":          orders,
+		"orders_total":    ordersTotal,
+		"orders_has_more": ordersHasMore,
+		"has_more":        hasMore,
+	}
 	if polarCfg := servicesOf(c.App).Polar; polarCfg != nil {
 		type billingPack struct {
 			Pack        string `json:"pack"`
@@ -398,13 +427,39 @@ func creditsAccounts(c *Ctx, in *dropapi.CreditAccountListInput) (any, error) {
 		Email     string `db:"email" json:"email"`
 		Balance   int64  `db:"balance" json:"balance"`
 		Blocked   bool   `db:"blocked" json:"blocked,omitempty"`
+		Overdraft bool   `db:"overdraft" json:"overdraft,omitempty"`
+		Disputed  int    `db:"disputed" json:"disputed,omitempty"`
 		Purchases int64  `db:"purchases" json:"purchases"`
 		S3Spend30 int64  `db:"s3_30d" json:"s3_30d,omitempty"`
+	}
+	type fleetSummary struct {
+		TotalAccounts     int `db:"total_accounts" json:"total_accounts"`
+		BlockedAccounts   int `db:"blocked_accounts" json:"blocked_accounts"`
+		OverdraftAccounts int `db:"overdraft_accounts" json:"overdraft_accounts"`
+		DisputedAccounts  int `db:"disputed_accounts" json:"disputed_accounts"`
 	}
 	rows := []summary{}
 	query := strings.ToLower(strings.TrimSpace(in.Query))
 	if len(query) > 254 {
-		return nil, Invalid("query", "Search by email or account ID (up to 254 bytes).")
+		return nil, Invalid("query", "Search by email, account ID, or Polar order ID (up to 254 bytes).")
+	}
+	statusFilter := strings.ToLower(strings.TrimSpace(in.Status))
+	var statusClause string
+	switch statusFilter {
+	case "", "all":
+		statusClause = "1=1"
+	case "blocked":
+		statusClause = "(c.blocked=1 OR c.balance<=-(SELECT overdraft_limit*1000000 FROM drop_credit_settings WHERE id=1))"
+	case "overdraft":
+		statusClause = "c.balance<0"
+	case "positive":
+		statusClause = "c.balance>0"
+	case "paid":
+		statusClause = "c.paid=1"
+	case "disputed":
+		statusClause = "EXISTS(SELECT 1 FROM credit_transactions ct WHERE ct.owner=u.id AND ct.disputed=1)"
+	default:
+		return nil, Invalid("status", "Choose all, blocked, overdraft, positive, paid, or disputed.")
 	}
 	orderBy := "u.email, u.id"
 	switch strings.TrimSpace(in.Sort) {
@@ -416,26 +471,56 @@ func creditsAccounts(c *Ctx, in *dropapi.CreditAccountListInput) (any, error) {
 		orderBy = "blocked DESC, c.balance ASC, u.email, u.id"
 	case "s3_30d":
 		orderBy = "s3_30d DESC, c.balance ASC, u.email, u.id"
+	case "purchases_desc":
+		orderBy = "purchases DESC, u.email, u.id"
 	default:
-		return nil, Invalid("sort", "Choose email, balance_asc, blocked, or s3_30d.")
+		return nil, Invalid("sort", "Choose email, balance_asc, blocked, s3_30d, or purchases_desc.")
 	}
 	now := agentStateOf(c.App).clock().Unix()
 	if err := ExpireAllCredits(c.App, now); err != nil {
 		return nil, err
 	}
 	since30d := now - 30*86400
+
+	var fleet fleetSummary
+	err = c.App.DB().NewQuery(`SELECT
+	 COUNT(*) AS total_accounts,
+	 COALESCE(SUM(CASE WHEN c.blocked=1 OR c.balance<=-(SELECT overdraft_limit*1000000 FROM drop_credit_settings WHERE id=1) THEN 1 ELSE 0 END), 0) AS blocked_accounts,
+	 COALESCE(SUM(CASE WHEN c.balance<0 THEN 1 ELSE 0 END), 0) AS overdraft_accounts,
+	 COALESCE(SUM(CASE WHEN EXISTS(SELECT 1 FROM credit_transactions ct WHERE ct.owner=u.id AND ct.disputed=1) THEN 1 ELSE 0 END), 0) AS disputed_accounts
+	 FROM users u JOIN drop_credit_accounts c ON c.owner=u.id
+	 WHERE u.role!='admin'`).One(&fleet)
+	if err != nil {
+		return nil, err
+	}
+
+	whereClause := `u.role!='admin' AND ` + statusClause + ` AND ({:q}='' OR instr(lower(u.email),{:q})>0 OR instr(lower(u.id),{:q})>0 OR EXISTS(SELECT 1 FROM credit_transactions ct WHERE ct.owner=u.id AND instr(lower(ct.order_id),{:q})>0))`
+
+	var total int
+	if err := c.App.DB().NewQuery(`SELECT COUNT(*) FROM users u JOIN drop_credit_accounts c ON c.owner=u.id WHERE ` + whereClause).
+		Bind(dbx.Params{"q": query}).Row(&total); err != nil {
+		return nil, err
+	}
+
 	err = c.App.DB().NewQuery(`SELECT u.id, u.email, c.balance,
 	 CASE WHEN c.blocked=1 OR c.balance<=-(SELECT overdraft_limit*1000000 FROM drop_credit_settings WHERE id=1) THEN 1 ELSE 0 END AS blocked,
+	 CASE WHEN c.balance<0 THEN 1 ELSE 0 END AS overdraft,
+	 (SELECT COUNT(*) FROM credit_transactions ct WHERE ct.owner=u.id AND ct.disputed=1) AS disputed,
 	 COALESCE((SELECT sum(l.delta) FROM drop_credit_ledger l WHERE l.owner=u.id AND l.kind='purchase'),0) AS purchases,
 	 COALESCE((SELECT -sum(l.delta) FROM drop_credit_ledger l WHERE l.owner=u.id AND l.kind='s3' AND l.delta<0 AND l.created>={:since}),0) AS s3_30d
 	 FROM users u JOIN drop_credit_accounts c ON c.owner=u.id
-	 WHERE u.role!='admin' AND ({:q}='' OR instr(lower(u.email),{:q})>0 OR instr(lower(u.id),{:q})>0)
+	 WHERE ` + whereClause + `
 	 ORDER BY `+orderBy+` LIMIT {:l} OFFSET {:o}`).
 		Bind(dbx.Params{"l": limit + 1, "o": offset, "q": query, "since": since30d}).All(&rows)
 	if err != nil {
 		return nil, err
 	}
-	return map[string]any{"accounts": rows[:min(limit, len(rows))], "has_more": len(rows) > limit}, nil
+	return map[string]any{
+		"accounts": rows[:min(limit, len(rows))],
+		"total":    total,
+		"has_more": len(rows) > limit,
+		"summary":  fleet,
+	}, nil
 }
 
 func settleWalletChange(tx core.App, owner string, before creditAccount) error {

@@ -770,3 +770,111 @@ func TestGermanB2CStatutoryWithdrawalAndPortal(t *testing.T) {
 		{Label: "POLAR_WEBHOOK_SECRET", Value: cfg.WebhookSecret},
 	}, leakscan.DB("db", h.App.DB()))
 }
+
+func TestAdminCreditsDirectoryScaleFiltersOrderSearchAndExpirySum(t *testing.T) {
+	cfg := testPolarConfig()
+	h := droptest.NewHosted(t, droptest.Options{Polar: cfg})
+	now := time.Date(2026, time.December, 5, 10, 0, 0, 0, time.UTC)
+	dropserver.SetAgentClock(h.App, func() time.Time { return now })
+
+	alice, aliceTok := h.User("scale-alice@example.test", "user")
+	bob, _ := h.User("scale-bob@example.test", "developer")
+	carol, _ := h.User("scale-carol@example.test", "user")
+	adminTok := h.Token(h.Owner())
+
+	// Alice makes two €5 purchases in the same year -> both expire 2030-01-01, so next_expiry_microcredits sums both (1,000,000,000).
+	for _, oid := range []string{"ord_scale_a1", "ord_scale_a2"} {
+		w := sendPolarWebhook(t, h, cfg.WebhookSecret, "msg_"+oid, now, map[string]any{
+			"type": "order.paid",
+			"data": map[string]any{
+				"id":           oid,
+				"status":       "paid",
+				"currency":     "eur",
+				"net_amount":   500,
+				"total_amount": 500,
+				"product_id":   cfg.ProductID5EUR,
+				"customer":     map[string]any{"id": "cust_a", "external_id": alice.Id},
+				"metadata":     map[string]any{"user_id": alice.Id},
+			},
+		})
+		if w.Code != http.StatusOK {
+			t.Fatalf("order.paid %s: %d %s", oid, w.Code, w.Body.String())
+		}
+	}
+	aliceView := h.MustOp(aliceTok, "credits.get", map[string]any{"orders_limit": 1, "orders_offset": 0})
+	if num(aliceView["state"].(map[string]any)["next_expiry_microcredits"]) != 1_000_000_000 {
+		t.Fatalf("expected summed next_expiry_microcredits=1000000000 for two same-year lots, got %+v", aliceView["state"])
+	}
+	if num(aliceView["orders_total"]) != 2 || aliceView["orders_has_more"] != true || len(aliceView["orders"].([]any)) != 1 {
+		t.Fatalf("orders pagination page 1: total=%v has_more=%v len=%d", aliceView["orders_total"], aliceView["orders_has_more"], len(aliceView["orders"].([]any)))
+	}
+
+	// Bob goes into overdraft and gets blocked.
+	if res := h.Op(adminTok, "credits.adjust", map[string]any{"account": bob.Id, "microcredits": -500_000_000}, "bob-block"); res.Status != 200 {
+		t.Fatalf("bob-block: %+v", res)
+	}
+	// Carol buys €5, spends €4, then gets refunded -> disputed=1.
+	w := sendPolarWebhook(t, h, cfg.WebhookSecret, "msg_scale_c1", now, map[string]any{
+		"type": "order.paid",
+		"data": map[string]any{
+			"id": "ord_scale_carol_unique", "status": "paid", "currency": "eur",
+			"net_amount": 500, "total_amount": 500, "product_id": cfg.ProductID5EUR,
+			"customer": map[string]any{"id": "cust_c", "external_id": carol.Id},
+			"metadata": map[string]any{"user_id": carol.Id},
+		},
+	})
+	if w.Code != http.StatusOK {
+		t.Fatalf("carol paid: %d", w.Code)
+	}
+	if res := h.Op(adminTok, "credits.adjust", map[string]any{"account": carol.Id, "microcredits": -400_000_000}, "carol-spend"); res.Status != 200 {
+		t.Fatalf("carol-spend: %+v", res)
+	}
+	w = sendPolarWebhook(t, h, cfg.WebhookSecret, "msg_scale_c1_ref", now, map[string]any{
+		"type": "order.refunded",
+		"data": map[string]any{
+			"id": "ord_scale_carol_unique", "status": "refunded", "currency": "eur",
+			"net_amount": 500, "refunded_amount": 500, "product_id": cfg.ProductID5EUR,
+		},
+	})
+	if w.Code != http.StatusOK {
+		t.Fatalf("carol refund: %d", w.Code)
+	}
+
+	// Fleet summary counts & status filters.
+	all := h.MustOp(adminTok, "credits.accounts", map[string]any{"limit": 10})
+	sum := all["summary"].(map[string]any)
+	if num(all["total"]) != 3 || num(sum["total_accounts"]) != 3 || num(sum["blocked_accounts"]) != 1 || num(sum["overdraft_accounts"]) != 2 || num(sum["disputed_accounts"]) != 1 {
+		t.Fatalf("fleet summary=%+v total=%v", sum, all["total"])
+	}
+	blocked := h.MustOp(adminTok, "credits.accounts", map[string]any{"status": "blocked"})
+	if num(blocked["total"]) != 1 || blocked["accounts"].([]any)[0].(map[string]any)["id"] != bob.Id {
+		t.Fatalf("blocked filter=%+v", blocked)
+	}
+	disputed := h.MustOp(adminTok, "credits.accounts", map[string]any{"status": "disputed"})
+	if num(disputed["total"]) != 1 || disputed["accounts"].([]any)[0].(map[string]any)["id"] != carol.Id {
+		t.Fatalf("disputed filter=%+v", disputed)
+	}
+	byOrder := h.MustOp(adminTok, "credits.accounts", map[string]any{"query": "ord_scale_carol_unique"})
+	if num(byOrder["total"]) != 1 || byOrder["accounts"].([]any)[0].(map[string]any)["id"] != carol.Id {
+		t.Fatalf("order ID search=%+v", byOrder)
+	}
+	byPurchases := h.MustOp(adminTok, "credits.accounts", map[string]any{"sort": "purchases_desc"})
+	if byPurchases["accounts"].([]any)[0].(map[string]any)["id"] != alice.Id {
+		t.Fatalf("purchases_desc sort=%+v", byPurchases)
+	}
+
+	// user.directory returns fleet summary, supports sorting and negative-credit filtering.
+	dir := h.MustOp(adminTok, "user.directory", map[string]any{"sort": "credits_asc", "limit": 25})
+	dirSum := dir["summary"].(map[string]any)
+	if num(dir["total"]) != 3 || num(dirSum["active"]) != 3 {
+		t.Fatalf("user.directory summary=%+v total=%v", dirSum, dir["total"])
+	}
+	dirRows := dir["users"].([]any)
+	if dirRows[0].(map[string]any)["account"] != bob.Id {
+		t.Fatalf("expected lowest-credit user bob first, got %+v", dirRows[0])
+	}
+	dirNeg := h.MustOp(adminTok, "user.directory", map[string]any{"credits": "negative"})
+	if num(dirNeg["total"]) != 2 {
+		t.Fatalf("expected 2 users in overdraft (bob + carol), got %+v", dirNeg)
+	}
+}

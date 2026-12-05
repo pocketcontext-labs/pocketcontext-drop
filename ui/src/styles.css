@@ -1041,6 +1041,32 @@ button.connect-address { width: 100%; min-height: 48px; text-align: start; paddi
 .credit-withdraw-confirm { margin: 10px 0 14px; border-color: var(--danger); }
 .credit-withdraw-confirm h4 { margin: 0 0 8px; }
 .credit-withdraw-confirm p { margin: 0 0 8px; }
+.credit-fleet-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; margin: 14px 0; }
+.credit-fleet-card { display: grid; gap: 4px; text-align: left; padding: 12px 14px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--bg); color: var(--text); cursor: pointer; font: inherit; }
+.credit-fleet-card:hover { border-color: var(--text); }
+.credit-fleet-card.active { border-color: var(--accent, var(--text)); box-shadow: inset 0 0 0 1px var(--accent, var(--text)); }
+.credit-fleet-card.alert strong { color: var(--danger); }
+.credit-fleet-card strong { font-size: clamp(18px, 2.5vw, 24px); font-variant-numeric: tabular-nums; line-height: 1.2; }
+.credit-account-row { cursor: pointer; }
+.credit-account-row:hover td { background: var(--bg); }
+.credit-account-email { display: block; font-weight: 500; }
+.directory-scroll th.num, .directory-scroll td.num { text-align: right; }
+.credit-neg { color: var(--danger); }
+.credit-pager { margin-top: 12px; align-items: center; }
+.credit-selected-header { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 10px; padding: 12px 14px; margin: 12px 0 4px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--bg); }
+.credit-selected-header h3 { margin: 0 0 2px; }
+.directory-state.blocked:before, .directory-state.suspended:before { background: var(--danger); }
+.directory-state.warn:before { background: #ae771c; }
+.credit-fleet-card.warn strong { color: #ae771c; }
+.user-fleet-grid { grid-template-columns: repeat(auto-fit, minmax(120px, 1fr)); }
+.directory-detail-meta { justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 10px; margin-bottom: 10px; }
+.directory-detail-meta p { margin: 0; }
+.directory-pager-bar { flex-wrap: wrap; gap: 10px; margin: 12px 0; }
+.directory-pager-controls { flex-wrap: wrap; align-items: center; gap: 8px; }
+.directory-pagesize { display: inline-flex; align-items: center; gap: 6px; margin: 0; }
+.directory-pagesize select { height: 34px; width: auto; }
+.directory-page-jump { display: inline-flex; align-items: center; gap: 4px; }
+.directory-page-jump input { width: 6.5rem; height: 34px; padding: 4px 8px; }
 .credit-note { margin: 0 0 14px; padding: 10px 14px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--bg); }
 .credit-note-alert, .credit-banner-alert { border-color: var(--danger); }
 .credit-banner { margin-bottom: 14px; padding: 10px 16px; font-size: 14px; }

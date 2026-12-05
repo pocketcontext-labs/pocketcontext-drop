@@ -70,6 +70,7 @@ type DirectoryInput struct {
 	Role    string `json:"role,omitempty"`
 	Apps    string `json:"apps,omitempty"`
 	Credits string `json:"credits,omitempty"`
+	Sort    string `json:"sort,omitempty"`
 	Limit   int    `json:"limit,omitempty"`
 	Offset  int    `json:"offset,omitempty"`
 }

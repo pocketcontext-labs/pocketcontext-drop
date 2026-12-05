@@ -172,6 +172,24 @@ it("keeps the combined directory paginated and sends selected filters to the ser
       expect.objectContaining({ status: "waiting", offset: 0 }),
     ),
   );
+  fireEvent.change(screen.getByLabelText("Sort by"), {
+    target: { value: "credits_asc" },
+  });
+  await waitFor(() =>
+    expect(ops).toHaveBeenCalledWith(
+      "user.directory",
+      expect.objectContaining({ sort: "credits_asc", offset: 0 }),
+    ),
+  );
+  fireEvent.change(screen.getByLabelText("Users per page"), {
+    target: { value: "100" },
+  });
+  await waitFor(() =>
+    expect(ops).toHaveBeenCalledWith(
+      "user.directory",
+      expect.objectContaining({ limit: 100, offset: 0 }),
+    ),
+  );
 });
 it("requires completion before keyboard confirmation and ignores track clicks", () => {
   const confirm = vi.fn();

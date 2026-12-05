@@ -9,11 +9,13 @@ const (
 )
 
 type CreditViewInput struct {
-	Account string `json:"account,omitempty"`
-	Before  int64  `json:"before,omitempty"`
-	Limit   int    `json:"limit,omitempty"`
-	Kind    string `json:"kind,omitempty"`
-	Query   string `json:"query,omitempty"`
+	Account      string `json:"account,omitempty"`
+	Before       int64  `json:"before,omitempty"`
+	Limit        int    `json:"limit,omitempty"`
+	Kind         string `json:"kind,omitempty"`
+	Query        string `json:"query,omitempty"`
+	OrdersLimit  int    `json:"orders_limit,omitempty"`
+	OrdersOffset int    `json:"orders_offset,omitempty"`
 }
 
 type CreditAdjustment struct {
@@ -50,6 +52,7 @@ type CreditAccountListInput struct {
 	Offset int    `json:"offset,omitempty"`
 	Query  string `json:"query,omitempty"`
 	Sort   string `json:"sort,omitempty"`
+	Status string `json:"status,omitempty"`
 }
 
 // BillingWithdrawInput exercises the statutory 14-day EU/German withdrawal

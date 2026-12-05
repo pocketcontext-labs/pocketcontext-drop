@@ -261,8 +261,8 @@ Compute is metered centrally from NibRunner's monotonic awake counters on each n
 
 | Operation | Role | Input and result |
 | --- | --- | --- |
-| `credits.get` | User or admin | Balance, available spendable credits (including overdraft), burn summary (`daily_cost`, `awake_rate`, `active_rate`, `live_s3_today`), next credit expiry (`next_expiry_at`, `next_expiry_microcredits`), per-app usage, active credit lots (`lots`), Polar purchase/withdrawal status (`orders`), Polar billing packs (`billing`, when Polar is configured), and ledger entries. An administrator may select `account`. Filter with `kind` and search visible app names, IDs or transaction types with `query`. Set `limit` from 1 to 100 (default 100). When `has_more` is true, pass the oldest returned ID as `before` for the next page. |
-| `credits.accounts` | Admin | Account email, balance, blocked state, 30-day S3 spend, and total purchases, paginated with `limit` and `offset`. Optional `query` searches email and account ID; optional `sort` orders by `email`, `balance_asc`, `blocked`, or `s3_30d`. |
+| `credits.get` | User or admin | Balance, available spendable credits (including overdraft), burn summary (`daily_cost`, `awake_rate`, `active_rate`, `live_s3_today`), next credit expiry (`next_expiry_at`, `next_expiry_microcredits` summed across all open lots sharing the earliest expiry date), per-app usage, active credit lots (`lots`), paginated Polar purchase/withdrawal status (`orders`, `orders_total`, `orders_has_more`, controlled by `orders_limit` 1–100 and `orders_offset`), Polar billing packs (`billing`, when Polar is configured), and ledger entries. An administrator may select `account`. Filter with `kind` and search visible app names, IDs or transaction types with `query`. Set `limit` from 1 to 100 (default 100). When `has_more` is true, pass the oldest returned ID as `before` for the next page. |
+| `credits.accounts` | Admin | Account email, balance, blocked state, 30-day S3 spend, disputed flag, and total purchases, paginated with `limit` and `offset`, plus exact `total` and fleet `summary` (`total`, `blocked`, `overdraft`, `positive`, `paid`, `disputed`, `total_balance_microcredits`, `total_purchased_microcredits`). Optional `query` searches email, account ID, or Polar `order_id`; optional `status` filters by `blocked`, `overdraft`, `positive`, `paid`, or `disputed`; optional `sort` orders by `email`, `balance_asc`, `blocked`, `s3_30d`, or `purchases_desc`. |
 | `credits.buy` | User | Empty input, required request idempotency key. Adds one configured simulated pack and returns the updated balance. A purchase above the cap returns `credit_cap`. Disabled (`409 polar_billing_enabled`) when Polar billing is configured; use `POST /api/billing/checkout` instead. |
 | `billing.withdraw` | User | `order_id` and `confirm: true` (no reason required). Exercises the 14-day statutory EU/German consumer withdrawal right (§ 355, § 356a BGB) for unused credits of a Polar order (proportional to remaining unused credits under § 357a Abs. 2 BGB), submits the refund to Polar (`POST /v1/refunds/`), records the withdrawal in `drop_billing_withdrawals`, and sends an immediate email confirmation (§ 356a Abs. 4 BGB). Purchased credit packs expire FIFO at the end of the 3rd calendar year after the year of purchase (§ 195, § 199 Abs. 1 BGB). |
 | `billing.portal` | User | Empty input. Creates a short-lived authenticated Polar Customer Portal URL (`POST /v1/customer-sessions/`) so the customer can view orders and download VAT invoices; the session URL is never stored in the database or events. |
@@ -301,10 +301,15 @@ installed version. Failed deployments can retry the same target; a failed
 migration never selects an older executable to open the migrated volume.
 
 Hosted admins use `user.directory` to page a combined directory of signed-in
-accounts, verified waitlist entries and invitations. Search accepts an email
-substring or account ID. Filters cover account status, role, presence of
-apps, and positive credit balance. Waiting is a directory status.
-The response includes `activation_paused`. When enrollment requires terms and the legal settings are incomplete, the Users page warns admins that invitees cannot activate their accounts.
+accounts, verified waitlist entries and invitations, with exact `total` and fleet
+`summary` counts (`total`, `active`, `waiting`, `invited`, `suspended`, `revoked`,
+`expired`). Search accepts an email substring or account ID. Filters cover
+account status, role, presence of apps, and credit state (`positive`, `negative`
+for overdraft, or `none`). Optional `sort` orders by `newest` (default),
+`oldest`, `email`, `apps_desc`, `credits_asc`, or `credits_desc`. Waiting is a
+directory status. The response includes `activation_paused`. When enrollment
+requires terms and the legal settings are incomplete, the Users page warns
+admins that invitees cannot activate their accounts.
 
 ## App backups and scheduled webhooks
 

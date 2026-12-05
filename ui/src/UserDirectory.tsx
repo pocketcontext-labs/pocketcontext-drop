@@ -1,5 +1,6 @@
 import { accountRoles, RoleOptions, WaitlistInvitation } from "./AccountRoles";
 import { useEffect, useState } from "react";
+import CopyButton from "./CopyButton";
 import { dropApi, op, type Me, type Role } from "./dropApi";
 import { message } from "./errors";
 import { formatDate } from "./Apps";
@@ -16,14 +17,24 @@ type DirectoryUser = {
   microcredits: number;
   joined: string;
 };
+type DirectorySummary = {
+  total: number;
+  active: number;
+  waiting: number;
+  invited: number;
+  suspended: number;
+  revoked: number;
+  expired: number;
+};
 const initialFilters = {
   search: "",
   status: "",
   role: "",
   apps: "",
   credits: "",
+  sort: "",
 };
-const pageSize = 25;
+const pageSizeOptions = [25, 50, 100];
 const statuses = [
   "waiting",
   "invited",
@@ -65,7 +76,12 @@ function CreditCell({ user, editable, refresh }: { user: DirectoryUser; editable
   </form>;
 }
 
-type DirectoryResult = { users: DirectoryUser[]; total: number; activation_paused: boolean };
+type DirectoryResult = {
+  users: DirectoryUser[];
+  total: number;
+  summary?: DirectorySummary;
+  activation_paused: boolean;
+};
 
 export default function UserDirectory({
   me,
@@ -78,8 +94,11 @@ export default function UserDirectory({
     ...initialFilters,
     status: waiting ? "waiting" : "",
   });
+  const [pageSize, setPageSize] = useState(25);
   const [offset, setOffset] = useState(0);
+  const [jumpPage, setJumpPage] = useState("");
   const [results, setResults] = useState<DirectoryResult>();
+  const [summary, setSummary] = useState<DirectorySummary>();
   const [revision, setRevision] = useState(0);
   const [detail, setDetail] = useState<DirectoryUser>();
   const [error, setError] = useState("");
@@ -93,27 +112,42 @@ export default function UserDirectory({
     setResults(undefined);
     setError("");
     const timer = setTimeout(
-      () =>
-        op<DirectoryResult>("user.directory", {
-          ...filters,
+      () => {
+        const req: Record<string, unknown> = {
+          search: filters.search,
+          status: filters.status,
+          role: filters.role,
+          apps: filters.apps,
+          credits: filters.credits,
           offset,
           limit: pageSize,
-        })
+        };
+        if (filters.sort) req.sort = filters.sort;
+        void op<DirectoryResult>("user.directory", req)
           .then((v) => {
-            if (active) setResults(v);
+            if (active) {
+              setResults(v);
+              if (v.summary) setSummary(v.summary);
+            }
           })
           .catch((e) => {
             if (active) setError(message(e));
-          }),
+          });
+      },
       150,
     );
     return () => {
       active = false;
       clearTimeout(timer);
     };
-  }, [filters, offset, revision]);
+  }, [filters, offset, pageSize, revision]);
   function filter(name: keyof typeof initialFilters, value: string) {
     setFilters((f) => ({ ...f, [name]: value }));
+    setOffset(0);
+    setDetail(undefined);
+  }
+  function toggleStatus(status: string) {
+    setFilters((f) => ({ ...f, status: f.status === status ? "" : status }));
     setOffset(0);
     setDetail(undefined);
   }
@@ -187,6 +221,50 @@ export default function UserDirectory({
           Share this sign-in link <a href={link}>{link}</a>
         </p>
       )}
+      {summary && (
+        <div className="credit-fleet-grid user-fleet-grid" role="group" aria-label="User directory overview">
+          <button
+            type="button"
+            className={`credit-fleet-card${filters.status === "" ? " active" : ""}`}
+            onClick={() => filter("status", "")}
+          >
+            <span className="credit-stat-label">All users</span>
+            <strong>{summary.total.toLocaleString()}</strong>
+          </button>
+          <button
+            type="button"
+            className={`credit-fleet-card${filters.status === "active" ? " active" : ""}`}
+            onClick={() => toggleStatus("active")}
+          >
+            <span className="credit-stat-label">Active</span>
+            <strong>{summary.active.toLocaleString()}</strong>
+          </button>
+          <button
+            type="button"
+            className={`credit-fleet-card${filters.status === "waiting" ? " active" : ""}${summary.waiting > 0 ? " warn" : ""}`}
+            onClick={() => toggleStatus("waiting")}
+          >
+            <span className="credit-stat-label">Waitlist</span>
+            <strong>{summary.waiting.toLocaleString()}</strong>
+          </button>
+          <button
+            type="button"
+            className={`credit-fleet-card${filters.status === "invited" ? " active" : ""}`}
+            onClick={() => toggleStatus("invited")}
+          >
+            <span className="credit-stat-label">Invited</span>
+            <strong>{summary.invited.toLocaleString()}</strong>
+          </button>
+          <button
+            type="button"
+            className={`credit-fleet-card${filters.status === "suspended" ? " active" : ""}${summary.suspended > 0 ? " alert" : ""}`}
+            onClick={() => toggleStatus("suspended")}
+          >
+            <span className="credit-stat-label">Suspended</span>
+            <strong>{summary.suspended.toLocaleString()}</strong>
+          </button>
+        </div>
+      )}
       <div className="directory-filters">
         <label>
           Search users
@@ -202,7 +280,6 @@ export default function UserDirectory({
             ["status", "Status", statuses],
             ["role", "Role", accountRoles],
             ["apps", "Has apps", ["yes", "no"]],
-            ["credits", "Has credits", ["yes", "no"]],
           ] as const
         ).map(([key, label, options]) => (
           <label key={key}>
@@ -220,6 +297,32 @@ export default function UserDirectory({
             </select>
           </label>
         ))}
+        <label>
+          Has credits
+          <select
+            value={filters.credits}
+            onChange={(e) => filter("credits", e.target.value)}
+          >
+            <option value="">All</option>
+            <option value="yes">Positive (&gt; 0)</option>
+            <option value="no">Zero or negative</option>
+            <option value="negative">In overdraft (&lt; 0)</option>
+          </select>
+        </label>
+        <label>
+          Sort by
+          <select
+            value={filters.sort}
+            onChange={(e) => filter("sort", e.target.value)}
+          >
+            <option value="">Newest first</option>
+            <option value="oldest">Oldest first</option>
+            <option value="email">Email (A–Z)</option>
+            <option value="apps_desc">Most apps</option>
+            <option value="credits_asc">Lowest credits</option>
+            <option value="credits_desc">Highest credits</option>
+          </select>
+        </label>
         <button
           className="secondary"
           onClick={() => {
@@ -240,15 +343,25 @@ export default function UserDirectory({
               Close
             </button>
           </div>
-          <p>
-            {detail.status} · {detail.role}
-            {detail.account && (
-              <>
-                {" "}
-                · <code>{detail.account}</code>
-              </>
-            )}
-          </p>
+          <div className="row directory-detail-meta">
+            <p>
+              <span className={"directory-state " + detail.status}>{detail.status}</span> · {detail.role}
+              {detail.account && (
+                <>
+                  {" "}
+                  · <code>{detail.account}</code>
+                </>
+              )}
+            </p>
+            <div className="row">
+              {detail.account && <CopyButton text={detail.account} label="Copy ID" />}
+              {detail.account && detail.role !== "admin" && (
+                <a className="button secondary" href={`#/credits?account=${encodeURIComponent(detail.account)}`}>
+                  View credits &amp; orders →
+                </a>
+              )}
+            </div>
+          </div>
           {detail.entry &&
             ["waiting", "expired", "revoked"].includes(detail.status) && (
               <WaitlistInvitation key={detail.entry} disabled={busy} label="Approve and send invitation"
@@ -326,28 +439,71 @@ export default function UserDirectory({
         </section>
       )}
       {!results && !error && <p role="status">Loading users…</p>}
-      {results && (
+      {results && (() => {
+        const totalPages = Math.max(1, Math.ceil(results.total / pageSize));
+        const currentPage = Math.floor(offset / pageSize) + 1;
+        return (
         <>
-          <div className="row heading">
-            <p>
+          <div className="row heading directory-pager-bar">
+            <p className="quiet">
               {results.users.length
-                ? offset +
-                  1 +
-                  "–" +
-                  (offset + results.users.length) +
-                  " of " +
-                  results.total.toLocaleString() +
-                  " users"
+                ? `Page ${currentPage.toLocaleString()} of ${totalPages.toLocaleString()} · ${(offset + 1).toLocaleString()}–${(offset + results.users.length).toLocaleString()} of ${results.total.toLocaleString()} users`
                 : "No matching users"}
             </p>
-            <div>
+            <div className="row directory-pager-controls">
+              <label className="directory-pagesize">
+                <span className="quiet">Per page</span>
+                <select
+                  aria-label="Users per page"
+                  value={pageSize}
+                  onChange={(e) => {
+                    setPageSize(Number(e.target.value));
+                    setOffset(0);
+                  }}
+                >
+                  {pageSizeOptions.map((n) => (
+                    <option key={n} value={n}>{n}</option>
+                  ))}
+                </select>
+              </label>
+              {totalPages > 2 && (
+                <form
+                  className="directory-page-jump"
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    const p = Math.min(totalPages, Math.max(1, Math.floor(Number(jumpPage) || 1)));
+                    setOffset((p - 1) * pageSize);
+                    setJumpPage("");
+                  }}
+                >
+                  <input
+                    type="number"
+                    min={1}
+                    max={totalPages}
+                    aria-label="Go to page"
+                    placeholder={`Page 1–${totalPages}`}
+                    value={jumpPage}
+                    onChange={(e) => setJumpPage(e.target.value)}
+                  />
+                  <button className="secondary" disabled={!jumpPage}>Go</button>
+                </form>
+              )}
+              {totalPages > 2 && (
+                <button
+                  className="secondary"
+                  disabled={offset === 0}
+                  onClick={() => setOffset(0)}
+                >
+                  First
+                </button>
+              )}
               <button
                 className="secondary"
                 disabled={offset === 0}
-                onClick={() => setOffset(offset - pageSize)}
+                onClick={() => setOffset(Math.max(0, offset - pageSize))}
               >
                 Previous
-              </button>{" "}
+              </button>
               <button
                 className="secondary"
                 disabled={offset + pageSize >= results.total}
@@ -355,6 +511,15 @@ export default function UserDirectory({
               >
                 Next
               </button>
+              {totalPages > 2 && (
+                <button
+                  className="secondary"
+                  disabled={offset + pageSize >= results.total}
+                  onClick={() => setOffset((totalPages - 1) * pageSize)}
+                >
+                  Last
+                </button>
+              )}
             </div>
           </div>
           {!!results.users.length && (
@@ -402,7 +567,8 @@ export default function UserDirectory({
             </div>
           )}
         </>
-      )}
+        );
+      })()}
     </section>
   );
 }

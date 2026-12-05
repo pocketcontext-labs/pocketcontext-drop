@@ -9,8 +9,10 @@ export function publishedLegalDocument(hash: string): string | undefined {
 }
 
 export function LegalDocument({ html }: { html: string }) {
-  const waitlist = window.location.hash.startsWith("#/legal/2026-11-26-waitlist/");
-  const base = waitlist ? "#/legal/2026-11-26-waitlist" : "#/legal/2026-11-26";
+  const match = /^#\/legal\/([^/]+)\//.exec(window.location.hash);
+  const version = match ? match[1] : "2026-12-05";
+  const waitlist = version.endsWith("-waitlist");
+  const base = "#/legal/" + version;
   return (
     <div className="beta-legal-page">
       <header>

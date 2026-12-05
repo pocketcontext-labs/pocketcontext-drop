@@ -6,7 +6,7 @@ import { marked } from "marked";
 
 // Compile only the reviewed, versioned documents from the release source.
 const legalDocuments = Object.fromEntries(
-  ["2026-11-26", "2026-11-26-waitlist"].flatMap((version) =>
+  ["2026-11-26", "2026-11-26-waitlist", "2026-12-05"].flatMap((version) =>
     ["terms", "privacy"].map((name) => {
       const path = new URL(
         `../docs/legal/${version}/${name}.md`,

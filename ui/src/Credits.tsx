@@ -1,3 +1,4 @@
+import CopyButton from "./CopyButton";
 import HelpTip from "./HelpTip";
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
@@ -12,7 +13,32 @@ import { createBillingCheckout, op } from "./dropApi";
 import { message } from "./errors";
 import { browserNavigation } from "./routes";
 
-interface Account { id: string; email: string; balance: number; blocked?: boolean; purchases: number; s3_30d?: number }
+interface Account {
+  id: string;
+  email: string;
+  balance: number;
+  blocked?: boolean;
+  overdraft?: boolean;
+  disputed?: number;
+  purchases: number;
+  s3_30d?: number;
+}
+interface FleetSummary {
+  total_accounts: number;
+  blocked_accounts: number;
+  overdraft_accounts: number;
+  disputed_accounts: number;
+}
+interface AccountsPage {
+  accounts: Account[];
+  total?: number;
+  has_more: boolean;
+  summary?: FleetSummary;
+  offset: number;
+  query: string;
+  sort: string;
+  status: string;
+}
 interface BillingPack { pack: string; amount_cents: number; credits: number }
 interface BillingOrder {
   order_id: string;
@@ -56,6 +82,8 @@ interface Ledger {
   settings: { pack: number; euro_micros_per_credit: number; overdraft_limit?: number };
   billing?: { provider: string; environment: string; packs: BillingPack[] };
   orders?: BillingOrder[];
+  orders_total?: number;
+  orders_has_more?: boolean;
   has_more: boolean;
   entries: { id: number; kind: string; delta: number; app: string; created: number }[];
   apps: { id: string; name: string; awake?: boolean; rate: number; tier_rate?: number; compute: number; s3: number; live_s3?: number; backup_storage?: number }[];
@@ -100,23 +128,40 @@ function orderStatusLabel(o: BillingOrder): string {
   }
 }
 
-function checkoutIdFromHash(hash: string): string {
+function hashParam(hash: string, name: string): string {
   const idx = hash.indexOf("?");
   if (idx < 0) return "";
-  return (new URLSearchParams(hash.slice(idx + 1)).get("checkout_id") || "").trim();
+  return (new URLSearchParams(hash.slice(idx + 1)).get(name) || "").trim();
+}
+
+function accountStatusBadge(a: Account): { label: string; cls: string } {
+  if (a.blocked) return { label: "Blocked", cls: "blocked" };
+  if ((a.disputed ?? 0) > 0) return { label: `Disputed (${a.disputed})`, cls: "warn" };
+  if (a.overdraft || a.balance < 0) return { label: "Overdraft", cls: "warn" };
+  return { label: "Active", cls: "active" };
 }
 
 export default function Credits({ admin, onPurchase }: { admin: boolean; onPurchase?: () => void }) {
-  const [page, setPage] = useState<{ accounts: Account[]; has_more: boolean; offset: number; query: string; sort: string } | null>(null);
-  const [selected, setSelected] = useState<Account | null>(null);
+  const [page, setPage] = useState<AccountsPage | null>(null);
+  const [selected, setSelected] = useState<Account | null>(() => {
+    if (!admin) return null;
+    const preselected = hashParam(window.location.hash, "account");
+    return preselected ? { id: preselected, email: preselected, balance: 0, purchases: 0 } : null;
+  });
   const account = selected?.id ?? "";
   const [query, setQuery] = useState("");
+  const [statusFilter, setStatusFilter] = useState("");
   const [sort, setSort] = useState("email");
   const [offset, setOffset] = useState(0);
-  const currentPage = page?.offset === offset && page.query === query && page.sort === sort ? page : null;
+  const currentPage =
+    page?.offset === offset && page.query === query && page.sort === sort && page.status === statusFilter
+      ? page
+      : null;
   const accounts = currentPage?.accounts ?? [];
+  const fleet = page?.summary;
   const [data, setData] = useState<Ledger | null>(null);
   const [cursors, setCursors] = useState<number[]>([0]);
+  const [ordersOffset, setOrdersOffset] = useState(0);
   const before = cursors[cursors.length - 1];
   const [historyQuery, setHistoryQuery] = useState("");
   const [kind, setKind] = useState("");
@@ -134,9 +179,10 @@ export default function Credits({ admin, onPurchase }: { admin: boolean; onPurch
   const refresh = useCallback(() => setVersion(v => v + 1), []);
   const supportsHistoryFilters = useRef<boolean | undefined>(undefined);
   const pageSize = 25;
+  const ordersPageSize = 10;
   useEffect(() => {
     if (admin) return;
-    const checkoutId = checkoutIdFromHash(window.location.hash);
+    const checkoutId = hashParam(window.location.hash, "checkout_id");
     if (!checkoutId) return;
     setCheckoutNotice("Payment received — updating your credit balance…");
     const t1 = window.setTimeout(() => {
@@ -156,24 +202,39 @@ export default function Credits({ admin, onPurchase }: { admin: boolean; onPurch
     if (!admin) return;
     let active = true;
     const timer = window.setTimeout(() => {
-      const req = sort === "email" ? { query, offset, limit: pageSize } : { query, sort, offset, limit: pageSize };
-      void op<{ accounts: Account[]; has_more: boolean }>("credits.accounts", req)
+      const req: Record<string, unknown> = { query, offset, limit: pageSize };
+      if (sort !== "email") req.sort = sort;
+      if (statusFilter) req.status = statusFilter;
+      void op<{ accounts: Account[]; total?: number; has_more: boolean; summary?: FleetSummary }>("credits.accounts", req)
         .then(result => {
-          if (active) setPage({ ...result, query, sort, offset });
+          if (active) {
+            setPage({ ...result, query, sort, status: statusFilter, offset });
+            setSelected(prev => {
+              if (!prev) return null;
+              const match = result.accounts.find(a => a.id === prev.id);
+              return match ? match : prev;
+            });
+          }
         })
-        .catch(e => { if (active) { setPage({ accounts: [], has_more: false, query, sort, offset }); setError(message(e)); } });
+        .catch(e => {
+          if (active) {
+            setPage({ accounts: [], total: 0, has_more: false, query, sort, status: statusFilter, offset });
+            setError(message(e));
+          }
+        });
     }, 180);
     return () => { active = false; window.clearTimeout(timer); };
-  }, [admin, query, sort, offset, version]);
+  }, [admin, query, sort, statusFilter, offset, version]);
   useEffect(() => {
     let active = true;
     if (admin && !account) return;
     async function load() {
       let result: Ledger;
+      const ordersReq = ordersOffset > 0 ? { orders_limit: ordersPageSize, orders_offset: ordersOffset } : {};
       if (supportsHistoryFilters.current === true) {
-        result = await op<Ledger>("credits.get", { account, before, limit: pageSize, query: historyQuery, kind });
+        result = await op<Ledger>("credits.get", { account, before, limit: pageSize, query: historyQuery, kind, ...ordersReq });
       } else {
-        result = await op<Ledger>("credits.get", { account, before });
+        result = await op<Ledger>("credits.get", { account, before, ...ordersReq });
         if (!active) return;
         supportsHistoryFilters.current = typeof result.has_more === "boolean";
         const search = historyQuery.trim().toLowerCase();
@@ -196,7 +257,7 @@ export default function Credits({ admin, onPurchase }: { admin: boolean; onPurch
     const loadTimer = window.setTimeout(() => void load().catch(e => { if (active) { setHistoryLoading(false); setError(message(e)); } }), 150);
     const timer = window.setInterval(refresh, 30_000);
     return () => { active = false; window.clearTimeout(loadTimer); window.clearInterval(timer); };
-  }, [admin, account, before, historyQuery, kind, refresh, version]);
+  }, [admin, account, before, historyQuery, kind, ordersOffset, refresh, version]);
 
   async function submit() {
     if (!data || busy) return;
@@ -284,8 +345,47 @@ export default function Credits({ admin, onPurchase }: { admin: boolean; onPurch
     : null;
   const appNames = new Map((data?.apps ?? []).map(a => [a.id, a.name]));
 
-  return <section className="panel wide credits-page">
-    <h2>Credits</h2>
+  function inspectAccount(a: Account) {
+    setData(null);
+    setCursors([0]);
+    setOrdersOffset(0);
+    setHistoryQuery("");
+    setKind("");
+    setHistoryLoading(true);
+    setDelta("");
+    setError("");
+    setSelected(a);
+  }
+
+  function applyStatusFilter(next: string) {
+    setStatusFilter(prev => (prev === next ? "" : next));
+    setOffset(0);
+  }
+
+  const totalAccounts = currentPage?.total ?? accounts.length;
+  const pageCount = Math.max(1, Math.ceil(totalAccounts / pageSize));
+  const currentPageNum = Math.floor(offset / pageSize) + 1;
+  const hasFilters = Boolean(query || statusFilter || sort !== "email");
+
+  return <section className="panel wide credits-page official-page">
+    <div className="row heading">
+      <h2>Credits</h2>
+      {admin && selected && (
+        <button
+          className="secondary"
+          onClick={() => {
+            setSelected(null);
+            setData(null);
+            setError("");
+            if (window.location.hash.startsWith("#/credits?")) {
+              window.history.replaceState(null, "", "#/credits");
+            }
+          }}
+        >
+          ← All accounts
+        </button>
+      )}
+    </div>
     {error && <p role="alert">{error}</p>}
     {checkoutNotice && <p className="credit-note" role="status">{checkoutNotice}</p>}
     {withdrawalReceipt && (
@@ -296,36 +396,170 @@ export default function Credits({ admin, onPurchase }: { admin: boolean; onPurch
           : " Your credit balance will update automatically once Polar completes the refund."}
       </div>
     )}
-    {admin && <fieldset className="credit-account-picker">
-      <legend>Account</legend>
-      <div className="row">
-        <label>Find an account <input type="search" value={query} placeholder="Email or user ID" onChange={e => {
-          setQuery(e.target.value); setOffset(0);
-        }} /></label>
-        <label>Sort by <select value={sort} onChange={e => {
-          setSort(e.target.value); setOffset(0);
-        }}>
-          <option value="email">Email (A–Z)</option>
-          <option value="balance_asc">Lowest balance first</option>
-          <option value="blocked">Blocked accounts first</option>
-          <option value="s3_30d">Highest 30-day S3 spend</option>
-        </select></label>
+    {admin && !selected && <>
+      {fleet && (
+        <div className="credit-fleet-grid" role="group" aria-label="Account credit overview">
+          <button
+            type="button"
+            className={`credit-fleet-card${statusFilter === "" ? " active" : ""}`}
+            onClick={() => { setStatusFilter(""); setOffset(0); }}
+          >
+            <span className="credit-stat-label">Customer accounts</span>
+            <strong>{fleet.total_accounts.toLocaleString()}</strong>
+          </button>
+          <button
+            type="button"
+            className={`credit-fleet-card${statusFilter === "blocked" ? " active" : ""}${fleet.blocked_accounts > 0 ? " alert" : ""}`}
+            onClick={() => applyStatusFilter("blocked")}
+          >
+            <span className="credit-stat-label">Blocked</span>
+            <strong>{fleet.blocked_accounts.toLocaleString()}</strong>
+          </button>
+          <button
+            type="button"
+            className={`credit-fleet-card${statusFilter === "overdraft" ? " active" : ""}`}
+            onClick={() => applyStatusFilter("overdraft")}
+          >
+            <span className="credit-stat-label">In overdraft</span>
+            <strong>{fleet.overdraft_accounts.toLocaleString()}</strong>
+          </button>
+          <button
+            type="button"
+            className={`credit-fleet-card${statusFilter === "disputed" ? " active" : ""}${fleet.disputed_accounts > 0 ? " alert" : ""}`}
+            onClick={() => applyStatusFilter("disputed")}
+          >
+            <span className="credit-stat-label">Disputed refunds</span>
+            <strong>{fleet.disputed_accounts.toLocaleString()}</strong>
+          </button>
+        </div>
+      )}
+      <div className="directory-filters">
+        <label>
+          Find an account
+          <input
+            type="search"
+            value={query}
+            placeholder="Email, user ID, or Polar order ID"
+            onChange={e => { setQuery(e.target.value); setOffset(0); }}
+          />
+        </label>
+        <label>
+          Status
+          <select value={statusFilter} onChange={e => { setStatusFilter(e.target.value); setOffset(0); }}>
+            <option value="">All accounts</option>
+            <option value="blocked">Blocked</option>
+            <option value="overdraft">In overdraft</option>
+            <option value="positive">Positive balance</option>
+            <option value="paid">Paid customers</option>
+            <option value="disputed">Disputed refunds</option>
+          </select>
+        </label>
+        <label>
+          Sort by
+          <select value={sort} onChange={e => { setSort(e.target.value); setOffset(0); }}>
+            <option value="email">Email (A–Z)</option>
+            <option value="balance_asc">Lowest balance first</option>
+            <option value="blocked">Blocked accounts first</option>
+            <option value="s3_30d">Highest 30-day S3 spend</option>
+            <option value="purchases_desc">Most purchased</option>
+          </select>
+        </label>
+        {hasFilters && (
+          <button className="secondary" onClick={() => { setQuery(""); setStatusFilter(""); setSort("email"); setOffset(0); }}>
+            Clear filters
+          </button>
+        )}
       </div>
-      <label>View balance <select value={account} onChange={e => {
-        setData(null); setCursors([0]); setSelected(accounts.find(a => a.id === e.target.value) ?? null);
-      }}>
-        <option value="">Select a customer account</option>
-        {selected && !accounts.some(a => a.id === selected.id) && <option value={selected.id}>{selected.email}</option>}
-        {accounts.map(a => <option key={a.id} value={a.id}>
-          {a.blocked ? "[Blocked] " : ""}{a.email} · {formatCredits(a.balance)} credits · purchased {formatCredits(a.purchases)}{(a.s3_30d ?? 0) > 0 ? ` · S3 30d ${formatCredits(a.s3_30d!)}` : ""}
-        </option>)}
-      </select></label>
-      <div className="row">
-        <button className="secondary" disabled={offset === 0} onClick={() => setOffset(n => Math.max(0, n - pageSize))}>Previous</button>
-        <button className="secondary" disabled={!currentPage?.has_more} onClick={() => setOffset(n => n + pageSize)}>Next</button>
-        <span className="quiet">{!currentPage ? "Loading accounts…" : accounts.length ? `${offset + 1}–${offset + accounts.length}` : "No accounts found"}</span>
+      <div className="directory-scroll">
+        <table>
+          <caption>
+            {!currentPage
+              ? "Loading accounts…"
+              : accounts.length
+                ? currentPage.total !== undefined
+                  ? `Showing ${(offset + 1).toLocaleString()}–${(offset + accounts.length).toLocaleString()} of ${currentPage.total.toLocaleString()} accounts`
+                  : `Showing ${(offset + 1).toLocaleString()}–${(offset + accounts.length).toLocaleString()}`
+                : "No matching accounts"}
+          </caption>
+          <thead>
+            <tr>
+              <th>Account</th>
+              <th>Status</th>
+              <th className="num">Balance</th>
+              <th className="num">Purchased</th>
+              <th className="num">S3 (30d)</th>
+              <th></th>
+            </tr>
+          </thead>
+          <tbody>
+            {accounts.map(a => {
+              const badge = accountStatusBadge(a);
+              return (
+                <tr key={a.id} className="credit-account-row" onClick={() => inspectAccount(a)}>
+                  <td>
+                    <span className="credit-account-email">{a.email}</span>
+                    <small><code>{a.id}</code></small>
+                  </td>
+                  <td>
+                    <span className={`directory-state ${badge.cls}`}>{badge.label}</span>
+                  </td>
+                  <td className={`num${a.balance < 0 ? " credit-neg" : ""}`} title={`${formatCreditsExact(a.balance)} credits`}>
+                    {formatCredits(a.balance)}
+                  </td>
+                  <td className="num" title={`${formatCreditsExact(a.purchases)} credits`}>
+                    {formatCredits(a.purchases)}
+                  </td>
+                  <td className="num">
+                    {(a.s3_30d ?? 0) > 0 ? formatCredits(a.s3_30d!) : "—"}
+                  </td>
+                  <td className="num">
+                    <button
+                      type="button"
+                      className="secondary"
+                      onClick={e => { e.stopPropagation(); inspectAccount(a); }}
+                    >
+                      Inspect
+                    </button>
+                  </td>
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
       </div>
-    </fieldset>}
+      <div className="row credit-pager">
+        <button className="secondary" disabled={offset === 0} onClick={() => setOffset(n => Math.max(0, n - pageSize))}>
+          Previous
+        </button>
+        <button className="secondary" disabled={!currentPage?.has_more} onClick={() => setOffset(n => n + pageSize)}>
+          Next
+        </button>
+        <span className="quiet">
+          {!currentPage
+            ? "Loading accounts…"
+            : accounts.length
+              ? currentPage.total !== undefined
+                ? `Page ${currentPageNum.toLocaleString()} of ${pageCount.toLocaleString()} · ${(offset + 1).toLocaleString()}–${(offset + accounts.length).toLocaleString()} of ${currentPage.total.toLocaleString()}`
+                : `${(offset + 1).toLocaleString()}–${(offset + accounts.length).toLocaleString()}`
+              : "No accounts found"}
+        </span>
+      </div>
+    </>}
+    {admin && selected && (
+      <div className="credit-selected-header">
+        <div>
+          <h3>{selected.email}</h3>
+          <span className="quiet">
+            Account ID <code>{selected.id}</code>
+          </span>
+        </div>
+        <div className="row">
+          <CopyButton text={selected.id} label="Copy ID" />
+          <span className={`directory-state ${accountStatusBadge(selected).cls}`}>{accountStatusBadge(selected).label}</span>
+        </div>
+      </div>
+    )}
+    {admin && selected && !data && <p role="status">Loading account balance…</p>}
     {data && runway && <>
       <div className="credit-summary-grid">
         <div className="credit-stat">
@@ -409,7 +643,10 @@ export default function Credits({ admin, onPurchase }: { admin: boolean; onPurch
           </div>
           <p className="quiet credit-legal-note">
             {data.billing.environment === "sandbox" ? "Polar Sandbox checkout (Merchant of Record)." : "Checkout via Polar (Merchant of Record)."}{" "}
-            Purchased credits remain valid through Dec 31 of the 3rd calendar year after purchase (§ 195 BGB). Consumers have a 14-day statutory right of withdrawal for unused credits (§ 355 BGB).
+            Purchased credits remain valid through Dec 31 of the 3rd calendar year after purchase (§ 195 BGB). Consumers have a 14-day statutory right of withdrawal for unused credits (§ 355 BGB).{" "}
+            <a href="#/legal/2026-12-05/terms" target="_blank" rel="noreferrer">Terms &amp; withdrawal policy</a>
+            {" · "}
+            <a href="#/legal/2026-12-05/privacy" target="_blank" rel="noreferrer">Privacy Policy</a>
           </p>
         </div>
       ) : (
@@ -482,6 +719,20 @@ export default function Credits({ admin, onPurchase }: { admin: boolean; onPurch
               </tr>
             ))}
           </tbody></table></div>
+          {((data.orders_has_more ?? false) || ordersOffset > 0) && (
+            <div className="row credit-pager">
+              <button className="secondary" disabled={ordersOffset === 0} onClick={() => setOrdersOffset(n => Math.max(0, n - ordersPageSize))}>
+                Newer orders
+              </button>
+              <button className="secondary" disabled={!data.orders_has_more} onClick={() => setOrdersOffset(n => n + ordersPageSize)}>
+                Older orders
+              </button>
+              <span className="quiet">
+                {ordersOffset + 1}–{ordersOffset + data.orders!.length}
+                {data.orders_total ? ` of ${data.orders_total.toLocaleString()}` : ""}
+              </span>
+            </div>
+          )}
         </div>
       )}
 
