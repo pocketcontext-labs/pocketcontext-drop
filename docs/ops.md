@@ -241,6 +241,37 @@ When invoked with `--drop-manifest`, print one JSON object of at most 16 KiB to 
 
 Use a lowercase app slug (3–32 characters), an alphanumeric release version that may include periods, hyphens and plus signs, a TCP port from 1 through 65535, and positive resource minima. Declare all three lifecycle hooks (`suspend`, `resume`, `terminate`) when a distinct hook port is supplied. Runtime features are `persistent_volume`, `verified_owner_email`, `sign_in_email`, `s3_replica`, and `identity_login_v1`; optional control capabilities are `platform_backup_v1` and `cron_webhook_v1` (both require a `hook_port`). Each service can be declared independently. Declaring `identity_login_v1` (in `optional` or `requires`) opts any catalog or custom developer app into federated Drop owner sign-in: Drop injects the `POCKETCONTEXT_IDENTITY_LOGIN` JSON issuer configuration into the guest environment, directs **Open app** to `https://<hostname>/api/drop/sign-in`, and authorizes PKCE/nonce OIDC codes for the app's Drop owner back to `https://<hostname>/` (`POCKETCONTEXT_IDENTITY_LOGIN` is platform-managed and cannot be modified through `app.set` or `secret.set`). Requiring `identity_login_v1` fails deployment with `409 identity_unavailable` when the Drop control plane has no guest identity issuer configured. The host uses the verified account address to deliver sign-in email. Only the verified-owner-email declaration exposes that address in the guest environment. Required S3 blocks deployment until the account has credits. Declare optional replication when the binary can start without S3. Drop grants platform S3 through the metered host proxy. The local volume is an unguaranteed cache.
 
+#### Federated Drop sign-in contract (`identity_login_v1`)
+
+Any catalog app or private developer app (`dev-*`) can opt into automatic owner sign-in through Drop by declaring `"identity_login_v1"` in either `optional` or `requires` of its `drop.manifest/v1` output:
+
+- Use `"optional": ["identity_login_v1"]` when the guest can still serve its own fallback sign-in (such as email codes) if the Drop server has no guest identity issuer configured.
+- Use `"requires": ["identity_login_v1"]` when Drop sign-in is mandatory; Drop refuses installation or deployment with `409 identity_unavailable` when no issuer is configured.
+
+When an issuer is configured and the app's verified release manifest declares `identity_login_v1`, Drop automatically:
+
+1. Injects a platform-managed JSON object into the guest environment variable `POCKETCONTEXT_IDENTITY_LOGIN` (mutations via `app.create`, `app.set`, or `secret.set` are rejected):
+
+```json
+{
+  "issuer": "https://drop.example",
+  "authorization_url": "https://drop.example/",
+  "token_url": "https://drop.example/oidc/token",
+  "subject": "<drop-owner-user-id>",
+  "key_id": "<rsa-key-id>",
+  "public_key": "<base64-pkix-der-rsa-public-key>"
+}
+```
+
+2. Directs Drop's **Open app** button to `https://<hostname>/api/drop/sign-in` (instead of `/`) and authorizes exact OIDC callbacks to `https://<hostname>/` for `client_id` equal to the Drop app ID (`CREW_DROP_APP_ID` / app record ID) and `subject` equal to the active, verified, non-suspended Drop owner.
+3. Serves standard OIDC discovery at `/.well-known/openid-configuration`, RSA verification keys at `/oidc/jwks`, and authorization-code exchange at `POST /oidc/token`.
+
+Guest implementation flow:
+
+1. On `GET /api/drop/sign-in`, generate a random `state`, `nonce` (1–256 chars), and PKCE `S256` pair (`code_verifier` of 43–128 URL-safe `[A-Za-z0-9._~-]` characters, `code_challenge = base64url_no_pad(sha256(code_verifier))`, 43 characters), bind them to a short-lived `HttpOnly; Secure; SameSite=Lax` cookie, and redirect the browser to `authorization_url` with `client_id`, `redirect_uri=https://<hostname>/`, `response_type=code`, `response_mode=fragment`, `scope=openid`, `code_challenge`, `code_challenge_method=S256`, `nonce`, and `state`.
+2. Drop checks the user's active Drop session and ownership, issues a single-use 90-second authorization code (43 characters), and redirects back to `https://<hostname>/#code=...&state=...`.
+3. The guest reader posts `code` and `state` to the guest backend (`POST /api/drop/sign-in`), which validates `state` against the cookie, sends `application/x-www-form-urlencoded` (`grant_type=authorization_code`, `client_id`, `redirect_uri`, `code`, `code_verifier`) to `token_url`, verifies the returned RS256 `id_token` locally against `public_key` and `key_id` (`iss == issuer`, `sub == subject`, `aud == client_id`, matching `nonce`, valid `exp`/`iat`), and issues a normal local session. Existing guest sessions and any fallback sign-in continue working without a live connection to the Drop control plane.
+
 For a pending invitation, both the six-digit code and emailed-link redemption requests carry `X-Drop-Accept-Terms` with the current immutable version after the user explicitly accepts the terms. Sending an email address or opening a link creates no receipt. A valid credential without the current acceptance receives `428 terms_required`; unpublished or incomplete operator legal configuration receives `409 activation_closed`. Neither response issues a session. The user may request another code after reviewing the documents. Catalog app results include `product` and `target_sha256`.
 
 ### Verified waitlist
