@@ -35,7 +35,7 @@ The MCP tools and this CLI reach Drop differently: the tools act as the connecte
 
 ## Apps and catalog
 
-The official catalog is always active. Read `what: "catalog"` (or `op catalog.list`) and install Crew, Atlas or other published products with `catalog.install {product, name, multiplier}` (1–8, recommended 4; each unit is 0.25 vCPU, 256 MiB RAM, 2 GiB disk and 1 credit per awake hour). Resize through `app.resize` and upgrade only on the owner's selection through `app.upgrade {app, sha256}`.
+The official catalog is always active. Read `what: "catalog"` (or `op catalog.list`) and install Crew, Atlas or other published products with `catalog.install {product, name, multiplier}` (1–8, recommended 4; each unit is a hard limit of 256 MiB RAM and 2 GiB disk, a 1× proportional CPU share bursting up to 1 vCPU for 1×–4× or 2 vCPU for 5×–8×, and 1 credit per awake hour). Resize through `app.resize` and upgrade only on the owner's selection through `app.upgrade {app, sha256}`.
 
 Developers can also deploy custom static linux/amd64 executables implementing `--drop-manifest`: inspect with `developer.build_upload` or `developer.build_import`, create with `developer.build_create {sha256, name, multiplier}`, update releases with `developer.upload_link` and `developer.deploy`, and submit a GitHub commit for catalog review with `developer.submit {commit_url}`.
 

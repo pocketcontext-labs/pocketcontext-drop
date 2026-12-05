@@ -139,8 +139,8 @@ class Node:
     def write_reported(self, instances=(), accepted=None):
         doc = {'hostId': HOST_ID, 'state': 'ready', 'reportedAt': time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime()),
                'acceptedRevision': accepted, 'acceptedDigest': None,
-               'capacity': {'vcpuCount': 2, 'memoryMib': 7136, 'cacheBytes': 1 << 30},
-               'allocatable': {'vcpuCount': 2, 'memoryMib': 7136, 'cacheBytes': 1 << 30},
+               'capacity': {'vcpuCount': 2, 'memoryMib': 7136, 'cacheBytes': 256 << 30},
+               'allocatable': {'vcpuCount': 2, 'memoryMib': 7136, 'cacheBytes': 256 << 30},
                'versions': {'agent': 'fake', 'firecracker': 'fake', 'guestImage': 'fake', 'zerofs': 'fake',
                             'customPublicIngress': True, 'cpuQuarterQuota': True},
                'checkpoints': [], 'exports': [], 'volumes': [], 'instances': list(instances),

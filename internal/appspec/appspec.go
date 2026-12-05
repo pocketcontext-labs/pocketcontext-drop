@@ -17,6 +17,15 @@ import (
 // MiB is one mebibyte.
 const MiB = 1 << 20
 
+// VMMemoryFootprintMiB matches NibRunner's per-VM cgroup memory ceiling
+// (guest RAM + 64 MiB base VMM overhead + 1/8 guest RAM, rounded up).
+func VMMemoryFootprintMiB(memoryMiB int) int {
+	if memoryMiB <= 0 {
+		return 0
+	}
+	return memoryMiB + 64 + (memoryMiB+7)/8
+}
+
 // Bounds and defaults of the data model (plan section 3, decision 15).
 const (
 	MinDiskMiB, MaxDiskMiB, DefaultDiskMiB       = 256, 16384, 1024

@@ -118,6 +118,32 @@ func serveReport(re *core.RequestEvent, state *agentState) error {
 				return err
 			}
 		}
+		var needSync bool
+		if writeNode {
+			publicCustomBefore := jsonMap(fresh, "versions")[dropapi.CustomPublicIngress] == true
+			nodeSchedBefore := jsonMap(fresh, "versions")[dropapi.NodeSchedulerCapability] == true
+			cpuWeightBefore := jsonMap(fresh, "versions")["cpuWeight"] == true
+			capacityBefore := normalizedValue(fresh.Get("capacity"))
+			allocatableBefore := normalizedValue(fresh.Get("allocatable"))
+			nodeFields.apply(fresh, now)
+			if err := tx.Save(fresh); err != nil {
+				return err
+			}
+			// An upgraded agent can switch existing custom apps to the public
+			// route, adopt proportional CPU weights, or take over node-local cron
+			// scheduling without changing placement, volume or deployment ID.
+			publicCustomAfter := jsonMap(fresh, "versions")[dropapi.CustomPublicIngress] == true
+			nodeSchedAfter := jsonMap(fresh, "versions")[dropapi.NodeSchedulerCapability] == true
+			cpuWeightAfter := jsonMap(fresh, "versions")["cpuWeight"] == true
+			capacityChanged := string(capacityBefore) != string(normalizedValue(fresh.Get("capacity")))
+			allocFallbackChanged := len(jsonMap(fresh, "capacity")) == 0 && string(allocatableBefore) != string(normalizedValue(fresh.Get("allocatable")))
+			needSync = publicCustomBefore != publicCustomAfter || nodeSchedBefore != nodeSchedAfter || cpuWeightBefore != cpuWeightAfter || capacityChanged || allocFallbackChanged
+		}
+		if memory != nil {
+			if err := saveGuestMemory(tx, node.Id, memory, now); err != nil {
+				return err
+			}
+		}
 		if outcome, err = ingest(tx, true); err != nil {
 			return err
 		}
@@ -126,31 +152,11 @@ func serveReport(re *core.RequestEvent, state *agentState) error {
 				return err
 			}
 		}
-		if memory != nil {
-			if err := saveGuestMemory(tx, node.Id, memory, now); err != nil {
+		if outcome.resizeFinished || needSync {
+			fresh, err = tx.FindRecordById(dropapi.NodeCollection, node.Id)
+			if err != nil {
 				return err
 			}
-		}
-		if !writeNode {
-			if outcome.resizeFinished {
-				_, err := syncNode(tx, fresh)
-				return err
-			}
-			return nil
-		}
-		publicCustomBefore := jsonMap(fresh, "versions")[dropapi.CustomPublicIngress] == true
-		nodeSchedBefore := jsonMap(fresh, "versions")[dropapi.NodeSchedulerCapability] == true
-		allocatableBefore := normalizedValue(fresh.Get("allocatable"))
-		nodeFields.apply(fresh, now)
-		if err := tx.Save(fresh); err != nil {
-			return err
-		}
-		// An upgraded agent can switch existing custom apps to the public
-		// route or take over node-local cron scheduling without changing its
-		// placement, volume or deployment ID.
-		publicCustomAfter := jsonMap(fresh, "versions")[dropapi.CustomPublicIngress] == true
-		nodeSchedAfter := jsonMap(fresh, "versions")[dropapi.NodeSchedulerCapability] == true
-		if outcome.resizeFinished || publicCustomBefore != publicCustomAfter || nodeSchedBefore != nodeSchedAfter || string(allocatableBefore) != string(normalizedValue(fresh.Get("allocatable"))) {
 			_, err = syncNode(tx, fresh)
 		}
 		return err
@@ -283,7 +289,7 @@ func checkReport(r *dropapi.Report) error {
 		if !shortText(h.State, 32) || !shortText(h.ReportedAt, 40) {
 			return reportInvalid("nibrunner", "nibrunner state and reportedAt are short text.")
 		}
-		if m := h.GuestMemory; m != nil && (m.At <= 0 || m.RunningVMs < 0 || m.RunningVMs > dropapi.MaxReportApps || m.UsedMiB < 0 || m.UsedMiB > 1<<30 || (m.RunningVMs == 0 && m.UsedMiB != 0)) {
+		if m := h.GuestMemory; m != nil && (m.At <= 0 || m.RunningVMs < 0 || m.RunningVMs > dropapi.MaxReportApps || m.UsedMiB < 0 || m.UsedMiB > 1<<30 || m.CommittedMiB < 0 || m.CommittedMiB > 1<<30 || (m.RunningVMs == 0 && (m.UsedMiB != 0 || m.CommittedMiB != 0))) {
 			return reportInvalid("nibrunner.guestMemory", "Invalid guest memory measurement.")
 		}
 		h.Message = cleanMessage(h.Message)

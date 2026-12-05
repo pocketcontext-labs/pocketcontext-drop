@@ -13,8 +13,15 @@ func TestCompleteConcurrentMemory(t *testing.T) {
 		{State: "running", Compute: &reading}, {State: "running", Compute: &reading}, {State: "idle", Compute: &reading},
 	}}
 	m := guestMemory(r, now)
-	if m == nil || m.RunningVMs != 2 || m.UsedMiB != 1 || m.At != now.Unix() {
+	// Fallback VMM footprint for two 1024 MiB guests: 2 * (1024 + 64 + 128) = 2432 MiB.
+	if m == nil || m.RunningVMs != 2 || m.UsedMiB != 1 || m.CommittedMiB != 2432 || m.At != now.Unix() {
 		t.Fatalf("aggregate: %+v", m)
+	}
+	// When capacity and allocatable are present, CommittedMiB reflects capacity - allocatable.
+	r.Capacity = []byte(`{"vcpuCount":8,"memoryMib":16384,"cacheBytes":0}`)
+	r.Allocatable = []byte(`{"vcpuCount":6,"memoryMib":13952,"cacheBytes":0}`)
+	if m := guestMemory(r, now); m == nil || m.CommittedMiB != 2432 {
+		t.Fatalf("capacity-allocatable committed: %+v", m)
 	}
 	old := reading
 	old.MeasuredAt = now.Add(-time.Second).Format(time.RFC3339)

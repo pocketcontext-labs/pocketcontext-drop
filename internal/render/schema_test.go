@@ -14,7 +14,7 @@ import (
 // this digest only together with a deliberate schema bump (docs/render.md).
 func TestVendoredSchemaDigest(t *testing.T) {
 	sum := sha256.Sum256(DesiredSchema)
-	if got := hex.EncodeToString(sum[:]); got != "1a4d245bfbace723c1829b0507535611e2c3050b7c4349b90cbf4826f5f2fb21" {
+	if got := hex.EncodeToString(sum[:]); got != "038ffd576f46deb3e7e8bc4edb3a272f2c3e1ef205d841a1365ea79671888f64" {
 		t.Fatalf("schema/desired.schema.json sha256 %s", got)
 	}
 	if _, err := loadSchema(); err != nil {

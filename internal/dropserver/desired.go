@@ -52,6 +52,7 @@ func buildDesired(app core.App, node *core.Record) (*dropapi.Desired, error) {
 	}
 	versions := jsonMap(node, "versions")
 	deferSupported := versions["deferUntilRequest"] == true
+	cpuWeightSupported := versions["cpuWeight"] == true
 	nodeScheduler := versions[dropapi.NodeSchedulerCapability] == true
 	apps := []dropapi.DesiredApp{}
 	for _, p := range placements {
@@ -62,7 +63,7 @@ func buildDesired(app core.App, node *core.Record) (*dropapi.Desired, error) {
 		if record.GetBool("archived") {
 			continue
 		}
-		desired, ok, err := desiredApp(app, record, services, versions[dropapi.CustomPublicIngress] == true)
+		desired, ok, err := desiredApp(app, record, services, versions[dropapi.CustomPublicIngress] == true, cpuWeightSupported)
 		if err != nil {
 			return nil, err
 		}
@@ -95,11 +96,14 @@ func buildDesired(app core.App, node *core.Record) (*dropapi.Desired, error) {
 	}
 	slices.SortFunc(apps, func(a, b dropapi.DesiredApp) int { return strings.Compare(a.AppID, b.AppID) })
 
-	limits := render.Limits{DeferUntilRequest: deferSupported, LocalVolumeResize: versions["localVolumeResize"] == true, CPUQuarterQuota: versions["cpuQuarterQuota"] == true, AllowedHostSuffix: fallbackHostSuffix, SSMPrefix: services.SSMPrefix}
+	limits := render.Limits{DeferUntilRequest: deferSupported, LocalVolumeResize: versions["localVolumeResize"] == true, CPUQuarterQuota: versions["cpuQuarterQuota"] == true, CPUWeight: cpuWeightSupported, AllowedHostSuffix: fallbackHostSuffix, SSMPrefix: services.SSMPrefix}
 	if ValidAppDomain(services.AppDomain) {
 		limits.AllowedHostSuffix = "." + services.AppDomain
 	}
-	vcpu, memory := allocatable(node)
+	vcpu, memory := nodeResources(node, "capacity")
+	if vcpu < 0 && memory < 0 {
+		vcpu, memory = allocatable(node)
+	}
 	limits.AllocatableVCPU, limits.AllocatableMemoryMib = max(0, vcpu), max(0, memory)
 	check := render.Input{HostID: node.GetString("host_id"), Limits: limits}
 	for _, a := range apps {
@@ -139,7 +143,7 @@ func buildDesired(app core.App, node *core.Record) (*dropapi.Desired, error) {
 }
 
 // desiredApp maps one placed app; ok is false when it has no current release.
-func desiredApp(app core.App, record *core.Record, services Services, publicCustom bool) (dropapi.DesiredApp, bool, error) {
+func desiredApp(app core.App, record *core.Record, services Services, publicCustom, cpuWeightSupported bool) (dropapi.DesiredApp, bool, error) {
 	releaseID := record.GetString("current_release")
 	if releaseID == "" {
 		return dropapi.DesiredApp{}, false, nil
@@ -152,6 +156,12 @@ func desiredApp(app core.App, record *core.Record, services Services, publicCust
 		return dropapi.DesiredApp{}, false, errors.New("current release belongs to a different app")
 	}
 	nibAppID := record.GetString("nib_app_id")
+	res := render.Resources{VCPU: record.GetInt("vcpu"), MemoryMib: record.GetInt("memory_mib")}
+	if cpuWeightSupported {
+		res.CPUWeight = cpuWeight(record)
+	} else {
+		res.CPUQuarters = fractionalQuota(record)
+	}
 	a := dropapi.DesiredApp{App: render.App{
 		CrewOwnerEmail:     record.GetString("crew_owner_email"),
 		PrivateOwnerEmail:  record.GetBool("private_owner_email"),
@@ -167,7 +177,7 @@ func desiredApp(app core.App, record *core.Record, services Services, publicCust
 		HTTPPort:       record.GetInt("http_port"),
 		HookPort:       record.GetInt("hook_port"),
 		Args:           appArgs(record),
-		Resources:      render.Resources{CPUQuarters: fractionalQuota(record), VCPU: record.GetInt("vcpu"), MemoryMib: record.GetInt("memory_mib")},
+		Resources:      res,
 		HealthCheck:    render.HealthCheck{Kind: record.GetString("health_kind"), Path: record.GetString("health_path")},
 		Hostnames:      []render.Hostname{},
 		Env:            appEnv(record),
@@ -261,6 +271,19 @@ func nodeResources(node *core.Record, field string) (vcpu, memoryMib int) {
 		memoryMib = *a.MemoryMib
 	}
 	return
+}
+
+// nodeDiskMiB returns a node's reported cacheBytes in whole MiB, or -1 when
+// unreported (missing or non-positive).
+func nodeDiskMiB(node *core.Record, field string) int64 {
+	var a struct {
+		CacheBytes *int64 `json:"cacheBytes"`
+	}
+	_ = node.UnmarshalJSONField(field, &a)
+	if a.CacheBytes == nil || *a.CacheBytes <= 0 {
+		return -1
+	}
+	return *a.CacheBytes / appspec.MiB
 }
 
 // replicaEligible reports whether this deployment may use the replica bucket.

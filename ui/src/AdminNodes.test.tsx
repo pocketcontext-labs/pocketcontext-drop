@@ -10,8 +10,8 @@ const member: Me = { id: user.id, email: user.email, role: "user", admin: false,
 const node: DropNode = {
   id: "node00000000001", name: "walter-aws", host_id: "host-0001", ec2_instance_id: "", private_ip: "", state: "active",
   desired_seq: 3, online: true, last_heartbeat: "2026-11-20T10:00:00Z", last_report_at: "", host_state: "ready",
-  agent_version: "0.1.0", accepted_revision: "drop-3-000000000000", capacity: {},
-  allocatable: { vcpuCount: 6, memoryMib: 12288 }, versions: {}, tunnel_id: "", pool: "", apps: 1, created: "2026-11-19 10:00:00.000Z",
+  agent_version: "0.1.0", accepted_revision: "drop-3-000000000000", capacity: { vcpuCount: 8, memoryMib: 16384, cacheBytes: 256 * 1024 ** 3 },
+  allocatable: { vcpuCount: 6, memoryMib: 12288, cacheBytes: 200 * 1024 ** 3 }, versions: {}, tunnel_id: "", pool: "", apps: 1, created: "2026-11-19 10:00:00.000Z",
 };
 
 beforeEach(() => {
@@ -44,7 +44,7 @@ it("lists nodes, adds one showing its password once, and places an app", async (
   render(<App />);
   expect(await screen.findByRole("heading", { name: "Nodes", level: 2 })).toBeInTheDocument();
   expect(await screen.findByText("Online")).toBeInTheDocument();
-  expect(screen.getByText("1 app · 6 vCPU · 12,288 MiB allocatable")).toBeInTheDocument();
+  expect(screen.getByText("1 app · 12,288 / 16,384 MiB RAM free · 200 GiB / 256 GiB disk free · 8 host vCPUs")).toBeInTheDocument();
   fireEvent.change(screen.getByLabelText("Name"), { target: { value: "second" } });
   fireEvent.change(screen.getByLabelText("Host id"), { target: { value: "host-0002" } });
   fireEvent.click(screen.getByRole("button", { name: "Add node" }));

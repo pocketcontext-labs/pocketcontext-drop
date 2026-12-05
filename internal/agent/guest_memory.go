@@ -1,8 +1,10 @@
 package agent
 
 import (
-	"github.com/pocketcontext-labs/pocketcontext-drop/internal/dropapi"
 	"time"
+
+	"github.com/pocketcontext-labs/pocketcontext-drop/internal/appspec"
+	"github.com/pocketcontext-labs/pocketcontext-drop/internal/dropapi"
 )
 
 // NibRunner uses one measurement timestamp for all guests probed in a pass,
@@ -15,6 +17,7 @@ func guestMemory(r *nibReported, now time.Time) *dropapi.GuestMemory {
 	}
 	var measuredAt time.Time
 	var bytes uint64
+	var fallbackCommitted int
 	var count int
 	for _, inst := range r.Instances {
 		switch inst.State {
@@ -34,10 +37,27 @@ func guestMemory(r *nibReported, now time.Time) *dropapi.GuestMemory {
 		}
 		measuredAt = at
 		bytes += *c.UsedBytes
+		guestMiB := int((c.TotalBytes + (1 << 20) - 1) >> 20)
+		fallbackCommitted += appspec.VMMemoryFootprintMiB(guestMiB)
 		count++
 	}
 	if measuredAt.IsZero() {
 		measuredAt = reported
 	}
-	return &dropapi.GuestMemory{At: measuredAt.Unix(), UsedMiB: int((bytes + (1 << 20) - 1) >> 20), RunningVMs: count}
+	var committedMiB int
+	if count > 0 {
+		_, capMem := r.capacity()
+		_, allocMem := r.allocatable()
+		if len(r.Capacity) > 0 && len(r.Allocatable) > 0 && capMem > allocMem {
+			committedMiB = capMem - allocMem
+		} else {
+			committedMiB = fallbackCommitted
+		}
+	}
+	return &dropapi.GuestMemory{
+		At:           measuredAt.Unix(),
+		UsedMiB:      int((bytes + (1 << 20) - 1) >> 20),
+		CommittedMiB: committedMiB,
+		RunningVMs:   count,
+	}
 }

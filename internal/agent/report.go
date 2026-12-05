@@ -77,6 +77,19 @@ func readReported(path string) (*nibReported, error) {
 	return &r, nil
 }
 
+// capacity returns nibrunner's static host capacity vCPU and memory (falling
+// back to allocatable when capacity is absent), or zeros when unknown.
+func (r *nibReported) capacity() (vcpu, memoryMib int) {
+	if r == nil {
+		return 0, 0
+	}
+	var c nibCapacity
+	if json.Unmarshal(r.Capacity, &c) == nil && c.VCPUCount != nil && c.MemoryMib != nil {
+		return int(max(*c.VCPUCount, 0)), int(max(*c.MemoryMib, 0))
+	}
+	return r.allocatable()
+}
+
 // allocatable returns nibrunner's allocatable vCPU and memory, or zeros
 // (which skip the check) when unknown.
 func (r *nibReported) allocatable() (vcpu, memoryMib int) {
@@ -124,6 +137,9 @@ func sanitizeVersions(raw json.RawMessage) map[string]any {
 	}
 	if v["cpuQuarterQuota"] == true {
 		out["cpuQuarterQuota"] = true
+	}
+	if v["cpuWeight"] == true {
+		out["cpuWeight"] = true
 	}
 	for _, k := range []string{"agent", "firecracker", "guestImage", "zerofs"} {
 		if s, ok := v[k].(string); ok {

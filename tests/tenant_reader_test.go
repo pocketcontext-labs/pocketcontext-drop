@@ -27,8 +27,8 @@ func TestTenantReader(t *testing.T) {
 		"schema": "drop.report/v1", "hostId": "host-tenant", "agentVersion": "0.1.0", "desiredSeq": 0, "acceptedRevision": "",
 		"nibrunner": map[string]any{
 			"state": "ready", "reportedAt": "2026-11-20T10:00:00Z",
-			"capacity":    map[string]any{"vcpuCount": 8, "memoryMib": 16384, "cacheBytes": 1073741824},
-			"allocatable": map[string]any{"vcpuCount": 8, "memoryMib": 16384, "cacheBytes": 1073741824},
+			"capacity":    map[string]any{"vcpuCount": 8, "memoryMib": 16384, "cacheBytes": 256 << 30},
+			"allocatable": map[string]any{"vcpuCount": 8, "memoryMib": 16384, "cacheBytes": 256 << 30},
 			"versions":    map[string]any{"agent": "0.1", "customPublicIngress": true, "cpuQuarterQuota": true},
 		},
 		"apps": []any{},

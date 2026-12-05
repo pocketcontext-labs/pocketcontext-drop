@@ -98,6 +98,7 @@ type command struct {
 
 type resources struct {
 	CPUQuarters int `json:"cpuQuarters,omitempty"`
+	CPUWeight   int `json:"cpuWeight,omitempty"`
 	VCPUCount   int `json:"vcpuCount"`
 	MemoryMib   int `json:"memoryMib"`
 }

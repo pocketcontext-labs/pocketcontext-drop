@@ -81,7 +81,7 @@ func accountBurnSummary(app core.App, owner string, now int64) (dailyCost, awake
 	err = app.DB().NewQuery(`SELECT
 	 COALESCE(SUM(CASE WHEN m.awake=1 AND a.archived=0 AND a.deleting=0 AND a.desired_state<>'stopped' THEN m.units ELSE 0 END), 0),
 	 COALESCE(SUM(CASE WHEN a.archived=0 AND a.deleting=0 AND a.desired_state<>'stopped' AND a.current_release<>'' THEN
-	   COALESCE(e.units, CASE WHEN a.beta_digest<>'' THEN max(1, CAST(a.memory_mib/256 AS INTEGER)) ELSE a.vcpu END)
+	   COALESCE(e.units, CASE WHEN a.beta_digest<>'' OR a.private_tiered=1 THEN max(1, CAST(a.memory_mib/256 AS INTEGER)) ELSE a.vcpu END)
 	 ELSE 0 END), 0)
 	 FROM apps a
 	 LEFT JOIN placements p ON p.app=a.id
@@ -184,7 +184,7 @@ func creditsGet(c *Ctx, in *dropapi.CreditViewInput) (any, error) {
  CASE WHEN m.awake=1 AND a.archived=0 AND a.desired_state<>'stopped' THEN 1 ELSE 0 END AS awake,
  CASE WHEN m.awake=1 AND a.archived=0 AND a.desired_state<>'stopped' THEN m.units ELSE 0 END AS rate,
  CASE WHEN a.archived=0 AND a.desired_state<>'stopped' AND a.current_release<>'' THEN
-   COALESCE(e.units, CASE WHEN a.beta_digest<>'' THEN max(1, CAST(a.memory_mib/256 AS INTEGER)) ELSE a.vcpu END)
+   COALESCE(e.units, CASE WHEN a.beta_digest<>'' OR a.private_tiered=1 THEN max(1, CAST(a.memory_mib/256 AS INTEGER)) ELSE a.vcpu END)
  ELSE 0 END AS tier_rate,
  COALESCE(-SUM(CASE WHEN l.kind='compute' THEN l.delta END),0) AS compute,
  COALESCE(-SUM(CASE WHEN l.kind='s3' THEN l.delta END),0) AS s3,

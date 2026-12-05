@@ -181,34 +181,38 @@ func TestHostedRestoreInvalidatesNodeTokens(t *testing.T) {
 	}
 }
 
-// TestPlacementChecksNodeTotal: placement.set checks the sum of the apps on
-// a node, not each app alone, against the node's allocatable; archived apps
-// and the app being moved do not count.
+// TestPlacementChecksNodeTotal: placement.set checks hard RAM and disk totals
+// against the node's capacity (while CPU is a proportional weight and is never
+// summed across apps); archived apps free RAM but keep their volume on disk.
 func TestPlacementChecksNodeTotal(t *testing.T) {
 	h := droptest.NewHosted(t, droptest.Options{})
 	owner := h.Token(h.Owner())
 	_, a := h.User("a@example.test", "developer")
 	n1, _, t1 := h.Node("node-one", hostA)
 	small := reportOf(hostA)
-	small["nibrunner"].(map[string]any)["allocatable"] = map[string]any{"vcpuCount": 3, "memoryMib": 2048, "cacheBytes": 0}
-	small["nibrunner"].(map[string]any)["capacity"] = map[string]any{"vcpuCount": 3, "memoryMib": 2048, "cacheBytes": 0}
+	small["nibrunner"].(map[string]any)["allocatable"] = map[string]any{"vcpuCount": 3, "memoryMib": 1536, "cacheBytes": 0}
+	small["nibrunner"].(map[string]any)["capacity"] = map[string]any{"vcpuCount": 3, "memoryMib": 1536, "cacheBytes": 0}
 	if status, out := report(t, h, t1, small); status != 200 {
 		t.Fatalf("report %v", out)
 	}
 	mk := func(slug string, vcpu, memory int) string {
 		return newAppWith(t, h, a, slug, map[string]any{"vcpu": vcpu, "memory_mib": memory})
 	}
-	one, two, three := mk("app-one", 2, 512), mk("app-two", 1, 512), mk("app-three", 1, 512)
+	one, two, three := mk("app-one", 2, 512), mk("app-two", 2, 512), mk("app-three", 2, 512)
 	h.MustOp(owner, "placement.set", map[string]any{"app": one, "node": n1})
 	// The running first app has already been subtracted in allocatable.
-	small["nibrunner"].(map[string]any)["allocatable"] = map[string]any{"vcpuCount": 1, "memoryMib": 1536}
+	small["nibrunner"].(map[string]any)["allocatable"] = map[string]any{"vcpuCount": 1, "memoryMib": 1024, "cacheBytes": 0}
 	if code, out := report(t, h, t1, small); code != 200 {
 		t.Fatal(out)
 	}
-	h.MustOp(owner, "placement.set", map[string]any{"app": two, "node": n1}) // 3 of 3 vCPUs
-	r := h.Op(owner, "placement.set", map[string]any{"app": three, "node": n1})
+	// Aggregate vCPU exceeds host vCPUs (4 > 3), which is allowed because CPU is a weight;
+	// RAM is still within 1536 MiB (1024 <= 1536).
+	h.MustOp(owner, "placement.set", map[string]any{"app": two, "node": n1})
+	h.MustOp(owner, "placement.set", map[string]any{"app": three, "node": n1}) // 1536 of 1536 MiB
+	four := mk("app-four", 1, 512)
+	r := h.Op(owner, "placement.set", map[string]any{"app": four, "node": n1})
 	wantError(t, r, 409, dropapi.CodeNodeTooSmall)
-	if !strings.Contains(r.Raw, "3 vCPUs") {
+	if !strings.Contains(r.Raw, "1536 MiB") {
 		t.Errorf("the refusal explains the totals: %s", r.Raw)
 	}
 	small["nibrunner"].(map[string]any)["allocatable"] = small["nibrunner"].(map[string]any)["capacity"]
@@ -217,20 +221,20 @@ func TestPlacementChecksNodeTotal(t *testing.T) {
 	}
 	// Placing an app again on its node does not count it twice.
 	h.MustOp(owner, "placement.set", map[string]any{"app": one, "node": n1})
-	// Resource edits on an existing placement have the same aggregate budget.
-	resize := h.Op(a, "app.set", map[string]any{"app": two, "vcpu": 2})
+	// Resource edits on an existing placement enforce the same RAM budget.
+	resize := h.Op(a, "app.set", map[string]any{"app": two, "memory_mib": 1024})
 	wantError(t, resize, 409, dropapi.CodeNodeTooSmall)
 	if strings.Contains(resize.Raw, "node-one") {
 		t.Fatal("resize exposed the node name")
 	}
-	// Archived apps free their share.
+	// Archived apps free their RAM share.
 	h.MustOp(a, "app.archive", map[string]any{"app": two})
-	h.MustOp(owner, "placement.set", map[string]any{"app": three, "node": n1}) // 3 vCPUs, 1024 MiB
+	h.MustOp(owner, "placement.set", map[string]any{"app": four, "node": n1}) // 1536 MiB taken
 	wantError(t, h.Op(a, "app.restore", map[string]any{"app": two}), 409, dropapi.CodeNodeTooSmall)
-	h.MustOp(owner, "placement.clear", map[string]any{"app": one}) // 1 vCPU, 512 MiB
-	h.MustOp(owner, "placement.set", map[string]any{"app": mk("app-big", 1, 1536), "node": n1})
-	// Memory counts too: 2 vCPUs and 2048 MiB are taken.
-	wantError(t, h.Op(owner, "placement.set", map[string]any{"app": mk("app-four", 1, 512), "node": n1}), 409, dropapi.CodeNodeTooSmall)
+	h.MustOp(owner, "placement.clear", map[string]any{"app": one})
+	h.MustOp(owner, "placement.clear", map[string]any{"app": three})
+	h.MustOp(owner, "placement.set", map[string]any{"app": mk("app-big", 1, 1024), "node": n1})
+	wantError(t, h.Op(owner, "placement.set", map[string]any{"app": mk("app-five", 1, 512), "node": n1}), 409, dropapi.CodeNodeTooSmall)
 }
 
 func mustUser(t *testing.T, h *droptest.Hosted, email string) string {

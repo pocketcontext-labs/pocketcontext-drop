@@ -132,6 +132,7 @@ type Release struct {
 // Resources are the microVM's size.
 type Resources struct {
 	CPUQuarters int `json:"cpuQuarters,omitempty"`
+	CPUWeight   int `json:"cpuWeight,omitempty"`
 	VCPU        int `json:"vcpu"`      // 1–2
 	MemoryMib   int `json:"memoryMib"` // 128–4096
 }
@@ -163,6 +164,7 @@ type Limits struct {
 	LocalVolumeResize bool                      `json:"localVolumeResize,omitempty"`
 	ResizeReceipts    map[string]ObservedResize `json:"-"`
 	CPUQuarterQuota   bool                      `json:"cpuQuarterQuota,omitempty"`
+	CPUWeight         bool                      `json:"cpuWeight,omitempty"`
 	// AllowedHostSuffix, for example ".bigconfig.space"; every hostname must
 	// end with it.
 	AllowedHostSuffix string `json:"allowedHostSuffix"`
@@ -469,7 +471,7 @@ func renderInstance(app App) instance {
 				WorkingDirectory: appDir,
 				Environment:      renderEnvironment(app),
 			},
-			Resources:     resources{CPUQuarters: app.Resources.CPUQuarters, VCPUCount: app.Resources.VCPU, MemoryMib: app.Resources.MemoryMib},
+			Resources:     resources{CPUQuarters: app.Resources.CPUQuarters, CPUWeight: app.Resources.CPUWeight, VCPUCount: app.Resources.VCPU, MemoryMib: app.Resources.MemoryMib},
 			HealthCheck:   hc,
 			RestartPolicy: restart,
 		},

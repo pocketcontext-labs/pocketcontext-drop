@@ -39,6 +39,8 @@ const (
 	maxPort         = appspec.MaxPort
 	minVCPU         = appspec.MinVCPU
 	maxVCPU         = appspec.MaxVCPU
+	minCPUWeight    = 1
+	maxCPUWeight    = 10000
 	minMemoryMib    = appspec.MinMemoryMiB
 	maxMemoryMib    = appspec.MaxMemoryMiB
 	maxEnvEntries   = appspec.MaxEnvEntries
@@ -196,8 +198,14 @@ func validateApp(app App, lim Limits) *AppError {
 	if r.VCPU < minVCPU || r.VCPU > maxVCPU || (lim.AllocatableVCPU > 0 && r.VCPU > lim.AllocatableVCPU) {
 		return fail("resources.vcpu", "must be %d–%d and within the node's allocatable", minVCPU, maxVCPU)
 	}
+	if r.CPUQuarters != 0 && r.CPUWeight != 0 {
+		return fail("resources.cpuWeight", "cannot be combined with cpuQuarters")
+	}
 	if q := r.CPUQuarters; q != 0 && (!lim.CPUQuarterQuota || q < 1 || q > r.VCPU*4 || q <= (r.VCPU-1)*4) {
 		return fail("resources.cpuQuarters", "requires host quota support and a matching guest CPU count")
+	}
+	if w := r.CPUWeight; w != 0 && (!lim.CPUWeight || w < minCPUWeight || w > maxCPUWeight) {
+		return fail("resources.cpuWeight", "requires host CPU weight support and a weight of %d–%d", minCPUWeight, maxCPUWeight)
 	}
 	if r.MemoryMib < minMemoryMib || r.MemoryMib > maxMemoryMib || (lim.AllocatableMemoryMib > 0 && r.MemoryMib > lim.AllocatableMemoryMib) {
 		return fail("resources.memoryMib", "must be %d–%d and within the node's allocatable", minMemoryMib, maxMemoryMib)

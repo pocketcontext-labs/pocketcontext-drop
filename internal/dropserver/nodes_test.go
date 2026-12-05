@@ -72,8 +72,8 @@ func reportOf(host string, apps ...map[string]any) map[string]any {
 		"acceptedRevision": "drop-1-000000000000",
 		"nibrunner": map[string]any{
 			"state": "ready", "message": "", "reportedAt": "2026-11-20T10:00:00Z",
-			"capacity":    map[string]any{"vcpuCount": 8, "memoryMib": 16384, "cacheBytes": 1 << 30},
-			"allocatable": map[string]any{"vcpuCount": 6, "memoryMib": 12288, "cacheBytes": 1 << 30},
+			"capacity":    map[string]any{"vcpuCount": 8, "memoryMib": 16384, "cacheBytes": 256 << 30},
+			"allocatable": map[string]any{"vcpuCount": 6, "memoryMib": 12288, "cacheBytes": 256 << 30},
 			"versions":    map[string]any{"agent": "v2026.11.12", "firecracker": "1.10", "guestImage": "g1", "zerofs": "z1"},
 		},
 		"apps": apps,
@@ -290,11 +290,22 @@ func TestDesiredDocument(t *testing.T) {
 		t.Fatal("a second pull differs")
 	}
 
-	// A smaller allocatable than the app needs: the server's check rejects it,
-	// and the seq goes up.
+	// A smaller remaining allocatable with sufficient static capacity keeps the
+	// already-placed 2-vCPU app valid; a smaller static capacity rejects it and
+	// bumps desired_seq.
 	h.MustOp(tokenA, "app.set", map[string]any{"app": app, "vcpu": 2})
 	before := d.DesiredSeq + 1
+	busy := reportOf(hostA)
+	busy["nibrunner"].(map[string]any)["allocatable"] = map[string]any{"vcpuCount": 1, "memoryMib": 256, "cacheBytes": 256 << 30}
+	if status, out := report(t, h, t1, busy); status != 200 {
+		t.Fatalf("busy report: %d %v", status, out)
+	}
+	d, _ = desired(t, h, t1)
+	if len(d.Apps) != 1 || len(d.Rejected) != 0 {
+		t.Fatalf("busy allocatable should not reject placed app: %+v", d)
+	}
 	small := reportOf(hostA)
+	small["nibrunner"].(map[string]any)["capacity"] = map[string]any{"vcpuCount": 1, "memoryMib": 4096, "cacheBytes": 0}
 	small["nibrunner"].(map[string]any)["allocatable"] = map[string]any{"vcpuCount": 1, "memoryMib": 4096, "cacheBytes": 0}
 	if status, out := report(t, h, t1, small); status != 200 || int64(num(out["desiredSeq"])) <= before {
 		t.Fatalf("report: %d %v (seq before %d)", status, out, before)

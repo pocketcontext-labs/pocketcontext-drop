@@ -238,12 +238,41 @@ function PlaceForm({
   );
 }
 
+function formatGiB(bytes: number): string {
+  const gib = bytes / (1024 ** 3);
+  return gib >= 100 ? `${Math.round(gib).toLocaleString()} GiB` : `${gib.toFixed(1)} GiB`;
+}
+
 function capacityText(node: DropNode): string {
   const a = node.allocatable;
-  const vcpu = typeof a.vcpuCount === "number" ? a.vcpuCount : null;
-  const memory = typeof a.memoryMib === "number" ? a.memoryMib : null;
-  if (vcpu === null && memory === null) return "no report yet";
-  return `${vcpu ?? "?"} vCPU · ${memory?.toLocaleString() ?? "?"} MiB allocatable`;
+  const c = node.capacity;
+  const freeMem = typeof a.memoryMib === "number" ? a.memoryMib : null;
+  const totalMem = typeof c.memoryMib === "number" ? c.memoryMib : null;
+  const freeDisk = typeof a.cacheBytes === "number" && a.cacheBytes > 0 ? a.cacheBytes : null;
+  const totalDisk = typeof c.cacheBytes === "number" && c.cacheBytes > 0 ? c.cacheBytes : null;
+  const hostVcpu = typeof c.vcpuCount === "number" ? c.vcpuCount : typeof a.vcpuCount === "number" ? a.vcpuCount : null;
+  if (freeMem === null && totalMem === null && freeDisk === null && totalDisk === null && hostVcpu === null) {
+    return "no report yet";
+  }
+  const parts: string[] = [];
+  if (freeMem !== null && totalMem !== null) {
+    parts.push(`${freeMem.toLocaleString()} / ${totalMem.toLocaleString()} MiB RAM free`);
+  } else if (freeMem !== null) {
+    parts.push(`${freeMem.toLocaleString()} MiB RAM free`);
+  } else if (totalMem !== null) {
+    parts.push(`${totalMem.toLocaleString()} MiB RAM`);
+  }
+  if (freeDisk !== null && totalDisk !== null) {
+    parts.push(`${formatGiB(freeDisk)} / ${formatGiB(totalDisk)} disk free`);
+  } else if (freeDisk !== null) {
+    parts.push(`${formatGiB(freeDisk)} disk free`);
+  } else if (totalDisk !== null) {
+    parts.push(`${formatGiB(totalDisk)} disk`);
+  }
+  if (hostVcpu !== null) {
+    parts.push(`${hostVcpu} host ${hostVcpu === 1 ? "vCPU" : "vCPUs"}`);
+  }
+  return parts.join(" · ");
 }
 
 function Nodes({

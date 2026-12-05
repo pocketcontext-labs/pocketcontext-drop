@@ -373,8 +373,8 @@ func TestMoveReservesTargetRoom(t *testing.T) {
 	h.Node("node-one", hostA)
 	_, _, t2 := h.Node("node-two", hostB)
 	small := reportOf(hostB)
-	small["nibrunner"].(map[string]any)["capacity"] = map[string]any{"vcpuCount": 1, "memoryMib": 1024, "cacheBytes": 0}
-	small["nibrunner"].(map[string]any)["allocatable"] = map[string]any{"vcpuCount": 1, "memoryMib": 1024, "cacheBytes": 0}
+	small["nibrunner"].(map[string]any)["capacity"] = map[string]any{"vcpuCount": 1, "memoryMib": 768, "cacheBytes": 0}
+	small["nibrunner"].(map[string]any)["allocatable"] = map[string]any{"vcpuCount": 1, "memoryMib": 768, "cacheBytes": 0}
 	report(t, h, t2, small)
 	one := deployedApp(t, h, user, "app-one", 1)
 	two := deployedApp(t, h, user, "app-two", 2)

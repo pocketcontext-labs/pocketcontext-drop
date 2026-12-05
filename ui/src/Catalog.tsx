@@ -43,11 +43,11 @@ export function Size({
   return (
     <div>
       <label className="size-label" htmlFor="workspace-size">Resources</label>{" "}
-      <HelpTip topic="app size">CPU sets processing power, RAM holds work in progress, and disk stores files between runs. A larger size uses more credits while running. You can change it later in App settings.</HelpTip>
+      <HelpTip topic="app size">RAM and disk are hard limits for your app. CPU is a proportional share (1×–8×): apps split host CPU fairly under load and can burst up to 1–2 vCPU when spare capacity is available. Larger sizes use more credits while awake. You can change it later in App settings.</HelpTip>
       <select id="workspace-size" aria-describedby="workspace-rate" value={value} onChange={(e) => onChange(Number(e.target.value))}>
         {Array.from({ length: 8 }, (_, i) => i + 1).map((n) => (
           <option value={n} key={n}>
-            {n}× · {n / 4} vCPU · {n * 256} MiB RAM · {(diskMiB ?? n * 2048) / 1024} GiB disk{n === recommended ? " · recommended" : ""}
+            {n}× · {n * 256} MiB RAM · {(diskMiB ?? n * 2048) / 1024} GiB disk · {n}× CPU share ({Math.ceil(n / 4)} vCPU){n === recommended ? " · recommended" : ""}
           </option>
         ))}
       </select>
@@ -213,14 +213,14 @@ export function CreateWorkspace({ catalog, loadError, releaseSelection = true, p
           </label>}
           </div>
           {privateBuild ? <fieldset className="private-size">
-            <legend>Compute Size</legend>
+            <legend>Compute Size{" "}<HelpTip topic="compute size">RAM and disk are hard limits for your app. CPU is a proportional share (1×–8×): apps split host CPU fairly under load and can burst up to 1–2 vCPU when spare capacity is available.</HelpTip></legend>
             <div className="tier-grid">
               {Array.from({ length: 8 }, (_, index) => index + 1).map((n) => (
                 <label className="tier-option" key={n}>
                   <input type="radio" name="private-size" value={n} checked={size === n}
                     onChange={() => { setSize(n); resetKey(); }} />
                   <span><strong>{n}×</strong> {n === 4 && <small>Recommended</small>}
-                    <span className="tier-spec">{n / 4} vCPU · {256 * n} MiB RAM · {2 * n} GiB disk</span>
+                    <span className="tier-spec">{256 * n} MiB RAM · {2 * n} GiB disk · {n}× CPU share ({Math.ceil(n / 4)} vCPU)</span>
                   </span>
                 </label>
               ))}

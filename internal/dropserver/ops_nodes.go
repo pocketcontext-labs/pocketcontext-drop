@@ -1,6 +1,7 @@
 package dropserver
 
 import (
+	"database/sql"
 	"errors"
 	"fmt"
 	"net"
@@ -12,6 +13,7 @@ import (
 	"ganigeorgiev.com/pocketbase/pocketbase/core"
 	"ganigeorgiev.com/pocketbase/pocketbase/tools/security"
 
+	"github.com/pocketcontext-labs/pocketcontext-drop/internal/appspec"
 	"github.com/pocketcontext-labs/pocketcontext-drop/internal/dropapi"
 )
 
@@ -302,57 +304,148 @@ func checkPlacedAppRoom(app core.App, placed *core.Record) error {
 	return err
 }
 
-// checkNodeRoom refuses a placement when the app, together with the other
-// (not archived) apps already placed on node, needs more vCPUs or memory than
-// the node's reported guest capacity (an unknown capacity skips the
-// check). A stopped or on-request app still counts: it can start at any time
-// without another placement.
+const (
+	// nodeMemoryPeakCapPercent caps 24h peak awake committed RAM (including
+	// VMM overhead) plus a newly placed app at 85% of guest memory capacity.
+	nodeMemoryPeakCapPercent = 85
+	// nodeDiskReserveMiB reserves 24 GiB per node: 8 GiB for transient sleep
+	// snapshots and 16 GiB staging headroom for a max-tier local disk resize.
+	nodeDiskReserveMiB int64 = 24 * 1024
+)
+
+// checkNodeRoom enforces a node's hard limits (RAM and disk) plus the single-VM
+// host vCPU ceiling. CPU across apps is shared proportionally by weight and is
+// never summed as a placement limit.
 func checkNodeRoom(app core.App, node, placed *core.Record) error {
-	_, err := nodeMemoryRoom(app, node, placed)
+	_, _, err := nodeMemoryRoom(app, node, placed)
 	return err
 }
 
-// nodeMemoryRoom returns the unreserved MiB after admission, while enforcing
-// both CPU and RAM commitments for all placements (including sleeping apps).
-func nodeMemoryRoom(app core.App, node, placed *core.Record) (int, error) {
-	vcpu, memory := allocatable(node)
-	if vcpu < 0 && memory < 0 {
-		return 0, nil
-	}
-	need := placed.GetInt("vcpu")
-	needMemory := placed.GetInt("memory_mib")
-	if (vcpu >= 0 && need > vcpu) || (memory >= 0 && needMemory > memory) {
-		return 0, Conflict(dropapi.CodeNodeTooSmall, "The app needs more vCPUs or memory than node "+node.GetString("name")+" can allocate.")
-	}
-	// Capacity is the whole guest budget. Allocatable has already deducted
-	// live guests, which are also present in the reservations query below.
+// nodeMemoryRoom validates single-VM CPU ceiling, RAM (hard limit #1, with
+// peak-based oversubscription for on-request apps once 24h telemetry exists),
+// and disk (hard limit #2, across all placed volumes including stopped and
+// archived apps). It returns (headroom, unreserved) MiB for node ranking.
+func nodeMemoryRoom(app core.App, node, placed *core.Record) (int, int, error) {
 	totalCPU, totalMemory := nodeResources(node, "capacity")
-	if totalCPU < 0 {
-		totalCPU = vcpu
+	if totalCPU < 0 && totalMemory < 0 {
+		totalCPU, totalMemory = allocatable(node)
 	}
-	if totalMemory < 0 {
-		totalMemory = memory
+	totalDiskMiB := nodeDiskMiB(node, "capacity")
+	freeDiskMiB := nodeDiskMiB(node, "allocatable")
+	if totalCPU < 0 && totalMemory < 0 && totalDiskMiB < 0 {
+		return 0, 0, nil
 	}
-	var used struct {
-		VCPU   int `db:"vcpu"`
-		Memory int `db:"memory"`
+	needVCPU := placed.GetInt("vcpu")
+	needMemory := placed.GetInt("memory_mib")
+	needDisk := int64(placed.GetInt("disk_mib"))
+	if totalCPU >= 0 && needVCPU > totalCPU {
+		return 0, 0, Conflict(dropapi.CodeNodeTooSmall, fmt.Sprintf("Node %s has %d vCPUs, fewer than the %d vCPUs this app requires.",
+			node.GetString("name"), totalCPU, needVCPU))
 	}
-	err := app.DB().NewQuery(`SELECT COALESCE(SUM(MAX(a.vcpu, (reservation + 3) / 4)), 0) AS vcpu,
-		COALESCE(SUM(MAX(a.memory_mib, reservation * 256)), 0) AS memory
-		FROM placements p JOIN (
-			SELECT apps.*, CASE WHEN json_extract(NULLIF(local_resize,''),'$.outcome') = 'pending'
-				THEN json_extract(local_resize,'$.target') ELSE 0 END AS reservation FROM apps
-		) a ON a.id = p.app
-		WHERE (p.node = {:node} OR p.moving_to = {:node}) AND p.app != {:app} AND a.archived = FALSE`).
-		Bind(dbx.Params{"node": node.Id, "app": placed.Id}).One(&used)
-	if err != nil {
-		return 0, err
+	if totalMemory >= 0 && needMemory > totalMemory {
+		return 0, 0, Conflict(dropapi.CodeNodeTooSmall, fmt.Sprintf("Node %s has %d MiB guest memory, fewer than the %d MiB this app requires.",
+			node.GetString("name"), totalMemory, needMemory))
 	}
-	if (totalCPU >= 0 && used.VCPU+need > totalCPU) || (totalMemory >= 0 && used.Memory+needMemory > totalMemory) {
-		return 0, Conflict(dropapi.CodeNodeTooSmall, fmt.Sprintf("Node %s has room for %d vCPUs and %d MiB; its other apps already take %d vCPUs and %d MiB, and this app needs %d and %d.",
-			node.GetString("name"), totalCPU, totalMemory, used.VCPU, used.Memory, need, needMemory))
+
+	var current struct {
+		OnNode    int    `db:"on_node"`
+		MemoryMiB int    `db:"memory_mib"`
+		DiskMiB   int    `db:"disk_mib"`
+		State     string `db:"desired_state"`
 	}
-	return totalMemory - used.Memory - needMemory, nil
+	err := app.DB().NewQuery(`SELECT
+		CASE WHEN EXISTS(SELECT 1 FROM placements WHERE app = a.id AND node = {:node}) THEN 1 ELSE 0 END AS on_node,
+		a.memory_mib, a.disk_mib, a.desired_state
+		FROM apps a WHERE a.id = {:app}`).
+		Bind(dbx.Params{"node": node.Id, "app": placed.Id}).One(&current)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return 0, 0, err
+	}
+	alreadyOnNode := current.OnNode == 1
+
+	var headroom, unreserved int
+	if totalMemory >= 0 {
+		var used struct {
+			AllMemory     int `db:"all_memory"`
+			RunningMemory int `db:"running_memory"`
+		}
+		err = app.DB().NewQuery(`SELECT
+			COALESCE(SUM(MAX(a.memory_mib, reservation * 256)), 0) AS all_memory,
+			COALESCE(SUM(CASE WHEN a.desired_state = 'running' THEN MAX(a.memory_mib, reservation * 256) ELSE 0 END), 0) AS running_memory
+			FROM placements p JOIN (
+				SELECT apps.*, CASE WHEN json_extract(NULLIF(local_resize,''),'$.outcome') = 'pending'
+					THEN json_extract(local_resize,'$.target') ELSE 0 END AS reservation FROM apps
+			) a ON a.id = p.app
+			WHERE (p.node = {:node} OR p.moving_to = {:node}) AND p.app != {:app} AND a.archived = FALSE`).
+			Bind(dbx.Params{"node": node.Id, "app": placed.Id}).One(&used)
+		if err != nil {
+			return 0, 0, err
+		}
+		unreserved = totalMemory - used.AllMemory - needMemory
+		needAlwaysRunning := 0
+		if placed.GetString("desired_state") == appspec.StateRunning {
+			needAlwaysRunning = needMemory
+		}
+		if used.RunningMemory+needAlwaysRunning > totalMemory {
+			return 0, 0, Conflict(dropapi.CodeNodeTooSmall, fmt.Sprintf("Node %s has room for %d MiB; its always-running apps already take %d MiB, and this app needs %d MiB.",
+				node.GetString("name"), totalMemory, used.RunningMemory, needAlwaysRunning))
+		}
+		now := agentStateOf(app).clock()
+		peakCommitted, known, err := nodeCommittedMemoryPeak(app, node.Id, now)
+		if err != nil {
+			return 0, 0, err
+		}
+		if known {
+			budget := (totalMemory * nodeMemoryPeakCapPercent) / 100
+			needFootprint := appspec.VMMemoryFootprintMiB(needMemory)
+			shrinkingInPlace := alreadyOnNode && needMemory <= current.MemoryMiB &&
+				(placed.GetString("desired_state") != appspec.StateRunning || current.State == appspec.StateRunning)
+			headroom = budget - peakCommitted - needFootprint
+			if !shrinkingInPlace && headroom < 0 {
+				return 0, 0, Conflict(dropapi.CodeNodeTooSmall, fmt.Sprintf("Node %s peak awake memory is %d MiB of its %d MiB 85%% budget, leaving no room for this app (%d MiB with VM overhead).",
+					node.GetString("name"), peakCommitted, budget, needFootprint))
+			}
+			if rem := totalMemory - used.RunningMemory - needAlwaysRunning; rem < headroom {
+				headroom = rem
+			}
+		} else {
+			if used.AllMemory+needMemory > totalMemory {
+				return 0, 0, Conflict(dropapi.CodeNodeTooSmall, fmt.Sprintf("Node %s has room for %d MiB; its other apps already take %d MiB, and this app needs %d MiB.",
+					node.GetString("name"), totalMemory, used.AllMemory, needMemory))
+			}
+			headroom = unreserved
+		}
+	}
+
+	if totalDiskMiB > 0 {
+		var diskUsed struct {
+			DiskMiB int64 `db:"disk_mib"`
+		}
+		err = app.DB().NewQuery(`SELECT
+			COALESCE(SUM(MAX(a.disk_mib, reservation * 2048) + MAX(a.memory_mib, reservation * 256)), 0) AS disk_mib
+			FROM placements p JOIN (
+				SELECT apps.*, CASE WHEN json_extract(NULLIF(local_resize,''),'$.outcome') = 'pending'
+					THEN json_extract(local_resize,'$.target') ELSE 0 END AS reservation FROM apps
+			) a ON a.id = p.app
+			WHERE (p.node = {:node} OR p.moving_to = {:node}) AND p.app != {:app}
+			  AND NOT EXISTS (SELECT 1 FROM drop_volume_deletions d WHERE d.node = {:node} AND d.nib = a.nib_app_id)`).
+			Bind(dbx.Params{"node": node.Id, "app": placed.Id}).One(&diskUsed)
+		if err != nil {
+			return 0, 0, err
+		}
+		needDiskTotal := needDisk + int64(needMemory)
+		usableDiskMiB := totalDiskMiB - nodeDiskReserveMiB
+		if usableDiskMiB < 0 || diskUsed.DiskMiB+needDiskTotal > usableDiskMiB {
+			return 0, 0, Conflict(dropapi.CodeNodeTooSmall, fmt.Sprintf("Node %s has %d MiB usable disk (after %d MiB reserve); its apps already reserve %d MiB, and this app needs %d MiB.",
+				node.GetString("name"), max(int64(0), usableDiskMiB), nodeDiskReserveMiB, diskUsed.DiskMiB, needDiskTotal))
+		}
+		if (!alreadyOnNode || int(needDisk) > current.DiskMiB) && freeDiskMiB >= 0 && needDisk > freeDiskMiB {
+			return 0, 0, Conflict(dropapi.CodeNodeTooSmall, fmt.Sprintf("Node %s has %d MiB free disk, insufficient to allocate %d MiB for this app.",
+				node.GetString("name"), freeDiskMiB, needDisk))
+		}
+	}
+
+	return headroom, unreserved, nil
 }
 
 func placementSet(c *Ctx, in *dropapi.PlacementSetInput) (any, error) {

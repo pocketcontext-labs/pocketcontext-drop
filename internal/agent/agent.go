@@ -191,7 +191,7 @@ func New(cfg Config, secret, version string, stores Stores, logf func(string, ..
 }
 
 func (a *Agent) limits(rep *nibReported) render.Limits {
-	vcpu, mem := rep.allocatable()
+	vcpu, mem := rep.capacity()
 	var versions map[string]any
 	if rep != nil {
 		versions = sanitizeVersions(rep.Versions)
@@ -204,7 +204,7 @@ func (a *Agent) limits(rep *nibReported) render.Limits {
 			}
 		}
 	}
-	return render.Limits{DeferUntilRequest: versions["deferUntilRequest"] == true, LocalVolumeResize: versions["localVolumeResize"] == true, ResizeReceipts: receipts, CPUQuarterQuota: versions["cpuQuarterQuota"] == true, AllowedHostSuffix: a.cfg.AllowedHostSuffix, SSMPrefix: a.cfg.SSMPrefix, AllocatableVCPU: vcpu, AllocatableMemoryMib: mem}
+	return render.Limits{DeferUntilRequest: versions["deferUntilRequest"] == true, LocalVolumeResize: versions["localVolumeResize"] == true, ResizeReceipts: receipts, CPUQuarterQuota: versions["cpuQuarterQuota"] == true, CPUWeight: versions["cpuWeight"] == true, AllowedHostSuffix: a.cfg.AllowedHostSuffix, SSMPrefix: a.cfg.SSMPrefix, AllocatableVCPU: vcpu, AllocatableMemoryMib: mem}
 }
 
 // Run starts the agent and blocks until ctx ends (nil) or a Refusal stops it.

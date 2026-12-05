@@ -84,6 +84,7 @@ func startDiskResize(c *Ctx, a, p *core.Record, target int) (any, error) {
 	}
 	preview.Set("memory_mib", target*256)
 	preview.Set("vcpu", (target+3)/4)
+	preview.Set("disk_mib", target*2048)
 	preview.Set("beta_digest", a.GetString("official_target"))
 	if err = placeApp(c, preview); err != nil {
 		return nil, err
@@ -209,10 +210,10 @@ func maybeAutoScaleDisk(app core.App, nodeID string, a, p *core.Record, u *dropa
 	preview.Set("memory_mib", target*256)
 	preview.Set("vcpu", (target+3)/4)
 	preview.Set("disk_mib", target*2048)
-	if fractionalQuota(preview) != 0 && versions["cpuQuarterQuota"] != true {
+	if fractionalQuota(preview) != 0 && versions["cpuWeight"] != true && versions["cpuQuarterQuota"] != true {
 		return false, nil
 	}
-	if _, err := nodeMemoryRoom(app, node, preview); err != nil {
+	if _, _, err := nodeMemoryRoom(app, node, preview); err != nil {
 		var conflict *dropapi.Error
 		if errors.As(err, &conflict) && conflict.Code == dropapi.CodeNodeTooSmall {
 			return false, nil

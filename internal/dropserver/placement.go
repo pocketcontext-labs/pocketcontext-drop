@@ -8,7 +8,7 @@ import (
 	"github.com/pocketcontext-labs/pocketcontext-drop/internal/dropapi"
 )
 
-// Each unit buys 256 MiB, 2 GiB of disk and one quarter of a core.
+// Each unit buys 256 MiB RAM, 2 GiB disk and 1x proportional CPU share.
 var resourceMultipliers = []int{1, 2, 3, 4, 5, 6, 7, 8}
 
 func storageNeedsCredits(app core.App, owner string, m dropapi.AppManifest) (bool, error) {
@@ -92,14 +92,17 @@ func placeApp(c *Ctx, a *core.Record) error {
 		if a.GetBool("developer_private") && versions[dropapi.CustomPublicIngress] != true {
 			continue
 		}
-		if fractionalQuota(a) != 0 && versions["cpuQuarterQuota"] != true {
+		if fractionalQuota(a) != 0 && versions["cpuWeight"] != true && versions["cpuQuarterQuota"] != true {
 			continue
 		}
-		cpu, mem := allocatable(node)
-		if node.GetString("host_state") != "ready" || node.GetString("state") != dropapi.NodeActive || !online(state, node, now) || cpu < 1 || mem < 1 {
+		capCPU, capMem := nodeResources(node, "capacity")
+		if capCPU < 0 && capMem < 0 {
+			capCPU, capMem = allocatable(node)
+		}
+		if node.GetString("host_state") != "ready" || node.GetString("state") != dropapi.NodeActive || !online(state, node, now) || capCPU < 1 || capMem < 1 {
 			continue
 		}
-		unreserved, err := nodeMemoryRoom(c.App, node, a)
+		headroom, unreserved, err := nodeMemoryRoom(c.App, node, a)
 		if err != nil {
 			var conflict *dropapi.Error
 			if errors.As(err, &conflict) && conflict.Code == dropapi.CodeNodeTooSmall {
@@ -109,18 +112,6 @@ func placeApp(c *Ctx, a *core.Record) error {
 		}
 		if p != nil {
 			return nil
-		}
-		peak, known, err := nodeMemoryPeak(c.App, node.Id, now)
-		if err != nil {
-			return err
-		}
-		headroom := unreserved
-		_, guestCapacity := nodeResources(node, "capacity")
-		if known && guestCapacity >= 0 {
-			headroom = guestCapacity - peak - a.GetInt("memory_mib")
-		}
-		if headroom < 0 {
-			continue
 		}
 		// More unreserved RAM breaks peak ties, including multiple placements
 		// between reports. Equal nodes retain their configured preference.
@@ -133,6 +124,15 @@ func placeApp(c *Ctx, a *core.Record) error {
 	}
 	_, err = placementSet(c, &dropapi.PlacementSetInput{App: a.Id, Node: best.Id})
 	return err
+}
+
+// cpuWeight returns the cgroup v2 cpu.weight (100 per tier unit, 100..800 for
+// 1x-8x tiered apps; vcpu*400 for legacy non-tiered apps).
+func cpuWeight(a *core.Record) int {
+	if a.GetString("beta_digest") != "" || a.GetBool("private_tiered") {
+		return max(1, a.GetInt("memory_mib")/256) * 100
+	}
+	return max(1, a.GetInt("vcpu")) * 400
 }
 
 // Whole-core configurations can also run on older nodes.
