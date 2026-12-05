@@ -27,6 +27,7 @@ export const OPS = [
   "catalog.submissions",
   "developer.submit",
   "catalog.publish",
+  "catalog.upgrade_app",
   "catalog.install",
   "app.resize",
   "app.upgrade",

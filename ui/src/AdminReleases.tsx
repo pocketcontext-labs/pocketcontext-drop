@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import CopyButton from "./CopyButton";
 import "./releases.css";
-import { op } from "./dropApi";
+import { op, type App } from "./dropApi";
 import { message } from "./errors";
 import { productName } from "./Catalog";
 
@@ -251,18 +251,58 @@ export function OfficialReleases() {
   const [publishCurrentVersion, setPublishCurrentVersion] = useState("");
   const [publishConfirmed, setPublishConfirmed] = useState(false);
 
+  // Admin force-upgrade dialog state
+  const [upgradeModal, setUpgradeModal] = useState<CatalogReleaseRow | null>(null);
+  const [behindApps, setBehindApps] = useState<App[]>([]);
+  const [behindLoading, setBehindLoading] = useState(false);
+  const [behindError, setBehindError] = useState("");
+
+  async function openForceUpgradeDialog(current: CatalogReleaseRow) {
+    setUpgradeModal(current);
+    setBehindApps([]);
+    setBehindError("");
+    setBehindLoading(true);
+    try {
+      const found: App[] = [];
+      for (let offset = 0; ; offset += 500) {
+        const page = await op<{ apps: App[]; has_more: boolean }>("app.list", {
+          all: true,
+          limit: 500,
+          offset,
+        });
+        for (const item of page.apps) {
+          if (
+            !item.developer_private &&
+            !item.archived &&
+            item.product === current.product &&
+            item.target_sha256 !== current.sha256
+          ) {
+            found.push(item);
+          }
+        }
+        if (!page.has_more || !page.apps.length) break;
+      }
+      setBehindApps(found);
+    } catch (e) {
+      setBehindError(message(e));
+    } finally {
+      setBehindLoading(false);
+    }
+  }
+
   // Close dialogs on Escape
   useEffect(() => {
-    if (!stageOpen && !publishTarget) return;
+    if (!stageOpen && !publishTarget && !upgradeModal) return;
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "Escape" && !busy) {
         setStageOpen(false);
         setPublishTarget(null);
+        setUpgradeModal(null);
       }
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [stageOpen, publishTarget, busy]);
+  }, [stageOpen, publishTarget, upgradeModal, busy]);
 
   // Load Apps directory & summary counts
   useEffect(() => {
@@ -564,6 +604,19 @@ export function OfficialReleases() {
                       <span className="quiet tabular">
                         {appRels.current.installs} on current ·{" "}
                         {appRels.app?.behind_count ?? 0} can upgrade
+                        {(appRels.app?.behind_count ?? 0) > 0 && (
+                          <>
+                            {" "}
+                            <button
+                              type="button"
+                              className="secondary release-btn-sm"
+                              disabled={busy}
+                              onClick={() => void openForceUpgradeDialog(appRels.current!)}
+                            >
+                              Force upgrade…
+                            </button>
+                          </>
+                        )}
                       </span>
                     </div>
                   </div>
@@ -1655,6 +1708,157 @@ export function OfficialReleases() {
               >
                 Publish release
               </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {upgradeModal && (
+        <div
+          className="release-modal-backdrop"
+          onClick={(e) => {
+            if (e.target === e.currentTarget && !busy) setUpgradeModal(null);
+          }}
+        >
+          <div
+            className="release-modal"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="force-upgrade-title"
+          >
+            <div className="release-modal-head">
+              <div>
+                <h3 id="force-upgrade-title">
+                  Force upgrade {productName(upgradeModal.product)} apps to{" "}
+                  <code>{upgradeModal.version}</code>
+                </h3>
+                <p className="quiet" style={{ margin: "4px 0 0" }}>
+                  Upgrades each selected official app forward on its existing data
+                  volume on behalf of its owner.
+                </p>
+              </div>
+              <button
+                type="button"
+                className="secondary release-btn-sm"
+                disabled={busy}
+                onClick={() => setUpgradeModal(null)}
+              >
+                Close
+              </button>
+            </div>
+            <div className="release-modal-scroll">
+              {behindError && (
+                <p role="alert" style={{ margin: 0 }}>
+                  {behindError}
+                </p>
+              )}
+              {behindLoading ? (
+                <p className="quiet">Loading apps behind {upgradeModal.version}…</p>
+              ) : behindApps.length === 0 ? (
+                <p className="quiet">
+                  All active {productName(upgradeModal.product)} apps are already targeting{" "}
+                  <code>{upgradeModal.version}</code>.
+                </p>
+              ) : (
+                <div className="release-table-wrap">
+                  <table className="release-table">
+                    <thead>
+                      <tr>
+                        <th>App</th>
+                        <th>Owner</th>
+                        <th>Installed</th>
+                        <th />
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {behindApps.map((item) => (
+                        <tr key={item.id}>
+                          <td>
+                            <strong>{item.name}</strong>
+                            <div className="quiet">
+                              <code>{item.slug}</code>
+                            </div>
+                          </td>
+                          <td>{item.owner_email}</td>
+                          <td>
+                            <code>{item.installed_version || "pending"}</code>
+                          </td>
+                          <td className="release-actions-cell">
+                            <button
+                              type="button"
+                              className="secondary release-btn-sm"
+                              disabled={busy}
+                              onClick={() => {
+                                const target = upgradeModal;
+                                void act(async () => {
+                                  await op("catalog.upgrade_app", {
+                                    app: item.id,
+                                    sha256: target.sha256,
+                                  });
+                                  setBehindApps((prev) =>
+                                    prev.filter((a) => a.id !== item.id),
+                                  );
+                                  return `Queued upgrade for ${item.slug} to ${target.version}.`;
+                                });
+                              }}
+                            >
+                              Upgrade
+                            </button>
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </div>
+            <div className="release-modal-foot">
+              <button
+                type="button"
+                className="secondary"
+                disabled={busy}
+                onClick={() => setUpgradeModal(null)}
+              >
+                Close
+              </button>
+              {behindApps.length > 0 && (
+                <button
+                  type="button"
+                  className="primary"
+                  disabled={busy || behindLoading}
+                  onClick={() => {
+                    const target = upgradeModal;
+                    const batch = [...behindApps];
+                    void act(async () => {
+                      let upgraded = 0;
+                      const failed: string[] = [];
+                      for (const item of batch) {
+                        try {
+                          await op("catalog.upgrade_app", {
+                            app: item.id,
+                            sha256: target.sha256,
+                          });
+                          upgraded++;
+                          setBehindApps((prev) =>
+                            prev.filter((a) => a.id !== item.id),
+                          );
+                        } catch (e) {
+                          failed.push(`${item.slug}: ${message(e)}`);
+                        }
+                      }
+                      if (failed.length > 0) {
+                        throw new Error(
+                          `Upgraded ${upgraded} of ${batch.length}; failed: ${failed.join("; ")}`,
+                        );
+                      }
+                      setUpgradeModal(null);
+                      return `Queued upgrades for ${upgraded} ${productName(target.product)} ${upgraded === 1 ? "app" : "apps"} to ${target.version}.`;
+                    });
+                  }}
+                >
+                  Upgrade all ({behindApps.length})
+                </button>
+              )}
             </div>
           </div>
         </div>

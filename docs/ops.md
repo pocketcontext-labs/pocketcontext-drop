@@ -115,7 +115,7 @@ nibrunner acts on an instance only when its `deploymentId` changes: a changed co
 
 - `app.set`, when one of the instance fields changes value: the run mode (`running` versus `on-request`, which decides the activation block), `idle_timeout_ms`, `vcpu`, `memory_mib`, `http_port`, `hook_port`, `executable_name`, `args`, `env`, `health_kind`, `health_path`, `sign_in_email_enabled`, `replica_sync_seconds`. Values are compared normalized (JSON re-encoded, an empty list or object the same as none), so setting a field to its current value bumps nothing.
 - `secret.set` and `secret.delete`, always (a new version or a removed name changes the instance environment).
-- `developer.deploy`, `app.upgrade`, and a developer upload link with `activate`, when the current release changes.
+- `developer.deploy`, `app.upgrade`, `catalog.upgrade_app`, and a developer upload link with `activate`, when the current release changes.
 
 The name, `app.start`/`app.stop` (only the desired state, which nibrunner applies to the current deployment), the disk (the volume, fixed once placed) and archive/restore do not bump it. The node's `desired_seq` is a separate counter that goes up on every change to a node's desired document, these included ([Nodes](#nodes-and-placements)). A deployment number past 999999999 answers 409 `deployment_limit`.
 
@@ -323,7 +323,7 @@ For large catalogs (1,000+ apps × 1,000+ releases), the reader and operators us
 Official apps suspend automatically and wake on HTTP requests. Manual `app.start` and `app.stop` return 403 for an official app.
 
 Customers use `catalog.list`, `catalog.install {product,name,multiplier?}` (defaults to the selected release’s manifest minimum when omitted),
-`app.resize {app,multiplier}` and `app.upgrade {app,sha256}`.
+`app.resize {app,multiplier}` and `app.upgrade {app,sha256}`. Administrators can also force-upgrade any active, non-private official catalog app forward to the current release on behalf of its owner with `catalog.upgrade_app {app,sha256?}` (preserving volume, hostname, and `desired_state`, enforcing forward-only manifest/port/service compatibility and disk-resize/restore/move guards, and recording an audit event with both the admin actor and the affected app owner).
 Every catalog release supports 1×–8× compute. Manifest resource values guide the recommendation. Creating, resizing and upgrading an app accept any of the eight tiers, subject to node RAM/disk capacity and safe disk resizing. Each unit provides a hard limit of 256 MiB memory and 2 GiB persistent disk plus a 1× proportional CPU share (bursting up to 1 vCPU for 1×–4× or 2 vCPU for 5×–8×), independently of the legacy per-account disk quota. On a node reporting `localVolumeResize`, a change of disk size creates a durable resize request. Drop reserves the target resources on that placement while serving and metering the current allocation. The node fences traffic during maintenance. A matching successful receipt applies the new allocation; a refusal keeps the original disk and allocation. Older nodes support compute-only upgrades and refuse a downgrade that needs a smaller disk. A fresh guest filesystem measurement can explain when the data already exceeds the selected tier. Publication affects
 new apps immediately. Existing apps install only the specific
 version their owner accepts. A matching healthy node report confirms the

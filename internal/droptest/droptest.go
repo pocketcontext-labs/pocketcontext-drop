@@ -298,6 +298,9 @@ func NewHosted(t *testing.T, opts Options) *Hosted {
 			services.PolarClient = h.PolarClient
 		}
 	}
+	if existing, ok := app.Store().Get("dropServices").(dropserver.Services); ok && existing.GuestIdentity != nil {
+		services.GuestIdentity = existing.GuestIdentity
+	}
 	dropserver.SetServices(app, services)
 	// A late priority captures the email after core rendered the code email;
 	// not calling Next means nothing is ever sent.

@@ -569,3 +569,105 @@ it("shows local disk usage, S3 ingress/egress/storage, credits breakdown, and au
   expect(screen.getByText("2.0 MB")).toBeVisible();
   expect(screen.getByText(/~0\.5 est\. today/i)).toBeVisible();
 });
+
+it("lets an admin force-upgrade behind official apps from the Releases detail card", async () => {
+  const current = {
+    product: "crew",
+    prefix: "crew",
+    version: "0.46.1",
+    sha256: "sha-current",
+    size_bytes: 2 * 1024 * 1024,
+    published: 20,
+    archived: false,
+    minimum_multiplier: 2,
+    state: "current",
+    installs: 1,
+    commit_url: "https://github.com/pocketcontext-labs/pocketcontext-crew/commit/1234567890abcdef1234567890abcdef12345678",
+  };
+  const ops = vi.spyOn(api, "op").mockImplementation(async (name) => {
+    if (name === "catalog.apps") {
+      return {
+        apps: [
+          {
+            product: "crew",
+            prefix: "crew",
+            current_version: "0.46.1",
+            current_sha256: "sha-current",
+            active_installs: 2,
+            behind_count: 1,
+            retired: false,
+            total_releases: 2,
+          },
+        ],
+        total: 1,
+        summary: {
+          total_apps: 1,
+          active_apps: 1,
+          staged_apps: 0,
+          retired_apps: 0,
+          total_releases: 2,
+          staged_releases: 0,
+          pending_submissions: 0,
+        },
+      };
+    }
+    if (name === "catalog.releases") {
+      return {
+        releases: [current],
+        total: 1,
+        current,
+        staged: [],
+        app: {
+          product: "crew",
+          prefix: "crew",
+          active_installs: 2,
+          behind_count: 1,
+          retired: false,
+        },
+        counts: { in_use: 1, staged: 0, previous: 1, all: 2 },
+      };
+    }
+    if (name === "app.list") {
+      return {
+        apps: [
+          {
+            id: "app-old",
+            name: "Customer Crew",
+            slug: "crew-old",
+            owner: "u1",
+            owner_email: "customer@example.test",
+            product: "crew",
+            target_sha256: "sha-old",
+            installed_version: "0.45.4-drop.11",
+            archived: false,
+          },
+          {
+            id: "app-current",
+            name: "Up To Date Crew",
+            slug: "crew-cur",
+            owner: "u2",
+            owner_email: "other@example.test",
+            product: "crew",
+            target_sha256: "sha-current",
+            installed_version: "0.46.1",
+            archived: false,
+          },
+        ],
+        has_more: false,
+      };
+    }
+    return { app: { id: "app-old", target_sha256: "sha-current" } };
+  });
+  render(<OfficialReleases />);
+  fireEvent.click((await screen.findAllByRole("button", { name: "Open →" }))[0]);
+  fireEvent.click(await screen.findByRole("button", { name: "Force upgrade…" }));
+  expect(await screen.findByText("Customer Crew")).toBeVisible();
+  expect(screen.queryByText("Up To Date Crew")).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Upgrade" }));
+  await waitFor(() =>
+    expect(ops).toHaveBeenCalledWith("catalog.upgrade_app", {
+      app: "app-old",
+      sha256: "sha-current",
+    }),
+  );
+});

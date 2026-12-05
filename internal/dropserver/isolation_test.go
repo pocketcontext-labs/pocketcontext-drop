@@ -40,9 +40,10 @@ import (
 //	Beta         admission and probe completion require admin, uploads and   TestBetaProbeLeasesAndDeployment
 //	             deployment scoped to approved bytes and app owner; legacy APIs blocked
 //	Catalog      Developers submit commit URLs. Admins review the queue      TestCommitSubmission, TestCatalogWorkspaceLifecycle,
-//	             and upload their build. catalog.releases is admin-only;     TestCatalogAppsAndReleasesScaleAndIsolation
-//	             catalog.apps hides staged/retired apps and install counts
-//	             from non-admins. Customers see published current releases.
+//	             and upload their build. catalog.releases is admin-only;     TestCatalogAppsAndReleasesScaleAndIsolation,
+//	             catalog.apps hides staged/retired apps and install counts   TestCatalogAdminForceUpgrade
+//	             from non-admins. catalog.upgrade_app is admin-only and
+//	             refuses developer-private apps (404). Customers see published current releases.
 //	Upload       a link is scoped to one app by its token; A cannot mint one  TestIsolationMatrix, TestUploadLink* (releases_test.go)
 //	             for B's app; per-address limiter                             TestUploadRateLimit (releases_test.go)
 //	Agent routes anonymous 401, users' tokens (owner included) 403            TestNodeIsolation

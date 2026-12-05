@@ -2,12 +2,17 @@ package dropserver_test
 
 import (
 	"bufio"
+	"crypto/rand"
+	"crypto/rsa"
+	"crypto/x509"
 	"encoding/json"
+	"encoding/pem"
 	"fmt"
 	"ganigeorgiev.com/pocketbase/dbx"
 	"io"
 	"net"
 	"net/http"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -36,9 +41,12 @@ func TestCatalogWorkspaceLifecycle(t *testing.T) {
 	ready := reportOf(hostA)
 	ready["nibrunner"].(map[string]any)["capacity"].(map[string]any)["vcpuCount"] = 16
 	ready["nibrunner"].(map[string]any)["capacity"].(map[string]any)["memoryMib"] = 32768
+	ready["nibrunner"].(map[string]any)["capacity"].(map[string]any)["cacheBytes"] = 100 * 1024 * 1024 * 1024
 	ready["nibrunner"].(map[string]any)["allocatable"].(map[string]any)["vcpuCount"] = 16
 	ready["nibrunner"].(map[string]any)["allocatable"].(map[string]any)["memoryMib"] = 32768
+	ready["nibrunner"].(map[string]any)["allocatable"].(map[string]any)["cacheBytes"] = 100 * 1024 * 1024 * 1024
 	ready["nibrunner"].(map[string]any)["versions"].(map[string]any)["cpuQuarterQuota"] = true
+	ready["nibrunner"].(map[string]any)["versions"].(map[string]any)[dropapi.CustomPublicIngress] = true
 	if code, body := report(t, h, nodeToken, ready); code != 200 {
 		t.Fatal(body)
 	}
@@ -274,9 +282,12 @@ func TestCatalogEmptyActivation(t *testing.T) {
 	ready := reportOf(hostA)
 	ready["nibrunner"].(map[string]any)["capacity"].(map[string]any)["vcpuCount"] = 16
 	ready["nibrunner"].(map[string]any)["capacity"].(map[string]any)["memoryMib"] = 32768
+	ready["nibrunner"].(map[string]any)["capacity"].(map[string]any)["cacheBytes"] = 100 * 1024 * 1024 * 1024
 	ready["nibrunner"].(map[string]any)["allocatable"].(map[string]any)["vcpuCount"] = 16
 	ready["nibrunner"].(map[string]any)["allocatable"].(map[string]any)["memoryMib"] = 32768
+	ready["nibrunner"].(map[string]any)["allocatable"].(map[string]any)["cacheBytes"] = 100 * 1024 * 1024 * 1024
 	ready["nibrunner"].(map[string]any)["versions"].(map[string]any)["cpuQuarterQuota"] = true
+	ready["nibrunner"].(map[string]any)["versions"].(map[string]any)[dropapi.CustomPublicIngress] = true
 	if code, body := report(t, h, nodeToken, ready); code != 200 {
 		t.Fatal(body)
 	}
@@ -399,4 +410,207 @@ func TestCatalogEmptyActivation(t *testing.T) {
 	if installed["product"] != "crew" || installed["target_sha256"] != digest {
 		t.Fatalf("post-publish catalog.install: %v", installed)
 	}
+}
+
+func TestCatalogAdminForceUpgrade(t *testing.T) {
+	key, err := rsa.GenerateKey(rand.Reader, 2048)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pkcs8, err := x509.MarshalPKCS8PrivateKey(key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	idJSON, err := json.Marshal(map[string]string{
+		"key_id":      "test-key-1",
+		"private_key": string(pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: pkcs8})),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	idFile := filepath.Join(t.TempDir(), "guest-identity.json")
+	if err := os.WriteFile(idFile, idJSON, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("DROP_GUEST_IDENTITY_FILE", idFile)
+
+	sock := filepath.Join(t.TempDir(), "probe.sock")
+	ln, err := net.Listen("unix", sock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln.Close()
+	h := droptest.NewHosted(t, droptest.Options{
+		ProbeSocket: sock,
+	})
+	admin := h.Token(h.Owner())
+	aliceRec, alice := h.User("alice@example.test", "user")
+	_, dev := h.User("dev@example.test", "developer")
+
+	node := h.MustOp(admin, "node.create", map[string]any{"name": "force-node", "host_id": hostA})
+	h.MustOp(admin, "node.set_pool", map[string]any{"node": "force-node", "pool": "shared"})
+	_, nodeToken := h.NodeLogin("force-node", node["password"].(string))
+	ready := reportOf(hostA)
+	ready["nibrunner"].(map[string]any)["capacity"].(map[string]any)["vcpuCount"] = 16
+	ready["nibrunner"].(map[string]any)["capacity"].(map[string]any)["memoryMib"] = 32768
+	ready["nibrunner"].(map[string]any)["capacity"].(map[string]any)["cacheBytes"] = 100 * 1024 * 1024 * 1024
+	ready["nibrunner"].(map[string]any)["allocatable"].(map[string]any)["vcpuCount"] = 16
+	ready["nibrunner"].(map[string]any)["allocatable"].(map[string]any)["memoryMib"] = 32768
+	ready["nibrunner"].(map[string]any)["allocatable"].(map[string]any)["cacheBytes"] = 100 * 1024 * 1024 * 1024
+	ready["nibrunner"].(map[string]any)["versions"].(map[string]any)["cpuQuarterQuota"] = true
+	ready["nibrunner"].(map[string]any)["versions"].(map[string]any)[dropapi.CustomPublicIngress] = true
+	if code, body := report(t, h, nodeToken, ready); code != 200 {
+		t.Fatal(body)
+	}
+
+	serveProbe := func(body []byte, manifest string) chan error {
+		ch := make(chan error, 1)
+		go func() {
+			c, err := ln.Accept()
+			if err != nil {
+				ch <- err
+				return
+			}
+			defer c.Close()
+			reader := bufio.NewReader(c)
+			if _, err = reader.ReadString('\n'); err == nil {
+				_, err = io.CopyN(io.Discard, reader, int64(len(body)))
+			}
+			if err == nil {
+				err = json.NewEncoder(c).Encode(map[string]any{
+					"outcome":  "success",
+					"manifest": json.RawMessage(manifest),
+				})
+			}
+			ch <- err
+		}()
+		return ch
+	}
+
+	stageAndPublish := func(product, version string, seed byte, identity bool) string {
+		t.Helper()
+		body := droptest.ELF(4096, seed)
+		digest := sha(body)
+		path := h.MustOp(admin, "catalog.upload", map[string]any{
+			"product":    product,
+			"version":    version,
+			"commit_url": "https://github.com/example/product/commit/" + digest[:40],
+		})["path"].(string)
+		opt := `["s3_replica"]`
+		if identity {
+			opt = `["s3_replica","identity_login_v1"]`
+		}
+		m := strings.NewReplacer(
+			`"app":"crew"`, fmt.Sprintf(`"app":%q`, product),
+			`"version":"0.45.4-drop.4"`, fmt.Sprintf(`"version":%q`, version),
+			`"s3_replica",`, ``,
+			`"minimum":`, `"optional":`+opt+`,"minimum":`,
+		).Replace(validCrewManifest)
+		ch := serveProbe(body, m)
+		if res := h.Upload(path, body); res.Code != http.StatusOK {
+			t.Fatalf("upload %s %s: %d %s", product, version, res.Code, res.Body)
+		}
+		if err := <-ch; err != nil {
+			t.Fatal(err)
+		}
+		h.MustOp(admin, "catalog.publish", map[string]any{"sha256": digest})
+		return digest
+	}
+
+	reportApp := func(app map[string]any, phase string) {
+		t.Helper()
+		ready["apps"] = []map[string]any{appReport(app["nib_app_id"].(string), app["deployment_id"].(string), phase)}
+		if code, body := report(t, h, nodeToken, ready); code != http.StatusOK {
+			t.Fatal(body)
+		}
+	}
+
+	// Publish pre-identity Crew 0.45.4-drop.7 and let Alice install two apps.
+	vOld := stageAndPublish("crew", "0.45.4-drop.7", 41, false)
+	app1 := appOf(t, h.MustOp(alice, "catalog.install", map[string]any{"product": "crew", "name": "Alice Primary"}))
+	app2 := appOf(t, h.MustOp(alice, "catalog.install", map[string]any{"product": "crew", "name": "Alice Stuck"}))
+	reportApp(app1, "running")
+	// Leave app2 without a healthy report (official_installed != official_target).
+
+	// Developer also creates a private custom app that admins must never see or touch.
+	privBody := droptest.ELF(4096, 49)
+	privDigest := sha(privBody)
+	privManifest := `{"schema":"drop.manifest/v1","app":"my-private","version":"1.0.0","http_port":8080,"health":"tcp","minimum":{"memory_mib":256,"cpu_quarters":1,"disk_mib":2048}}`
+	privPath := h.MustOp(dev, "developer.build_upload", nil)["path"].(string)
+	privCh := serveProbe(privBody, privManifest)
+	if res := h.Upload(privPath, privBody); res.Code != http.StatusOK {
+		t.Fatalf("private upload: %d %s", res.Code, res.Body)
+	}
+	if err := <-privCh; err != nil {
+		t.Fatal(err)
+	}
+	privApp := appOf(t, h.MustOp(dev, "developer.build_create", map[string]any{
+		"sha256":     privDigest,
+		"name":       "Private Tool",
+		"multiplier": 1,
+	}))
+
+	// Publish Crew 0.46.1 declaring identity_login_v1.
+	vNew := stageAndPublish("crew", "0.46.1", 42, true)
+
+	// Isolation: non-admins and nodes get 403; admin targeting a private app gets 404.
+	wantError(t, h.Op(alice, "catalog.upgrade_app", map[string]any{"app": app1["id"]}), http.StatusForbidden, dropapi.CodeForbidden)
+	wantError(t, h.Op(dev, "catalog.upgrade_app", map[string]any{"app": app1["id"]}), http.StatusForbidden, dropapi.CodeForbidden)
+	wantError(t, h.Op(nodeToken, "catalog.upgrade_app", map[string]any{"app": app1["id"]}), http.StatusForbidden, dropapi.CodeForbidden)
+	wantError(t, h.Op(admin, "catalog.upgrade_app", map[string]any{"app": privApp["id"]}), http.StatusNotFound, dropapi.CodeNotFound)
+
+	// Mismatched sha256 fails cleanly with 409 release_changed.
+	wantError(t, h.Op(admin, "catalog.upgrade_app", map[string]any{"app": app1["id"], "sha256": strings.Repeat("a", 64)}), http.StatusConflict, "release_changed")
+
+	// Admin force-upgrades Alice's healthy app1 by slug; volume/hostname stay intact and identity env is injected.
+	upgraded1 := appOf(t, h.MustOp(admin, "catalog.upgrade_app", map[string]any{
+		"app":    app1["slug"],
+		"sha256": vNew,
+	}))
+	if upgraded1["target_sha256"] != vNew || upgraded1["volume_id"] != app1["volume_id"] || upgraded1["hostname"] != app1["hostname"] {
+		t.Fatalf("unexpected upgraded app1: %v", upgraded1)
+	}
+	if upgraded1["deployment_id"] == app1["deployment_id"] {
+		t.Fatalf("expected deployment bump on force-upgrade, got %v", upgraded1["deployment_id"])
+	}
+	env1, _ := upgraded1["env"].(map[string]any)
+	if cfg, _ := env1["POCKETCONTEXT_IDENTITY_LOGIN"].(string); !strings.Contains(cfg, aliceRec.Id) {
+		t.Fatalf("expected POCKETCONTEXT_IDENTITY_LOGIN for alice %s, got %q", aliceRec.Id, cfg)
+	}
+
+	// Audit event records admin actor, app ID, and owner subject_user.
+	evs := events(t, h, "catalog.upgrade_app")
+	if len(evs) != 1 || evs[0].GetString("actor") != h.Owner().Id || evs[0].GetString("app") != app1["id"] || evs[0].GetString("subject_user") != aliceRec.Id {
+		t.Fatalf("unexpected catalog.upgrade_app event: %+v", evs)
+	}
+
+	// Owner app.upgrade refuses app2 (stuck without healthy report), while admin catalog.upgrade_app unsticks it forward.
+	wantError(t, h.Op(alice, "app.upgrade", map[string]any{"app": app2["id"]}), http.StatusConflict, "upgrade_pending")
+	upgraded2 := appOf(t, h.MustOp(admin, "catalog.upgrade_app", map[string]any{"app": app2["id"]}))
+	if upgraded2["target_sha256"] != vNew {
+		t.Fatalf("expected admin force-upgrade to move stuck app forward to %s, got %v", vNew, upgraded2["target_sha256"])
+	}
+
+	// Credit-blocked owner's stopped app can still be force-upgraded by admin without starting it.
+	app3 := appOf(t, h.MustOp(alice, "catalog.install", map[string]any{"product": "crew", "name": "Alice Held"}))
+	if _, err := h.App.DB().NewQuery("UPDATE apps SET desired_state='stopped', official_target={:old}, official_installed={:old} WHERE id={:id}").
+		Bind(dbx.Params{"old": vOld, "id": app3["id"]}).Execute(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.App.DB().NewQuery("INSERT INTO drop_credit_accounts(owner,balance,paid,blocked) VALUES({:o},-500000000,0,1) ON CONFLICT(owner) DO UPDATE SET balance=-500000000, blocked=1").
+		Bind(dbx.Params{"o": aliceRec.Id}).Execute(); err != nil {
+		t.Fatal(err)
+	}
+	wantError(t, h.Op(alice, "app.upgrade", map[string]any{"app": app3["id"]}), http.StatusConflict, "credits_required")
+	upgraded3 := appOf(t, h.MustOp(admin, "catalog.upgrade_app", map[string]any{"app": app3["id"]}))
+	if upgraded3["target_sha256"] != vNew || upgraded3["desired_state"] != "stopped" {
+		t.Fatalf("expected held app to upgrade while staying stopped: %v", upgraded3)
+	}
+
+	// Archived apps remain refused.
+	if _, err := h.App.DB().NewQuery("UPDATE apps SET archived=1 WHERE id={:id}").
+		Bind(dbx.Params{"id": app3["id"]}).Execute(); err != nil {
+		t.Fatal(err)
+	}
+	wantError(t, h.Op(admin, "catalog.upgrade_app", map[string]any{"app": app3["id"]}), http.StatusConflict, dropapi.CodeAppArchived)
 }

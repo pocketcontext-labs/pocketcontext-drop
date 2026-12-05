@@ -98,6 +98,7 @@ function describeEvent(ev: EventEntry): { src: string; cat: LogCategory; msg: st
     case "release.deploy":
     case "developer.deploy":
     case "app.upgrade":
+    case "catalog.upgrade_app":
       return {
         src: "[release]",
         cat: "deploy",

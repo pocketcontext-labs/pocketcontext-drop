@@ -113,6 +113,7 @@ var specs = []Spec{
 	{Name: "catalog.submissions", Role: RoleAdmin, Read: true, Input: &CatalogSubmissionsInput{}, Summary: "Review commits submitted for the catalog with search and pagination."},
 	{Name: "developer.submit", Role: RoleDeveloper, Input: &CommitSubmission{}, MCP: true, Summary: "Submit an exact GitHub commit for catalog review."},
 	{Name: "catalog.publish", Role: RoleAdmin, Input: &CatalogPublish{}, Summary: "Publish a checked candidate as the current release for new installs and forward upgrades."},
+	{Name: "catalog.upgrade_app", Role: RoleAdmin, Input: &AppUpgrade{}, Summary: "Upgrade an official catalog app forward to the current release on behalf of its owner."},
 	{Name: "catalog.install", Role: RoleUser, Input: &CatalogInstall{}, MCP: true, Summary: "Provision an official app."},
 	{Name: "app.resize", Role: RoleDeveloper, Input: &AppResize{}, MCP: true, Summary: "Change app resources and resize the disk on a supported node."},
 	{Name: "app.upgrade", Role: RoleUser, Input: &AppUpgrade{}, MCP: true, Summary: "Upgrade an official app forward to the current release."},

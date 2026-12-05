@@ -72,7 +72,7 @@ func TestPrivateAppMetadataOnlyVisibleToOwner(t *testing.T) {
 	slug := created["slug"].(string)
 	releaseID := created["current_release"].(string)
 	ref := map[string]any{"app": id}
-	for _, op := range []string{"app.get", "release.list", "secret.list", "status", "usage.get", "event.list", "placement.clear"} {
+	for _, op := range []string{"app.get", "release.list", "secret.list", "status", "usage.get", "event.list", "placement.clear", "catalog.upgrade_app"} {
 		wantError(t, h.Op(operator, op, ref), 404, "not_found")
 	}
 	all := h.MustOp(operator, "app.list", map[string]any{"all": true})["apps"].([]any)

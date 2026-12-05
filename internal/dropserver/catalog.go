@@ -20,6 +20,7 @@ func init() {
 	register("catalog.list", catalogList)
 	register("catalog.upload", catalogUpload)
 	register("catalog.publish", catalogPublish)
+	register("catalog.upgrade_app", catalogUpgradeApp)
 	register("catalog.archive", catalogArchive)
 	register("catalog.install", catalogInstall)
 	register("app.resize", appResize)
@@ -369,7 +370,11 @@ func installCatalogRelease(c *Ctx, a *core.Record, r catalogRelease) (any, error
 	if err := c.App.Save(a); err != nil {
 		return nil, err
 	}
-	c.Event(Event{App: a.Id, Detail: map[string]any{"product": r.Product, "version": r.Version, "sha256": r.Digest}})
+	ev := Event{App: a.Id, Detail: map[string]any{"product": r.Product, "version": r.Version, "sha256": r.Digest}}
+	if owner := a.GetString("owner"); owner != "" && owner != c.Auth.Id {
+		ev.SubjectUser = owner
+	}
+	c.Event(ev)
 	return dropapi.AppResult{App: c.appOut(a, nil)}, nil
 }
 
@@ -434,12 +439,46 @@ func appUpgrade(c *Ctx, in *dropapi.AppUpgrade) (any, error) {
 	if err != nil {
 		return nil, err
 	}
+	return upgradeCatalogApp(c, a, in, false)
+}
+
+// catalogUpgradeApp lets an admin upgrade any non-private, non-archived
+// official catalog app forward to the current release on behalf of its owner.
+func catalogUpgradeApp(c *Ctx, in *dropapi.AppUpgrade) (any, error) {
+	a, err := c.findApp(in.App, false)
+	if err != nil {
+		return nil, err
+	}
+	if a.GetString("official_product") == "" {
+		return nil, Invalid("app", "Select an official app.")
+	}
+	if pendingDiskRequest(a) {
+		return nil, resizeBusy()
+	}
+	if appHasPendingRestore(c.App, a.Id) {
+		return nil, restoreBusy()
+	}
+	if a.GetBool("archived") {
+		return nil, Conflict(dropapi.CodeAppArchived, "This app is archived. Restore it first.")
+	}
+	return upgradeCatalogApp(c, a, in, true)
+}
+
+func upgradeCatalogApp(c *Ctx, a *core.Record, in *dropapi.AppUpgrade, adminForce bool) (any, error) {
+	if p, err := placementOf(c.App, a.Id); err != nil {
+		return nil, err
+	} else if moving(p) {
+		return nil, moveInProgress()
+	}
 	product := a.GetString("official_product")
 	if product == "" {
 		return nil, Invalid("app", "Select an official app.")
 	}
 	desired := a.GetString("official_target")
-	var r catalogRelease
+	var (
+		r   catalogRelease
+		err error
+	)
 	if in.SHA256 != "" && in.SHA256 == desired {
 		err = c.App.DB().NewQuery("SELECT * FROM drop_official_releases WHERE digest={:d} AND product={:p} AND published>0").Bind(dbx.Params{"d": desired, "p": product}).One(&r)
 	} else {
@@ -452,7 +491,7 @@ func appUpgrade(c *Ctx, in *dropapi.AppUpgrade) (any, error) {
 		return nil, Conflict("release_changed", "Review the current release before installing.")
 	}
 	if r.Digest != desired {
-		if a.GetString("official_installed") != desired {
+		if !adminForce && a.GetString("official_installed") != desired {
 			return nil, Conflict("upgrade_pending", "The current deployment must be healthy before another release can be installed.")
 		}
 		// Forward-only universal upgrades: any prior published release of the
@@ -479,8 +518,10 @@ func appUpgrade(c *Ctx, in *dropapi.AppUpgrade) (any, error) {
 	if features.storage != (a.GetString("crew_enrollment") != "") || features.signInEmail != a.GetBool("sign_in_email_enabled") || features.ownerEmail != (a.GetString("crew_owner_email") != "" && !a.GetBool("private_owner_email")) {
 		return nil, Conflict("incompatible_upgrade", "The release requests different managed services from this app.")
 	}
-	if err := allowRequiredStorage(c.App, a.GetString("owner"), m); err != nil {
-		return nil, err
+	if !adminForce {
+		if err := allowRequiredStorage(c.App, a.GetString("owner"), m); err != nil {
+			return nil, err
+		}
 	}
 	a.Set("required_s3", slices.Contains(m.Requires, "s3_replica"))
 	return installCatalogRelease(c, a, r)
