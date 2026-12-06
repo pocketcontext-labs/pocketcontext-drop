@@ -52,17 +52,17 @@ func checkBackupRoundTrip(t *testing.T, h *droptest.Hosted, alice, bob, node str
 	// topping up (or a fresh zero-balance account within overdraft) allows them.
 	admin := h.Token(h.Owner())
 	aliceRec := appRecord(t, h, app["id"].(string))
-	if r := h.Op(admin, "credits.adjust", map[string]any{"account": aliceRec.GetString("owner"), "target_microcredits": -500_000_000}, "exhaust-backups"); r.Status != 200 {
+	if r := h.Op(admin, "billing.adjust", map[string]any{"account": aliceRec.GetString("owner"), "target_microcredits": -500_000_000}, "exhaust-backups"); r.Status != 200 {
 		t.Fatal(r.Raw)
 	}
 	wantError(t, h.Op(alice, "backup.create", args), 409, "backup_credits_required")
 	wantError(t, h.Op(alice, "backup.configure", map[string]any{"app": app["id"], "enabled": true}), 409, "backup_credits_required")
-	if r := h.Op(alice, "credits.buy", nil, "fund-backups-1"); r.Status != 200 {
+	if r := h.Op(alice, "billing.buy", nil, "fund-backups-1"); r.Status != 200 {
 		t.Fatal(r.Raw)
 	}
 	// Still at €0.00 after one pack; must return strictly > €0.00 to unblock.
 	wantError(t, h.Op(alice, "backup.create", args), 409, "backup_credits_required")
-	if r := h.Op(alice, "credits.buy", nil, "fund-backups-2"); r.Status != 200 {
+	if r := h.Op(alice, "billing.buy", nil, "fund-backups-2"); r.Status != 200 {
 		t.Fatal(r.Raw)
 	}
 	// Manual capture works directly even before automatic backups are enabled.
@@ -239,7 +239,7 @@ func checkBackupRoundTrip(t *testing.T, h *droptest.Hosted, alice, bob, node str
 	// Standard users see no sizing metadata in backup.list, cannot pass explicit
 	// multiplier on import/restore, and succeed when letting Drop auto-size.
 	_, plainUser := h.User("plain-backup@example.test", "user")
-	if r := h.Op(plainUser, "credits.buy", map[string]any{}, "plain-backup-credits"); r.Status != 200 {
+	if r := h.Op(plainUser, "billing.buy", map[string]any{}, "plain-backup-credits"); r.Status != 200 {
 		t.Fatal(r.Raw)
 	}
 	plainList := h.MustOp(plainUser, "backup.list", nil)
@@ -318,7 +318,7 @@ func checkBackupRoundTrip(t *testing.T, h *droptest.Hosted, alice, bob, node str
 	}
 	// While the restore job is pending, status and app.get both report restoring=true.
 	restoredAppID := chunkedApplied["app"].(string)
-	if st := h.MustOp(plainUser, "status", map[string]any{"app": restoredAppID}); st["restoring"] != true {
+	if st := h.MustOp(plainUser, "app.status", map[string]any{"app": restoredAppID}); st["restoring"] != true {
 		t.Fatalf("expected status.restoring=true while restore is pending, got %v", st)
 	}
 	if appResp := h.MustOp(plainUser, "app.get", map[string]any{"app": restoredAppID}); appResp["app"].(map[string]any)["restoring"] != true {
@@ -334,7 +334,7 @@ func checkBackupRoundTrip(t *testing.T, h *droptest.Hosted, alice, bob, node str
 	if cancelled["state"] != "failed" {
 		t.Fatalf("expected cancelled state=failed, got %v", cancelled)
 	}
-	if st := h.MustOp(plainUser, "status", map[string]any{"app": restoredAppID}); st["restoring"] == true {
+	if st := h.MustOp(plainUser, "app.status", map[string]any{"app": restoredAppID}); st["restoring"] == true {
 		t.Fatalf("expected status.restoring=false after cancel, got %v", st)
 	}
 	// Disk-size pre-check: an existing app with less than 2x backup size headroom is refused early.

@@ -15,6 +15,7 @@ import (
 	"ganigeorgiev.com/pocketbase/dbx"
 	"ganigeorgiev.com/pocketbase/pocketbase/core"
 	"ganigeorgiev.com/pocketbase/pocketbase/tools/security"
+	"github.com/pocketcontext-labs/pocketcontext-drop/internal/appspec"
 	"github.com/pocketcontext-labs/pocketcontext-drop/internal/awsx"
 	"github.com/pocketcontext-labs/pocketcontext-drop/internal/dropapi"
 	"github.com/pocketcontext-labs/pocketcontext-drop/internal/privateblob"
@@ -27,6 +28,7 @@ func init() {
 	register("developer.build_upload", privateBuildUpload)
 	register("developer.build_import", privateBuildImport)
 	register("developer.build_create", privateBuildCreate)
+	registerPre("developer.build_create", privateBuildCreatePre)
 }
 
 // Keep only the latest inspected executable for each developer. Linux unlinks
@@ -212,27 +214,76 @@ func inspectPrivateBuild(ctx context.Context, app core.App, link buildLink, hash
 	return map[string]any{"sha256": digest, "product": m.App, "version": m.Version, "minimum_multiplier": minimum}, nil
 }
 
-func privateBuildCreate(c *Ctx, in *dropapi.PrivateBuildCreate) (any, error) {
+type preparedPrivateBuild struct {
+	build      inspectedBuild
+	master     string
+	storedHash string
+	key        string
+}
+
+func (p *preparedPrivateBuild) Close() {
+	if p != nil && p.build.file != nil {
+		_ = p.build.file.Close()
+	}
+}
+
+// privateBuildCreatePre seals and uploads the private release to S3 outside
+// SQLite's write lock so a slow upload never stalls control-plane writes.
+func privateBuildCreatePre(c *Ctx, in *dropapi.PrivateBuildCreate) (any, error) {
 	if !awsx.ValidSHA256(in.SHA256) {
 		return nil, Invalid("sha256", "Choose an inspected executable.")
+	}
+	if in.Multiplier < 1 || in.Multiplier > 8 {
+		return nil, Invalid("multiplier", "Choose a multiplier between 1 and 8.")
+	}
+	if _, err := cleanName(in.Name); err != nil {
+		return nil, err
 	}
 	cache := c.App.Store().Get(buildCacheKey).(*privateBuildCache)
 	build, err := cache.get(c.Auth.Id, tokenHash(c.Auth.TokenKey()), in.SHA256)
 	if err != nil {
 		return nil, err
 	}
-	defer build.file.Close()
-	if in.Multiplier < 1 || in.Multiplier > 8 {
-		return nil, Invalid("multiplier", "Choose a multiplier between 1 and 8.")
+	services := servicesOf(c.App)
+	if services.Releases == nil {
+		_ = build.file.Close()
+		return nil, releasesUnavailable()
 	}
+	master := privateblob.NewMaster()
+	blob, storedHash, err := sealPrivateRelease(build.file, build.size, master, build.digest)
+	if err != nil {
+		_ = build.file.Close()
+		return nil, err
+	}
+	defer blob.Close()
+	key, err := awsx.ReleaseKey(storedHash)
+	if err != nil {
+		_ = build.file.Close()
+		return nil, err
+	}
+	ctx, cancel := context.WithTimeout(c.Request.Context(), uploadStoreTimeout)
+	defer cancel()
+	if _, err := services.Releases.PutIfAbsent(ctx, key, blob, privateblob.StoredSize(build.size), storedHash); err != nil {
+		_ = build.file.Close()
+		return nil, &dropapi.Error{Status: http.StatusServiceUnavailable, Code: "store_unavailable", Message: "The release store is unavailable. Retry creating the app."}
+	}
+	return &preparedPrivateBuild{build: build, master: master, storedHash: storedHash, key: key}, nil
+}
+
+func privateBuildCreate(c *Ctx, in *dropapi.PrivateBuildCreate) (any, error) {
+	prep, _ := c.pre.(*preparedPrivateBuild)
+	if prep == nil {
+		return nil, Invalid("sha256", "Choose an inspected executable.")
+	}
+	build := prep.build
 	m := build.manifest
 	kind, features := manifestWorkspaceRuntime(m)
-	cpu, mem, disk := (in.Multiplier+3)/4, in.Multiplier*256, in.Multiplier*2048
+	tier := appspec.TierSpec(in.Multiplier)
 	raw, err := createApp(c, &dropapi.AppCreateInput{
 		Name: in.Name, Slug: "dev-" + core.GenerateDefaultRandomId(), Kind: kind,
 		ExecutableName: m.App, HTTPPort: &m.HTTPPort, HookPort: &m.HookPort,
 		HealthKind: m.Health, Env: map[string]string{"PORT": strconv.Itoa(m.HTTPPort)},
-		VCPU: &cpu, MemoryMiB: &mem, DiskMiB: &disk,
+		VCPU: &tier.VCPU, MemoryMiB: &tier.MemoryMiB, DiskMiB: &tier.DiskMiB,
 	}, features)
 	if err != nil {
 		return nil, err
@@ -242,6 +293,7 @@ func privateBuildCreate(c *Ctx, in *dropapi.PrivateBuildCreate) (any, error) {
 		return nil, err
 	}
 	a.Set("private_tiered", true)
+	a.Set("private_release_master", prep.master)
 	if err := c.App.Save(a); err != nil {
 		return nil, err
 	}
@@ -252,16 +304,7 @@ func privateBuildCreate(c *Ctx, in *dropapi.PrivateBuildCreate) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	blob, storedHash, err := sealPrivateRelease(build.file, build.size, a.GetString("private_release_master"), build.digest)
-	if err != nil {
-		return nil, err
-	}
-	defer blob.Close()
-	key, err := awsx.ReleaseKey(storedHash)
-	if err != nil {
-		return nil, err
-	}
-	r, _, err := findOrCreateRelease(c.App, a, build.digest, key, build.size, m.Version, c.Auth.Id)
+	r, _, err := findOrCreateRelease(c.App, a, build.digest, prep.key, build.size, m.Version, c.Auth.Id)
 	if err != nil {
 		return nil, err
 	}
@@ -280,15 +323,6 @@ func privateBuildCreate(c *Ctx, in *dropapi.PrivateBuildCreate) (any, error) {
 	}
 	if err := c.App.Save(a); err != nil {
 		return nil, err
-	}
-	services := servicesOf(c.App)
-	if services.Releases == nil {
-		return nil, releasesUnavailable()
-	}
-	ctx, cancel := context.WithTimeout(c.Request.Context(), uploadStoreTimeout)
-	defer cancel()
-	if _, err := services.Releases.PutIfAbsent(ctx, key, blob, privateblob.StoredSize(build.size), storedHash); err != nil {
-		return nil, Conflict("store_unavailable", "The release store is unavailable. Retry creating the app.")
 	}
 	c.Event(Event{App: a.Id, Detail: map[string]any{"release": r.Id, "sha256": build.digest}})
 	return dropapi.AppResult{App: c.appOut(a, nil)}, nil

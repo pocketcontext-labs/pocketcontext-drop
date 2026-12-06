@@ -155,3 +155,32 @@ func TestPlacementReachesDNSWithoutWaitingForTheInterval(t *testing.T) {
 		time.Sleep(20 * time.Millisecond)
 	}
 }
+
+func TestDNSSyncNeverDeletesOutsideAppDomain(t *testing.T) {
+	h := droptest.NewHosted(t, droptest.Options{})
+	zone := dnsx.NewFake()
+	// Pre-populate a Drop-managed record in a different subdomain/zone scope (e.g. control plane or sibling domain).
+	if err := zone.Create(context.Background(), "prod.other.example.test", dnsx.Target(tunnelA)); err != nil {
+		t.Fatal(err)
+	}
+	if err := zone.Create(context.Background(), "stale."+droptest.AppDomain, dnsx.Target(tunnelA)); err != nil {
+		t.Fatal(err)
+	}
+	// Empty AppDomain is a safe no-op that never deletes anything.
+	dropserver.SetServices(h.App, dropserver.Services{AppDomain: ""})
+	if err := dropserver.SyncDNSForTest(context.Background(), h.App, zone); err != nil {
+		t.Fatalf("empty AppDomain sync err: %v", err)
+	}
+	if len(zone.Names()) != 2 {
+		t.Fatalf("empty AppDomain modified zone: %v", zone.Names())
+	}
+	// Valid AppDomain removes only the direct child under AppDomain and leaves foreign records intact.
+	dropserver.SetServices(h.App, dropserver.Services{AppDomain: droptest.AppDomain})
+	if err := dropserver.SyncDNSForTest(context.Background(), h.App, zone); err != nil {
+		t.Fatal(err)
+	}
+	got := zone.Names()
+	if got["prod.other.example.test"] != dnsx.Target(tunnelA) || len(got) != 1 {
+		t.Fatalf("sync deleted foreign record or kept stale child: %v", got)
+	}
+}

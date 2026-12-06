@@ -55,12 +55,9 @@ type liveS3Snapshot struct {
 }
 
 func liveS3Of(app core.App) *liveS3Tracker {
-	if v, ok := app.Store().Get(liveS3StoreKey).(*liveS3Tracker); ok && v != nil {
-		return v
-	}
-	t := &liveS3Tracker{entries: make(map[string]*liveS3Entry)}
-	app.Store().Set(liveS3StoreKey, t)
-	return t
+	return app.Store().GetOrSet(liveS3StoreKey, func() any {
+		return &liveS3Tracker{entries: make(map[string]*liveS3Entry)}
+	}).(*liveS3Tracker)
 }
 
 // Observe ingests a node report's host S3 proxy counters into RAM. baselineDep,

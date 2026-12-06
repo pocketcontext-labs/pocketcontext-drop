@@ -24,8 +24,8 @@ Use this skill when the user asks to create, configure, start, stop, resize, upg
 
 When this assistant has Drop's MCP connector (a hosted Drop at `https://HOST/mcp`, added by the user and approved in their browser; you cannot approve it for them), it has exactly two tools, acting with the account that approved the connection:
 
-- `drop_read {what, app?, all?, limit?, offset?}` reads: start with `what: "me"` (the account and its role), then `catalog` (published catalog releases), `apps`, `app` (with `app`, an id or slug), `releases`, `secrets`, `backups`, `status` (an app's runtime phase), `usage` (an app's S3 usage against its monthly limits, with an estimated cost), `events`; admins also `users`, `invites` and `nodes`. `all: true` gives admins everyone's apps or events.
-- `drop_write {op, input, idempotency_key?}` calls one of Drop's operations, listed with their inputs in the tool's description (users install and manage catalog apps with `catalog.install`, `app.resize`, `app.upgrade` and `backup.*`; developers also build and deploy custom `--drop-manifest` apps with `developer.build_upload`, `developer.build_import`, `developer.build_create`, `developer.upload_link`, `developer.deploy`, and `developer.submit`; admins manage invitations, accounts, nodes and placement). The result is `{op, result}`; reuse the same `idempotency_key` when you retry a write whose result you did not see.
+- `drop_read {what, app?, all?, archived?, limit?, offset?}` reads: start with `what: "me"` (the account and its role), then `catalog` (published catalog releases), `apps`, `app` (with `app`, an id or slug), `releases`, `secrets`, `backups`, `schedules`, `credits` (credit balance, burn and ledger), `status` (an app's runtime phase), `usage` (an app's S3 usage against its monthly limits, with an estimated cost), `events`; admins also `users`, `invites` and `nodes`. `all: true` gives admins everyone's apps or events.
+- `drop_write {op, input, idempotency_key?}` calls one of Drop's operations, listed with their inputs in the tool's description (users install, upgrade and manage catalog apps with `catalog.install`, `app.upgrade`, `app.delete`, `backup.*`, and `schedule.*`; developers also resize, configure settings/secrets, build and deploy custom `--drop-manifest` apps with `app.resize`, `app.set`, `secret.*`, `developer.build_upload`, `developer.build_import`, `developer.build_create`, `developer.upload_link`, `developer.deploy`, and `developer.submit`; admins manage invitations, accounts, nodes and placement). The result is `{op, result}`; reuse the same `idempotency_key` when you retry a write whose result you did not see.
 
 The server checks the account's role and ownership on every call: another account's app answers `not_found`, an admin operation from a user `forbidden`. Do not try operations the tool does not list. Errors come back as `{"error": {status, code, message, field}}`: fix the input named by `field`, and stop on `forbidden`.
 
@@ -43,14 +43,14 @@ Developers can also deploy custom static linux/amd64 executables implementing `-
 "{{BINARY}}" app list --db "{{DB}}"
 "{{BINARY}}" app show APP --db "{{DB}}"
 "{{BINARY}}" app status APP --db "{{DB}}"
-"{{BINARY}}" app set APP --replica-sync-interval 10s --db "{{DB}}"
+"{{BINARY}}" app delete APP_ID --confirm-slug SLUG --db "{{DB}}"
 "{{BINARY}}" secret list APP --db "{{DB}}"
 "{{BINARY}}" usage show APP --db "{{DB}}"
 ```
 
 `usage show APP` (MCP `what: "usage"`) shows an app's S3 usage against its soft and hard limits and an estimated cost. Past a hard limit Drop stops the app once; tell the user, and that an admin can adjust limits (`usage limits APP ...`).
 
-**Secrets** live only in the secret store; Drop never shows a value again. Prefer that the user sets them in the reader. Set one yourself only when the user gives you the value for that purpose, and pass it on standard input, never on the command line: `printf '%s' "$VALUE" | "{{BINARY}}" secret set APP API_TOKEN --db "{{DB}}"`. Never print, log, store or repeat a secret value.
+**Secrets** live only in the secret store; Drop never shows a value again. Prefer that the user sets them in the reader. Never print, log, store or repeat a secret value.
 
 Output is JSON (`--pretty` indents it). Pass untrusted or multi-line text with `-` on standard input rather than on the command line. Details and command shapes: [commands](references/commands.md). `drop help COMMAND` shows each command's usage.
 

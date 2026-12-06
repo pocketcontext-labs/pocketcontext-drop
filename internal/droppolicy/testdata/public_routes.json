@@ -2827,7 +2827,7 @@
  {
   "method": "POST",
   "path": "/api/billing/checkout",
-  "allow": true
+  "allow": false
  },
  {
   "method": "PUT",
@@ -2862,7 +2862,7 @@
  {
   "method": "POST",
   "path": "/api/webhooks/polar",
-  "allow": true
+  "allow": false
  },
  {
   "method": "PUT",
@@ -2871,6 +2871,41 @@
  },
  {
   "method": "DELETE",
+  "path": "/api/drop/webhooks/polar",
+  "allow": false
+ },
+ {
+  "method": "GET",
+  "path": "/api/drop/webhooks/polar",
+  "allow": false
+ },
+ {
+  "method": "HEAD",
+  "path": "/api/drop/webhooks/polar",
+  "allow": false
+ },
+ {
+  "method": "OPTIONS",
+  "path": "/api/drop/webhooks/polar",
+  "allow": false
+ },
+ {
+  "method": "PATCH",
+  "path": "/api/drop/webhooks/polar",
+  "allow": false
+ },
+ {
+  "method": "POST",
+  "path": "/api/drop/webhooks/polar",
+  "allow": true
+ },
+ {
+  "method": "PUT",
+  "path": "/api/drop/webhooks/polar",
+  "allow": false
+ },
+ {
+  "method": "DELETE",
   "path": "/api/drop/upload/AbCdEfGhIjKlMnOpQrStUvWxYz012345",
   "allow": false
  },
@@ -3297,12 +3332,12 @@
  {
   "method": "GET",
   "path": "/api/collections/apps/records",
-  "allow": true
+  "allow": false
  },
  {
   "method": "HEAD",
   "path": "/api/collections/apps/records",
-  "allow": true
+  "allow": false
  },
  {
   "method": "OPTIONS",
@@ -3367,12 +3402,12 @@
  {
   "method": "GET",
   "path": "/api/collections/apps/records/aaaaaaaaaaaaaaa",
-  "allow": true
+  "allow": false
  },
  {
   "method": "HEAD",
   "path": "/api/collections/apps/records/aaaaaaaaaaaaaaa",
-  "allow": true
+  "allow": false
  },
  {
   "method": "OPTIONS",
@@ -3472,12 +3507,12 @@
  {
   "method": "GET",
   "path": "/api/collections/invites/records",
-  "allow": true
+  "allow": false
  },
  {
   "method": "HEAD",
   "path": "/api/collections/invites/records",
-  "allow": true
+  "allow": false
  },
  {
   "method": "OPTIONS",
@@ -3542,12 +3577,12 @@
  {
   "method": "GET",
   "path": "/api/collections/invites/records/aaaaaaaaaaaaaaa",
-  "allow": true
+  "allow": false
  },
  {
   "method": "HEAD",
   "path": "/api/collections/invites/records/aaaaaaaaaaaaaaa",
-  "allow": true
+  "allow": false
  },
  {
   "method": "OPTIONS",
@@ -4697,12 +4732,12 @@
  {
   "method": "GET",
   "path": "/api/collections/events/records",
-  "allow": true
+  "allow": false
  },
  {
   "method": "HEAD",
   "path": "/api/collections/events/records",
-  "allow": true
+  "allow": false
  },
  {
   "method": "OPTIONS",
@@ -4767,12 +4802,12 @@
  {
   "method": "GET",
   "path": "/api/collections/events/records/aaaaaaaaaaaaaaa",
-  "allow": true
+  "allow": false
  },
  {
   "method": "HEAD",
   "path": "/api/collections/events/records/aaaaaaaaaaaaaaa",
-  "allow": true
+  "allow": false
  },
  {
   "method": "OPTIONS",

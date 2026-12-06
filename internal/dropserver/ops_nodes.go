@@ -24,7 +24,7 @@ import (
 // runtime phase; admins also see the node's name.
 
 func init() {
-	register("status", appStatus)
+	register("app.status", appStatus)
 	register("node.list", nodeList)
 	register("node.create", nodeCreate)
 	register("node.rotate_secret", nodeRotateSecret)
@@ -52,11 +52,19 @@ func online(state *agentState, node *core.Record, now time.Time) bool {
 }
 
 func (c *Ctx) nodeOut(r *core.Record) (dropapi.Node, error) {
+	return c.nodeOutWithCount(r, nil)
+}
+
+func (c *Ctx) nodeOutWithCount(r *core.Record, counts map[string]int) (dropapi.Node, error) {
 	var placed int
-	err := c.App.DB().NewQuery(`SELECT COUNT(*) FROM placements p JOIN apps a ON a.id=p.app
+	if counts != nil {
+		placed = counts[r.Id]
+	} else {
+		err := c.App.DB().NewQuery(`SELECT COUNT(*) FROM placements p JOIN apps a ON a.id=p.app
  WHERE p.node={:node} AND (a.developer_private=0 OR a.owner={:viewer})`).Bind(dbx.Params{"node": r.Id, "viewer": c.Auth.Id}).Row(&placed)
-	if err != nil {
-		return dropapi.Node{}, err
+		if err != nil {
+			return dropapi.Node{}, err
+		}
 	}
 	state := agentStateOf(c.App)
 	windowEnd := state.clock()
@@ -108,11 +116,23 @@ func nodeList(c *Ctx, in *dropapi.NodeListInput) (any, error) {
 		return nil, err
 	}
 	out := dropapi.NodeList{Nodes: []dropapi.Node{}, HasMore: len(records) > limit}
+	var countRows []struct {
+		Node  string `db:"node"`
+		Count int    `db:"c"`
+	}
+	if err := c.App.DB().NewQuery(`SELECT p.node AS node, COUNT(*) AS c FROM placements p JOIN apps a ON a.id=p.app
+ WHERE a.developer_private=0 OR a.owner={:viewer} GROUP BY p.node`).Bind(dbx.Params{"viewer": c.Auth.Id}).All(&countRows); err != nil {
+		return nil, err
+	}
+	counts := make(map[string]int, len(countRows))
+	for _, row := range countRows {
+		counts[row.Node] = row.Count
+	}
 	for i, r := range records {
 		if i == limit {
 			break
 		}
-		n, err := c.nodeOut(r)
+		n, err := c.nodeOutWithCount(r, counts)
 		if err != nil {
 			return nil, err
 		}
@@ -738,7 +758,7 @@ func appStatus(c *Ctx, in *dropapi.StatusInput) (any, error) {
 		code := row.GetInt("last_exit_code")
 		out.LastExitCode = &code
 	}
-	out.LastHook = storedHook(row)
+	out.LastHook = storedHook(row).ToStatus()
 	out.ConvergedAt = row.GetString("converged_at")
 	out.ObservedAt = dateString(row, "observed_at")
 	switch {

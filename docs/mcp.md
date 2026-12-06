@@ -10,21 +10,23 @@ Each MCP request reads `GET /api/drop/me` with the caller’s token and selects 
 
 ### drop_read
 
-`drop_read {what, app?, all?, limit?, offset?}`, annotated `readOnlyHint`. Each `what` is one read operation (the table `dropReads` in `internal/client/drop_mcp.go`); `app` is an app's id or slug, `all: true` asks for admins' everyone-wide lists, and lists page with `limit` (1-500, default 100) and `offset` and answer `has_more`. An argument the operation does not take, or a missing required one, is refused before any call.
+`drop_read {what, app?, all?, archived?, limit?, offset?}`, annotated `readOnlyHint`. Each `what` is one read operation (the table `dropReads` in `internal/client/drop_mcp.go`); `app` is an app's id or slug, `archived: true` lists archived apps, `all: true` (exposed only to admins) asks for admins' everyone-wide lists, and lists page with `limit` (1-500, default 100) and `offset` and answer `has_more`. An argument the operation does not take, or a missing required one, is refused before any call.
 
-The table describes developer and admin results. Users see catalog product names, app identity and address, current runtime state, their account and backups.
+The table describes developer and admin results. Users see catalog product names, app identity and address, current runtime state, their account, credit balance/ledger, schedules and backups.
 
 | `what` | Operation access | Operation | Reads |
 | --- | --- | --- | --- |
 | `me` | user | `me` | the account: email, role, admin, owner |
 | `catalog` | user | `catalog.list` | published catalog releases |
-| `apps` | user | `app.list` | the caller's apps and disk quota; `all` (admins) everyone's |
+| `apps` | user | `app.list` | the caller's apps and disk quota; `archived` for archived apps; `all` (admins) everyone's |
 | `app` | user | `app.get` | one app (`app`) with its secret names |
 | `releases` | user | `release.list` | an app's releases (`app`) |
 | `secrets` | user | `secret.list` | an app's secrets (`app`): `name`, `length`, `updated`, `set_via` only |
-| `backups` | user | `backup.list` | portable Crew backup schedules, archives and jobs |
+| `backups` | user | `backup.list` | portable app backup schedules, archives and jobs |
+| `schedules` | user | `schedule.list` | cron webhook schedules and recent runs |
+| `credits` | user | `billing.get` | credit balance, daily burn, orders, and ledger entries |
 | `usage` | user | `usage.get` | an app's S3 usage (`app`): the last 24 hours by hour, the month to date against its soft and hard limits, stored bytes and an estimated cost |
-| `status` | user | `status` | an app's runtime status (`app`): phase, message, deployment, restarts; the node's name for admins |
+| `status` | user | `app.status` | an app's runtime status (`app`): phase, message, deployment, restarts; the node's name for admins |
 | `events` | user | `event.list` | events of the caller's apps or of one app (`app`); `all` (admins) every event |
 | `users` | admin | `user.list` | every account |
 | `invites` | admin | `invite.list` | invites and their state |
@@ -38,7 +40,7 @@ A `what` whose operation is not registered yet stays listed, marked "(not availa
 
 The op enum and the op table in the tool description (name, role, input signature such as `{app, name?, env?: {set?, unset?}}` and summary) are generated from the registry in `internal/dropapi`: the operations whose `Spec` has `MCP: true`, filtered to the role and capabilities of the account. `TestMCPWriteTableMatchesRegistry` checks the enum and table against the registry, and `TestMCPWriteOpsFollowTicket` checks the set against decision 11's list:
 
-- users: create a catalog app with `catalog.install {product,name}` and permanently delete their own app with `app.delete {app,confirm_slug}` after explicit confirmation, or manage Crew backups with `backup.configure`, `backup.create` and `backup.restore`;
+- users: create a catalog app with `catalog.install {product,name}`, upgrade forward with `app.upgrade {app,sha256}`, permanently delete their own app with `app.delete {app,confirm_slug}` after explicit confirmation, manage backups with `backup.configure`, `backup.create`, `backup.restore`, `backup.import_begin`, `backup.import_apply`, and manage cron schedules with `schedule.create`, `schedule.update`, `schedule.delete`, `schedule.run`;
 - developers: user operations, release selection, resizing, upgrades and custom apps, including build inspection, custom app creation and release submission;
 - admins: `app.delete`, `invite.create`, `invite.revoke`, `user.set`, `node.create`, `node.rotate_secret`, `node.set_state`, `placement.set`, `placement.clear`.
 

@@ -44,9 +44,9 @@ type FileLimits struct {
 }
 
 var (
-	appIDPattern  = regexp.MustCompile(`^d-[a-z0-9]{15}$`)
+	appIDPattern  = appspec.AppIDPattern
 	bucketPattern = regexp.MustCompile(`^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$`)
-	regionPattern = regexp.MustCompile(`^[a-z]{2}(-[a-z]+)+-[0-9]$`)
+	regionPattern = appspec.AWSRegionPattern
 )
 
 // Registry answers Lookup from the agent's host-services.json alone, read
@@ -63,6 +63,7 @@ var (
 // started with hostServices.s3, so a connection always comes from a live VM.
 type Registry struct {
 	AppsPath string
+	OnReload func(active map[string]bool)
 
 	mu      sync.Mutex
 	checked time.Time
@@ -88,8 +89,9 @@ func stampOf(path string) fileStamp {
 
 // Lookup implements Lookup.
 func (r *Registry) Lookup(appID, deploymentID string) (App, bool) {
+	var onReload func(map[string]bool)
+	var active map[string]bool
 	r.mu.Lock()
-	defer r.mu.Unlock()
 	if time.Since(r.checked) >= time.Second {
 		r.checked = time.Now()
 		stamp := stampOf(r.AppsPath)
@@ -99,9 +101,20 @@ func (r *Registry) Lookup(appID, deploymentID string) (App, bool) {
 				apps = map[appKey]App{}
 			}
 			r.apps, r.stamp = apps, stamp
+			if r.OnReload != nil {
+				onReload = r.OnReload
+				active = make(map[string]bool, len(apps))
+				for k := range apps {
+					active[k.appID] = true
+				}
+			}
 		}
 	}
 	a, ok := r.apps[appKey{appID, deploymentID}]
+	r.mu.Unlock()
+	if onReload != nil {
+		onReload(active)
+	}
 	if !ok || deploymentID == "" {
 		return App{}, false
 	}

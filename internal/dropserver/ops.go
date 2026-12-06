@@ -57,6 +57,7 @@ type Ctx struct {
 	// the control-plane replica has the commit (AnswerAfterReplica).
 	answerAfterReplica bool
 	afterCommit        func(core.App) // in-memory effect of a committed change (platform credentials)
+	pre                any            // pre-transaction result prepared outside the SQLite write lock
 }
 
 // Event is the events row an operation writes. Action defaults to the
@@ -77,7 +78,10 @@ func (c *Ctx) Event(e Event) { c.event = &e }
 // input type) and returns the result to encode.
 type handler func(c *Ctx, input any) (any, error)
 
-var handlers = map[string]handler{}
+var (
+	handlers    = map[string]handler{}
+	preHandlers = map[string]handler{}
+)
 
 // register adds the handler of an operation whose Spec exists in dropapi
 // with input type In. It panics on a mismatch, at start.
@@ -93,6 +97,22 @@ func register[In any](name string, run func(c *Ctx, in *In) (any, error)) {
 		panic("dropserver: operation registered twice: " + name)
 	}
 	handlers[name] = func(c *Ctx, input any) (any, error) { return run(c, input.(*In)) }
+}
+
+// registerPre registers a pre-transaction hook for a mutating operation that
+// runs slow external I/O (S3, SSM, KMS, encryption) outside SQLite's write lock.
+func registerPre[In any](name string, run func(c *Ctx, in *In) (any, error)) {
+	spec, ok := dropapi.Lookup(name)
+	if !ok {
+		panic("dropserver: no dropapi spec for pre-handler " + name)
+	}
+	if reflect.TypeOf(spec.Input) != reflect.TypeOf((*In)(nil)) {
+		panic(fmt.Sprintf("dropserver: pre-handler %s takes %T", name, spec.Input))
+	}
+	if _, dup := preHandlers[name]; dup {
+		panic("dropserver: pre-handler registered twice: " + name)
+	}
+	preHandlers[name] = func(c *Ctx, input any) (any, error) { return run(c, input.(*In)) }
 }
 
 // registerOpRoutes adds POST /api/drop/op and GET /api/drop/me.
@@ -240,12 +260,36 @@ func serveOp(re *core.RequestEvent, keys *sync.Map) error {
 	}
 	var encoded json.RawMessage
 	replayed := false
+	var preVal any
+	if pre := preHandlers[req.Op]; pre != nil {
+		// Skip slow external work if an idempotent replay already exists.
+		skipPre := false
+		if key != nil {
+			if stored, found, err := key.lookup(re.App); err == nil && found {
+				encoded, replayed, skipPre = stored, true, true
+			}
+		}
+		if !skipPre {
+			preCtx, err := authorizeOp(re.App, re, spec)
+			if err != nil {
+				return writeError(re, err)
+			}
+			preVal, err = pre(preCtx, input)
+			if err != nil {
+				return writeError(re, err)
+			}
+			if closer, ok := preVal.(interface{ Close() }); ok {
+				defer closer.Close()
+			}
+		}
+	}
 	err = re.App.RunInTransaction(func(tx core.App) error {
 		var err error
 		c, err = authorizeOp(tx, re, spec)
 		if err != nil {
 			return err
 		}
+		c.pre = preVal
 		if key != nil {
 			c.creditKey = key.keyHash
 			stored, found, err := key.lookup(tx)
@@ -375,6 +419,11 @@ func Forbidden(message string) *dropapi.Error {
 // Conflict is a 409 with a stable code.
 func Conflict(code, message string) *dropapi.Error {
 	return &dropapi.Error{Status: http.StatusConflict, Code: code, Message: message}
+}
+
+// ServiceUnavailable is a 503 with a stable code.
+func ServiceUnavailable(code, message string) *dropapi.Error {
+	return &dropapi.Error{Status: http.StatusServiceUnavailable, Code: code, Message: message}
 }
 
 // Ownership helpers.

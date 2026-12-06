@@ -60,7 +60,7 @@ function CreditCell({ user, editable, refresh }: { user: DirectoryUser; editable
     if (busy) return;
     setBusy(true);
     try {
-      await op("credits.adjust", { account: user.account, target_microcredits: Math.round(Number(draft) * 1e6) }, key);
+      await op("billing.adjust", { account: user.account, target_microcredits: Math.round(Number(draft) * 1e6) }, key);
       setDraft(null);
       refresh();
     } catch (e) { setError(message(e)); } finally { setBusy(false); }

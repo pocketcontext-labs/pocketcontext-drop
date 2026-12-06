@@ -69,12 +69,9 @@ type platformState struct {
 }
 
 func platformOf(app core.App) *platformState {
-	if st, ok := app.Store().Get(platformStoreKey).(*platformState); ok {
-		return st
-	}
-	st := &platformState{}
-	app.Store().Set(platformStoreKey, st)
-	return st
+	return app.Store().GetOrSet(platformStoreKey, func() any {
+		return &platformState{}
+	}).(*platformState)
 }
 
 // platformContext is the KMS encryption context of a credential: its name
@@ -96,6 +93,7 @@ func platformAAD(encryptionContext map[string]string, version int) []byte {
 func init() {
 	register("platform_credential.list", platformCredentialList)
 	register("platform_credential.set", platformCredentialSet)
+	registerPre("platform_credential.set", platformCredentialSetPre)
 	register("platform_credential.delete", platformCredentialDelete)
 }
 
@@ -488,7 +486,18 @@ func credentialsUnavailable() *dropapi.Error {
 		Message: "This server cannot store platform credentials: it needs KMS and DROP_KMS_KEY_ID (or --fake-aws)."}
 }
 
-func platformCredentialSet(c *Ctx, in *dropapi.PlatformCredentialSetInput) (any, error) {
+type preparedPlatformSeal struct {
+	name        string
+	value       any
+	fields      []string
+	version     int
+	plainLen    int
+	sealed      awsx.Sealed
+	contextJSON string
+}
+
+// platformCredentialSetPre calls KMS GenerateDataKey outside SQLite's write lock.
+func platformCredentialSetPre(c *Ctx, in *dropapi.PlatformCredentialSetInput) (any, error) {
 	if err := checkPlatformName(in.Name); err != nil {
 		return nil, err
 	}
@@ -543,18 +552,47 @@ func platformCredentialSet(c *Ctx, in *dropapi.PlatformCredentialSetInput) (any,
 	if err != nil {
 		return nil, err
 	}
+	return &preparedPlatformSeal{
+		name:        in.Name,
+		value:       value,
+		fields:      fields,
+		version:     version,
+		plainLen:    len(plain),
+		sealed:      sealed,
+		contextJSON: string(contextJSON),
+	}, nil
+}
+
+func platformCredentialSet(c *Ctx, in *dropapi.PlatformCredentialSetInput) (any, error) {
+	prep, _ := c.pre.(*preparedPlatformSeal)
+	if prep == nil || prep.name != in.Name {
+		return nil, credentialsUnavailable()
+	}
+	existing, err := platformRowOf(c.App, in.Name)
+	if err != nil {
+		return nil, err
+	}
+	expectedVersion := 1
+	if existing != nil {
+		expectedVersion = existing.Version + 1
+	}
+	if prep.version != expectedVersion {
+		return nil, Conflict("credential_conflict", "Another platform credential update happened concurrently; retry.")
+	}
 	now := time.Now().UTC().Format("2006-01-02 15:04:05.000Z")
 	if err := waitExec(c.App, `INSERT INTO drop_platform_credentials (name, ciphertext, wrapped_key, key_arn, encryption_context, version, length, set_by, updated)
 		VALUES ({:name}, {:ciphertext}, {:wrapped}, {:arn}, {:context}, {:version}, {:length}, {:by}, {:updated})
 		ON CONFLICT(name) DO UPDATE SET ciphertext=excluded.ciphertext, wrapped_key=excluded.wrapped_key, key_arn=excluded.key_arn,
 		encryption_context=excluded.encryption_context, version=excluded.version, length=excluded.length, set_by=excluded.set_by, updated=excluded.updated`,
-		dbx.Params{"name": in.Name, "ciphertext": sealed.Ciphertext, "wrapped": sealed.WrappedKey, "arn": sealed.KeyARN, "context": string(contextJSON),
-			"version": version, "length": len(plain), "by": c.Auth.Id, "updated": now}); err != nil {
+		dbx.Params{"name": in.Name, "ciphertext": prep.sealed.Ciphertext, "wrapped": prep.sealed.WrappedKey, "arn": prep.sealed.KeyARN, "context": prep.contextJSON,
+			"version": prep.version, "length": prep.plainLen, "by": c.Auth.Id, "updated": now}); err != nil {
 		return nil, err
 	}
-	c.Event(Event{Detail: map[string]any{"name": in.Name, "version": version, "length": len(plain), "key_arn": sealed.KeyARN, "fields": fields}})
+	c.Event(Event{Detail: map[string]any{"name": in.Name, "version": prep.version, "length": prep.plainLen, "key_arn": prep.sealed.KeyARN, "fields": prep.fields}})
 	name := in.Name
-	row := &platformRow{Name: in.Name, Version: version, Length: len(plain), KeyARN: sealed.KeyARN, SetBy: c.Auth.Id, Updated: now}
+	version := prep.version
+	value := prep.value
+	row := &platformRow{Name: in.Name, Version: version, Length: prep.plainLen, KeyARN: prep.sealed.KeyARN, SetBy: c.Auth.Id, Updated: now}
 	c.AnswerAfterReplica() // a lost write would bring the previous credential back
 	c.afterCommit = func(target core.App) {
 		if err := platformOf(target).install(target, name, version, value); err != nil {
@@ -567,7 +605,7 @@ func platformCredentialSet(c *Ctx, in *dropapi.PlatformCredentialSetInput) (any,
 	}
 	out := credentialOut(c.App, name, row)
 	out.InUse = dropapi.CredentialSourceDatabase
-	if name == dropapi.PlatformCredentialDNS && !ValidAppDomain(s.AppDomain) {
+	if name == dropapi.PlatformCredentialDNS && !ValidAppDomain(servicesOf(c.App).AppDomain) {
 		out.InUse = dropapi.CredentialSourceNone
 	}
 	out.Pending = false

@@ -203,6 +203,9 @@ func scheduleCreate(c *Ctx, in *dropapi.ScheduleCreateInput) (any, error) {
 	if err != nil {
 		return nil, err
 	}
+	if a.GetBool("developer_private") && !isDeveloper(c.Auth) {
+		return nil, Forbidden("Only developer accounts can manage custom apps.")
+	}
 	if err := cronSupported(c.App, a); err != nil {
 		return nil, err
 	}
@@ -283,6 +286,9 @@ func scheduleUpdate(c *Ctx, in *dropapi.ScheduleUpdateInput) (any, error) {
 	if err != nil {
 		return nil, err
 	}
+	if a, aerr := c.LoadOwned("apps", cur.App, "owner", "App"); aerr == nil && a.GetBool("developer_private") && !isDeveloper(c.Auth) {
+		return nil, Forbidden("Only developer accounts can manage custom apps.")
+	}
 	now := agentStateOf(c.App).clock()
 	expr, tz := cur.CronExpr, cur.Timezone
 	nextAt := cur.NextAt
@@ -356,6 +362,9 @@ func scheduleDelete(c *Ctx, in *dropapi.ScheduleDeleteInput) (any, error) {
 	if err != nil {
 		return nil, err
 	}
+	if a, aerr := c.LoadOwned("apps", appID, "owner", "App"); aerr == nil && a.GetBool("developer_private") && !isDeveloper(c.Auth) {
+		return nil, Forbidden("Only developer accounts can manage custom apps.")
+	}
 	if err := waitExec(c.App, "DELETE FROM drop_schedules WHERE id={:id} AND owner={:o} AND kind='cron'", dbx.Params{"id": in.Schedule, "o": c.Auth.Id}); err != nil {
 		return nil, err
 	}
@@ -387,6 +396,9 @@ func scheduleRun(c *Ctx, in *dropapi.ScheduleRunInput) (any, error) {
 	if err != nil {
 		return nil, err
 	}
+	if a.GetBool("developer_private") && !isDeveloper(c.Auth) {
+		return nil, Forbidden("Only developer accounts can manage custom apps.")
+	}
 	if err := cronSupported(c.App, a); err != nil {
 		return nil, err
 	}
@@ -413,6 +425,13 @@ func queueCronJob(app core.App, a *core.Record, scheduleID, jobName, paramsJSON 
 	}
 	if held > 0 {
 		return "", Conflict("credit_hold", "This app is paused due to a credit hold.")
+	}
+	var blocked int
+	if err := app.DB().NewQuery("SELECT COALESCE(blocked, 0) FROM drop_credit_accounts WHERE owner={:o}").Bind(dbx.Params{"o": a.GetString("owner")}).Row(&blocked); err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return "", err
+	}
+	if blocked != 0 {
+		return "", Conflict("credit_hold", "This account is blocked due to insufficient credits.")
 	}
 	jobID := core.GenerateDefaultRandomId()
 	r, err := app.DB().NewQuery(`INSERT INTO drop_cron_jobs(id,schedule_id,owner,app,node,instance_id,trigger_kind,job_name,params_json,timeout_sec,scheduled_at,state,created)
@@ -553,6 +572,13 @@ func desiredSchedulesForApp(app core.App, a *core.Record) ([]dropapi.DesiredSche
 		return nil, err
 	}
 	if held > 0 {
+		return nil, nil
+	}
+	var blocked int
+	if err := app.DB().NewQuery("SELECT COALESCE(blocked, 0) FROM drop_credit_accounts WHERE owner={:o}").Bind(dbx.Params{"o": a.GetString("owner")}).Row(&blocked); err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return nil, err
+	}
+	if blocked != 0 {
 		return nil, nil
 	}
 	var rows []struct {

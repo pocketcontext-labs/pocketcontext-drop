@@ -10,13 +10,18 @@ import (
 	"net/http"
 	"net/netip"
 	"net/url"
+	"sync"
 	"time"
 
 	"github.com/pocketcontext-labs/pocketcontext-drop/internal/awsx"
 	"github.com/pocketcontext-labs/pocketcontext-drop/internal/dropapi"
 )
 
-var importSlots = make(chan struct{}, 2)
+var (
+	importSlots    = make(chan struct{}, 2)
+	importActiveMu sync.Mutex
+	importByUser   = map[string]bool{}
+)
 
 // Use public IPv4 unicast only. Pin each connection to the address checked
 // here, including connections made after redirects.
@@ -75,13 +80,31 @@ func downloadReleaseURL(c *Ctx, in *dropapi.ImportURLInput, accept func([]byte, 
 	if in.SHA256 != "" && !awsx.ValidSHA256(in.SHA256) {
 		return nil, Invalid("sha256", "Enter a lowercase SHA-256 digest.")
 	}
+	importActiveMu.Lock()
+	if importByUser[c.Auth.Id] {
+		importActiveMu.Unlock()
+		return nil, Conflict("import_busy", "You already have a release import in progress.")
+	}
+	importByUser[c.Auth.Id] = true
+	importActiveMu.Unlock()
+	defer func() {
+		importActiveMu.Lock()
+		delete(importByUser, c.Auth.Id)
+		importActiveMu.Unlock()
+	}()
 	select {
 	case importSlots <- struct{}{}:
 		defer func() { <-importSlots }()
 	default:
 		return nil, Conflict("import_busy", "Other imports are running. Try again shortly.")
 	}
-	transport := &http.Transport{DialContext: dialRelease, DisableCompression: true, DisableKeepAlives: true, TLSHandshakeTimeout: 10 * time.Second}
+	transport := &http.Transport{
+		DialContext:           dialRelease,
+		DisableCompression:    true,
+		DisableKeepAlives:     true,
+		TLSHandshakeTimeout:   10 * time.Second,
+		ResponseHeaderTimeout: 20 * time.Second,
+	}
 	client := &http.Client{Transport: transport, Timeout: 2 * time.Minute, CheckRedirect: func(req *http.Request, via []*http.Request) error {
 		if len(via) > 5 || !releaseURLAllowed(req.URL) {
 			return errors.New("invalid release redirect")

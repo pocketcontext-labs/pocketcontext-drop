@@ -175,7 +175,7 @@ func backupList(c *Ctx, _ *dropapi.MeInput) (any, error) {
 
 func backupSupported(app core.App, a *core.Record) error {
 	if servicesOf(app).Backups == nil {
-		return Conflict("backups_unavailable", "Backup storage is unavailable.")
+		return ServiceUnavailable("backups_unavailable", "Backup storage is unavailable.")
 	}
 	if !a.GetBool("archived") && !a.GetBool("deleting") {
 		m, _, err := appRuntimeManifest(app, a)
@@ -190,6 +190,9 @@ func backupConfigure(c *Ctx, in *dropapi.BackupPolicyInput) (any, error) {
 	a, err := c.LoadOwned("apps", in.App, "owner", "App")
 	if err != nil {
 		return nil, err
+	}
+	if a.GetBool("developer_private") && !isDeveloper(c.Auth) {
+		return nil, Forbidden("Only developer accounts can manage custom apps.")
 	}
 	now := agentStateOf(c.App).clock()
 	if in.Enabled {
@@ -252,6 +255,9 @@ func backupCreate(c *Ctx, in *dropapi.BackupAppInput) (any, error) {
 	a, err := c.LoadOwned("apps", in.App, "owner", "App")
 	if err != nil {
 		return nil, err
+	}
+	if a.GetBool("developer_private") && !isDeveloper(c.Auth) {
+		return nil, Forbidden("Only developer accounts can manage custom apps.")
 	}
 	result, err := queueCapture(c.App, a)
 	c.Event(Event{App: a.Id})
@@ -354,7 +360,7 @@ func resolveBackupProduct(app core.App, b backupRow) string {
 			return m.App
 		}
 	}
-	return "crew"
+	return ""
 }
 
 func autoBackupMultiplier(minMult int, archiveBytes int64) int {
@@ -383,6 +389,9 @@ func applyBackupRestore(c *Ctx, b backupRow, sameApp, targetApp, newName string,
 		}
 	}
 	product := resolveBackupProduct(c.App, b)
+	if product == "" {
+		return nil, Conflict("backup_product_unknown", "This backup's product could not be determined.")
+	}
 	target := b.App
 	if newName != "" {
 		mult := autoBackupMultiplier(max(1, b.Multiplier), b.Bytes)
@@ -411,6 +420,9 @@ func applyBackupRestore(c *Ctx, b backupRow, sameApp, targetApp, newName string,
 	a, err := c.LoadOwned("apps", target, "owner", "App")
 	if err != nil {
 		return nil, err
+	}
+	if a.GetBool("developer_private") && !isDeveloper(c.Auth) {
+		return nil, Forbidden("Only developer accounts can manage custom apps.")
 	}
 	if sameApp != "" && a.GetString("slug") != sameApp {
 		return nil, Invalid("same_app", "Enter the target app slug to confirm replacement.")
@@ -480,7 +492,7 @@ func backupDelete(c *Ctx, in *dropapi.BackupDeleteInput) (any, error) {
 		return nil, Invalid("backup", "Choose a backup to delete.")
 	}
 	if servicesOf(c.App).Backups == nil {
-		return nil, Conflict("backups_unavailable", "Backup storage is unavailable.")
+		return nil, ServiceUnavailable("backups_unavailable", "Backup storage is unavailable.")
 	}
 	var b struct {
 		App   string `db:"app"`

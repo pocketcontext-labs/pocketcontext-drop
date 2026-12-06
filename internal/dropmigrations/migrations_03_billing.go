@@ -2,6 +2,7 @@ package dropmigrations
 
 import (
 	"ganigeorgiev.com/pocketbase/pocketbase/core"
+	"ganigeorgiev.com/pocketbase/pocketbase/tools/types"
 )
 
 func init() {
@@ -577,4 +578,50 @@ func init() {
 			"ALTER TABLE drop_node_memory DROP COLUMN committed_mib",
 		)
 	}, "1820003070_cpu_weight_and_billing.js")
+
+	// 75. 1820003080_hardening_and_indexes.js
+	core.AppMigrations.Register(func(app core.App) error {
+		if err := execAll(app,
+			// Bill externally imported backups ('uploading' -> 'ready') just like captured backups.
+			"DROP TRIGGER IF EXISTS drop_backup_begin_billing",
+			`CREATE TRIGGER drop_backup_begin_billing AFTER UPDATE OF state ON drop_backups
+    WHEN NEW.state='ready' AND OLD.state IN ('pending','uploading') BEGIN
+    INSERT OR IGNORE INTO drop_backup_meter SELECT NEW.id,unixepoch(),unixepoch(),markup_ppm,eur_per_usd_ppm,euro_micros_per_credit FROM drop_credit_settings WHERE id=1;
+    END`,
+			`INSERT OR IGNORE INTO drop_backup_meter SELECT b.id,unixepoch(),unixepoch(),s.markup_ppm,s.eur_per_usd_ppm,s.euro_micros_per_credit
+    FROM drop_backups b CROSS JOIN drop_credit_settings s WHERE b.state='ready' AND s.id=1`,
+			// Scale indexes for frequently filtered/joined control-plane queries.
+			"CREATE INDEX IF NOT EXISTS drop_credit_ledger_owner_app_idx ON drop_credit_ledger(owner, app)",
+			"CREATE INDEX IF NOT EXISTS drop_backup_jobs_backup_state_idx ON drop_backup_jobs(backup_id, state)",
+			"CREATE INDEX IF NOT EXISTS app_usage_daily_day_idx ON app_usage_daily(day)",
+			"CREATE INDEX IF NOT EXISTS drop_s3_billing_day_idx ON drop_s3_billing(day)",
+			"CREATE INDEX IF NOT EXISTS drop_waitlist_mail_entry_kind_gen_idx ON drop_waitlist_mail(entry, kind, generation DESC)",
+			"CREATE INDEX IF NOT EXISTS drop_waitlist_verified_idx ON drop_waitlist(verified_at, id)",
+			"CREATE INDEX IF NOT EXISTS drop_waitlist_invite_idx ON drop_waitlist(invite_id)",
+			"CREATE INDEX IF NOT EXISTS drop_backups_state_created_idx ON drop_backups(state, created)",
+			"CREATE INDEX IF NOT EXISTS idx_upload_links_created_by ON upload_links(created_by)",
+			"CREATE INDEX IF NOT EXISTS drop_credit_lots_owner_order_idx ON drop_credit_lots(owner, order_id)",
+			"CREATE INDEX IF NOT EXISTS drop_node_memory_at_idx ON drop_node_memory(at)",
+		); err != nil {
+			return err
+		}
+		admin := "@request.auth.id != '' && @request.auth.collectionName = 'users' && @request.auth.suspended = false && @request.auth.role = 'admin'"
+		if nodes, err := app.FindCollectionByNameOrId("nodes"); err == nil {
+			self := "@request.auth.id != '' && @request.auth.collectionName = 'nodes' && @request.auth.state != 'disabled' && id = @request.auth.id"
+			nodes.ViewRule = types.Pointer("(" + admin + ") || (" + self + ")")
+			if err := app.Save(nodes); err != nil {
+				return err
+			}
+		}
+		if placements, err := app.FindCollectionByNameOrId("placements"); err == nil {
+			self := "@request.auth.id != '' && @request.auth.collectionName = 'nodes' && @request.auth.state != 'disabled' && node = @request.auth.id"
+			rule := "(" + admin + ") || (" + self + ")"
+			placements.ListRule = types.Pointer(rule)
+			placements.ViewRule = types.Pointer(rule)
+			if err := app.Save(placements); err != nil {
+				return err
+			}
+		}
+		return nil
+	}, noRollback("Restore the pre-upgrade backup to roll back hardening and scale indexes."), "1820003080_hardening_and_indexes.js")
 }

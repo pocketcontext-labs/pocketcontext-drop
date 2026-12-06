@@ -275,7 +275,7 @@ export function WorkspaceDetail({
       {(app.volume_usage || s3Summary || credits || app.auto_resize || (app.disk_resize?.auto && resizing)) && (() => {
         const tier = Math.max(1, Math.round(app.disk_mib / 2048), Math.round(app.memory_mib / 256));
         const vu = app.volume_usage;
-        const diskPct = vu && vu.totalBytes > 0 ? Math.min(100, Math.round((vu.usedBytes / vu.totalBytes) * 100)) : null;
+        const diskPct = vu && vu.total_bytes > 0 ? Math.min(100, Math.round((vu.used_bytes / vu.total_bytes) * 100)) : null;
         const diskHigh = diskPct !== null && diskPct >= 80;
         const isTiered = Boolean(app.product || app.private_tiered);
         const euroMicros = credits?.euro_micros_per_credit ?? 10000;
@@ -302,7 +302,7 @@ export function WorkspaceDetail({
                 <strong>Local disk</strong>
                 <span>
                   {vu
-                    ? `${formatBytes(vu.usedBytes)} / ${formatBytes(vu.totalBytes)} (${diskPct}%)`
+                    ? `${formatBytes(vu.used_bytes)} / ${formatBytes(vu.total_bytes)} (${diskPct}%)`
                     : `${(app.disk_mib / 1024).toFixed(app.disk_mib % 1024 === 0 ? 0 : 1)} GB allocated`}
                 </span>
               </div>
@@ -312,8 +312,8 @@ export function WorkspaceDetail({
                   role="meter"
                   aria-label="Local disk"
                   aria-valuemin={0}
-                  aria-valuemax={vu.totalBytes}
-                  aria-valuenow={vu.usedBytes}
+                  aria-valuemax={vu.total_bytes}
+                  aria-valuenow={vu.used_bytes}
                 >
                   <span className="meter-fill" style={{ width: `${diskPct}%` }} />
                   {isTiered && tier < 8 && (

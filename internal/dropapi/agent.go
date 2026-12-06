@@ -183,11 +183,46 @@ type Report struct {
 // {agent, firecracker, guestImage, zerofs}.
 // GuestMemory is one complete node-wide measurement. The timestamp identifies
 // the guest sampling pass; usedMiB is rounded up after summing all guests.
+// GuestMemory is one complete node-wide measurement. The timestamp identifies
+// the guest sampling pass; usedMiB is rounded up after summing all guests.
+// UnmarshalJSON accepts both camelCase (agent wire) and snake_case (legacy/account API).
 type GuestMemory struct {
 	At           int64 `json:"at" db:"at"`
 	UsedMiB      int   `json:"used_mib" db:"used_mib"`
 	CommittedMiB int   `json:"committed_mib,omitempty" db:"committed_mib"`
 	RunningVMs   int   `json:"running_vms" db:"running_vms"`
+}
+
+func (g *GuestMemory) UnmarshalJSON(data []byte) error {
+	var raw struct {
+		At           int64 `json:"at"`
+		UsedMiB      *int  `json:"used_mib"`
+		UsedMibCamel *int  `json:"usedMib"`
+		Committed    *int  `json:"committed_mib"`
+		CommittedCam *int  `json:"committedMib"`
+		Running      *int  `json:"running_vms"`
+		RunningCamel *int  `json:"runningVms"`
+	}
+	if err := json.Unmarshal(data, &raw); err != nil {
+		return err
+	}
+	g.At = raw.At
+	if raw.UsedMibCamel != nil {
+		g.UsedMiB = *raw.UsedMibCamel
+	} else if raw.UsedMiB != nil {
+		g.UsedMiB = *raw.UsedMiB
+	}
+	if raw.CommittedCam != nil {
+		g.CommittedMiB = *raw.CommittedCam
+	} else if raw.Committed != nil {
+		g.CommittedMiB = *raw.Committed
+	}
+	if raw.RunningCamel != nil {
+		g.RunningVMs = *raw.RunningCamel
+	} else if raw.Running != nil {
+		g.RunningVMs = *raw.Running
+	}
+	return nil
 }
 
 type HostReport struct {
@@ -213,12 +248,29 @@ type Fence struct {
 // Fence hook outcomes besides NibRunner's.
 const FenceNoVM = "none"
 
-// HookResult contains only bounded lifecycle metadata. Guest response bodies never leave the node.
+// HookResult contains only bounded lifecycle metadata (agent wire format).
+// Guest response bodies never leave the node.
 type HookResult struct {
 	Event      string `json:"event"`
 	Outcome    string `json:"outcome"`
 	Time       string `json:"time"`
 	DurationMs int64  `json:"durationMs"`
+}
+
+// StatusHookResult is the snake_case account-API representation of HookResult.
+type StatusHookResult struct {
+	Event      string `json:"event"`
+	Outcome    string `json:"outcome"`
+	Time       string `json:"time"`
+	DurationMs int64  `json:"duration_ms"`
+}
+
+// ToStatus converts an agent HookResult into the snake_case account-API shape.
+func (h *HookResult) ToStatus() *StatusHookResult {
+	if h == nil {
+		return nil
+	}
+	return &StatusHookResult{Event: h.Event, Outcome: h.Outcome, Time: h.Time, DurationMs: h.DurationMs}
 }
 
 func (h *HookResult) Valid() bool {

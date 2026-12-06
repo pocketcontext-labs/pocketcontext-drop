@@ -15,14 +15,14 @@ func TestCreditPurchases(t *testing.T) {
 	first, token := h.User("balance@example.test", "user")
 	_, other := h.User("separate@example.test", "user")
 	owner := h.Token(h.Owner())
-	wantError(t, h.Op(other, "credits.get", map[string]any{"account": first.Id}), 404, "not_found")
-	wantError(t, h.Op(other, "credits.accounts", nil), 403, "forbidden")
+	wantError(t, h.Op(other, "billing.get", map[string]any{"account": first.Id}), 404, "not_found")
+	wantError(t, h.Op(other, "billing.accounts", nil), 403, "forbidden")
 	cfg := map[string]any{"pack": 500, "cap": 500, "starting": 0, "overdraft_limit": 500, "euro_micros_per_credit": 10000, "markup_ppm": 1250000, "eur_per_usd_ppm": 1000000}
-	h.MustOp(owner, "credits.configure", cfg)
+	h.MustOp(owner, "billing.configure", cfg)
 	var wg sync.WaitGroup
 	results := make([]droptest.OpResult, 2)
 	for i := range results {
-		wg.Go(func() { results[i] = h.Op(token, "credits.buy", nil, fmt.Sprintf("pack-%d", i)) })
+		wg.Go(func() { results[i] = h.Op(token, "billing.buy", nil, fmt.Sprintf("pack-%d", i)) })
 	}
 	wg.Wait()
 	winner := 0
@@ -32,16 +32,16 @@ func TestCreditPurchases(t *testing.T) {
 	if results[winner].Status != 200 || results[1-winner].Error["code"] != "credit_cap" {
 		t.Fatalf("simultaneous purchases: %+v", results)
 	}
-	replay := h.Op(token, "credits.buy", nil, fmt.Sprintf("pack-%d", winner))
+	replay := h.Op(token, "billing.buy", nil, fmt.Sprintf("pack-%d", winner))
 	if !replay.Replayed || num(replay.Result["balance"]) != 500_000_000 {
 		t.Fatalf("replay: %+v", replay)
 	}
-	accounts := h.MustOp(owner, "credits.accounts", map[string]any{"query": "BALANCE@", "limit": 1})
+	accounts := h.MustOp(owner, "billing.accounts", map[string]any{"search": "BALANCE@", "limit": 1})
 	if accounts["has_more"] != false || len(accounts["accounts"].([]any)) != 1 || accounts["accounts"].([]any)[0].(map[string]any)["id"] != first.Id {
 		t.Fatalf("credit account search: %v", accounts)
 	}
-	view := h.MustOp(token, "credits.get", nil)
-	if len(view["entries"].([]any)) != 1 || len(h.MustOp(other, "credits.get", nil)["entries"].([]any)) != 0 {
+	view := h.MustOp(token, "billing.get", nil)
+	if len(view["entries"].([]any)) != 1 || len(h.MustOp(other, "billing.get", nil)["entries"].([]any)) != 0 {
 		t.Fatal("ledger isolation or replay")
 	}
 }
@@ -55,7 +55,7 @@ func TestNegativeBalanceAndOverdraftSuspension(t *testing.T) {
 	// Configure a small overdraft limit (5 credits) so the test can exercise
 	// negative balances, floor enforcement, and automatic resume concisely.
 	cfg := map[string]any{"pack": 500, "cap": 10000, "starting": 0, "overdraft_limit": 5, "euro_micros_per_credit": 10000, "markup_ppm": 1250000, "eur_per_usd_ppm": 1000000}
-	h.MustOp(admin, "credits.configure", cfg)
+	h.MustOp(admin, "billing.configure", cfg)
 
 	ids := []string{deployedApp(t, h, token, "od-one", 1), deployedApp(t, h, token, "od-two", 2)}
 	h.MustOp(token, "app.set", map[string]any{"app": ids[1], "vcpu": 2})
@@ -80,7 +80,7 @@ func TestNegativeBalanceAndOverdraftSuspension(t *testing.T) {
 	}
 
 	// Brand-new account with balance 0 has 5 credits available via overdraft.
-	view := h.MustOp(token, "credits.get", nil)
+	view := h.MustOp(token, "billing.get", nil)
 	state := view["state"].(map[string]any)
 	if num(state["balance"]) != 0 || num(state["available"]) != 5_000_000 || num(state["active_rate"]) != 3 {
 		t.Fatalf("initial overdraft wallet: %+v", state)
@@ -91,7 +91,7 @@ func TestNegativeBalanceAndOverdraftSuspension(t *testing.T) {
 	now = now.Add(time.Hour)
 	send("running", "running")
 	send("running", "running") // duplicate timestamp ignored
-	view = h.MustOp(token, "credits.get", nil)
+	view = h.MustOp(token, "billing.get", nil)
 	state = view["state"].(map[string]any)
 	if num(state["balance"]) != -3_000_000 || num(state["available"]) != 2_000_000 || state["blocked"] == true {
 		t.Fatalf("negative balance within overdraft: %+v", state)
@@ -110,10 +110,10 @@ func TestNegativeBalanceAndOverdraftSuspension(t *testing.T) {
 	}
 	wantError(t, h.Op(token, "app.start", map[string]any{"app": ids[0]}), 409, "credits_required")
 	// Admin cannot manually adjust further below the overdraft floor.
-	wantError(t, h.Op(admin, "credits.adjust", map[string]any{"account": account.Id, "microcredits": -1_000_000}, "below-floor"), 400, "invalid_input")
+	wantError(t, h.Op(admin, "billing.adjust", map[string]any{"account": account.Id, "microcredits": -1_000_000}, "below-floor"), 400, "invalid_input")
 
 	// Buying a pack clears holds and resumes apps without altering volumes/releases.
-	if r := h.Op(token, "credits.buy", nil, "overdraft-top-up"); r.Status != 200 {
+	if r := h.Op(token, "billing.buy", nil, "overdraft-top-up"); r.Status != 200 {
 		t.Fatal(r.Raw)
 	}
 	for _, id := range ids {
@@ -129,10 +129,10 @@ func TestNegativeBalanceAndOverdraftSuspension(t *testing.T) {
 
 	// Admin can set a negative target balance down to -overdraft_limit.
 	target := -2_000_000
-	if r := h.Op(admin, "credits.adjust", map[string]any{"account": account.Id, "target_microcredits": target}, "neg-target"); r.Status != 200 {
+	if r := h.Op(admin, "billing.adjust", map[string]any{"account": account.Id, "target_microcredits": target}, "neg-target"); r.Status != 200 {
 		t.Fatal(r.Raw)
 	}
-	if got := num(h.MustOp(token, "credits.get", nil)["state"].(map[string]any)["balance"]); got != target {
+	if got := num(h.MustOp(token, "billing.get", nil)["state"].(map[string]any)["balance"]); got != target {
 		t.Fatalf("target balance = %d, want %d", got, target)
 	}
 }
@@ -169,7 +169,7 @@ func TestCreditS3Collection(t *testing.T) {
 	user, token := h.User("s3-billing@example.test", "developer")
 	id := createApp(t, h, user.Id, "s3-billing")
 	nib := appRecord(t, h, id).GetString("nib_app_id")
-	if r := h.Op(token, "credits.buy", nil, "pack"); r.Status != 200 {
+	if r := h.Op(token, "billing.buy", nil, "pack"); r.Status != 200 {
 		t.Fatal(r.Raw)
 	}
 	now := time.Now().UTC()
@@ -183,7 +183,7 @@ func TestCreditS3Collection(t *testing.T) {
 	collect(t, h)
 	collect(t, h)
 	const expected = 500_000_000
-	view := h.MustOp(token, "credits.get", nil)
+	view := h.MustOp(token, "billing.get", nil)
 	if n := num(view["state"].(map[string]any)["balance"]); n != expected {
 		t.Fatalf("balance %d, want %d: %+v", n, expected, view)
 	}
@@ -215,7 +215,7 @@ func TestCreditHostCounterDelta(t *testing.T) {
 	at = at.Add(time.Hour)
 	send(300, 200)
 	send(300, 200)
-	view := h.MustOp(token, "credits.get", nil)
+	view := h.MustOp(token, "billing.get", nil)
 	expect := -(200 * 1_000_000 / 3600)
 	if got := num(view["state"].(map[string]any)["balance"]); got != expect {
 		t.Fatalf("balance %d, want %d", got, expect)
@@ -226,7 +226,7 @@ func TestDeploymentRatesAndCounterBounds(t *testing.T) {
 	h := droptest.NewHosted(t, droptest.Options{})
 	_, token := h.User("rates@example.test", "developer")
 	node, _, agent := h.Node("rates-node", hostA)
-	if r := h.Op(token, "credits.buy", nil, "fund"); r.Status != 200 {
+	if r := h.Op(token, "billing.buy", nil, "fund"); r.Status != 200 {
 		t.Fatal(r.Raw)
 	}
 	app := deployedApp(t, h, token, "rate-app", 1)
@@ -258,7 +258,7 @@ func TestDeploymentRatesAndCounterBounds(t *testing.T) {
 	send(current, 120)
 	// 1× for 1860 seconds, 2× for 120 seconds.
 	expect := 500_000_000 - (1860+2*120)*1_000_000/3600
-	got := h.MustOp(token, "credits.get", nil)
+	got := h.MustOp(token, "billing.get", nil)
 	if balance := num(got["state"].(map[string]any)["balance"]); balance != expect {
 		t.Fatalf("balance %d want %d, %+v", balance, expect, got)
 	}
@@ -270,7 +270,7 @@ func TestHourlyComputeFlushingAndEarlyOverdraftEnforcement(t *testing.T) {
 	admin := h.Token(h.Owner())
 	node, _, agent := h.Node("hourly-node", hostA)
 	cfg := map[string]any{"pack": 500, "cap": 10000, "starting": 0, "overdraft_limit": 1, "euro_micros_per_credit": 10000, "markup_ppm": 1250000, "eur_per_usd_ppm": 1000000}
-	h.MustOp(admin, "credits.configure", cfg)
+	h.MustOp(admin, "billing.configure", cfg)
 
 	app := deployedApp(t, h, token, "hourly-app", 1)
 	h.MustOp(token, "app.set", map[string]any{"app": app, "vcpu": 2})
@@ -296,25 +296,25 @@ func TestHourlyComputeFlushingAndEarlyOverdraftEnforcement(t *testing.T) {
 	// Mid-hour wake/sleep cycles update awake status in real time without writing ledger rows.
 	at = at.Add(5 * time.Minute)
 	send("sleeping", 300)
-	view := h.MustOp(token, "credits.get", nil)
+	view := h.MustOp(token, "billing.get", nil)
 	if num(view["state"].(map[string]any)["awake_rate"]) != 0 || len(view["entries"].([]any)) != 0 {
 		t.Fatalf("expected sleeping status with no mid-hour ledger row: %+v", view)
 	}
 	at = at.Add(10 * time.Minute)
 	send("running", 300)
-	if got := num(h.MustOp(token, "credits.get", nil)["state"].(map[string]any)["awake_rate"]); got != 2 {
+	if got := num(h.MustOp(token, "billing.get", nil)["state"].(map[string]any)["awake_rate"]); got != 2 {
 		t.Fatalf("expected real-time awake rate 2, got %d", got)
 	}
 	at = at.Add(5 * time.Minute)
 	send("sleeping", 600)
-	if entries := h.MustOp(token, "credits.get", nil)["entries"].([]any); len(entries) != 0 {
+	if entries := h.MustOp(token, "billing.get", nil)["entries"].([]any); len(entries) != 0 {
 		t.Fatalf("expected no ledger row before 1 hour, got %+v", entries)
 	}
 
 	// At 1 hour, a single ledger row flushes the exact 600s accumulated across both sessions.
 	at = at.Add(40 * time.Minute)
 	send("sleeping", 600)
-	view = h.MustOp(token, "credits.get", nil)
+	view = h.MustOp(token, "billing.get", nil)
 	entries := view["entries"].([]any)
 	expect := -(600 * 2 * 1_000_000 / 3600)
 	if len(entries) != 1 || num(view["state"].(map[string]any)["balance"]) != expect {
@@ -327,7 +327,7 @@ func TestHourlyComputeFlushingAndEarlyOverdraftEnforcement(t *testing.T) {
 	if appRecord(t, h, app).GetString("desired_state") != "stopped" {
 		t.Fatal("expected immediate mid-hour flush and credit hold when hitting overdraft floor")
 	}
-	if bal := num(h.MustOp(token, "credits.get", nil)["state"].(map[string]any)["balance"]); bal != -1_000_000 {
+	if bal := num(h.MustOp(token, "billing.get", nil)["state"].(map[string]any)["balance"]); bal != -1_000_000 {
 		t.Fatalf("balance at overdraft floor = %d, want -1000000", bal)
 	}
 }

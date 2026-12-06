@@ -15,7 +15,7 @@ import (
 func TestRetainedBackupBilling(t *testing.T) {
 	h := droptest.NewHosted(t, droptest.Options{})
 	owner, token := h.User("portable-billing@example.test", "user")
-	if r := h.Op(token, "credits.buy", nil, "backup-billing-pack"); r.Status != 200 {
+	if r := h.Op(token, "billing.buy", nil, "backup-billing-pack"); r.Status != 200 {
 		t.Fatal(r.Raw)
 	}
 	start := time.Date(2030, 1, 31, 12, 0, 0, 0, time.UTC)
@@ -46,7 +46,7 @@ func TestRetainedBackupBilling(t *testing.T) {
 	end := start.Add(24 * time.Hour)
 	bill(end)
 	bill(end)
-	view := h.MustOp(token, "credits.get", map[string]any{"kind": "backup_storage"})
+	view := h.MustOp(token, "billing.get", map[string]any{"kind": "backup_storage"})
 	entries := view["entries"].([]any)
 	// 2,875,000 microcredits/GiB-month, split evenly between 31 and 28 days.
 	if len(entries) != 1 || num(entries[0].(map[string]any)["delta"]) != -97710 {
@@ -55,12 +55,12 @@ func TestRetainedBackupBilling(t *testing.T) {
 	// A low balance within the overdraft allowance still bills into negative
 	// balance and stops at the overdraft floor (-500 credits by default).
 	admin := h.Token(h.Owner())
-	if r := h.Op(admin, "credits.adjust", map[string]any{"account": owner.Id, "target_microcredits": -499_999_997}, "backup-near-floor"); r.Status != 200 {
+	if r := h.Op(admin, "billing.adjust", map[string]any{"account": owner.Id, "target_microcredits": -499_999_997}, "backup-near-floor"); r.Status != 200 {
 		t.Fatal(r.Raw)
 	}
 	bill(start.Add(48 * time.Hour))
 	bill(start.Add(72 * time.Hour))
-	view = h.MustOp(token, "credits.get", map[string]any{"kind": "backup_storage"})
+	view = h.MustOp(token, "billing.get", map[string]any{"kind": "backup_storage"})
 	entries = view["entries"].([]any)
 	if len(entries) != 2 || num(entries[0].(map[string]any)["delta"]) != -3 || num(view["state"].(map[string]any)["balance"]) != -500_000_000 {
 		t.Fatal("overdraft floor billing", view)
@@ -69,14 +69,14 @@ func TestRetainedBackupBilling(t *testing.T) {
 	// without charging skipped intervals whose cursor already advanced.
 	topup := start.Add(84 * time.Hour)
 	dropserver.SetAgentClock(h.App, func() time.Time { return topup })
-	if r := h.Op(token, "credits.buy", nil, "backup-new-pack-1"); r.Status != 200 {
+	if r := h.Op(token, "billing.buy", nil, "backup-new-pack-1"); r.Status != 200 {
 		t.Fatal(r.Raw)
 	}
-	if r := h.Op(token, "credits.buy", nil, "backup-new-pack-2"); r.Status != 200 {
+	if r := h.Op(token, "billing.buy", nil, "backup-new-pack-2"); r.Status != 200 {
 		t.Fatal(r.Raw)
 	}
 	bill(start.Add(96 * time.Hour))
-	view = h.MustOp(token, "credits.get", map[string]any{"kind": "backup_storage"})
+	view = h.MustOp(token, "billing.get", map[string]any{"kind": "backup_storage"})
 	entries = view["entries"].([]any)
 	if len(entries) != 3 || num(entries[0].(map[string]any)["delta"]) != -102678 {
 		t.Fatal("post-topup backup charge", entries)
@@ -91,7 +91,7 @@ func TestRetainedBackupBilling(t *testing.T) {
 func TestDeleteBackupSettlesBillingAndHandlesDeletedApp(t *testing.T) {
 	h := droptest.NewHosted(t, droptest.Options{})
 	owner, token := h.User("delete-billing@example.test", "user")
-	if r := h.Op(token, "credits.buy", nil, "delete-billing-pack"); r.Status != 200 {
+	if r := h.Op(token, "billing.buy", nil, "delete-billing-pack"); r.Status != 200 {
 		t.Fatal(r.Raw)
 	}
 	start := time.Date(2030, 1, 31, 12, 0, 0, 0, time.UTC)
@@ -116,7 +116,7 @@ func TestDeleteBackupSettlesBillingAndHandlesDeletedApp(t *testing.T) {
 	if err := dropserver.MaintainBackupBillingForTest(context.Background(), h.App, start.Add(7*24*time.Hour)); err != nil {
 		t.Fatal(err)
 	}
-	view := h.MustOp(token, "credits.get", map[string]any{"kind": "backup_storage"})
+	view := h.MustOp(token, "billing.get", map[string]any{"kind": "backup_storage"})
 	entries := view["entries"].([]any)
 	if len(entries) != 1 || num(entries[0].(map[string]any)["delta"]) != -97710 {
 		t.Fatalf("expected one settled debit at deletion, got %v", entries)

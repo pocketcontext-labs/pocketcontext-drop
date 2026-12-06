@@ -144,6 +144,13 @@ func (r usageRef) update(f func(c *Counters)) {
 
 func (r usageRef) reject() { r.update(func(c *Counters) { c.RejectedRequests++ }) }
 
+func (r usageRef) budgetRefusal() {
+	r.update(func(c *Counters) {
+		c.BudgetRefusals++
+		c.RejectedRequests++
+	})
+}
+
 func (r usageRef) request(class string, in int64) {
 	r.update(func(c *Counters) {
 		switch class {

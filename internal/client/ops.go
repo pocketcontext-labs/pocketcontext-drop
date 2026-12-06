@@ -1,12 +1,8 @@
 package client
 
 import (
-	"bytes"
 	"encoding/json"
-	"io"
-	"os"
 	"strconv"
-	"strings"
 	"time"
 
 	"github.com/pocketcontext-labs/pocketcontext-core/appserver"
@@ -189,70 +185,7 @@ func runOps(c *Client, command string, a *args) (any, error) {
 	return nil, fail(2, "usage: drop %s", usage)
 }
 
-// appSettingsUsage lists the app create/set options.
-const appSettingsUsage = "[--mode running|on-request|stopped] [--idle-timeout MS] [--vcpu N] [--memory MIB] [--disk MIB] [--port N] [--hook-port N] [--executable NAME] [--args-json JSON] [--health tcp|http] [--health-path PATH]"
-
-// appSettings reads the setting options into the fields of an app.create or
-// app.set input (both have the same optional fields).
-func appSettings(a *args) (map[string]any, error) {
-	out := map[string]any{}
-	texts := map[string]string{"mode": "desired_state", "executable": "executable_name", "health": "health_kind", "health-path": "health_path"}
-	for flag, field := range texts {
-		if a.has(flag) {
-			out[field] = a.flags[flag]
-		}
-	}
-	ints := map[string]string{"idle-timeout": "idle_timeout_ms", "vcpu": "vcpu", "memory": "memory_mib", "disk": "disk_mib", "port": "http_port", "hook-port": "hook_port"}
-	for flag, field := range ints {
-		if a.has(flag) {
-			n, err := a.intFlag(flag, 0)
-			if err != nil {
-				return nil, err
-			}
-			out[field] = n
-		}
-	}
-	if a.has("args-json") {
-		var list []string
-		if err := json.Unmarshal([]byte(a.flags["args-json"]), &list); err != nil {
-			return nil, fail(2, "--args-json must be a JSON array of strings, such as '[\"serve\",\"--port\",\"8080\"]'")
-		}
-		if list == nil {
-			list = []string{}
-		}
-		out["args"] = list
-	}
-	return out, nil
-}
-
-// typedOp converts a map input into an operation's typed input, so unknown
-// fields fail here, and calls it.
-func typedOp[In any](c *Client, op string, fields map[string]any) (any, error) {
-	raw, err := json.Marshal(fields)
-	if err != nil {
-		return nil, err
-	}
-	var in In
-	d := json.NewDecoder(bytes.NewReader(raw))
-	d.DisallowUnknownFields()
-	if err := d.Decode(&in); err != nil {
-		return nil, fail(2, "%s: %v", op, err)
-	}
-	return c.Op(op, in, "")
-}
-
 func runApp(c *Client, sub string, a *args) (any, error) {
-	if a.has("sign-in-email") && sub != "set" {
-		return nil, fail(2, "--sign-in-email is only for app set")
-	}
-	settingsOK := func() error {
-		for _, flag := range []string{"all", "archived"} {
-			if a.bools[flag] {
-				return fail(2, "--%s is only for app list", flag)
-			}
-		}
-		return nil
-	}
 	switch sub {
 	case "list":
 		if err := a.need(1, "app list [--all] [--archived] [--limit N]"); err != nil {
@@ -268,103 +201,32 @@ func runApp(c *Client, sub string, a *args) (any, error) {
 			return nil, err
 		}
 		return c.Op("app.get", dropapi.AppGetInput{App: a.pos[1]}, "")
-	case "set":
-		usage := "app set APP [--name NAME] [--sign-in-email enabled|disabled] [--replica-sync-interval 10s] " + appSettingsUsage
-		if err := a.need(2, usage); err != nil {
-			return nil, err
-		}
-		if err := settingsOK(); err != nil {
-			return nil, err
-		}
-		fields, err := appSettings(a)
-		if err != nil {
-			return nil, err
-		}
-		if a.has("name") {
-			fields["name"] = a.flags["name"]
-		}
-		if a.has("replica-sync-interval") {
-			fields["replica_sync_interval"] = a.flags["replica-sync-interval"]
-		}
-		if a.has("sign-in-email") {
-			switch a.flags["sign-in-email"] {
-			case "enabled":
-				fields["sign_in_email_enabled"] = true
-			case "disabled":
-				fields["sign_in_email_enabled"] = false
-			default:
-				return nil, fail(2, "--sign-in-email must be enabled or disabled")
-			}
-		}
-		if len(fields) == 0 {
-			return nil, fail(2, "usage: drop %s", usage)
-		}
-		fields["app"] = a.pos[1]
-		return typedOp[dropapi.AppSetInput](c, "app.set", fields)
-	case "env":
-		usage := "app env APP KEY=VALUE|-KEY ..."
-		if len(a.pos) < 3 {
-			return nil, fail(2, "usage: drop %s", usage)
-		}
-		change := dropapi.EnvChange{Set: map[string]string{}}
-		for _, item := range a.pos[2:] {
-			if name, ok := strings.CutPrefix(item, "-"); ok && !strings.Contains(item, "=") {
-				change.Unset = append(change.Unset, name)
-				continue
-			}
-			name, value, ok := strings.Cut(item, "=")
-			if !ok || name == "" {
-				return nil, fail(2, "usage: drop %s", usage)
-			}
-			change.Set[name] = value
-		}
-		return c.Op("app.set", dropapi.AppSetInput{App: a.pos[1], Env: &change}, "")
-	case "start", "stop", "archive", "restore":
-		if err := a.need(2, "app "+sub+" APP"); err != nil {
-			return nil, err
-		}
-		return c.Op("app."+sub, dropapi.AppRef{App: a.pos[1]}, "")
 	case "status":
 		if err := a.need(2, "app status APP"); err != nil {
 			return nil, err
 		}
-		return c.Op("status", dropapi.StatusInput{App: a.pos[1]}, "")
+		return c.Op("app.status", dropapi.StatusInput{App: a.pos[1]}, "")
+	case "delete":
+		usage := "app delete APP_ID --confirm-slug SLUG"
+		if err := a.need(2, usage); err != nil {
+			return nil, err
+		}
+		if !a.has("confirm-slug") {
+			return nil, fail(2, "usage: drop %s", usage)
+		}
+		return c.Op("app.delete", dropapi.AppDeleteInput{App: a.pos[1], ConfirmSlug: a.flags["confirm-slug"]}, "")
 	}
-	return nil, fail(2, "usage: drop app list|show|status|set|env|start|stop|archive|restore ...")
+	return nil, fail(2, "usage: drop app list|show|status|delete ...")
 }
 
-// maxSecretInput bounds what `secret set` reads from standard input.
-const maxSecretInput = dropapi.MaxSecretBytes + 2
-
 func runSecret(c *Client, sub string, a *args) (any, error) {
-	switch sub {
-	case "list":
+	if sub == "list" {
 		if err := a.need(2, "secret list APP"); err != nil {
 			return nil, err
 		}
 		return c.Op("secret.list", dropapi.SecretListInput{App: a.pos[1]}, "")
-	case "set":
-		// The value comes only from standard input: never an argument, which
-		// would show in the process list and shell history.
-		if err := a.need(3, "secret set APP NAME (the value on standard input)"); err != nil {
-			return nil, err
-		}
-		data, err := io.ReadAll(io.LimitReader(os.Stdin, maxSecretInput+1))
-		if err != nil {
-			return nil, err
-		}
-		value := strings.TrimSuffix(strings.TrimSuffix(string(data), "\n"), "\r")
-		if value == "" || len(value) > dropapi.MaxSecretBytes {
-			return nil, fail(2, "write the secret value (1-%d bytes) to standard input", dropapi.MaxSecretBytes)
-		}
-		return c.Op("secret.set", dropapi.SecretSetInput{App: a.pos[1], Name: a.pos[2], Value: value}, "")
-	case "delete":
-		if err := a.need(3, "secret delete APP NAME"); err != nil {
-			return nil, err
-		}
-		return c.Op("secret.delete", dropapi.SecretDeleteInput{App: a.pos[1], Name: a.pos[2]}, "")
 	}
-	return nil, fail(2, "usage: drop secret list|set|delete ...")
+	return nil, fail(2, "usage: drop secret list APP")
 }
 
 // runNode runs `drop node` (admins): nodes are the hosts that run apps.
@@ -408,8 +270,17 @@ func runNode(c *Client, sub string, a *args) (any, error) {
 			pool = ""
 		}
 		return c.Op("node.set_pool", dropapi.NodeSetPoolInput{Node: a.pos[1], Pool: pool}, "")
+	case "delete":
+		usage := "node delete NODE --confirm-name NAME"
+		if err := a.need(2, usage); err != nil {
+			return nil, err
+		}
+		if !a.has("confirm-name") {
+			return nil, fail(2, "usage: drop %s", usage)
+		}
+		return c.Op("node.delete", dropapi.NodeDeleteInput{Node: a.pos[1], ConfirmName: a.flags["confirm-name"]}, "")
 	}
-	return nil, fail(2, "usage: drop node list|create|rotate-secret|set-state|set-pool ...")
+	return nil, fail(2, "usage: drop node list|create|rotate-secret|set-state|set-pool|delete ...")
 }
 
 // runPlace runs `drop place` (admins): put an app on a node, or clear it.

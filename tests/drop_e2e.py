@@ -279,7 +279,7 @@ def scenario(binary, root):
         revision = node.revision()
         node.write_reported([{'appId': app_id, 'deploymentId': instance['deploymentId'], 'state': 'running', 'restartCount': 0,
                               'compute': None, 'convergedAt': time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime())}], accepted=revision)
-        status = wait_for('the app to be running', lambda: (lambda s: s if s['phase'] == 'running' else None)(user.op('status', app=slug)))
+        status = wait_for('the app to be running', lambda: (lambda s: s if s['phase'] == 'running' else None)(user.op('app.status', app=slug)))
         check(status['reported_deployment_id'] == instance['deploymentId'],
               f'status shows running from the agent\'s report: {status["phase"]}')
         nodes = server.owner('node', 'list')['nodes']

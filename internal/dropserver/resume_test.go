@@ -544,3 +544,36 @@ func simSeeds() (first, count int64) {
 	}
 	return first, count
 }
+
+func TestResumeCapsCompromisedDesiredSeqLead(t *testing.T) {
+	h := droptest.NewHosted(t, droptest.Options{})
+	nodeID, _, nodeTok := h.Node("seq-cap-node", hostA)
+	// Report 1 claims a huge desired_seq far above the server's current seq:
+	// ignored (> maxDesiredSeqLead = 1000) so a compromised node cannot exhaust MaxDeploymentSeq.
+	r := reportOf(hostA)
+	r["desiredSeq"] = int64(500_000_000)
+	if code, out := report(t, h, nodeTok, r); code != http.StatusOK {
+		t.Fatalf("report 1: %d %v", code, out)
+	}
+	seq1 := seqOf(t, h, nodeID)
+	if seq1 > 10 {
+		t.Fatalf("compromised huge desired_seq was accepted: %d", seq1)
+	}
+	// Report 2 within maxDesiredSeqLead is accepted at most once per startup.
+	r["desiredSeq"] = int64(seq1 + 500)
+	if code, out := report(t, h, nodeTok, r); code != http.StatusOK {
+		t.Fatalf("report 2: %d %v", code, out)
+	}
+	seq2 := seqOf(t, h, nodeID)
+	if seq2 <= seq1 || seq2 > seq1+1001 {
+		t.Fatalf("bounded ahead report gave unexpected seq: %d -> %d", seq1, seq2)
+	}
+	// Report 3 claiming another ahead jump in the same process must be ignored (one-shot).
+	r["desiredSeq"] = int64(seq2 + 500)
+	if code, out := report(t, h, nodeTok, r); code != http.StatusOK {
+		t.Fatalf("report 3: %d %v", code, out)
+	}
+	if seq3 := seqOf(t, h, nodeID); seq3 != seq2 {
+		t.Fatalf("repeated ahead report bumped desired_seq from %d to %d", seq2, seq3)
+	}
+}

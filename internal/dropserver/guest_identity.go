@@ -45,6 +45,9 @@ func NewGuestIdentityIssuer(app core.App, origin, keyID string, key *rsa.Private
 		if err != nil || workspace.GetString("owner") != subject {
 			return false
 		}
+		if workspace.GetBool("developer_private") && !isDeveloper(account) {
+			return false
+		}
 		callback := guestIdentityCallback(app, workspace)
 		return callback != "" && callback == redirectURI
 	})
@@ -106,7 +109,7 @@ func applyGuestIdentityForManifest(app core.App, workspace *core.Record, manifes
 	}
 	issuer := servicesOf(app).GuestIdentity
 	if manifest != nil && manifestRequiresGuestIdentity(*manifest) && issuer == nil {
-		return false, Conflict("identity_unavailable", "This release requires Drop sign-in, which is not enabled on this Drop server.")
+		return false, ServiceUnavailable("identity_unavailable", "This release requires Drop sign-in, which is not enabled on this Drop server.")
 	}
 	var config string
 	if issuer != nil && manifest != nil && manifestDeclaresGuestIdentity(*manifest) && managedAppCallback(app, workspace) != "" {

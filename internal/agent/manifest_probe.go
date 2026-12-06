@@ -3,11 +3,14 @@ package agent
 import (
 	"bufio"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"io"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
@@ -15,6 +18,26 @@ import (
 	"github.com/pocketcontext-labs/pocketcontext-drop/internal/awsx"
 	"github.com/pocketcontext-labs/pocketcontext-drop/internal/dropapi"
 )
+
+func resolveNibrunnerd() (string, error) {
+	for _, p := range []string{"/usr/local/bin/nibrunnerd", "/usr/bin/nibrunnerd"} {
+		if st, err := os.Stat(p); err == nil && !st.IsDir() {
+			return p, nil
+		}
+	}
+	return exec.LookPath("nibrunnerd")
+}
+
+func probeStagingDir() (string, error) {
+	dir := filepath.Join(os.TempDir(), "drop-manifest-probe")
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return "", err
+	}
+	if err := os.Chmod(dir, 0o700); err != nil {
+		return "", err
+	}
+	return dir, nil
+}
 
 // ManifestProbe serves one systemd-accepted socket on a node or a co-located
 // control plane. The caller supplies a readiness query or a digest, byte count
@@ -26,7 +49,7 @@ func ManifestProbe(input io.Reader, output io.Writer) error {
 		return errors.New("invalid probe header")
 	}
 	if string(line) == "ready\n" {
-		if _, err := exec.LookPath("nibrunnerd"); err != nil {
+		if _, err := resolveNibrunnerd(); err != nil {
 			return errors.New("NibRunner unavailable")
 		}
 		kvm, err := os.OpenFile("/dev/kvm", os.O_RDWR, 0)
@@ -45,12 +68,21 @@ func ManifestProbe(input io.Reader, output io.Writer) error {
 	if !ok || !awsx.ValidSHA256(digest) || err != nil || size < 1 || size > dropapi.MaxReleaseBytes {
 		return errors.New("invalid size or digest")
 	}
-	file, err := os.CreateTemp("", "drop-probe-*")
+	stageDir, err := probeStagingDir()
+	if err != nil {
+		return err
+	}
+	file, err := os.CreateTemp(stageDir, "drop-probe-*")
 	if err != nil {
 		return err
 	}
 	defer os.Remove(file.Name())
-	_, copyErr := io.CopyN(file, reader, size)
+	if err := file.Chmod(0o600); err != nil {
+		_ = file.Close()
+		return err
+	}
+	hasher := sha256.New()
+	_, copyErr := io.CopyN(io.MultiWriter(file, hasher), reader, size)
 	err = file.Close()
 	if copyErr != nil {
 		return copyErr
@@ -58,7 +90,12 @@ func ManifestProbe(input io.Reader, output io.Writer) error {
 	if err != nil {
 		return err
 	}
-	outcome, manifest, err := nibrunnerProbe(context.Background(), file.Name(), digest)
+	if hex.EncodeToString(hasher.Sum(nil)) != digest {
+		return errors.New("probe payload digest mismatch")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), probeTimeout+5*time.Second)
+	defer cancel()
+	outcome, manifest, err := nibrunnerProbe(ctx, file.Name(), digest)
 	if err != nil {
 		return err
 	}
@@ -85,7 +122,11 @@ const probeTimeout = 60 * time.Second
 func nibrunnerProbe(ctx context.Context, binary, digest string) (string, json.RawMessage, error) {
 	ctx, cancel := context.WithTimeout(ctx, probeTimeout)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, "nibrunnerd", "probe-manifest", "--config", "/etc/nibrunner/config.toml", "--binary", binary, "--sha256", digest)
+	bin, err := resolveNibrunnerd()
+	if err != nil {
+		return "", nil, err
+	}
+	cmd := exec.CommandContext(ctx, bin, "probe-manifest", "--config", "/etc/nibrunner/config.toml", "--binary", binary, "--sha256", digest)
 	// nibrunnerd bounds guest stdout and returns code 3 only after the guest
 	// completed an isolated probe with an invalid or absent manifest.
 	raw, err := cmd.Output()

@@ -110,9 +110,12 @@ import (
 //	Browser      #/apps/<not yours> and #/admin/users as a non-admin show      TestTenantReader (tests, CI)
 //	             Not found
 
+// listCount reads a collection list through the unfiltered PocketBase router
+// to test collection rules directly (public record routes are closed at the
+// hosted allowlist layer).
 func listCount(t *testing.T, h *droptest.Hosted, path, token string) int {
 	t.Helper()
-	w := h.Request("GET", path, token, "")
+	w := routerGet(h, path, token)
 	if w.Code != 200 {
 		t.Fatalf("GET %s: %d %s", path, w.Code, w.Body)
 	}
@@ -152,7 +155,16 @@ func TestUserAndInviteIsolation(t *testing.T) {
 	wantError(t, h.Op(aToken, "user.set", map[string]any{"user": b.Id, "suspended": true}), 403, "forbidden")
 	wantError(t, h.Op(aToken, "user.set", map[string]any{"user": a.Id, "role": "admin"}), 403, "forbidden")
 
-	// Invites: only admins see them, through the records API and the operations.
+	// Public hosted routes close all PocketBase collection record endpoints.
+	for _, token := range []string{"", aToken, owner} {
+		for _, col := range []string{"apps", "invites", "events"} {
+			if w := h.Request("GET", "/api/collections/"+col+"/records", token, ""); w.Code != 404 {
+				t.Errorf("public GET /api/collections/%s/records: %d, want 404", col, w.Code)
+			}
+		}
+	}
+
+	// Invites: only admins see them, through collection rules and the operations.
 	if n := listCount(t, h, "/api/collections/invites/records", aToken); n != 0 {
 		t.Errorf("a user lists %d invites", n)
 	}
@@ -534,7 +546,7 @@ func TestIsolationMatrix(t *testing.T) {
 	// Operations on B's app: 404 for A, by id and by slug, for every app op.
 	for _, ref := range []string{appB, "app-of-b"} {
 		for op, input := range map[string]map[string]any{
-			"release.list": {}, "developer.upload_link": {}, "developer.deploy": {"release": releaseB}, "status": {},
+			"release.list": {}, "developer.upload_link": {}, "developer.deploy": {"release": releaseB}, "app.status": {},
 			"event.list": {}, "app.get": {}, "secret.list": {}, "usage.get": {},
 		} {
 			input["app"] = ref
@@ -553,10 +565,10 @@ func TestIsolationMatrix(t *testing.T) {
 		wantError(t, h.Op(a, op, input), 403, "forbidden")
 	}
 	// Status names the node for admins only.
-	if s := h.MustOp(a, "status", map[string]any{"app": appA}); s["node"] != nil || s["phase"] != "running" {
+	if s := h.MustOp(a, "app.status", map[string]any{"app": appA}); s["node"] != nil || s["phase"] != "running" {
 		t.Errorf("A's status %v", s)
 	}
-	if s := h.MustOp(owner, "status", map[string]any{"app": appB}); s["node"] != "node-two" || s["phase"] != "failed" {
+	if s := h.MustOp(owner, "app.status", map[string]any{"app": appB}); s["node"] != "node-two" || s["phase"] != "failed" {
 		t.Errorf("admin status %v", s)
 	}
 	// Nothing changed hands.

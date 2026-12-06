@@ -68,9 +68,11 @@ The service reads these variables from its environment (never from the project):
 | `DROP_CONTROL_LIVE_DB` | optional, with `DROP_REPLICA_SOCKET`: the database path Litestream follows; serve refuses to start when it is not the server's private working database |
 | `POLAR_ENVIRONMENT` | optional: `sandbox` (default when Polar is configured) or `production` |
 | `POLAR_API_BASE_URL` | optional: Polar API base URL (`https://sandbox-api.polar.sh/v1` for sandbox, `https://api.polar.sh/v1` for production) |
-| `POLAR_ACCESS_TOKEN` | with Polar billing: organization access token (`polar_oat_...`) used by `POST /api/billing/checkout` |
-| `POLAR_WEBHOOK_SECRET` | with Polar billing: Standard Webhooks signing secret (`whsec_...` / `polar_whs_...`) verifying `POST /api/webhooks/polar` |
-| `POLAR_PRODUCT_ID_5EUR` | with Polar billing: required Polar product ID for the €5 (500 cents) credit pack; `POLAR_PRODUCT_ID_15EUR` (€15) and `POLAR_PRODUCT_ID_50EUR` (€50) are optional |
+| `POLAR_ACCESS_TOKEN` | with Polar billing: organization access token (`polar_oat_...`) used by `billing.checkout`, `billing.withdraw` and `billing.portal` |
+| `POLAR_WEBHOOK_SECRET` | with Polar billing: Standard Webhooks signing secret (`whsec_...` / `polar_whs_...`) verifying `POST /api/drop/webhooks/polar` |
+| `POLAR_PRODUCT_ID_5EUR` | with Polar billing: required Polar product ID for the €5 (500 cents) credit pack; `POLAR_PRODUCT_ID_15EUR` (€15) and `POLAR_PRODUCT_ID_50EUR` (€50) are optional, or override all packs via `POLAR_PACKS` JSON |
+| `DROP_USER_DISK_QUOTA_MIB` | optional: retained disk quota per non-admin account in MiB (default `10240`) |
+| `DROP_RESERVED_SLUGS` | optional: comma-separated additional reserved app slugs merged with `dropapi.ReservedSlugs` |
 
 The `DROP_SMTP_*` variables are optional when the SMTP account is stored as the `smtp` [platform credential](#platform-credentials): with none of them set the server starts without SMTP and sends no email (never through a local `sendmail`) until one is stored; once any of them is set, core requires and checks them all as before. A stored credential takes precedence. Keep an environment password in a root-owned environment file read by the service manager. The environment settings change only the server's memory; they are never saved into the database.
 

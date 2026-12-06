@@ -35,7 +35,7 @@ import (
 var (
 	ticketUserWrites  = []string{"backup.configure", "backup.create", "backup.restore", "backup.import_begin", "backup.import_apply", "schedule.create", "schedule.update", "schedule.delete", "schedule.run", "app.delete", "catalog.install", "app.upgrade", "app.set", "app.start", "app.stop", "secret.set", "secret.delete"}
 	ticketAdminWrites = []string{"app.delete", "invite.create", "invite.revoke", "user.set", "node.create", "node.rotate_secret", "node.set_state", "placement.set", "placement.clear"}
-	ticketUserReads   = []string{"me", "apps", "app", "releases", "secrets", "status", "usage", "events", "backups", "schedules", "catalog"} // usage: owner decision 6 of S3 metering (Phase 1)
+	ticketUserReads   = []string{"me", "apps", "app", "releases", "secrets", "status", "usage", "events", "backups", "schedules", "credits", "catalog"} // usage: owner decision 6 of S3 metering (Phase 1)
 	ticketAdminReads  = []string{"users", "invites", "nodes"}
 )
 
@@ -235,9 +235,9 @@ func TestMCPToolsByRole(t *testing.T) {
 		if write.Annotations.ReadOnlyHint || write.Annotations.DestructiveHint == nil || !*write.Annotations.DestructiveHint {
 			t.Errorf("%s drop_write hints %+v", name, write.Annotations)
 		}
-		wantWriteDesc := dropWriteDescription(wantOps)
+		wantWriteDesc := dropWriteDescription(wantOps, role != dropapi.RoleAdmin)
 		if role == dropapi.RoleUser {
-			wantWriteDesc = userWriteDescription + "\nBackup operations:\n" + userWriteTable(userBackupWrites)
+			wantWriteDesc = userWriteDescription + "\nBackup operations:\n" + userWriteTable(userBackupWrites) + "\nSchedule operations:\n" + userWriteTable(userScheduleWrites)
 		} else if role != dropapi.RoleAdmin {
 			wantWriteDesc = "Official apps suspend automatically and wake on HTTP requests. Read the catalog before creating or upgrading one. " + wantWriteDesc
 		}
@@ -250,8 +250,16 @@ func TestMCPToolsByRole(t *testing.T) {
 		if role == dropapi.RoleDeveloper && (!strings.Contains(write.Description, "backup.restore") || !strings.Contains(write.Description, "multiplier")) {
 			t.Errorf("developer drop_write description missing backup/multiplier controls: %s", write.Description)
 		}
-		if role != dropapi.RoleUser && (!strings.Contains(write.Description, "passes through this conversation") || !strings.Contains(write.Description, "reader")) {
+		if role == dropapi.RoleDeveloper && (!strings.Contains(write.Description, "passes through this conversation") || !strings.Contains(write.Description, "reader")) {
 			t.Errorf("%s drop_write lacks the secret warning", name)
+		}
+		if role == dropapi.RoleAdmin && strings.Contains(write.Description, "passes through this conversation") {
+			t.Errorf("%s drop_write should not include the secret warning", name)
+		}
+		if role == dropapi.RoleDeveloper {
+			if _, hasAll := read.InputSchema.Properties["all"]; hasAll {
+				t.Errorf("developer drop_read schema should not expose admin-only 'all' property")
+			}
 		}
 		enums[name] = [2][]string{read.InputSchema.Properties["what"].Enum, write.InputSchema.Properties["op"].Enum}
 	}
@@ -291,7 +299,7 @@ func TestMCPWriteTableMatchesRegistry(t *testing.T) {
 		if got := dropapi.MCPWriteNames(role); !slices.Equal(got, want) || len(got) == 0 {
 			t.Fatalf("%s enum %v, want %v", role, got, want)
 		}
-		description := dropWriteDescription(dropapi.MCPWriteNames(role))
+		description := dropWriteDescription(dropapi.MCPWriteNames(role), role != dropapi.RoleAdmin)
 		table := description[strings.Index(description, "\nOperations:\n")+len("\nOperations:\n"):]
 		var rows []string
 		for _, line := range strings.Split(table, "\n") {
@@ -341,7 +349,7 @@ func TestMCPWriteOpsFollowTicket(t *testing.T) {
 	for _, r := range dropReadsFor(dropapi.RoleAdmin) {
 		admin2 = append(admin2, r.What)
 	}
-	if !slices.Equal(user2, []string{"me", "apps", "app", "status", "backups", "schedules", "catalog"}) || !slices.Equal(admin2, append(append([]string(nil), ticketUserReads...), ticketAdminReads...)) {
+	if !slices.Equal(user2, []string{"me", "apps", "app", "status", "backups", "schedules", "credits", "catalog"}) || !slices.Equal(admin2, append(append([]string(nil), ticketUserReads...), ticketAdminReads...)) {
 		t.Errorf("what values %v / %v", user2, admin2)
 	}
 }
@@ -881,11 +889,13 @@ func TestOfficialUserAppControls(t *testing.T) {
 	h := hostedMCP(t)
 	_, session := h.User("catalog-user@example.test", "user")
 	bearer := h.OAuthToken(session)
-	if names := mcpWriteNames(dropapi.RoleUser); !slices.Equal(names, []string{"catalog.install", "app.delete", "backup.configure", "backup.create", "backup.restore", "backup.import_begin", "backup.import_apply", "schedule.create", "schedule.update", "schedule.delete", "schedule.run"}) {
+	if names := mcpWriteNames(dropapi.RoleUser); !slices.Equal(names, []string{"catalog.install", "app.upgrade", "app.delete", "backup.configure", "backup.create", "backup.restore", "backup.import_begin", "backup.import_apply", "schedule.create", "schedule.update", "schedule.delete", "schedule.run"}) {
 		t.Fatalf("official user writes: %v", names)
 	}
-	for _, op := range []string{"app.resize", "app.upgrade"} {
-		wantToolError(t, callTool(t, h, bearer, "drop_write", map[string]any{"op": op}), 403, "forbidden")
+	wantToolError(t, callTool(t, h, bearer, "drop_write", map[string]any{"op": "app.resize"}), 403, "forbidden")
+	creditsRead := mustTool(t, h, bearer, "drop_read", map[string]any{"what": "credits"})
+	if _, ok := creditsRead["state"].(map[string]any); !ok {
+		t.Fatalf("user what=credits: %v", creditsRead)
 	}
 	for _, what := range []string{"releases", "secrets", "events", "usage"} {
 		wantToolError(t, callTool(t, h, bearer, "drop_read", map[string]any{"what": what}), 403, "forbidden")

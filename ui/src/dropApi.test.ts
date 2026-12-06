@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { pb } from "./api";
-import { dropApi, OpError } from "./dropApi";
+import { dropApi, op, OpError } from "./dropApi";
 
 const user = { id: "user00000000001", collectionId: "_pb_users_auth_", collectionName: "users" };
 const token = `synthetic.${btoa(JSON.stringify({ exp: 4102444800 }))}.signature`;
@@ -15,7 +15,7 @@ afterEach(() => {
 
 it("calls one operation route with {op, input} and returns the result", async () => {
   const fetch = vi.spyOn(globalThis, "fetch").mockResolvedValue(json({ result: { invites: [] } }));
-  expect(await dropApi.listInvites()).toEqual([]);
+  expect(await op<{ invites: unknown[] }>("invite.list", { limit: 200 })).toEqual({ invites: [] });
   const [url, init] = fetch.mock.calls[0];
   expect(new URL(String(url)).pathname).toBe("/api/drop/op");
   expect(JSON.parse(String((init as RequestInit).body))).toEqual({ op: "invite.list", input: { limit: 200 } });

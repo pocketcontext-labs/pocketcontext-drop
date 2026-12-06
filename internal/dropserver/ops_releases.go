@@ -123,7 +123,7 @@ func releaseUploadLink(c *Ctx, in *dropapi.ReleaseUploadLinkInput) (any, error) 
 		return nil, Invalid("activate", "Upload the executable first, then use developer.deploy.")
 	}
 	if app.GetString("beta_digest") != "" && in.Activate {
-		return nil, Forbidden("Deploy this app through Drop Beta after upload.")
+		return nil, Forbidden("Deploy this app through the catalog after upload.")
 	}
 	note, err := cleanNote(in.Note)
 	if err != nil {
@@ -169,7 +169,7 @@ func releaseDeploy(c *Ctx, in *dropapi.ReleaseDeployInput) (any, error) {
 		return nil, NotFound("App")
 	}
 	if app.GetString("beta_digest") != "" {
-		return nil, Forbidden("Deploy this app through Drop Beta.")
+		return nil, Forbidden("Deploy this app through the catalog.")
 	}
 	ref := strings.TrimSpace(in.Release)
 	if !recordID.MatchString(ref) {
@@ -277,7 +277,7 @@ func checkPrivateManifest(tx core.App, app, release *core.Record) error {
 		return Invalid("sign_in_email_enabled", "The release requires owner email sign-in.")
 	}
 	if manifestRequiresGuestIdentity(manifest) && servicesOf(tx).GuestIdentity == nil {
-		return Conflict("identity_unavailable", "This release requires Drop sign-in, which is not enabled on this Drop server.")
+		return ServiceUnavailable("identity_unavailable", "This release requires Drop sign-in, which is not enabled on this Drop server.")
 	}
 	app.Set("required_s3", slices.Contains(manifest.Requires, "s3_replica"))
 	if err := allowRequiredStorage(tx, app.GetString("owner"), manifest); err != nil {

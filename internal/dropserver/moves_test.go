@@ -155,11 +155,11 @@ func TestFencedMoveCommits(t *testing.T) {
 	if e := events(t, h, "placement.set"); len(e) != 2 || eventDetail(t, e[1])["moving"] != true || eventDetail(t, e[1])["node"] != n2 {
 		t.Fatal("the move start is not one placement.set event")
 	}
-	status := h.MustOp(admin, "status", map[string]any{"app": app})
+	status := h.MustOp(admin, "app.status", map[string]any{"app": app})
 	if status["moving"] != true || status["moving_to"] != "node-two" || status["node"] != "node-one" {
 		t.Fatalf("admin status %v", status)
 	}
-	if status = h.MustOp(user, "status", map[string]any{"app": app}); status["moving"] != true || status["moving_to"] != nil || status["node"] != nil {
+	if status = h.MustOp(user, "app.status", map[string]any{"app": app}); status["moving"] != true || status["moving_to"] != nil || status["node"] != nil {
 		t.Fatalf("owner status %v", status)
 	}
 
@@ -221,7 +221,7 @@ func TestFencedMoveCommits(t *testing.T) {
 	if dnsTarget() != dnsx.Target(tunnelB) {
 		t.Fatal("DNS does not follow the committed move")
 	}
-	if status := h.MustOp(admin, "status", map[string]any{"app": app}); status["moving"] != nil || status["node"] != "node-two" {
+	if status := h.MustOp(admin, "app.status", map[string]any{"app": app}); status["moving"] != nil || status["node"] != "node-two" {
 		t.Fatalf("status after the move %v", status)
 	}
 	// The same fence again is about an app the node no longer has.

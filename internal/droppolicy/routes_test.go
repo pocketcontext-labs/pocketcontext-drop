@@ -51,7 +51,7 @@ var routePaths = []string{
 	"/api/drop/agent/jobs", "/api/drop/agent/jobs/aaaaaaaaaaaaaaa/upload-url", "/api/drop/agent/jobs/aaaaaaaaaaaaaaa/download-url", "/api/drop/agent/jobs/aaaaaaaaaaaaaaa/result",
 	"/api/drop/agent/backup-jobs", "/api/drop/agent/backup-jobs/aaaaaaaaaaaaaaa/archive", "/api/drop/agent/backup-jobs/aaaaaaaaaaaaaaa/result", "/api/drop/backups/aaaaaaaaaaaaaaa/download",
 	"/api/drop/me", "/api/drop/op", "/api/drop/agent/desired", "/api/drop/agent/report",
-	"/api/billing/checkout", "/api/webhooks/polar",
+	"/api/billing/checkout", "/api/webhooks/polar", "/api/drop/webhooks/polar",
 	"/api/drop/upload/AbCdEfGhIjKlMnOpQrStUvWxYz012345",
 	"/api/drop/upload/AbCdEfGhIjKlMnOpQrStUvWxYz01234", "/api/drop/upload/AbCdEfGhIjKlMnOpQrStUvWxYz0123456",
 	"/api/drop/upload/AbCdEfGhIjKlMnOpQrStUvWxYz01234-", "/api/drop/upload/", "/api/drop/upload",
@@ -131,7 +131,7 @@ func TestPublicRouteDeniesLocalReads(t *testing.T) {
 				t.Errorf("%s %s is public", m, p)
 			}
 		}
-		if m != "GET" && m != "HEAD" && (PublicRoute(m, "/api/collections/apps/records") || PublicRoute(m, "/api/collections/apps/records/aaaaaaaaaaaaaaa")) {
+		if PublicRoute(m, "/api/collections/apps/records") || PublicRoute(m, "/api/collections/apps/records/aaaaaaaaaaaaaaa") {
 			t.Errorf("record %s is public", m)
 		}
 	}
@@ -161,17 +161,10 @@ var frozenAllowed = []string{
 	"POST /api/drop/op",
 	"GET /api/drop/agent/desired", "HEAD /api/drop/agent/desired",
 	"POST /api/drop/agent/report",
-	// Polar billing: authenticated checkout creation and HMAC-signed webhook delivery.
-	"POST /api/billing/checkout", "POST /api/webhooks/polar",
+	// Polar billing: HMAC-signed webhook delivery (checkout goes through POST /api/drop/op billing.checkout).
+	"POST /api/drop/webhooks/polar",
 	// The one anonymous write: a 32-character one-time upload token.
 	"PUT /api/drop/upload/AbCdEfGhIjKlMnOpQrStUvWxYz012345",
-	// Record reads the collection rules decide.
-	"GET /api/collections/apps/records", "HEAD /api/collections/apps/records",
-	"GET /api/collections/apps/records/aaaaaaaaaaaaaaa", "HEAD /api/collections/apps/records/aaaaaaaaaaaaaaa",
-	"GET /api/collections/invites/records", "HEAD /api/collections/invites/records",
-	"GET /api/collections/invites/records/aaaaaaaaaaaaaaa", "HEAD /api/collections/invites/records/aaaaaaaaaaaaaaa",
-	"GET /api/collections/events/records", "HEAD /api/collections/events/records",
-	"GET /api/collections/events/records/aaaaaaaaaaaaaaa", "HEAD /api/collections/events/records/aaaaaaaaaaaaaaa",
 }
 
 // TestPublicRouteTableFrozen: the allowed rows of the golden table and of

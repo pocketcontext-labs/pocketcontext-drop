@@ -185,10 +185,12 @@ export function rememberLoginReturn(hash: string) {
 function isStoredReturn(hash: string): boolean {
   if (
     hash === viewHashes.catalog ||
+    hash === viewHashes["custom-new"] ||
     hash === viewHashes.backups ||
     hash === viewHashes.schedules ||
     hash === viewHashes.credits ||
     hash === viewHashes.connect ||
+    hash === viewHashes["admin-releases"] ||
     hash === viewHashes["admin-waitlist"] ||
     hash === viewHashes["admin-users"] ||
     hash === viewHashes["admin-nodes"]

@@ -42,16 +42,19 @@ func TestOwnerSignsInWithCode(t *testing.T) {
 	if !h.Owner().Verified() {
 		t.Fatal("first sign-in did not verify the owner")
 	}
-	if w := h.Request("GET", "/api/collections/apps/records", auth.Token, ""); w.Code != 200 {
-		t.Fatalf("apps with the session: %d %s", w.Code, w.Body)
+	if w := h.Request("GET", "/api/drop/me", auth.Token, ""); w.Code != 200 {
+		t.Fatalf("me with the session: %d %s", w.Code, w.Body)
 	}
 	if w := h.Request("POST", "/api/collections/users/auth-refresh", auth.Token, ""); w.Code != 200 {
 		t.Fatalf("session renewal: %d %s", w.Code, w.Body)
 	}
-	if w := h.Request("GET", "/api/collections/apps/records", "", ""); w.Code != 200 || !strings.Contains(w.Body.String(), `"totalItems":0`) {
-		t.Fatalf("anonymous apps read: %d %s", w.Code, w.Body)
+	if w := h.Request("GET", "/api/collections/apps/records", auth.Token, ""); w.Code != 404 {
+		t.Fatalf("legacy apps collection route: %d %s", w.Code, w.Body)
 	}
-	if w := h.Request("GET", "/api/collections/apps/records", "not-a-token", ""); w.Code != 401 {
+	if w := h.Request("GET", "/api/drop/me", "", ""); w.Code != 401 {
+		t.Fatalf("anonymous me read: %d %s", w.Code, w.Body)
+	}
+	if w := h.Request("GET", "/api/drop/me", "not-a-token", ""); w.Code != 401 {
 		t.Fatalf("invalid session: %d", w.Code)
 	}
 }

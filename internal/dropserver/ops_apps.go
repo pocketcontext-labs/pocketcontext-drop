@@ -4,8 +4,10 @@ import (
 	"encoding/json"
 	"fmt"
 	"maps"
+	"os"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 	"unicode"
@@ -125,6 +127,10 @@ func appEnv(r *core.Record) map[string]string {
 
 // appOut is the API form of an app record. emails caches owner addresses.
 func (c *Ctx) appOut(r *core.Record, emails map[string]string) dropapi.App {
+	return c.appOutWithRestoring(r, emails, nil)
+}
+
+func (c *Ctx) appOutWithRestoring(r *core.Record, emails map[string]string, restoring map[string]bool) dropapi.App {
 	owner := r.GetString("owner")
 	email, ok := emails[owner]
 	if !ok {
@@ -180,11 +186,17 @@ func (c *Ctx) appOut(r *core.Record, emails map[string]string) dropapi.App {
 			}
 		}
 	}
+	isRestoring := false
+	if restoring != nil {
+		isRestoring = restoring[r.Id]
+	} else {
+		isRestoring = appHasPendingRestore(c.App, r.Id)
+	}
 	return dropapi.App{
 		PrivateTiered:       r.GetBool("private_tiered"),
 		DiskResize:          resizing,
 		AutoResize:          autoResize,
-		Restoring:           appHasPendingRestore(c.App, r.Id),
+		Restoring:           isRestoring,
 		DeveloperPrivate:    r.GetBool("developer_private"),
 		MinimumMultiplier:   r.GetInt("official_minimum"), InstalledVersion: installedVersion, Product: r.GetString("official_product"),
 		TargetSHA256:        digest,
@@ -203,11 +215,22 @@ func (c *Ctx) appOut(r *core.Record, emails map[string]string) dropapi.App {
 	}
 }
 
+const defaultUserDiskQuotaMiB = 10 * 1024
+
+func userDiskQuotaMiB() int {
+	if raw := strings.TrimSpace(os.Getenv("DROP_USER_DISK_QUOTA_MIB")); raw != "" {
+		if n, err := strconv.Atoi(raw); err == nil && n >= 256 {
+			return n
+		}
+	}
+	return defaultUserDiskQuotaMiB
+}
+
 // Retained volumes include archived apps until permanent deletion completes.
 func (c *Ctx) quota() (dropapi.Quota, error) {
 	var used int
 	err := c.App.DB().NewQuery("SELECT COALESCE(SUM(disk_mib),0) FROM apps WHERE owner={:o}").Bind(dbx.Params{"o": c.Auth.Id}).Row(&used)
-	return dropapi.Quota{Used: used, Limit: 10 * 1024}, err
+	return dropapi.Quota{Used: used, Limit: userDiskQuotaMiB()}, err
 }
 func (c *Ctx) checkDisk(add int) error {
 	if add <= 0 {
@@ -218,7 +241,7 @@ func (c *Ctx) checkDisk(add int) error {
 		return err
 	}
 	if add > q.Limit-q.Used {
-		return Conflict(dropapi.CodeQuotaExceeded, fmt.Sprintf("This volume would exceed your 10 GiB retained-disk allowance (%d MiB already allocated). Archived volumes count until deleted.", q.Used))
+		return Conflict(dropapi.CodeQuotaExceeded, fmt.Sprintf("This volume would exceed your %d MiB retained-disk allowance (%d MiB already allocated). Archived volumes count until deleted.", q.Limit, q.Used))
 	}
 	return nil
 }
@@ -250,13 +273,19 @@ func appList(c *Ctx, in *dropapi.AppListInput) (any, error) {
 	if err != nil {
 		return nil, err
 	}
+	var restoringIDs []string
+	_ = c.App.DB().NewQuery("SELECT DISTINCT target FROM drop_backup_jobs WHERE kind='restore' AND state='pending'").Column(&restoringIDs)
+	restoring := make(map[string]bool, len(restoringIDs))
+	for _, id := range restoringIDs {
+		restoring[id] = true
+	}
 	out := dropapi.AppList{Apps: []dropapi.App{}, HasMore: len(records) > limit, Quota: q}
 	emails := map[string]string{}
 	for i, r := range records {
 		if i == limit {
 			break
 		}
-		out.Apps = append(out.Apps, c.appOut(r, emails))
+		out.Apps = append(out.Apps, c.appOutWithRestoring(r, emails, restoring))
 	}
 	return out, nil
 }
@@ -288,7 +317,7 @@ func appGet(c *Ctx, in *dropapi.AppGetInput) (any, error) {
 	if reports, err := c.App.FindRecordsByFilter("node_reports", "app = {:app}", "", 1, 0, dbx.Params{"app": app.Id}); err == nil && len(reports) > 0 {
 		if reports[0].GetString("deployment_id") == deploymentID(app) {
 			if vu := storedVolumeUsage(reports[0]); vu.Valid() {
-				detail.App.VolumeUsage = vu
+				detail.App.VolumeUsage = vu.ToApp()
 			}
 		}
 	}
@@ -516,7 +545,7 @@ func createApp(c *Ctx, in *dropapi.AppCreateInput, features runtimeFeatures) (an
 	if !slugPattern.MatchString(in.Slug) {
 		return nil, Invalid("slug", "The slug must be "+dropapi.SlugRule+".")
 	}
-	if slices.Contains(dropapi.ReservedSlugs, in.Slug) {
+	if isReservedSlug(in.Slug) {
 		return nil, Invalid("slug", "The slug "+in.Slug+" is reserved.")
 	}
 
@@ -895,4 +924,22 @@ func appRestore(c *Ctx, in *dropapi.AppRestoreInput) (any, error) {
 	c.planMetricsFilter(app)
 	c.Event(Event{App: app.Id, Detail: map[string]any{"slug": app.GetString("slug")}})
 	return dropapi.AppResult{App: c.appOut(app, nil)}, nil
+}
+
+// isReservedSlug checks the built-in ReservedSlugs plus any comma-separated
+// additions in DROP_RESERVED_SLUGS.
+func isReservedSlug(slug string) bool {
+	if slices.Contains(dropapi.ReservedSlugs, slug) {
+		return true
+	}
+	extra := strings.TrimSpace(os.Getenv("DROP_RESERVED_SLUGS"))
+	if extra == "" {
+		return false
+	}
+	for _, part := range strings.Split(extra, ",") {
+		if strings.EqualFold(strings.TrimSpace(part), slug) {
+			return true
+		}
+	}
+	return false
 }

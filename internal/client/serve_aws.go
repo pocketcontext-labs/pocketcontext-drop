@@ -3,7 +3,6 @@ package client
 import (
 	"context"
 	"log"
-	"os"
 	"path/filepath"
 	"strconv"
 	"time"
@@ -123,7 +122,7 @@ func serveServices(a *args, listenAddr string, getenv func(string) string) (drop
 	if err != nil {
 		return s, fail(2, "%v", err)
 	}
-	stores, err := openServeStores(a, listenAddr)
+	stores, err := openServeStores(a, listenAddr, getenv)
 	if err != nil {
 		return s, err
 	}
@@ -135,6 +134,7 @@ func serveServices(a *args, listenAddr string, getenv func(string) string) (drop
 	s.Keys = stores.Keys
 	s.KMSKeyID = getenv(awsx.EnvKMSKeyID)
 	if stores.Fake {
+		s.AllowSimulatedCredits = true
 		if s.KMSKeyID == "" {
 			s.KMSKeyID = awsx.FakeKeyID
 		}
@@ -197,7 +197,7 @@ func serveServices(a *args, listenAddr string, getenv func(string) string) (drop
 // secrets in a local directory for testing, and only with a loopback listen
 // address. Hosted mode without it uses AWS through the default credential
 // chain (docs/aws.md).
-func openServeStores(a *args, listenAddr string) (*awsx.Stores, error) {
+func openServeStores(a *args, listenAddr string, getenv func(string) string) (*awsx.Stores, error) {
 	if a.has("fake-aws") {
 		dir := a.flags["fake-aws"]
 		if dir == "" {
@@ -213,7 +213,7 @@ func openServeStores(a *args, listenAddr string) (*awsx.Stores, error) {
 		log.Printf("drop: using %s", stores.Description)
 		return stores, nil
 	}
-	cfg, err := awsx.ConfigFromEnv(os.Getenv)
+	cfg, err := awsx.ConfigFromEnv(getenv)
 	if err != nil {
 		return nil, fail(2, "%v", err)
 	}

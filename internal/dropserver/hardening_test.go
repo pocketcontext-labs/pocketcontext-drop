@@ -305,7 +305,7 @@ func TestSecretLeakScan(t *testing.T) {
 		t.Fatalf("report %d %v", status, out)
 	}
 	answers = append(answers, leakscan.Text("report answer", fmt.Sprint(out)))
-	for _, op := range []string{"status", "secret.list", "app.get", "release.list", "event.list"} {
+	for _, op := range []string{"app.status", "secret.list", "app.get", "release.list", "event.list"} {
 		keep(op, h.Op(a, op, map[string]any{"app": app}))
 	}
 	keep("node.list", h.Op(owner, "node.list", nil))

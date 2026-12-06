@@ -68,10 +68,16 @@ describe("routes", () => {
     const signin = "#/signin?next=" + encodeURIComponent("/oauth/authorize?a=1");
     expect(loginReturnHash(signin)).toBe(signin);
     expect(loginReturnHash("#/connect")).toBe("#/connect");
+    expect(loginReturnHash("#/custom/new")).toBe("#/custom/new");
+    expect(loginReturnHash("#/admin/releases")).toBe("#/admin/releases");
     expect(loginReturnHash("#/apps")).toBeNull();
     rememberLoginReturn(signin);
     expect(takeLoginReturn()).toBe(signin);
     expect(takeLoginReturn()).toBeNull();
+    rememberLoginReturn("#/admin/releases");
+    expect(takeLoginReturn()).toBe("#/admin/releases");
+    rememberLoginReturn("#/custom/new");
+    expect(takeLoginReturn()).toBe("#/custom/new");
     localStorage.setItem("drop.reader.login_return", JSON.stringify({ hash: "#/elsewhere", expires: Date.now() + 1000 }));
     expect(takeLoginReturn()).toBeNull();
   });

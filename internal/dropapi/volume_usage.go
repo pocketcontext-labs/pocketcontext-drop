@@ -6,11 +6,31 @@ import (
 	"github.com/pocketcontext-labs/pocketcontext-drop/internal/appspec"
 )
 
-// VolumeUsage is NibRunner's last reading of the guest data filesystem.
+// VolumeUsage is NibRunner's last reading of the guest data filesystem (agent wire format).
 type VolumeUsage struct {
 	TotalBytes int64  `json:"totalBytes"`
 	UsedBytes  *int64 `json:"usedBytes"`
 	MeasuredAt string `json:"measuredAt"`
+}
+
+// AppVolumeUsage is the snake_case account-API representation of VolumeUsage.
+type AppVolumeUsage struct {
+	TotalBytes int64  `json:"total_bytes"`
+	UsedBytes  *int64 `json:"used_bytes"`
+	MeasuredAt string `json:"measured_at"`
+}
+
+// ToApp converts an agent VolumeUsage reading into the snake_case account-API shape.
+func (u *VolumeUsage) ToApp() *AppVolumeUsage {
+	if u == nil {
+		return nil
+	}
+	var used *int64
+	if u.UsedBytes != nil {
+		v := *u.UsedBytes
+		used = &v
+	}
+	return &AppVolumeUsage{TotalBytes: u.TotalBytes, UsedBytes: used, MeasuredAt: u.MeasuredAt}
 }
 
 func (u *VolumeUsage) Valid() bool {

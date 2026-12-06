@@ -246,6 +246,7 @@ func runHostServices(ctx context.Context, c HostServicesConfig, signer *workload
 	region := c.STSRegion
 	creds := &stsSessions{signer: signer, region: region, endpoint: c.STSEndpoint, client: client, now: time.Now}
 	srv.Proxy = &hostservices.Proxy{Upstream: hostservices.Upstream{Endpoint: c.S3Endpoint, Client: client}, Creds: creds, Usage: usage, Logf: logf}
+	registry.OnReload = srv.Proxy.PruneApps
 	flushed := make(chan struct{})
 	go func() {
 		defer close(flushed)
@@ -413,7 +414,8 @@ func (a *Agent) fence(apps []dropapi.AppReport, rep *nibReported) {
 	for _, in := range a.intents {
 		if in.Handoff <= 0 || !in.Stopped || in.AgentPhase != "" || !vms.down(in.AppID) ||
 			slices.ContainsFunc(entries, func(e hostservices.AppEntry) bool { return e.AppID == in.AppID }) ||
-			(a.scheduler != nil && a.scheduler.ActiveForApp(in.AppID) > 0) {
+			(a.scheduler != nil && a.scheduler.ActiveForApp(in.AppID) > 0) ||
+			a.jobs.ActiveForApp(in.AppID) > 0 {
 			continue
 		}
 		for i := range apps {

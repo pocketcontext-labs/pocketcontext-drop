@@ -306,7 +306,7 @@ def hosted_scenario(binary, root):
             check(status == 403, 'a node token cannot call operations')
             status, _ = agent.request('GET', '/api/collections/apps/records')
             status_users, _ = agent.request('GET', '/api/collections/users/records')
-            check(status == 200 and status_users == 404, 'a node token reads no app record and no account')
+            check(status == 404 and status_users == 404, 'a node token reads no app record and no account')
             check(agent.request('GET', '/api/drop/agent/desired', token='')[0] == 401, 'the agent routes need a node token')
             agent.subscribe()
             empty = agent.pull()
@@ -410,12 +410,12 @@ def nodes_scenario(owner, user, port, hosted, app, release_id, agent, password, 
           f"the app's deployment and hostname: {entry['deploymentId']}")
     check(SECRET_SENTINEL not in json.dumps(desired) and agent.resolve(entry) == {'API_KEY': SECRET_SENTINEL},
           'the document names the secret version only; the agent resolves the value from the store')
-    check(user.op('status', app=slug)['phase'] == 'pending', 'the app is pending until the node reports')
+    check(user.op('app.status', app=slug)['phase'] == 'pending', 'the app is pending until the node reports')
     status, result = agent.report(agent.report_body(desired, extra_apps=[
         {'appId': 'd-' + 'z' * 15, 'deploymentId': '', 'phase': 'running', 'message': '', 'restartCount': 0, 'lastExitCode': None, 'convergedAt': ''}]))
     check(status == 200 and result['accepted'] == 1 and result['ignored'] == ['d-' + 'z' * 15] and result['desiredSeq'] == seq,
           f'the report is taken for the placed app only: {result}')
-    shown = user.op('status', app=slug)
+    shown = user.op('app.status', app=slug)
     check(shown['phase'] == 'running', f'status shows the reported phase: {shown}')
     wrong = agent.report_body(desired)
     wrong['hostId'] = 'another-host'

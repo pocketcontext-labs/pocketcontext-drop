@@ -7,6 +7,8 @@ import (
 
 	"ganigeorgiev.com/pocketbase/pocketbase/core"
 	"golang.org/x/time/rate"
+
+	"github.com/pocketcontext-labs/pocketcontext-drop/internal/dropapi"
 )
 
 // Heartbeats. An agent reports every 30 seconds (reports.go). Writing each
@@ -38,10 +40,13 @@ type agentState struct {
 }
 
 // beat is one node's last report: when it arrived, when the node's fields
-// were last written and what they were.
+// were last written and what they were, and the last persisted memory sample.
 type beat struct {
 	seen, persisted time.Time
 	fingerprint     string
+	memPersisted    time.Time
+	lastMem         dropapi.GuestMemory
+	hasMem          bool
 }
 
 const agentStateKey = "dropAgentState"
@@ -94,12 +99,49 @@ func (s *agentState) persisted(node, fingerprint string, now time.Time) {
 	}
 }
 
+// shouldPersistMemory reports whether a guest-memory sample is worth writing
+// to SQLite (first sample, 5m elapsed, VM count changed, or >=32 MiB shift).
+func (s *agentState) shouldPersistMemory(node string, m dropapi.GuestMemory, now time.Time) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	b := s.beats[node]
+	if b == nil || !b.hasMem {
+		return true
+	}
+	if now.Sub(b.memPersisted) >= HeartbeatPersistEvery {
+		return true
+	}
+	if m.RunningVMs != b.lastMem.RunningVMs {
+		return true
+	}
+	diff := func(a, b int) int {
+		if a > b {
+			return a - b
+		}
+		return b - a
+	}
+	return diff(m.UsedMiB, b.lastMem.UsedMiB) >= 32 || diff(m.CommittedMiB, b.lastMem.CommittedMiB) >= 32
+}
+
+// memoryPersisted records the guest-memory sample just written for node.
+func (s *agentState) memoryPersisted(node string, m dropapi.GuestMemory, now time.Time) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	b := s.beats[node]
+	if b == nil {
+		b = &beat{}
+		s.beats[node] = b
+	}
+	b.memPersisted, b.lastMem, b.hasMem = now, m, true
+}
+
 // forget drops a node's in-memory heartbeat, so its next report is written
 // (after its password or state changed).
 func (s *agentState) forget(node string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	delete(s.beats, node)
+	delete(s.routes, node)
 }
 
 // lastSeen is when node last reported: in memory, else its stored
@@ -127,13 +169,21 @@ func (s *agentState) allowRoute(node string) bool {
 	return l.AllowN(s.now(), 1)
 }
 
-// clientLimiter is a token bucket per client address; idle addresses are
-// forgotten after ten minutes.
+// clientLimiter is a hard-bounded token bucket per client address; idle
+// addresses are swept at most once a minute and capped at maxLimiterClients
+// so an IP spray cannot grow memory without bound or trigger O(N^2) scans.
+const (
+	maxLimiterClients = 8192
+	limiterIdleTTL    = 10 * time.Minute
+	limiterSweepEvery = time.Minute
+)
+
 type clientLimiter struct {
-	mu      sync.Mutex
-	every   rate.Limit
-	burst   int
-	clients map[string]*uploadClient
+	mu        sync.Mutex
+	every     rate.Limit
+	burst     int
+	lastSweep time.Time
+	clients   map[string]*uploadClient
 }
 
 func newClientLimiter(every rate.Limit, burst int) *clientLimiter {
@@ -147,18 +197,32 @@ func (l *clientLimiter) allow(remoteAddr string, now time.Time) bool {
 	}
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	if len(l.clients) > 4096 {
-		for k, c := range l.clients {
-			if now.Sub(c.seen) > 10*time.Minute {
+	if c, ok := l.clients[host]; ok {
+		c.seen = now
+		return c.limiter.AllowN(now, 1)
+	}
+	if len(l.clients) >= maxLimiterClients {
+		if now.Sub(l.lastSweep) >= limiterSweepEvery {
+			l.lastSweep = now
+			for k, c := range l.clients {
+				if now.Sub(c.seen) > limiterIdleTTL {
+					delete(l.clients, k)
+				}
+			}
+		}
+		if len(l.clients) >= maxLimiterClients {
+			// Evict up to 64 arbitrary entries in O(1) work to stay strictly bounded.
+			removed := 0
+			for k := range l.clients {
 				delete(l.clients, k)
+				removed++
+				if removed >= 64 {
+					break
+				}
 			}
 		}
 	}
-	c := l.clients[host]
-	if c == nil {
-		c = &uploadClient{limiter: rate.NewLimiter(l.every, l.burst)}
-		l.clients[host] = c
-	}
-	c.seen = now
+	c := &uploadClient{limiter: rate.NewLimiter(l.every, l.burst), seen: now}
+	l.clients[host] = c
 	return c.limiter.AllowN(now, 1)
 }

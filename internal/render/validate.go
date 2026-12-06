@@ -263,7 +263,7 @@ func validateApp(app App, lim Limits) *AppError {
 }
 
 var crewBucket = regexp.MustCompile(`^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$`)
-var crewRegion = regexp.MustCompile(`^[a-z]{2}(-[a-z0-9]+)+-[0-9]+$`)
+var crewRegion = appspec.AWSRegionPattern
 
 func checkEnvEntry(app App, field, name, value string) *AppError {
 	fail := func(msg string) *AppError {

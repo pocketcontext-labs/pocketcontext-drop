@@ -80,7 +80,15 @@ func NewCloudflareToken(zoneID, token string) (*Cloudflare, error) {
 	if !ValidToken(token) {
 		return nil, fmt.Errorf("a Cloudflare API token is one printable word of at most 1024 characters")
 	}
-	return &Cloudflare{ZoneID: zoneID, token: token, Client: &http.Client{Timeout: 30 * time.Second}}, nil
+	return &Cloudflare{
+		ZoneID: zoneID,
+		token:  token,
+		Client: &http.Client{
+			Timeout:       30 * time.Second,
+			Transport:     &http.Transport{Proxy: nil, TLSHandshakeTimeout: 10 * time.Second},
+			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+		},
+	}, nil
 }
 
 // ValidToken reports whether token can be a Cloudflare API token: 1-1024
@@ -154,9 +162,10 @@ func (c *Cloudflare) call(ctx context.Context, method, path string, body any) (*
 }
 
 func (c *Cloudflare) list(ctx context.Context, query url.Values) ([]cfRecord, error) {
+	const maxCloudflarePages = 100
 	var all []cfRecord
 	query.Set("per_page", "1000")
-	for page := 1; ; page++ {
+	for page := 1; page <= maxCloudflarePages; page++ {
 		query.Set("page", fmt.Sprint(page))
 		out, err := c.call(ctx, http.MethodGet, "/dns_records?"+query.Encode(), nil)
 		if err != nil {
@@ -171,6 +180,7 @@ func (c *Cloudflare) list(ctx context.Context, query url.Values) ([]cfRecord, er
 			return all, nil
 		}
 	}
+	return nil, fmt.Errorf("cloudflare list: exceeded maximum page limit (%d)", maxCloudflarePages)
 }
 
 func (c *Cloudflare) Managed(ctx context.Context) ([]Record, error) {
@@ -193,7 +203,7 @@ func (c *Cloudflare) Taken(ctx context.Context, name string) (bool, error) {
 		return false, err
 	}
 	for _, r := range records {
-		if r.Name == name && !(r.Type == "CNAME" && r.Comment == Managed) {
+		if strings.EqualFold(r.Name, name) && !(r.Type == "CNAME" && r.Comment == Managed) {
 			return true, nil
 		}
 	}

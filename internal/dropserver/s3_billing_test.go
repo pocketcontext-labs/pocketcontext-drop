@@ -148,7 +148,7 @@ func TestS3DailyBillingWithEgressAndInventory(t *testing.T) {
 	}
 
 	// Verify ledger balance reflects exact total and pre-cutover day was never billed.
-	got := h.MustOp(tokA, "credits.get", map[string]any{})
+	got := h.MustOp(tokA, "billing.get", map[string]any{})
 	state := got["state"].(map[string]any)
 	if int64(num(state["balance"])) != -wantDay1Total {
 		t.Fatalf("balance = %v, want %d", state["balance"], -wantDay1Total)
@@ -189,7 +189,7 @@ func TestBlockedAccountContinuesS3BillingAndRequiresPositiveToUnblock(t *testing
 	}
 
 	// Exhaust account A to the -500 credit floor -> blocked and app paused.
-	if r := h.Op(owner, "credits.adjust", map[string]any{"account": userA.Id, "target_microcredits": -500_000_000}, "hit-floor"); r.Status != 200 {
+	if r := h.Op(owner, "billing.adjust", map[string]any{"account": userA.Id, "target_microcredits": -500_000_000}, "hit-floor"); r.Status != 200 {
 		t.Fatalf("exhaust account: %d %+v", r.Status, r)
 	}
 	if appRecord(t, h, appA).GetString("desired_state") != "stopped" {
@@ -206,7 +206,7 @@ func TestBlockedAccountContinuesS3BillingAndRequiresPositiveToUnblock(t *testing
 		t.Fatalf("expected blocked account S3 storage to keep billing, got %+v", res)
 	}
 
-	got := h.MustOp(tokA, "credits.get", map[string]any{})
+	got := h.MustOp(tokA, "billing.get", map[string]any{})
 	state := got["state"].(map[string]any)
 	balAfterS3 := int64(num(state["balance"]))
 	if balAfterS3 >= -500_000_000 || state["blocked"] != true || num(state["available"]) != 0 {
@@ -214,10 +214,10 @@ func TestBlockedAccountContinuesS3BillingAndRequiresPositiveToUnblock(t *testing
 	}
 
 	// Buying 1 pack (+500 credits) leaves balance negative (< 0) -> MUST STAY BLOCKED!
-	if r := h.Op(tokA, "credits.buy", map[string]any{}, "buy-1"); r.Status != 200 {
+	if r := h.Op(tokA, "billing.buy", map[string]any{}, "buy-1"); r.Status != 200 {
 		t.Fatalf("buy 1: %d %+v", r.Status, r)
 	}
-	got = h.MustOp(tokA, "credits.get", map[string]any{})
+	got = h.MustOp(tokA, "billing.get", map[string]any{})
 	state = got["state"].(map[string]any)
 	if int64(num(state["balance"])) >= 0 || state["blocked"] != true || num(state["available"]) != 0 {
 		t.Fatalf("account still negative must remain blocked: %+v", state)
@@ -229,7 +229,7 @@ func TestBlockedAccountContinuesS3BillingAndRequiresPositiveToUnblock(t *testing
 
 	// Admin credits.accounts sorting puts blocked / lowest balance / highest S3 spend first.
 	for _, sortKey := range []string{"balance_asc", "blocked", "s3_30d"} {
-		list := h.MustOp(owner, "credits.accounts", map[string]any{"sort": sortKey})
+		list := h.MustOp(owner, "billing.accounts", map[string]any{"sort": sortKey})
 		accs := list["accounts"].([]any)
 		if len(accs) < 2 {
 			t.Fatalf("expected >= 2 accounts for sort %s", sortKey)
@@ -241,10 +241,10 @@ func TestBlockedAccountContinuesS3BillingAndRequiresPositiveToUnblock(t *testing
 	}
 
 	// Buying a second pack (+500 credits) brings balance strictly > 0 -> UNBLOCKS and resumes app!
-	if r := h.Op(tokA, "credits.buy", map[string]any{}, "buy-2"); r.Status != 200 {
+	if r := h.Op(tokA, "billing.buy", map[string]any{}, "buy-2"); r.Status != 200 {
 		t.Fatalf("buy 2: %d %+v", r.Status, r)
 	}
-	got = h.MustOp(tokA, "credits.get", map[string]any{})
+	got = h.MustOp(tokA, "billing.get", map[string]any{})
 	state = got["state"].(map[string]any)
 	if int64(num(state["balance"])) <= 0 || state["blocked"] == true || int64(num(state["available"])) <= 500_000_000 {
 		t.Fatalf("expected unblocked positive state, got %+v", state)
@@ -287,7 +287,7 @@ func TestLiveS3InRAMEstimatorThrottleAndReset(t *testing.T) {
 
 	// First report publishes immediately in RAM (1 GiB egress).
 	sendUsage(1, 10, 5, 0, usage.GB)
-	got := h.MustOp(tokA, "credits.get", map[string]any{})
+	got := h.MustOp(tokA, "billing.get", map[string]any{})
 	firstEst := int64(num(got["state"].(map[string]any)["live_s3_today"]))
 	if firstEst <= 0 {
 		t.Fatalf("expected non-zero live S3 estimate, got %+v", got["state"])
@@ -300,7 +300,7 @@ func TestLiveS3InRAMEstimatorThrottleAndReset(t *testing.T) {
 	if w := writes.take(); w["node_reports"] != 0 {
 		t.Fatalf("expected zero SQLite writes during throttle window, got %v", w)
 	}
-	got2 := h.MustOp(tokA, "credits.get", map[string]any{})
+	got2 := h.MustOp(tokA, "billing.get", map[string]any{})
 	if secondEst := int64(num(got2["state"].(map[string]any)["live_s3_today"])); secondEst != firstEst {
 		t.Fatalf("expected throttled estimate %d, got %d", firstEst, secondEst)
 	}
@@ -308,7 +308,7 @@ func TestLiveS3InRAMEstimatorThrottleAndReset(t *testing.T) {
 	// 15 minutes later: published snapshot refreshes to include the 3 GiB egress.
 	advance(15 * time.Minute)
 	sendUsage(3, 25, 10, 0, 3*usage.GB)
-	got3 := h.MustOp(tokA, "credits.get", map[string]any{})
+	got3 := h.MustOp(tokA, "billing.get", map[string]any{})
 	refreshedEst := int64(num(got3["state"].(map[string]any)["live_s3_today"]))
 	if refreshedEst <= firstEst*2 {
 		t.Fatalf("expected refreshed estimate > 2x first (%d), got %d", firstEst, refreshedEst)
@@ -323,7 +323,7 @@ func TestLiveS3InRAMEstimatorThrottleAndReset(t *testing.T) {
 
 	// Next UTC day resets today's live estimate cleanly.
 	advance(24 * time.Hour)
-	gotNext := h.MustOp(tokA, "credits.get", map[string]any{})
+	gotNext := h.MustOp(tokA, "billing.get", map[string]any{})
 	if gotNext["state"].(map[string]any)["live_s3_today"] != nil && num(gotNext["state"].(map[string]any)["live_s3_today"]) != 0 {
 		t.Fatalf("expected next UTC day live estimate reset to 0, got %+v", gotNext["state"])
 	}

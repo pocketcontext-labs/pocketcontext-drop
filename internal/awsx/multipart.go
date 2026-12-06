@@ -185,11 +185,13 @@ func (s *S3BlobStore) AbortMultipart(ctx context.Context, key, uploadID string) 
 	return nil
 }
 
+const maxGetRangeBytes = 16 << 20
+
 func (s *S3BlobStore) GetRange(ctx context.Context, key string, offset, length int64) ([]byte, error) {
 	if err := ValidateKey(key); err != nil {
 		return nil, err
 	}
-	if offset < 0 || length <= 0 {
+	if offset < 0 || length <= 0 || length > maxGetRangeBytes {
 		return nil, fmt.Errorf("%w: invalid range %d+%d", ErrInvalid, offset, length)
 	}
 	rng := fmt.Sprintf("bytes=%d-%d", offset, offset+length-1)

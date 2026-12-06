@@ -250,7 +250,7 @@ func TestPrivateTieredCreditBillingUnits(t *testing.T) {
 	checkUnits(id6, 6)
 
 	// Verify credits.get reports state.active_rate = 3 + 6 = 9 and per-app tier_rate.
-	credits := h.MustOp(dev, "credits.get", nil)
+	credits := h.MustOp(dev, "billing.get", nil)
 	state := credits["state"].(map[string]any)
 	if got := int(num(state["active_rate"])); got != 9 {
 		t.Fatalf("expected active_rate=9, got %d (%v)", got, credits)

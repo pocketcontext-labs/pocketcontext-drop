@@ -8,7 +8,6 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
-	"net"
 	"net/http"
 	"os"
 	"strconv"
@@ -57,12 +56,13 @@ const (
 )
 
 type uploader struct {
-	mu       sync.Mutex
-	clients  map[string]*uploadClient
-	inFlight map[string]bool      // token hashes being uploaded
-	chunked  map[string]time.Time // active chunked backup import token hashes -> expiry
-	slots    chan struct{}
-	now      func() time.Time
+	mu           sync.Mutex
+	limiter      *clientLimiter
+	chunkLimiter *clientLimiter
+	inFlight     map[string]bool      // token hashes being uploaded
+	chunked      map[string]time.Time // active chunked backup import token hashes -> expiry
+	slots        chan struct{}
+	now          func() time.Time
 }
 
 type uploadClient struct {
@@ -71,34 +71,20 @@ type uploadClient struct {
 }
 
 func newUploader() *uploader {
-	return &uploader{clients: map[string]*uploadClient{}, inFlight: map[string]bool{},
-		chunked: map[string]time.Time{}, slots: make(chan struct{}, maxConcurrentUploads), now: time.Now}
+	return &uploader{
+		limiter:      newClientLimiter(rate.Every(10*time.Second), 6),
+		chunkLimiter: newClientLimiter(rate.Limit(10), 30),
+		inFlight:     map[string]bool{},
+		chunked:      map[string]time.Time{},
+		slots:        make(chan struct{}, maxConcurrentUploads),
+		now:          time.Now,
+	}
 }
 
 // allow spends one attempt of a client address: 6 at once, then one every
-// 10 seconds. Idle addresses are forgotten after 10 minutes.
+// 10 seconds, backed by the bounded clientLimiter.
 func (u *uploader) allow(remoteAddr string) bool {
-	host, _, err := net.SplitHostPort(remoteAddr)
-	if err != nil {
-		host = remoteAddr
-	}
-	u.mu.Lock()
-	defer u.mu.Unlock()
-	now := u.now()
-	if len(u.clients) > 4096 {
-		for k, c := range u.clients {
-			if now.Sub(c.seen) > 10*time.Minute {
-				delete(u.clients, k)
-			}
-		}
-	}
-	c := u.clients[host]
-	if c == nil {
-		c = &uploadClient{limiter: rate.NewLimiter(rate.Every(10*time.Second), 6)}
-		u.clients[host] = c
-	}
-	c.seen = now
-	return c.limiter.AllowN(now, 1)
+	return u.limiter.allow(remoteAddr, u.now())
 }
 
 func (u *uploader) claim(hash string) bool {
@@ -213,9 +199,15 @@ func (u *uploader) serve(re *core.RequestEvent) error {
 	}
 	hash := tokenHash(token)
 	// Continuation chunks of an already-accepted chunked backup import token
-	// do not burn the per-address rate limit; chunk 0 and all unknown tokens do.
-	isChunkContinuation := re.Request.Header.Get("Content-Range") != "" && u.isChunked(hash)
-	if !isChunkContinuation && !u.allow(re.Request.RemoteAddr) {
+	// use a higher-throughput bounded limiter (requiring a valid Content-Range)
+	// rather than bypassing rate limiting altogether.
+	_, _, _, validRange := parseContentRange(re.Request.Header.Get("Content-Range"))
+	isChunkContinuation := validRange && u.isChunked(hash)
+	if isChunkContinuation {
+		if !u.chunkLimiter.allow(re.Request.RemoteAddr, u.now()) {
+			return rateLimited(re, "Too many upload chunks from this address. Try again shortly.")
+		}
+	} else if !u.allow(re.Request.RemoteAddr) {
 		return rateLimited(re, "Too many uploads from this address. Try again shortly.")
 	}
 	link, err := usableLink(re.App, hash, u.now())

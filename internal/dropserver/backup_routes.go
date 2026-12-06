@@ -32,7 +32,7 @@ const authorizedBackupJobs = `SELECT j.id,j.kind,a.nib_app_id AS app_id,b.source
 	FROM drop_backup_jobs j JOIN drop_backups b ON b.id=j.backup_id
 	JOIN apps a ON a.id=j.target AND a.owner=b.owner
 	JOIN placements p ON p.app=a.id AND p.node=j.node JOIN users u ON u.id=a.owner
-	WHERE j.node={:node} AND j.state='pending' AND NOT a.deleting AND NOT a.archived AND NOT u.suspended
+	WHERE j.node={:node} AND j.state='pending' AND p.moving_to='' AND NOT a.deleting AND NOT a.archived AND NOT u.suspended
 	AND a.desired_state!='stopped' AND (j.kind='restore' OR j.instance_id=a.nib_app_id||'-dep-'||CAST(a.deployment_seq AS INTEGER))
 	AND NOT EXISTS(SELECT 1 FROM drop_credit_holds h WHERE h.app=a.id)
 	AND (j.kind='restore' OR EXISTS(SELECT 1 FROM drop_credit_accounts
@@ -43,9 +43,10 @@ const authorizedCronJobs = `SELECT j.id,a.nib_app_id AS app_id,j.instance_id,j.s
 	FROM drop_cron_jobs j JOIN drop_schedules s ON s.id=j.schedule_id
 	JOIN apps a ON a.id=j.app AND a.owner=j.owner
 	JOIN placements p ON p.app=a.id AND p.node=j.node JOIN users u ON u.id=a.owner
-	WHERE j.node={:node} AND j.state='pending' AND NOT a.deleting AND NOT a.archived AND NOT u.suspended
+	WHERE j.node={:node} AND j.state='pending' AND p.moving_to='' AND NOT a.deleting AND NOT a.archived AND NOT u.suspended
 	AND a.desired_state!='stopped' AND j.instance_id=a.nib_app_id||'-dep-'||CAST(a.deployment_seq AS INTEGER)
-	AND NOT EXISTS(SELECT 1 FROM drop_credit_holds h WHERE h.app=a.id)`
+	AND NOT EXISTS(SELECT 1 FROM drop_credit_holds h WHERE h.app=a.id)
+	AND NOT EXISTS(SELECT 1 FROM drop_credit_accounts ca WHERE ca.owner=a.owner AND ca.blocked!=0)`
 
 func registerBackupRoutes(e *core.ServeEvent) {
 	// Unified agent jobs endpoint (cron + presigned backup_capture + presigned backup_restore).
@@ -179,11 +180,11 @@ func issueJobUploadURL(re *core.RequestEvent) error {
 	}
 	store := servicesOf(re.App).Backups
 	if store == nil {
-		return writeError(re, Conflict("backups_unavailable", "Backup storage is unavailable."))
+		return writeError(re, ServiceUnavailable("backups_unavailable", "Backup storage is unavailable."))
 	}
 	presigner, ok := store.(awsx.BackupPresigner)
 	if !ok {
-		return writeError(re, Conflict("presign_unavailable", "Direct backup uploads are unavailable."))
+		return writeError(re, ServiceUnavailable("presign_unavailable", "Direct backup uploads are unavailable."))
 	}
 	var in dropapi.AgentJobUploadURLInput
 	b, err := io.ReadAll(io.LimitReader(re.Request.Body, 4097))
@@ -214,11 +215,11 @@ func issueJobDownloadURL(re *core.RequestEvent) error {
 	}
 	store := servicesOf(re.App).Backups
 	if store == nil {
-		return writeError(re, Conflict("backups_unavailable", "Backup storage is unavailable."))
+		return writeError(re, ServiceUnavailable("backups_unavailable", "Backup storage is unavailable."))
 	}
 	presigner, ok := store.(awsx.BackupPresigner)
 	if !ok {
-		return writeError(re, Conflict("presign_unavailable", "Direct backup downloads are unavailable."))
+		return writeError(re, ServiceUnavailable("presign_unavailable", "Direct backup downloads are unavailable."))
 	}
 	signed, err := presigner.PresignBackupGet(re.Request.Context(), backupKey(owner, job.BackupID), "", presignAgentTTL)
 	if err != nil {
@@ -299,7 +300,7 @@ func finishAgentJob(re *core.RequestEvent) error {
 	if job.Kind == "capture" && in.Success {
 		store := servicesOf(re.App).Backups
 		if store == nil {
-			return writeError(re, Conflict("backups_unavailable", "Backup storage is unavailable."))
+			return writeError(re, ServiceUnavailable("backups_unavailable", "Backup storage is unavailable."))
 		}
 		maxBytes := job.MaxBytes
 		if maxBytes <= 0 || maxBytes > dropapi.MaxBackupBytes {
@@ -395,7 +396,7 @@ func backupKey(owner, id string) string { return "backups/" + owner + "/" + id }
 func sendOwnerBackup(re *core.RequestEvent, owner, id string, size int64) error {
 	store := servicesOf(re.App).Backups
 	if store == nil {
-		return writeError(re, Conflict("backups_unavailable", "Backup storage is unavailable."))
+		return writeError(re, ServiceUnavailable("backups_unavailable", "Backup storage is unavailable."))
 	}
 	filename := "backup-" + id + ".zip"
 	if presigner, ok := store.(awsx.BackupPresigner); ok {
@@ -419,7 +420,7 @@ func sendOwnerBackup(re *core.RequestEvent, owner, id string, size int64) error 
 func sendBackupStream(re *core.RequestEvent, owner, id string, size int64) error {
 	store := servicesOf(re.App).Backups
 	if store == nil {
-		return writeError(re, Conflict("backups_unavailable", "Backup storage is unavailable."))
+		return writeError(re, ServiceUnavailable("backups_unavailable", "Backup storage is unavailable."))
 	}
 	reader, info, err := awsx.OpenBackup(re.Request.Context(), store, backupKey(owner, id))
 	if err != nil {
@@ -449,7 +450,7 @@ func receiveBackup(re *core.RequestEvent) error {
 	}
 	store := servicesOf(re.App).Backups
 	if store == nil {
-		return writeError(re, Conflict("backups_unavailable", "Backup storage is unavailable."))
+		return writeError(re, ServiceUnavailable("backups_unavailable", "Backup storage is unavailable."))
 	}
 	f, err := os.CreateTemp("", "drop-backup-*")
 	if err != nil {

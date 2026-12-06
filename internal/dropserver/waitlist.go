@@ -16,6 +16,8 @@ import (
 	"ganigeorgiev.com/pocketbase/pocketbase/apis"
 	"ganigeorgiev.com/pocketbase/pocketbase/core"
 	"golang.org/x/time/rate"
+
+	"github.com/pocketcontext-labs/pocketcontext-drop/internal/dropapi"
 )
 
 const waitTerms = "2026-11-26-waitlist"
@@ -168,7 +170,7 @@ func loginAccess(app core.App, email string) (map[string]bool, error) {
 
 func waitRequest(app core.App, in waitPublic) error {
 	if in.Terms != waitTerms {
-		return Conflict("terms_required", "Read and accept the current Beta terms.")
+		return &dropapi.Error{Status: http.StatusPreconditionRequired, Code: "terms_required", Message: "Read and accept the current terms."}
 	}
 	email, err := canonicalEmail(in.Email)
 	if err != nil {
@@ -233,7 +235,7 @@ func waitVerify(app core.App, in waitPublic) (error, error) {
 		return invalid, nil
 	}
 	if row.Terms != waitTerms {
-		return Conflict("terms_required", "Read and accept the current Beta terms."), nil
+		return &dropapi.Error{Status: http.StatusPreconditionRequired, Code: "terms_required", Message: "Read and accept the current terms."}, nil
 	}
 	code, err := waitProof(app, "code", row.ID, row.Requested)
 	if err != nil {

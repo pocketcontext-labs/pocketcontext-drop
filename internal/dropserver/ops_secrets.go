@@ -33,6 +33,7 @@ import (
 func init() {
 	register("secret.list", secretList)
 	register("secret.set", secretSet)
+	registerPre("secret.set", secretSetPre)
 	register("secret.delete", secretDelete)
 }
 
@@ -115,41 +116,56 @@ func secretList(c *Ctx, in *dropapi.SecretListInput) (any, error) {
 	return dropapi.SecretList{Secrets: secrets}, nil
 }
 
-func secretSet(c *Ctx, in *dropapi.SecretSetInput) (any, error) {
+type preparedSecretPut struct {
+	appID     string
+	parameter string
+	version   int64
+}
+
+func validateSecretSetInput(c *Ctx, in *dropapi.SecretSetInput) (*core.Record, *core.Record, error) {
 	app, err := c.writableApp(in.App)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	if app.GetString("beta_digest") != "" || app.GetString("official_product") != "" {
-		return nil, Forbidden("Drop manages the environment for this Beta deployment.")
+		return nil, nil, Forbidden("Drop manages the environment for this catalog deployment.")
 	}
 	if in.Name == guestIdentityEnvName {
-		return nil, Invalid("name", "name: "+guestIdentityEnvName+" is managed by Drop.")
+		return nil, nil, Invalid("name", "name: "+guestIdentityEnvName+" is managed by Drop.")
 	}
 	if reason := appspec.CheckAppEnvName(in.Name, app.GetString("crew_enrollment") != ""); reason != "" {
-		return nil, Invalid("name", "name: "+reason+".")
+		return nil, nil, Invalid("name", "name: "+reason+".")
 	}
 	if in.Value == "" || len(in.Value) > dropapi.MaxSecretBytes {
-		return nil, Invalid("value", fmt.Sprintf("A secret value is 1-%d bytes.", dropapi.MaxSecretBytes))
+		return nil, nil, Invalid("value", fmt.Sprintf("A secret value is 1-%d bytes.", dropapi.MaxSecretBytes))
 	}
 	if reason := appspec.CheckEnvValue(in.Name, in.Value); reason != "" {
-		return nil, Invalid("value", reason+".")
+		return nil, nil, Invalid("value", reason+".")
 	}
 	if _, plain := appEnv(app)[in.Name]; plain {
-		return nil, Invalid("name", in.Name+" is a plain environment variable of this app; unset it first.")
+		return nil, nil, Invalid("name", in.Name+" is a plain environment variable of this app; unset it first.")
 	}
 	existing, err := findSecret(c.App, app, in.Name)
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
-		return nil, err
+		return nil, nil, err
 	}
 	if existing == nil {
 		names, err := secretNames(c.App, app)
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		if len(appEnv(app))+len(names)+1 > appspec.MaxEnvEntries {
-			return nil, Invalid("name", fmt.Sprintf("An app has at most %d environment variables and secrets together.", appspec.MaxEnvEntries))
+			return nil, nil, Invalid("name", fmt.Sprintf("An app has at most %d environment variables and secrets together.", appspec.MaxEnvEntries))
 		}
+	}
+	return app, existing, nil
+}
+
+// secretSetPre performs the SSM PutParameter call outside SQLite's write lock.
+func secretSetPre(c *Ctx, in *dropapi.SecretSetInput) (any, error) {
+	app, _, err := validateSecretSetInput(c, in)
+	if err != nil {
+		return nil, err
 	}
 	services := servicesOf(c.App)
 	if services.Secrets == nil {
@@ -161,26 +177,38 @@ func secretSet(c *Ctx, in *dropapi.SecretSetInput) (any, error) {
 	}
 	ctx, cancel := c.storeContext()
 	defer cancel()
-	// With a durability barrier, a pending deletion may not be in the replica
-	// yet, and this transaction cannot wait for it: leave the delete to
-	// runSecretCleanup, which waits first, and let the caller retry.
-	if services.Replica != nil {
-		if pending, err := secretDeletionPending(c.App, parameter); err != nil || pending {
-			if err != nil {
-				return nil, err
-			}
+	if pending, err := secretDeletionPending(c.App, parameter); err != nil {
+		return nil, err
+	} else if pending {
+		if services.Replica != nil {
 			return nil, replicaUnavailable()
 		}
-	}
-	// Serialize recreation with a previous deletion. Only the transaction that
-	// removes the durable cleanup entry may write a new version at this path.
-	if err := clearSecretDeletion(ctx, c.App, parameter); err != nil {
-		return nil, c.secretStoreFailed("cleanup")
+		if err := c.App.RunInTransaction(func(tx core.App) error { return clearSecretDeletion(ctx, tx, parameter) }); err != nil {
+			return nil, c.secretStoreFailed("cleanup")
+		}
 	}
 	version, err := services.Secrets.Put(ctx, parameter, in.Value)
 	if err != nil {
 		return nil, c.secretStoreFailed("put")
 	}
+	return &preparedSecretPut{appID: app.Id, parameter: parameter, version: version}, nil
+}
+
+func secretSet(c *Ctx, in *dropapi.SecretSetInput) (any, error) {
+	app, existing, err := validateSecretSetInput(c, in)
+	if err != nil {
+		return nil, err
+	}
+	prep, _ := c.pre.(*preparedSecretPut)
+	if prep == nil || prep.appID != app.Id {
+		return nil, c.secretStoreFailed("put")
+	}
+	if pending, err := secretDeletionPending(c.App, prep.parameter); err != nil {
+		return nil, err
+	} else if pending {
+		return nil, Conflict("secret_busy", "This secret is being deleted; retry setting it.")
+	}
+	version := prep.version
 	record := existing
 	if record == nil {
 		collection, err := c.App.FindCachedCollectionByNameOrId("app_secret_names")

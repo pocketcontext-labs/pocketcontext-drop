@@ -1,19 +1,21 @@
 package dropapi
 
 const (
-	// BillingCheckoutRoute creates a Polar hosted checkout session for the
-	// authenticated customer account.
-	BillingCheckoutRoute = "/api/billing/checkout"
 	// PolarWebhookRoute receives Standard Webhooks signed events from Polar.
-	PolarWebhookRoute = "/api/webhooks/polar"
+	PolarWebhookRoute = "/api/drop/webhooks/polar"
 )
+
+type BillingCheckoutInput struct {
+	Pack       string `json:"pack"`
+	SuccessURL string `json:"success_url,omitempty"`
+}
 
 type CreditViewInput struct {
 	Account      string `json:"account,omitempty"`
 	Before       int64  `json:"before,omitempty"`
 	Limit        int    `json:"limit,omitempty"`
 	Kind         string `json:"kind,omitempty"`
-	Query        string `json:"query,omitempty"`
+	Search       string `json:"search,omitempty"`
 	OrdersLimit  int    `json:"orders_limit,omitempty"`
 	OrdersOffset int    `json:"orders_offset,omitempty"`
 }
@@ -50,7 +52,7 @@ type MeCredits struct {
 type CreditAccountListInput struct {
 	Limit  int    `json:"limit,omitempty"`
 	Offset int    `json:"offset,omitempty"`
-	Query  string `json:"query,omitempty"`
+	Search string `json:"search,omitempty"`
 	Sort   string `json:"sort,omitempty"`
 	Status string `json:"status,omitempty"`
 }

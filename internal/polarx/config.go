@@ -4,6 +4,7 @@
 package polarx
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net"
@@ -12,11 +13,12 @@ import (
 )
 
 const (
-	EnvEnvironment   = "POLAR_ENVIRONMENT"
-	EnvAPIBaseURL    = "POLAR_API_BASE_URL"
-	EnvAccessToken   = "POLAR_ACCESS_TOKEN"
-	EnvWebhookSecret = "POLAR_WEBHOOK_SECRET"
-	EnvProductID5EUR = "POLAR_PRODUCT_ID_5EUR"
+	EnvEnvironment    = "POLAR_ENVIRONMENT"
+	EnvAPIBaseURL     = "POLAR_API_BASE_URL"
+	EnvAccessToken    = "POLAR_ACCESS_TOKEN"
+	EnvWebhookSecret  = "POLAR_WEBHOOK_SECRET"
+	EnvPacks          = "POLAR_PACKS"
+	EnvProductID5EUR  = "POLAR_PRODUCT_ID_5EUR"
 	EnvProductID15EUR = "POLAR_PRODUCT_ID_15EUR"
 	EnvProductID50EUR = "POLAR_PRODUCT_ID_50EUR"
 
@@ -45,6 +47,7 @@ type Config struct {
 	APIBaseURL     string
 	AccessToken    string
 	WebhookSecret  string
+	CustomPacks    []Pack
 	ProductID5EUR  string
 	ProductID15EUR string
 	ProductID50EUR string
@@ -63,8 +66,14 @@ func ConfigFromEnv(getenv func(string) string) (*Config, error) {
 		ProductID15EUR: strings.TrimSpace(getenv(EnvProductID15EUR)),
 		ProductID50EUR: strings.TrimSpace(getenv(EnvProductID50EUR)),
 	}
+	rawPacks := strings.TrimSpace(getenv(EnvPacks))
+	if rawPacks != "" {
+		if err := json.Unmarshal([]byte(rawPacks), &cfg.CustomPacks); err != nil {
+			return nil, fmt.Errorf("%s must be a JSON array of {pack, product_id, amount_cents}", EnvPacks)
+		}
+	}
 	if cfg.Environment == "" && cfg.APIBaseURL == "" && cfg.AccessToken == "" &&
-		cfg.WebhookSecret == "" && cfg.ProductID5EUR == "" && cfg.ProductID15EUR == "" && cfg.ProductID50EUR == "" {
+		cfg.WebhookSecret == "" && len(cfg.CustomPacks) == 0 && cfg.ProductID5EUR == "" && cfg.ProductID15EUR == "" && cfg.ProductID50EUR == "" {
 		return nil, nil
 	}
 	if err := cfg.Validate(); err != nil {
@@ -123,18 +132,31 @@ func (c *Config) Validate() error {
 	if !validToken(c.WebhookSecret) {
 		return fmt.Errorf("%s is required and must not contain whitespace or control characters", EnvWebhookSecret)
 	}
-	if !validToken(c.ProductID5EUR) {
-		return fmt.Errorf("%s is required when Polar billing is enabled", EnvProductID5EUR)
-	}
-	if c.ProductID15EUR != "" && !validToken(c.ProductID15EUR) {
-		return fmt.Errorf("%s must not contain whitespace or control characters", EnvProductID15EUR)
-	}
-	if c.ProductID50EUR != "" && !validToken(c.ProductID50EUR) {
-		return fmt.Errorf("%s must not contain whitespace or control characters", EnvProductID50EUR)
+	if len(c.CustomPacks) > 0 {
+		for _, p := range c.CustomPacks {
+			if p.Slug == "" || !validToken(p.Slug) || !validToken(p.ProductID) || p.AmountCents <= 0 {
+				return fmt.Errorf("%s entries need valid pack slug, product_id, and positive amount_cents", EnvPacks)
+			}
+		}
+	} else {
+		if !validToken(c.ProductID5EUR) {
+			return fmt.Errorf("%s is required when Polar billing is enabled", EnvProductID5EUR)
+		}
+		if c.ProductID15EUR != "" && !validToken(c.ProductID15EUR) {
+			return fmt.Errorf("%s must not contain whitespace or control characters", EnvProductID15EUR)
+		}
+		if c.ProductID50EUR != "" && !validToken(c.ProductID50EUR) {
+			return fmt.Errorf("%s must not contain whitespace or control characters", EnvProductID50EUR)
+		}
 	}
 
 	seen := map[string]string{}
+	seenSlug := map[string]bool{}
 	for _, p := range c.Packs() {
+		if seenSlug[p.Slug] {
+			return fmt.Errorf("duplicate Polar pack slug %q", p.Slug)
+		}
+		seenSlug[p.Slug] = true
 		if prev, dup := seen[p.ProductID]; dup {
 			return fmt.Errorf("duplicate Polar product ID between %s and %s packs", prev, p.Slug)
 		}
@@ -143,10 +165,13 @@ func (c *Config) Validate() error {
 	return nil
 }
 
-// Packs returns the configured credit packs in ascending order.
+// Packs returns the configured credit packs in configured/ascending order.
 func (c *Config) Packs() []Pack {
 	if c == nil {
 		return nil
+	}
+	if len(c.CustomPacks) > 0 {
+		return append([]Pack(nil), c.CustomPacks...)
 	}
 	packs := make([]Pack, 0, 3)
 	if c.ProductID5EUR != "" {

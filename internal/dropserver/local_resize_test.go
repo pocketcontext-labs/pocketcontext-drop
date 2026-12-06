@@ -224,7 +224,7 @@ func TestAutoScaleLocalDiskAt80PercentAndAppDetailMetrics(t *testing.T) {
 	}
 
 	// 5) Blocked account must NOT auto-scale even after cooldown passes.
-	if res := h.Op(admin, "credits.adjust", map[string]any{"account": userRec.Id, "target_microcredits": -500_000_000}, "block-autoscale"); res.Status != 200 {
+	if res := h.Op(admin, "billing.adjust", map[string]any{"account": userRec.Id, "target_microcredits": -500_000_000}, "block-autoscale"); res.Status != 200 {
 		t.Fatalf("block user: %d", res.Status)
 	}
 	now = now.Add(2 * time.Hour)

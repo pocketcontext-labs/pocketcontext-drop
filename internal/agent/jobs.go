@@ -11,6 +11,8 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/netip"
+	"net/url"
 	"os"
 	"regexp"
 	"strconv"
@@ -35,6 +37,7 @@ type jobPool struct {
 	mu           sync.Mutex
 	inFlight     map[string]struct{}
 	activeScheds map[string]struct{}
+	appCancels   map[string]map[string]context.CancelFunc // appID -> jobID -> cancel
 	cronSem      chan struct{}
 	backupSem    chan struct{}
 	wg           sync.WaitGroup
@@ -44,8 +47,148 @@ func (p *jobPool) ensureInit() {
 	if p.inFlight == nil {
 		p.inFlight = map[string]struct{}{}
 		p.activeScheds = map[string]struct{}{}
+		p.appCancels = map[string]map[string]context.CancelFunc{}
 		p.cronSem = make(chan struct{}, maxConcurrentCronJobs)
 		p.backupSem = make(chan struct{}, maxConcurrentBackupJobs)
+	}
+}
+
+// CancelApp cancels any in-flight backup or remote cron job for appID (called on handoff).
+func (p *jobPool) CancelApp(appID string) {
+	p.mu.Lock()
+	var cancels []context.CancelFunc
+	for _, fn := range p.appCancels[appID] {
+		cancels = append(cancels, fn)
+	}
+	p.mu.Unlock()
+	for _, fn := range cancels {
+		fn()
+	}
+}
+
+// ActiveForApp reports the number of in-flight backup or remote cron jobs for appID.
+func (p *jobPool) ActiveForApp(appID string) int {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return len(p.appCancels[appID])
+}
+
+func (p *jobPool) trackAppJob(parent context.Context, appID, jobID string) (context.Context, func()) {
+	jobCtx, cancel := context.WithCancel(parent)
+	p.mu.Lock()
+	p.ensureInit()
+	if p.appCancels[appID] == nil {
+		p.appCancels[appID] = map[string]context.CancelFunc{}
+	}
+	p.appCancels[appID][jobID] = cancel
+	p.mu.Unlock()
+	return jobCtx, func() {
+		cancel()
+		p.mu.Lock()
+		delete(p.appCancels[appID], jobID)
+		if len(p.appCancels[appID]) == 0 {
+			delete(p.appCancels, appID)
+		}
+		p.mu.Unlock()
+	}
+}
+
+func (a *Agent) allowFakePresignLoopback() bool {
+	if a.cfg.FakeAWS != "" {
+		return true
+	}
+	if a.client != nil {
+		if u, err := url.Parse(a.client.base); err == nil && u.Scheme == "http" {
+			h := u.Hostname()
+			return h == "127.0.0.1" || h == "localhost" || h == "::1"
+		}
+	}
+	return false
+}
+
+// validatePresignedURL enforces the root node agent's SSRF boundary on
+// control-plane-supplied presigned S3 URLs. Only HTTPS URLs without userinfo
+// are allowed in production; loopback HTTP is permitted only under --fake-aws.
+func validatePresignedURL(raw string, allowFakeLoopback bool) error {
+	u, err := url.Parse(raw)
+	if err != nil || u.Host == "" || u.User != nil || u.Opaque != "" {
+		return errors.New("invalid presigned URL")
+	}
+	host := u.Hostname()
+	if host == "" {
+		return errors.New("invalid presigned URL host")
+	}
+	if u.Scheme == "https" {
+		if !allowFakeLoopback && isDisallowedPresignHost(host) {
+			return errors.New("presigned URL targets disallowed host")
+		}
+		return nil
+	}
+	if allowFakeLoopback && u.Scheme == "http" && (host == "127.0.0.1" || host == "localhost" || host == "::1") {
+		return nil
+	}
+	return errors.New("presigned URL must use https")
+}
+
+func isDisallowedPresignHost(host string) bool {
+	if strings.EqualFold(host, "localhost") || strings.HasSuffix(strings.ToLower(host), ".local") || strings.HasSuffix(strings.ToLower(host), ".internal") {
+		return true
+	}
+	if ip, err := netip.ParseAddr(host); err == nil {
+		return isDisallowedPresignIP(ip)
+	}
+	return false
+}
+
+func isDisallowedPresignIP(ip netip.Addr) bool {
+	ip = ip.Unmap()
+	return !ip.IsValid() || ip.IsLoopback() || ip.IsPrivate() || ip.IsLinkLocalUnicast() ||
+		ip.IsLinkLocalMulticast() || ip.IsMulticast() || ip.IsUnspecified() ||
+		netip.MustParsePrefix("100.64.0.0/10").Contains(ip) ||
+		netip.MustParsePrefix("169.254.0.0/16").Contains(ip) ||
+		netip.MustParsePrefix("192.0.0.0/24").Contains(ip) ||
+		netip.MustParsePrefix("198.18.0.0/15").Contains(ip)
+}
+
+func isAllowedPresignedHeader(name string) bool {
+	switch http.CanonicalHeaderKey(name) {
+	case "Content-Type", "If-None-Match", "Content-Md5", "Content-Disposition", "Cache-Control":
+		return true
+	}
+	return strings.HasPrefix(http.CanonicalHeaderKey(name), "X-Amz-")
+}
+
+func presignedHTTPClient(allowFakeLoopback bool) *http.Client {
+	dialer := &net.Dialer{Timeout: 15 * time.Second, KeepAlive: 30 * time.Second}
+	tr := &http.Transport{
+		Proxy:                 nil,
+		TLSHandshakeTimeout:   15 * time.Second,
+		ResponseHeaderTimeout: 60 * time.Second,
+		IdleConnTimeout:       60 * time.Second,
+		DialContext: func(ctx context.Context, network, addr string) (net.Conn, error) {
+			if allowFakeLoopback {
+				return dialer.DialContext(ctx, network, addr)
+			}
+			host, port, err := net.SplitHostPort(addr)
+			if err != nil {
+				return nil, err
+			}
+			ips, err := net.DefaultResolver.LookupNetIP(ctx, "ip", host)
+			if err != nil || len(ips) == 0 {
+				return nil, errors.New("could not resolve presigned host")
+			}
+			for _, ip := range ips {
+				if isDisallowedPresignIP(ip) {
+					return nil, errors.New("presigned URL resolved to disallowed IP")
+				}
+			}
+			return dialer.DialContext(ctx, network, net.JoinHostPort(ips[0].String(), port))
+		},
+	}
+	return &http.Client{
+		Transport:     tr,
+		Timeout:       15 * time.Minute,
+		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 	}
 }
 
@@ -161,7 +304,9 @@ func (a *Agent) dispatchJobs(ctx context.Context) {
 			}
 			jctx, jcancel := context.WithTimeout(ctx, timeout)
 			defer jcancel()
-			a.runJob(jctx, job)
+			trackedCtx, untrack := a.jobs.trackAppJob(jctx, job.AppID, job.ID)
+			defer untrack()
+			a.runJob(trackedCtx, job)
 		}()
 	}
 }
@@ -386,14 +531,21 @@ func (a *Agent) runBackupRestore(ctx context.Context, j dropapi.AgentJob) {
 	if err := a.client.authed(ctx, http.MethodPost, path+"/download-url", nil, &signed); err != nil || signed.URL == "" {
 		return
 	}
+	allowFake := a.allowFakePresignLoopback()
+	if err := validatePresignedURL(signed.URL, allowFake); err != nil {
+		a.logf("backup restore %s: refused presigned URL: %v", j.ID, err)
+		return
+	}
 	dlReq, err := http.NewRequestWithContext(ctx, http.MethodGet, signed.URL, nil)
 	if err != nil {
 		return
 	}
 	for k, v := range signed.Headers {
-		dlReq.Header.Set(k, v)
+		if isAllowedPresignedHeader(k) {
+			dlReq.Header.Set(k, v)
+		}
 	}
-	dlClient := &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	dlClient := presignedHTTPClient(allowFake)
 	dlRes, err := dlClient.Do(dlReq)
 	if err != nil {
 		return
@@ -473,19 +625,24 @@ func (a *Agent) runBackupRestore(ctx context.Context, j dropapi.AgentJob) {
 }
 
 func (a *Agent) putPresigned(ctx context.Context, signed dropapi.AgentJobURLResult, body *os.File, size int64) error {
-	method := signed.Method
-	if method == "" {
-		method = http.MethodPut
+	if signed.Method != "" && signed.Method != http.MethodPut {
+		return fmt.Errorf("presigned upload method %q refused", signed.Method)
 	}
-	req, err := http.NewRequestWithContext(ctx, method, signed.URL, body)
+	allowFake := a.allowFakePresignLoopback()
+	if err := validatePresignedURL(signed.URL, allowFake); err != nil {
+		return fmt.Errorf("presigned upload URL refused: %w", err)
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPut, signed.URL, body)
 	if err != nil {
 		return err
 	}
 	req.ContentLength = size
 	for k, v := range signed.Headers {
-		req.Header.Set(k, v)
+		if isAllowedPresignedHeader(k) {
+			req.Header.Set(k, v)
+		}
 	}
-	c := &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	c := presignedHTTPClient(allowFake)
 	resp, err := c.Do(req)
 	if err != nil {
 		return err

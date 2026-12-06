@@ -2,6 +2,7 @@ package dropserver
 
 import (
 	"fmt"
+	"net/http"
 	"strings"
 
 	"ganigeorgiev.com/pocketbase/dbx"
@@ -13,11 +14,11 @@ import (
 const microcredits int64 = 1_000_000
 
 func init() {
-	register("credits.accounts", creditsAccounts)
-	register("credits.get", creditsGet)
-	register("credits.buy", creditsBuy)
-	register("credits.adjust", creditsAdjust)
-	register("credits.configure", creditsConfigure)
+	register("billing.accounts", creditsAccounts)
+	register("billing.get", creditsGet)
+	register("billing.buy", creditsBuy)
+	register("billing.adjust", creditsAdjust)
+	register("billing.configure", creditsConfigure)
 }
 
 func creditSettings(app core.App) (dropapi.CreditSettings, error) {
@@ -163,7 +164,7 @@ func creditsGet(c *Ctx, in *dropapi.CreditViewInput) (any, error) {
 		return nil, Invalid("limit", "Choose between 1 and 100 entries.")
 	}
 	params := dbx.Params{"o": owner, "before": in.Before, "self": owner == c.Auth.Id,
-		"kind": in.Kind, "q": strings.TrimSpace(strings.ToLower(in.Query)), "limit": limit + 1}
+		"kind": in.Kind, "q": strings.TrimSpace(strings.ToLower(in.Search)), "limit": limit + 1}
 	err = c.App.DB().NewQuery(`WITH visible AS (SELECT id,kind,delta,
  CASE WHEN {:self} OR (NOT EXISTS(SELECT 1 FROM apps a WHERE a.id=l.app AND a.developer_private=1)
  AND NOT EXISTS(SELECT 1 FROM drop_app_deletions d WHERE d.app=l.app AND d.developer_private=1)) THEN l.app ELSE '' END AS app,
@@ -335,8 +336,16 @@ func creditsConfigure(c *Ctx, s *dropapi.CreditSettings) (any, error) {
 }
 
 func creditsBuy(c *Ctx, _ *dropapi.MeInput) (any, error) {
-	if servicesOf(c.App).Polar != nil {
-		return nil, Conflict("polar_billing_enabled", "Simulated credit purchases are disabled while Polar billing is active. Use POST /api/billing/checkout.")
+	svc := servicesOf(c.App)
+	if svc.Polar != nil {
+		return nil, Conflict("polar_billing_enabled", "Simulated credit purchases are disabled while Polar billing is active. Use billing.checkout.")
+	}
+	if !svc.AllowSimulatedCredits {
+		return nil, &dropapi.Error{
+			Status:  http.StatusServiceUnavailable,
+			Code:    "billing_unavailable",
+			Message: "Billing is not configured on this server.",
+		}
 	}
 	s, err := creditSettings(c.App)
 	if err != nil {
@@ -389,10 +398,10 @@ func creditChange(c *Ctx, owner, kind string, delta int64, s dropapi.CreditSetti
 	}
 	floor := -s.OverdraftLimit * microcredits
 	capLimit := s.Cap * microcredits
-	if delta == 0 || (delta < 0 && state.Balance+delta < floor) {
+	if delta == 0 || (delta < 0 && delta < floor-state.Balance) {
 		return nil, Invalid("microcredits", "The adjustment must change the balance and stay at or above the overdraft limit.")
 	}
-	if delta > 0 && state.Balance+delta > capLimit {
+	if delta > 0 && delta > capLimit-state.Balance {
 		return nil, Conflict("credit_cap", fmt.Sprintf("This transaction would exceed the balance cap of %d credits.", s.Cap))
 	}
 	if err := appendCredit(c.App, owner, "", kind, c.creditKey, delta); err != nil {
@@ -439,9 +448,9 @@ func creditsAccounts(c *Ctx, in *dropapi.CreditAccountListInput) (any, error) {
 		DisputedAccounts  int `db:"disputed_accounts" json:"disputed_accounts"`
 	}
 	rows := []summary{}
-	query := strings.ToLower(strings.TrimSpace(in.Query))
+	query := strings.ToLower(strings.TrimSpace(in.Search))
 	if len(query) > 254 {
-		return nil, Invalid("query", "Search by email, account ID, or Polar order ID (up to 254 bytes).")
+		return nil, Invalid("search", "Search by email, account ID, or Polar order ID (up to 254 bytes).")
 	}
 	statusFilter := strings.ToLower(strings.TrimSpace(in.Status))
 	var statusClause string

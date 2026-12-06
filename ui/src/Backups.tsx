@@ -474,7 +474,7 @@ function useTrackedRestore(
         // Retry on next tick.
       }
     }
-    const timer = window.setInterval(() => void poll(), 2000);
+    const timer = window.setInterval(() => { if (!document.hidden) void poll(); }, 2000);
     return () => {
       cancelled = true;
       window.clearInterval(timer);
@@ -1254,7 +1254,7 @@ export default function Backups({
   const pending = !!data?.jobs.some((j) => j.state === "pending");
   useEffect(() => {
     if (!pending) return;
-    const timer = window.setInterval(() => void refresh(), 3000);
+    const timer = window.setInterval(() => { if (!document.hidden) void refresh(); }, 3000);
     return () => window.clearInterval(timer);
   }, [pending, refresh]);
 

@@ -101,7 +101,7 @@ func TestWaitlistMembershipAndInvitation(t *testing.T) {
 	if rows := list(); len(rows) != 0 {
 		t.Fatal(rows)
 	}
-	request("request", strings.Replace(body, "-waitlist", "-old", 1), 409)
+	request("request", strings.Replace(body, "-waitlist", "-old", 1), 428)
 	if time.Now().Unix()-created > 60 {
 		t.Fatal("unexpected challenge timestamp")
 	}
@@ -307,21 +307,21 @@ func TestDirectAdminInvitationAndCustomerCredits(t *testing.T) {
 	}
 	admin := h.SignIn(email).Token
 	adminID := h.MustOp(admin, "me", nil)["id"]
-	wantError(t, h.Op(admin, "credits.get", nil), 404, "not_found")
-	wantError(t, h.Op(admin, "credits.buy", nil, "admin-buy"), 403, "forbidden")
-	wantError(t, h.Op(owner, "credits.adjust", map[string]any{"account": adminID, "microcredits": 1}, "adjust-admin"), 404, "not_found")
+	wantError(t, h.Op(admin, "billing.get", nil), 404, "not_found")
+	wantError(t, h.Op(admin, "billing.buy", nil, "admin-buy"), 403, "forbidden")
+	wantError(t, h.Op(owner, "billing.adjust", map[string]any{"account": adminID, "microcredits": 1}, "adjust-admin"), 404, "not_found")
 	wantError(t, h.Op(admin, "app.start", map[string]any{"app": "example"}), 403, "forbidden")
 	for _, role := range []string{"user", "developer"} {
 		account, token := h.User(role+"@example.test", role)
-		if r := h.Op(token, "credits.buy", nil, "pack"); r.Status != 200 {
+		if r := h.Op(token, "billing.buy", nil, "pack"); r.Status != 200 {
 			t.Fatal(r.Raw)
 		}
-		state := h.MustOp(owner, "credits.get", map[string]any{"account": account.Id})["state"].(map[string]any)
+		state := h.MustOp(owner, "billing.get", map[string]any{"account": account.Id})["state"].(map[string]any)
 		if num(state["balance"]) <= 0 {
 			t.Fatal("missing customer balance")
 		}
 	}
-	if len(h.MustOp(owner, "credits.accounts", nil)["accounts"].([]any)) != 2 {
+	if len(h.MustOp(owner, "billing.accounts", nil)["accounts"].([]any)) != 2 {
 		t.Fatal("unexpected number of customer accounts")
 	}
 	var n int

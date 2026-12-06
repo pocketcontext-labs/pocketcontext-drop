@@ -3,6 +3,7 @@
 package privateingress
 
 import (
+	"context"
 	"errors"
 	"io"
 	"log"
@@ -10,8 +11,10 @@ import (
 	"net/http/httputil"
 	"net/netip"
 	"net/url"
+	"os/signal"
 	"regexp"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/pocketcontext-labs/pocketcontext-drop/internal/render"
@@ -37,7 +40,18 @@ func Run(listen, upstream, domain, controlOrigin string) error {
 		return err
 	}
 	server := http.Server{Addr: listen, Handler: handler, ReadHeaderTimeout: 10 * time.Second, IdleTimeout: 90 * time.Second, MaxHeaderBytes: 1 << 17}
-	return server.ListenAndServe()
+	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
+	defer stop()
+	go func() {
+		<-ctx.Done()
+		shutCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		_ = server.Shutdown(shutCtx)
+	}()
+	if err := server.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
+		return err
+	}
+	return nil
 }
 
 func New(upstream, domain, controlOrigin string) (http.Handler, error) {
@@ -54,12 +68,26 @@ func New(upstream, domain, controlOrigin string) (http.Handler, error) {
 	proxy := &httputil.ReverseProxy{Transport: transport, ErrorLog: log.New(io.Discard, "", 0), Rewrite: func(pr *httputil.ProxyRequest) {
 		pr.SetURL(target)
 		pr.Out.Host = pr.In.Host
-		pr.SetXForwarded()
+		// Preserve upstream X-Forwarded-* from TLS termination rather than
+		// clobbering X-Forwarded-Proto to http on this plain-HTTP loopback hop.
+		if xff := pr.In.Header.Get("X-Forwarded-For"); xff != "" {
+			pr.Out.Header.Set("X-Forwarded-For", xff)
+		}
+		if xfp := pr.In.Header.Get("X-Forwarded-Proto"); xfp != "" {
+			pr.Out.Header.Set("X-Forwarded-Proto", xfp)
+		} else {
+			pr.Out.Header.Set("X-Forwarded-Proto", "https")
+		}
+		if xfh := pr.In.Header.Get("X-Forwarded-Host"); xfh != "" {
+			pr.Out.Header.Set("X-Forwarded-Host", xfh)
+		} else {
+			pr.Out.Header.Set("X-Forwarded-Host", pr.In.Host)
+		}
 		pr.Out.Header.Del(render.PrivateAccessHeader)
 		// A browser's gateway cookie must never reach the guest executable.
 		pr.Out.Header.Del("Cookie")
 		for _, cookie := range pr.In.Cookies() {
-			if cookie.Name != sessionCookie {
+			if !strings.EqualFold(cookie.Name, sessionCookie) {
 				pr.Out.AddCookie(cookie)
 			}
 		}

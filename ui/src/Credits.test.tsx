@@ -10,11 +10,11 @@ afterEach(cleanup);
 
 it("searches, filters, pages, and drills into customer credit accounts for admins", async () => {
   vi.mocked(op).mockImplementation(async (name, input) => {
-    const req = (input as { query?: string; offset?: number; status?: string; sort?: string; account?: string } | undefined) ?? {};
-    if (name === "credits.accounts") return {
+    const req = (input as { search?: string; offset?: number; status?: string; sort?: string; account?: string } | undefined) ?? {};
+    if (name === "billing.accounts") return {
       accounts: [{
         id: "u1",
-        email: `${req.query || "user"}-${req.offset || 0}@example.test`,
+        email: `${req.search || "user"}-${req.offset || 0}@example.test`,
         balance: req.status === "blocked" ? -500_000_000 : 500_000_000,
         blocked: req.status === "blocked",
         purchases: 1_000_000_000,
@@ -36,25 +36,25 @@ it("searches, filters, pages, and drills into customer credit accounts for admin
   render(<Credits admin />);
   expect(await screen.findByText("user-0@example.test")).toBeVisible();
   expect(screen.getByText(/Page 1 of 57 · 1–1 of 1,420/i)).toBeVisible();
-  expect(op).toHaveBeenCalledWith("credits.accounts", { offset: 0, limit: 25, query: "" });
-  expect(vi.mocked(op).mock.calls.filter(([name]) => name === "credits.accounts")).toHaveLength(1);
+  expect(op).toHaveBeenCalledWith("billing.accounts", { offset: 0, limit: 25, search: "" });
+  expect(vi.mocked(op).mock.calls.filter(([name]) => name === "billing.accounts")).toHaveLength(1);
 
   // Page forward.
   fireEvent.click(screen.getByRole("button", { name: "Next" }));
-  await waitFor(() => expect(op).toHaveBeenCalledWith("credits.accounts", { offset: 25, limit: 25, query: "" }));
+  await waitFor(() => expect(op).toHaveBeenCalledWith("billing.accounts", { offset: 25, limit: 25, search: "" }));
 
   // Search by email / order ID and filter by status + sort.
   fireEvent.change(screen.getByLabelText("Find an account"), { target: { value: "sample@" } });
-  await waitFor(() => expect(op).toHaveBeenCalledWith("credits.accounts", { offset: 0, limit: 25, query: "sample@" }));
+  await waitFor(() => expect(op).toHaveBeenCalledWith("billing.accounts", { offset: 0, limit: 25, search: "sample@" }));
   fireEvent.change(screen.getByLabelText("Status"), { target: { value: "blocked" } });
-  await waitFor(() => expect(op).toHaveBeenCalledWith("credits.accounts", { offset: 0, limit: 25, query: "sample@", status: "blocked" }));
+  await waitFor(() => expect(op).toHaveBeenCalledWith("billing.accounts", { offset: 0, limit: 25, search: "sample@", status: "blocked" }));
   fireEvent.change(screen.getByLabelText("Sort by"), { target: { value: "balance_asc" } });
-  await waitFor(() => expect(op).toHaveBeenCalledWith("credits.accounts", { offset: 0, limit: 25, query: "sample@", status: "blocked", sort: "balance_asc" }));
+  await waitFor(() => expect(op).toHaveBeenCalledWith("billing.accounts", { offset: 0, limit: 25, search: "sample@", status: "blocked", sort: "balance_asc" }));
 
   // Drill into customer detail and return to list.
   fireEvent.click(screen.getByRole("button", { name: "Inspect" }));
   expect(await screen.findByRole("button", { name: "← All accounts" })).toBeVisible();
-  await waitFor(() => expect(op).toHaveBeenCalledWith("credits.get", { account: "u1", before: 0 }));
+  await waitFor(() => expect(op).toHaveBeenCalledWith("billing.get", { account: "u1", before: 0, limit: 25, search: "", kind: "" }));
   fireEvent.click(screen.getByRole("button", { name: "← All accounts" }));
   expect(await screen.findByLabelText("Find an account")).toBeVisible();
 });
@@ -74,10 +74,10 @@ it("pages and filters transaction history through the server", async () => {
   render(<Credits admin={false} />);
   await waitFor(() => expect(screen.getByRole("button", { name: "Older transactions" })).toBeInTheDocument());
   fireEvent.click(screen.getByRole("button", { name: "Older transactions" }));
-  await waitFor(() => expect(op).toHaveBeenCalledWith("credits.get", { account: "", before: 9, limit: 25, query: "", kind: "" }));
+  await waitFor(() => expect(op).toHaveBeenCalledWith("billing.get", { account: "", before: 9, limit: 25, search: "", kind: "" }));
   fireEvent.change(screen.getByLabelText("Entry type"), { target: { value: "compute" } });
   fireEvent.change(screen.getByLabelText("Find transactions"), { target: { value: "Atlas" } });
-  await waitFor(() => expect(op).toHaveBeenCalledWith("credits.get", { account: "", before: 0, limit: 25, query: "Atlas", kind: "compute" }));
+  await waitFor(() => expect(op).toHaveBeenCalledWith("billing.get", { account: "", before: 0, limit: 25, search: "Atlas", kind: "compute" }));
 });
 
 it("displays negative balance, available overdraft credits, and days left cleanly", async () => {

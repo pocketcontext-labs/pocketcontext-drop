@@ -61,14 +61,15 @@ func sendPolarWebhook(t *testing.T, h *droptest.Hosted, secret, webhookID string
 }
 
 func TestPolarCheckoutAuthAndValidation(t *testing.T) {
-	// Without Polar configured, checkout returns 503 and simulated credits.buy still works.
+	// Without Polar configured, checkout returns 503 and simulated billing.buy still works in test/fake-aws mode.
 	unconfigured := droptest.NewHosted(t, droptest.Options{})
 	_, uncfgTok := unconfigured.User("uncfg@example.test", "user")
-	w := unconfigured.Request("POST", dropapi.BillingCheckoutRoute, uncfgTok, `{"pack":"5eur"}`)
-	if w.Code != http.StatusServiceUnavailable {
-		t.Fatalf("unconfigured checkout status=%d body=%s", w.Code, w.Body.String())
+	wantError(t, unconfigured.Op(uncfgTok, "billing.checkout", map[string]any{"pack": "5eur"}), http.StatusServiceUnavailable, "billing_unavailable")
+	// Legacy REST route /api/billing/checkout is closed (404).
+	if w := unconfigured.Request("POST", "/api/billing/checkout", uncfgTok, `{"pack":"5eur"}`); w.Code != http.StatusNotFound {
+		t.Fatalf("legacy /api/billing/checkout status=%d, want 404", w.Code)
 	}
-	w = unconfigured.Request("POST", dropapi.PolarWebhookRoute, "", `{}`)
+	w := unconfigured.Request("POST", dropapi.PolarWebhookRoute, "", `{}`)
 	if w.Code != http.StatusServiceUnavailable {
 		t.Fatalf("unconfigured webhook status=%d body=%s", w.Code, w.Body.String())
 	}
@@ -81,31 +82,29 @@ func TestPolarCheckoutAuthAndValidation(t *testing.T) {
 	_, _, nodeTok := h.Node("polar-node", hostA)
 
 	// Anonymous -> 401; node -> 403; admin -> 403.
-	if w := h.Request("POST", dropapi.BillingCheckoutRoute, "", `{"pack":"5eur"}`); w.Code != http.StatusUnauthorized {
-		t.Fatalf("anonymous checkout=%d, want 401", w.Code)
+	if res := h.Op("", "billing.checkout", map[string]any{"pack": "5eur"}); res.Status != http.StatusUnauthorized {
+		t.Fatalf("anonymous checkout=%d, want 401", res.Status)
 	}
-	if w := h.Request("POST", dropapi.BillingCheckoutRoute, nodeTok, `{"pack":"5eur"}`); w.Code != http.StatusForbidden {
-		t.Fatalf("node checkout=%d, want 403", w.Code)
+	if res := h.Op(nodeTok, "billing.checkout", map[string]any{"pack": "5eur"}); res.Status != http.StatusForbidden {
+		t.Fatalf("node checkout=%d, want 403", res.Status)
 	}
-	if w := h.Request("POST", dropapi.BillingCheckoutRoute, adminTok, `{"pack":"5eur"}`); w.Code != http.StatusForbidden {
-		t.Fatalf("admin checkout=%d, want 403", w.Code)
-	}
+	wantError(t, h.Op(adminTok, "billing.checkout", map[string]any{"pack": "5eur"}), http.StatusForbidden, "forbidden")
 
-	// Simulated credits.buy is refused when Polar billing is configured.
-	wantError(t, h.Op(aliceTok, "credits.buy", nil, "sim-blocked"), http.StatusConflict, "polar_billing_enabled")
+	// Simulated billing.buy is refused when Polar billing is configured.
+	wantError(t, h.Op(aliceTok, "billing.buy", nil, "sim-blocked"), http.StatusConflict, "polar_billing_enabled")
 
-	// credits.get exposes configured Polar billing packs (without product IDs or secrets).
-	view := h.MustOp(aliceTok, "credits.get", nil)
+	// billing.get exposes configured Polar billing packs (without product IDs or secrets).
+	view := h.MustOp(aliceTok, "billing.get", nil)
 	billing, ok := view["billing"].(map[string]any)
 	if !ok || billing["provider"] != "polar" || billing["environment"] != "sandbox" {
-		t.Fatalf("credits.get billing metadata: %+v", view["billing"])
+		t.Fatalf("billing.get billing metadata: %+v", view["billing"])
 	}
 	packs := billing["packs"].([]any)
 	if len(packs) != 3 {
-		t.Fatalf("expected 3 Polar packs in credits.get, got %+v", packs)
+		t.Fatalf("expected 3 Polar packs in billing.get, got %+v", packs)
 	}
 	if _, leaked := packs[0].(map[string]any)["product_id"]; leaked {
-		t.Fatalf("credits.get should not expose Polar product_id: %+v", packs[0])
+		t.Fatalf("billing.get should not expose Polar product_id: %+v", packs[0])
 	}
 
 	// Private billing tables stay off the records API.
@@ -116,14 +115,7 @@ func TestPolarCheckoutAuthAndValidation(t *testing.T) {
 	}
 
 	// Default pack (empty JSON) -> 5eur (500 cents).
-	w = h.Request("POST", dropapi.BillingCheckoutRoute, aliceTok, `{}`)
-	if w.Code != http.StatusOK {
-		t.Fatalf("default checkout=%d body=%s", w.Code, w.Body.String())
-	}
-	var res map[string]any
-	if err := json.Unmarshal(w.Body.Bytes(), &res); err != nil {
-		t.Fatal(err)
-	}
+	res := h.MustOp(aliceTok, "billing.checkout", map[string]any{})
 	if res["pack"] != "5eur" || num(res["amount_cents"]) != 500 || res["currency"] != "eur" || res["checkout_url"] == "" {
 		t.Fatalf("unexpected checkout response: %+v", res)
 	}
@@ -140,48 +132,36 @@ func TestPolarCheckoutAuthAndValidation(t *testing.T) {
 		pack  string
 		cents int
 	}{{"15eur", 1500}, {"50eur", 5000}} {
-		w := h.Request("POST", dropapi.BillingCheckoutRoute, bobTok, `{"pack":"`+tc.pack+`"}`)
-		if w.Code != http.StatusOK {
-			t.Fatalf("pack %s checkout=%d body=%s", tc.pack, w.Code, w.Body.String())
-		}
-		var out map[string]any
-		_ = json.Unmarshal(w.Body.Bytes(), &out)
+		out := h.MustOp(bobTok, "billing.checkout", map[string]any{"pack": tc.pack})
 		if num(out["amount_cents"]) != tc.cents {
 			t.Fatalf("pack %s amount_cents=%v, want %d", tc.pack, out["amount_cents"], tc.cents)
 		}
 	}
 
 	// Invalid pack and cross-origin success_url are rejected.
-	if w := h.Request("POST", dropapi.BillingCheckoutRoute, aliceTok, `{"pack":"99eur"}`); w.Code != http.StatusBadRequest {
-		t.Fatalf("unknown pack=%d, want 400", w.Code)
-	}
-	if w := h.Request("POST", dropapi.BillingCheckoutRoute, aliceTok, `{"pack":"5eur","success_url":"https://evil.example/steal"}`); w.Code != http.StatusBadRequest {
-		t.Fatalf("foreign success_url=%d, want 400", w.Code)
-	}
-	if w := h.Request("POST", dropapi.BillingCheckoutRoute, aliceTok, `{"pack":"5eur","success_url":"https://`+droptest.Domain+`/#/credits"}`); w.Code != http.StatusOK {
-		t.Fatalf("same-origin success_url=%d body=%s", w.Code, w.Body.String())
-	}
+	wantError(t, h.Op(aliceTok, "billing.checkout", map[string]any{"pack": "99eur"}), http.StatusBadRequest, "invalid_input")
+	wantError(t, h.Op(aliceTok, "billing.checkout", map[string]any{"pack": "5eur", "success_url": "https://evil.example/steal"}), http.StatusBadRequest, "invalid_input")
+	wantError(t, h.Op(aliceTok, "billing.checkout", map[string]any{"pack": "5eur", "success_url": "https://user@" + droptest.Domain + "/#/credits"}), http.StatusBadRequest, "invalid_input")
+	h.MustOp(aliceTok, "billing.checkout", map[string]any{"pack": "5eur", "success_url": "https://" + droptest.Domain + "/#/credits"})
 
 	// Balance cap enforcement.
-	h.MustOp(adminTok, "credits.configure", map[string]any{
+	h.MustOp(adminTok, "billing.configure", map[string]any{
 		"pack": 500, "cap": 1000, "starting": 0, "overdraft_limit": 500,
 		"euro_micros_per_credit": 10000, "markup_ppm": 1250000, "eur_per_usd_ppm": 1000000,
 	})
-	if w := h.Request("POST", dropapi.BillingCheckoutRoute, aliceTok, `{"pack":"15eur"}`); w.Code != http.StatusConflict {
-		t.Fatalf("over-cap checkout=%d, want 409", w.Code)
-	}
+	wantError(t, h.Op(aliceTok, "billing.checkout", map[string]any{"pack": "15eur"}), http.StatusConflict, "credit_cap")
 
 	// Suspending revokes existing tokens (401); even a freshly minted token for a suspended user is refused (403).
 	h.MustOp(adminTok, "user.set", map[string]any{"user": alice.Id, "suspended": true})
-	if w := h.Request("POST", dropapi.BillingCheckoutRoute, aliceTok, `{"pack":"5eur"}`); w.Code != http.StatusUnauthorized {
-		t.Fatalf("revoked token after suspension=%d, want 401", w.Code)
+	if res := h.Op(aliceTok, "billing.checkout", map[string]any{"pack": "5eur"}); res.Status != http.StatusUnauthorized {
+		t.Fatalf("revoked token after suspension=%d, want 401", res.Status)
 	}
 	reloadedAlice, err := h.App.FindRecordById("users", alice.Id)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if w := h.Request("POST", dropapi.BillingCheckoutRoute, h.Token(reloadedAlice), `{"pack":"5eur"}`); w.Code != http.StatusForbidden {
-		t.Fatalf("suspended checkout=%d, want 403", w.Code)
+	if res := h.Op(h.Token(reloadedAlice), "billing.checkout", map[string]any{"pack": "5eur"}); res.Status != http.StatusForbidden {
+		t.Fatalf("suspended checkout=%d, want 403", res.Status)
 	}
 }
 
@@ -196,14 +176,14 @@ func TestPolarWebhookOrderPaidIdempotentAndResumesHeldApps(t *testing.T) {
 	node, _, _ := h.Node("polar-resume-node", hostA)
 
 	// Set a small overdraft limit and push the account into blocked state with a held app.
-	h.MustOp(adminTok, "credits.configure", map[string]any{
+	h.MustOp(adminTok, "billing.configure", map[string]any{
 		"pack": 500, "cap": 10000, "starting": 0, "overdraft_limit": 100,
 		"euro_micros_per_credit": 10000, "markup_ppm": 1250000, "eur_per_usd_ppm": 1000000,
 	})
 	appID := deployedApp(t, h, userTok, "held-by-od", 1)
 	h.MustOp(adminTok, "placement.set", map[string]any{"app": appID, "node": node})
-	if res := h.Op(adminTok, "credits.adjust", map[string]any{"account": user.Id, "microcredits": -100_000_000}, "hit-floor"); res.Status != 200 {
-		t.Fatalf("credits.adjust hit-floor: %+v", res)
+	if res := h.Op(adminTok, "billing.adjust", map[string]any{"account": user.Id, "microcredits": -100_000_000}, "hit-floor"); res.Status != 200 {
+		t.Fatalf("billing.adjust hit-floor: %+v", res)
 	}
 
 	if appRecord(t, h, appID).GetString("desired_state") != "stopped" {
@@ -247,7 +227,7 @@ func TestPolarWebhookOrderPaidIdempotentAndResumesHeldApps(t *testing.T) {
 	if w.Code != http.StatusOK {
 		t.Fatalf("order.paid=%d body=%s", w.Code, w.Body.String())
 	}
-	view := h.MustOp(userTok, "credits.get", nil)
+	view := h.MustOp(userTok, "billing.get", nil)
 	state := view["state"].(map[string]any)
 	if num(state["balance"]) != 400_000_000 || state["blocked"] == true {
 		t.Fatalf("wallet after order.paid: %+v", state)
@@ -266,7 +246,7 @@ func TestPolarWebhookOrderPaidIdempotentAndResumesHeldApps(t *testing.T) {
 	if retryResp["duplicate"] != true {
 		t.Fatalf("expected duplicate=true on retry, got %+v", retryResp)
 	}
-	if num(h.MustOp(userTok, "credits.get", nil)["state"].(map[string]any)["balance"]) != 400_000_000 {
+	if num(h.MustOp(userTok, "billing.get", nil)["state"].(map[string]any)["balance"]) != 400_000_000 {
 		t.Fatalf("retry double-credited wallet")
 	}
 
@@ -295,7 +275,7 @@ func TestPolarWebhookOrderRefundedDeductsFlagsDisputedAndEnforcesOverdraft(t *te
 	adminTok := h.Token(h.Owner())
 	node, _, _ := h.Node("polar-refund-node", hostA)
 
-	h.MustOp(adminTok, "credits.configure", map[string]any{
+	h.MustOp(adminTok, "billing.configure", map[string]any{
 		"pack": 500, "cap": 10000, "starting": 0, "overdraft_limit": 100,
 		"euro_micros_per_credit": 10000, "markup_ppm": 1250000, "eur_per_usd_ppm": 1000000,
 	})
@@ -322,8 +302,8 @@ func TestPolarWebhookOrderRefundedDeductsFlagsDisputedAndEnforcesOverdraft(t *te
 	}
 
 	// User spends €3.50 (350 credits), leaving +150 credits.
-	if res := h.Op(adminTok, "credits.adjust", map[string]any{"account": user.Id, "microcredits": -350_000_000}, "spend-350"); res.Status != 200 {
-		t.Fatalf("credits.adjust spend-350: %+v", res)
+	if res := h.Op(adminTok, "billing.adjust", map[string]any{"account": user.Id, "microcredits": -350_000_000}, "spend-350"); res.Status != 200 {
+		t.Fatalf("billing.adjust spend-350: %+v", res)
 	}
 
 	// 2. Partial refund of €1.00 (100 cents) -> balance drops to +50 credits, not disputed, not blocked.
@@ -377,7 +357,7 @@ func TestPolarWebhookOrderRefundedDeductsFlagsDisputedAndEnforcesOverdraft(t *te
 		t.Fatalf("full refund resp: %+v", r2)
 	}
 
-	state := h.MustOp(userTok, "credits.get", nil)["state"].(map[string]any)
+	state := h.MustOp(userTok, "billing.get", nil)["state"].(map[string]any)
 	if num(state["balance"]) != -350_000_000 || state["blocked"] != true {
 		t.Fatalf("wallet after full refund: %+v", state)
 	}
@@ -402,19 +382,21 @@ func TestPolarSecretsNeverLeak(t *testing.T) {
 	user, userTok := h.User("leakcheck@example.test", "user")
 
 	// Normal checkout + upstream error + webhook success + webhook bad signature.
-	w1 := h.Request("POST", dropapi.BillingCheckoutRoute, userTok, `{"pack":"5eur"}`)
+	w1 := h.Request("POST", dropapi.Route, userTok, `{"op":"billing.checkout","input":{"pack":"5eur"}}`)
 	fake.Err = errors.New("upstream error")
-	w2 := h.Request("POST", dropapi.BillingCheckoutRoute, userTok, `{"pack":"5eur"}`)
+	w2 := h.Request("POST", dropapi.Route, userTok, `{"op":"billing.checkout","input":{"pack":"5eur"}}`)
 	fake.Err = nil
 
 	w3 := sendPolarWebhook(t, h, cfg.WebhookSecret, "msg_leak_1", now, map[string]any{
 		"type": "order.paid",
 		"data": map[string]any{
-			"id":         "ord_leak_1",
-			"currency":   "eur",
-			"net_amount": 500,
-			"product_id": cfg.ProductID5EUR,
-			"metadata":   map[string]any{"user_id": user.Id},
+			"id":           "ord_leak_1",
+			"status":       "paid",
+			"currency":     "eur",
+			"net_amount":   500,
+			"total_amount": 500,
+			"product_id":   cfg.ProductID5EUR,
+			"metadata":     map[string]any{"user_id": user.Id},
 		},
 	})
 	w4 := sendPolarWebhook(t, h, "whsec_aW52YWxpZA==", "msg_leak_2", now, map[string]any{"type": "order.paid"})
@@ -467,7 +449,7 @@ func TestPolarCreditsExpireAfterThreeYearsEndOfYearFIFO(t *testing.T) {
 
 	// 2026-09-23: spend €3 (300 credits) -> €2 remains on Lot 1.
 	now = day0.Add(100 * 24 * time.Hour)
-	if res := h.Op(adminTok, "credits.adjust", map[string]any{"account": user.Id, "microcredits": -300_000_000}, "spend-day100"); res.Status != 200 {
+	if res := h.Op(adminTok, "billing.adjust", map[string]any{"account": user.Id, "microcredits": -300_000_000}, "spend-day100"); res.Status != 200 {
 		t.Fatalf("spend-day100: %+v", res)
 	}
 
@@ -477,7 +459,7 @@ func TestPolarCreditsExpireAfterThreeYearsEndOfYearFIFO(t *testing.T) {
 
 	// 2029-12-31 23:59:59 UTC: nothing expired yet; next expiry is 2030-01-01 00:00:00 UTC for €2.
 	now = time.Date(2029, time.December, 31, 23, 59, 59, 0, time.UTC)
-	view := h.MustOp(userTok, "credits.get", nil)
+	view := h.MustOp(userTok, "billing.get", nil)
 	state := view["state"].(map[string]any)
 	wantExp1 := time.Date(2030, time.January, 1, 0, 0, 0, 0, time.UTC).Unix()
 	if num(state["balance"]) != 1_700_000_000 || int64(num(state["next_expiry_at"])) != wantExp1 || num(state["next_expiry_microcredits"]) != 200_000_000 {
@@ -486,7 +468,7 @@ func TestPolarCreditsExpireAfterThreeYearsEndOfYearFIFO(t *testing.T) {
 
 	// 2030-01-01 00:00:00 UTC: only the unspent €2 from Lot 1 expires; Lot 2 (€15) stays intact.
 	now = time.Date(2030, time.January, 1, 0, 0, 0, 0, time.UTC)
-	view = h.MustOp(userTok, "credits.get", nil)
+	view = h.MustOp(userTok, "billing.get", nil)
 	state = view["state"].(map[string]any)
 	wantExp2 := time.Date(2031, time.January, 1, 0, 0, 0, 0, time.UTC).Unix()
 	if num(state["balance"]) != 1_500_000_000 || int64(num(state["next_expiry_at"])) != wantExp2 || num(state["next_expiry_microcredits"]) != 1_500_000_000 {
@@ -498,13 +480,13 @@ func TestPolarCreditsExpireAfterThreeYearsEndOfYearFIFO(t *testing.T) {
 	if err := dropserver.ExpireAllCredits(h.App, now.Unix()); err != nil {
 		t.Fatalf("ExpireAllCredits 2030-01-02: %v", err)
 	}
-	if num(h.MustOp(userTok, "credits.get", nil)["state"].(map[string]any)["balance"]) != 1_500_000_000 {
+	if num(h.MustOp(userTok, "billing.get", nil)["state"].(map[string]any)["balance"]) != 1_500_000_000 {
 		t.Fatalf("idempotent re-sweep changed balance")
 	}
 
 	// 2031-01-01 00:00:00 UTC: Lot 2 expires, balance becomes 0 (never negative).
 	now = time.Date(2031, time.January, 1, 0, 0, 0, 0, time.UTC)
-	view = h.MustOp(userTok, "credits.get", nil)
+	view = h.MustOp(userTok, "billing.get", nil)
 	state = view["state"].(map[string]any)
 	if num(state["balance"]) != 0 || state["next_expiry_at"] != nil {
 		t.Fatalf("2031-01-01 state: %+v", state)
@@ -522,7 +504,7 @@ func TestCreditExpiryPreservesAdjustmentsOverdraftPayoffAndRefunds(t *testing.T)
 	adminTok := h.Token(h.Owner())
 
 	// Start in -€1.00 overdraft.
-	if res := h.Op(adminTok, "credits.adjust", map[string]any{"account": user.Id, "microcredits": -100_000_000}, "od-100"); res.Status != 200 {
+	if res := h.Op(adminTok, "billing.adjust", map[string]any{"account": user.Id, "microcredits": -100_000_000}, "od-100"); res.Status != 200 {
 		t.Fatalf("od-100: %+v", res)
 	}
 
@@ -546,7 +528,7 @@ func TestCreditExpiryPreservesAdjustmentsOverdraftPayoffAndRefunds(t *testing.T)
 
 	// +10 days: admin adds a non-expiring +€1.00 adjustment -> balance = +€5.
 	now = day0.Add(10 * 24 * time.Hour)
-	if res := h.Op(adminTok, "credits.adjust", map[string]any{"account": user.Id, "microcredits": 100_000_000}, "perm-grant"); res.Status != 200 {
+	if res := h.Op(adminTok, "billing.adjust", map[string]any{"account": user.Id, "microcredits": 100_000_000}, "perm-grant"); res.Status != 200 {
 		t.Fatalf("perm-grant: %+v", res)
 	}
 
@@ -569,7 +551,7 @@ func TestCreditExpiryPreservesAdjustmentsOverdraftPayoffAndRefunds(t *testing.T)
 
 	// 2030-01-01 00:00:00 UTC: only the remaining €2.50 from ord_edge_1 expires; the €1.00 permanent adjustment remains!
 	now = time.Date(2030, time.January, 1, 0, 0, 0, 0, time.UTC)
-	view := h.MustOp(userTok, "credits.get", nil)
+	view := h.MustOp(userTok, "billing.get", nil)
 	state := view["state"].(map[string]any)
 	if num(state["balance"]) != 100_000_000 {
 		t.Fatalf("2030-01-01 balance=%v, want 100000000 (€1.00 permanent grant preserved)", state["balance"])
@@ -618,7 +600,7 @@ func TestPolarTaxInclusiveFullAndPartialRefund(t *testing.T) {
 	if w.Code != http.StatusOK {
 		t.Fatalf("partial refund: %d %s", w.Code, w.Body.String())
 	}
-	if bal := num(h.MustOp(userTok, "credits.get", nil)["state"].(map[string]any)["balance"]); bal != 250_000_000 {
+	if bal := num(h.MustOp(userTok, "billing.get", nil)["state"].(map[string]any)["balance"]); bal != 250_000_000 {
 		t.Fatalf("balance after 50%% tax-inclusive refund=%d, want 250000000", bal)
 	}
 
@@ -637,7 +619,7 @@ func TestPolarTaxInclusiveFullAndPartialRefund(t *testing.T) {
 	if w.Code != http.StatusOK {
 		t.Fatalf("full refund: %d %s", w.Code, w.Body.String())
 	}
-	if bal := num(h.MustOp(userTok, "credits.get", nil)["state"].(map[string]any)["balance"]); bal != 0 {
+	if bal := num(h.MustOp(userTok, "billing.get", nil)["state"].(map[string]any)["balance"]); bal != 0 {
 		t.Fatalf("balance after full tax-inclusive refund=%d, want 0", bal)
 	}
 }
@@ -696,8 +678,8 @@ func TestGermanB2CStatutoryWithdrawalAndPortal(t *testing.T) {
 	// Order 1: completely unused €5 tax-inclusive pack.
 	payTaxInclusive("ord_de_full")
 
-	// Confirm credits.get exposes the withdrawable order.
-	view := h.MustOp(aliceTok, "credits.get", nil)
+	// Confirm billing.get exposes the withdrawable order.
+	view := h.MustOp(aliceTok, "billing.get", nil)
 	orders := view["orders"].([]any)
 	if len(orders) != 1 {
 		t.Fatalf("orders=%v, want 1", orders)
@@ -728,7 +710,12 @@ func TestGermanB2CStatutoryWithdrawalAndPortal(t *testing.T) {
 	// Duplicate withdrawal is refused immediately.
 	wantError(t, h.Op(aliceTok, "billing.withdraw", map[string]any{"order_id": "ord_de_full", "confirm": true}), http.StatusConflict, "withdrawal_already_requested")
 
-	// Settle the Polar order.refunded webhook for Order 1 so balance returns to 0.
+	// Balance is immediately held at 0 before the Polar webhook even arrives (prevents spend-while-withdrawing).
+	if bal := num(h.MustOp(aliceTok, "billing.get", nil)["state"].(map[string]any)["balance"]); bal != 0 {
+		t.Fatalf("balance immediately after withdrawal=%d, want 0", bal)
+	}
+
+	// Settle the Polar order.refunded webhook for Order 1; balance must stay 0 (no double-deduction).
 	w := sendPolarWebhook(t, h, cfg.WebhookSecret, "msg_ref_de_full", now, map[string]any{
 		"type": "order.refunded",
 		"data": map[string]any{
@@ -743,18 +730,35 @@ func TestGermanB2CStatutoryWithdrawalAndPortal(t *testing.T) {
 	if w.Code != http.StatusOK {
 		t.Fatalf("order.refunded: %d %s", w.Code, w.Body.String())
 	}
+	if bal := num(h.MustOp(aliceTok, "billing.get", nil)["state"].(map[string]any)["balance"]); bal != 0 {
+		t.Fatalf("balance after order.refunded webhook=%d, want 0 (no double-deduction)", bal)
+	}
 
 	// Order 2: partially consumed €5 pack (€2.50 spent) -> proportional refund (€2.50 => Polar net 210 cents).
 	payTaxInclusive("ord_de_partial")
-	if res := h.Op(adminTok, "credits.adjust", map[string]any{"account": alice.Id, "microcredits": -250_000_000}, "use-half"); res.Status != 200 {
+	if res := h.Op(adminTok, "billing.adjust", map[string]any{"account": alice.Id, "microcredits": -250_000_000}, "use-half"); res.Status != 200 {
 		t.Fatalf("use-half: %+v", res)
 	}
 	wd2 := h.MustOp(aliceTok, "billing.withdraw", map[string]any{"order_id": "ord_de_partial", "confirm": true})
 	if num(wd2["refunded_cents"]) != 250 || len(fake.RefundRequests) != 2 || fake.RefundRequests[1].Amount != 210 {
 		t.Fatalf("proportional withdrawal=%+v reqs=%+v", wd2, fake.RefundRequests)
 	}
+	if bal := num(h.MustOp(aliceTok, "billing.get", nil)["state"].(map[string]any)["balance"]); bal != 0 {
+		t.Fatalf("balance after partial withdrawal=%d, want 0", bal)
+	}
 
-	// Order 3: after 14 days, withdrawal window is expired.
+	// Order 3: failed Polar refund releases the pre-held balance cleanly.
+	payTaxInclusive("ord_de_fail")
+	fake.RefundErr = errors.New("polar temporary outage")
+	if res := h.Op(aliceTok, "billing.withdraw", map[string]any{"order_id": "ord_de_fail", "confirm": true}); res.Status != http.StatusBadGateway {
+		t.Fatalf("polar outage withdrawal status=%d, want 502", res.Status)
+	}
+	fake.RefundErr = nil
+	if bal := num(h.MustOp(aliceTok, "billing.get", nil)["state"].(map[string]any)["balance"]); bal != 500_000_000 {
+		t.Fatalf("balance after failed withdrawal release=%d, want 500000000", bal)
+	}
+
+	// Order 4: after 14 days, withdrawal window is expired.
 	payTaxInclusive("ord_de_late")
 	now = day0.Add(15 * 24 * time.Hour)
 	wantError(t, h.Op(aliceTok, "billing.withdraw", map[string]any{"order_id": "ord_de_late", "confirm": true}), http.StatusConflict, "withdrawal_window_expired")
@@ -801,7 +805,7 @@ func TestAdminCreditsDirectoryScaleFiltersOrderSearchAndExpirySum(t *testing.T) 
 			t.Fatalf("order.paid %s: %d %s", oid, w.Code, w.Body.String())
 		}
 	}
-	aliceView := h.MustOp(aliceTok, "credits.get", map[string]any{"orders_limit": 1, "orders_offset": 0})
+	aliceView := h.MustOp(aliceTok, "billing.get", map[string]any{"orders_limit": 1, "orders_offset": 0})
 	if num(aliceView["state"].(map[string]any)["next_expiry_microcredits"]) != 1_000_000_000 {
 		t.Fatalf("expected summed next_expiry_microcredits=1000000000 for two same-year lots, got %+v", aliceView["state"])
 	}
@@ -810,7 +814,7 @@ func TestAdminCreditsDirectoryScaleFiltersOrderSearchAndExpirySum(t *testing.T) 
 	}
 
 	// Bob goes into overdraft and gets blocked.
-	if res := h.Op(adminTok, "credits.adjust", map[string]any{"account": bob.Id, "microcredits": -500_000_000}, "bob-block"); res.Status != 200 {
+	if res := h.Op(adminTok, "billing.adjust", map[string]any{"account": bob.Id, "microcredits": -500_000_000}, "bob-block"); res.Status != 200 {
 		t.Fatalf("bob-block: %+v", res)
 	}
 	// Carol buys €5, spends €4, then gets refunded -> disputed=1.
@@ -826,7 +830,7 @@ func TestAdminCreditsDirectoryScaleFiltersOrderSearchAndExpirySum(t *testing.T) 
 	if w.Code != http.StatusOK {
 		t.Fatalf("carol paid: %d", w.Code)
 	}
-	if res := h.Op(adminTok, "credits.adjust", map[string]any{"account": carol.Id, "microcredits": -400_000_000}, "carol-spend"); res.Status != 200 {
+	if res := h.Op(adminTok, "billing.adjust", map[string]any{"account": carol.Id, "microcredits": -400_000_000}, "carol-spend"); res.Status != 200 {
 		t.Fatalf("carol-spend: %+v", res)
 	}
 	w = sendPolarWebhook(t, h, cfg.WebhookSecret, "msg_scale_c1_ref", now, map[string]any{
@@ -841,24 +845,24 @@ func TestAdminCreditsDirectoryScaleFiltersOrderSearchAndExpirySum(t *testing.T) 
 	}
 
 	// Fleet summary counts & status filters.
-	all := h.MustOp(adminTok, "credits.accounts", map[string]any{"limit": 10})
+	all := h.MustOp(adminTok, "billing.accounts", map[string]any{"limit": 10})
 	sum := all["summary"].(map[string]any)
 	if num(all["total"]) != 3 || num(sum["total_accounts"]) != 3 || num(sum["blocked_accounts"]) != 1 || num(sum["overdraft_accounts"]) != 2 || num(sum["disputed_accounts"]) != 1 {
 		t.Fatalf("fleet summary=%+v total=%v", sum, all["total"])
 	}
-	blocked := h.MustOp(adminTok, "credits.accounts", map[string]any{"status": "blocked"})
+	blocked := h.MustOp(adminTok, "billing.accounts", map[string]any{"status": "blocked"})
 	if num(blocked["total"]) != 1 || blocked["accounts"].([]any)[0].(map[string]any)["id"] != bob.Id {
 		t.Fatalf("blocked filter=%+v", blocked)
 	}
-	disputed := h.MustOp(adminTok, "credits.accounts", map[string]any{"status": "disputed"})
+	disputed := h.MustOp(adminTok, "billing.accounts", map[string]any{"status": "disputed"})
 	if num(disputed["total"]) != 1 || disputed["accounts"].([]any)[0].(map[string]any)["id"] != carol.Id {
 		t.Fatalf("disputed filter=%+v", disputed)
 	}
-	byOrder := h.MustOp(adminTok, "credits.accounts", map[string]any{"query": "ord_scale_carol_unique"})
+	byOrder := h.MustOp(adminTok, "billing.accounts", map[string]any{"search": "ord_scale_carol_unique"})
 	if num(byOrder["total"]) != 1 || byOrder["accounts"].([]any)[0].(map[string]any)["id"] != carol.Id {
 		t.Fatalf("order ID search=%+v", byOrder)
 	}
-	byPurchases := h.MustOp(adminTok, "credits.accounts", map[string]any{"sort": "purchases_desc"})
+	byPurchases := h.MustOp(adminTok, "billing.accounts", map[string]any{"sort": "purchases_desc"})
 	if byPurchases["accounts"].([]any)[0].(map[string]any)["id"] != alice.Id {
 		t.Fatalf("purchases_desc sort=%+v", byPurchases)
 	}
@@ -876,5 +880,64 @@ func TestAdminCreditsDirectoryScaleFiltersOrderSearchAndExpirySum(t *testing.T) 
 	dirNeg := h.MustOp(adminTok, "user.directory", map[string]any{"credits": "negative"})
 	if num(dirNeg["total"]) != 2 {
 		t.Fatalf("expected 2 users in overdraft (bob + carol), got %+v", dirNeg)
+	}
+}
+
+func TestBillingHardeningFailClosedOverflowAndUnpaidWebhook(t *testing.T) {
+	// 1. Simulated billing.buy fails closed (503) unless AllowSimulatedCredits is enabled.
+	hClosed := droptest.NewHosted(t, droptest.Options{})
+	dropserver.SetServices(hClosed.App, dropserver.Services{
+		Releases:              hClosed.Releases,
+		Secrets:               hClosed.Secrets,
+		AppDomain:             droptest.AppDomain,
+		AllowSimulatedCredits: false,
+	})
+	userC, userCTok := hClosed.User("closed-buy@example.test", "user")
+	adminCTok := hClosed.Token(hClosed.Owner())
+	wantError(t, hClosed.Op(userCTok, "billing.buy", nil, "closed-1"), http.StatusServiceUnavailable, "billing_unavailable")
+
+	// 2. billing.adjust rejects int64 overflow deltas cleanly.
+	if res := hClosed.Op(adminCTok, "billing.adjust", map[string]any{"account": userC.Id, "microcredits": int64(9_000_000_000_000_000_000)}, "overflow-pos"); res.Status != http.StatusConflict {
+		t.Fatalf("positive overflow adjust status=%d body=%s, want 409", res.Status, res.Raw)
+	}
+	if res := hClosed.Op(adminCTok, "billing.adjust", map[string]any{"account": userC.Id, "microcredits": int64(-9_000_000_000_000_000_000)}, "overflow-neg"); res.Status != http.StatusBadRequest {
+		t.Fatalf("negative overflow adjust status=%d body=%s, want 400", res.Status, res.Raw)
+	}
+
+	// 3. Polar order.paid refuses unpaid or zero-amount payloads without crediting.
+	cfg := testPolarConfig()
+	h := droptest.NewHosted(t, droptest.Options{Polar: cfg})
+	now := time.Unix(1765300000, 0).UTC()
+	dropserver.SetAgentClock(h.App, func() time.Time { return now })
+	alice, aliceTok := h.User("unpaid-check@example.test", "user")
+
+	for _, tc := range []struct {
+		name    string
+		payload map[string]any
+	}{
+		{"unpaid_status", map[string]any{
+			"type": "order.paid",
+			"data": map[string]any{
+				"id": "ord_unpaid_1", "status": "pending", "paid": false,
+				"currency": "eur", "net_amount": 500, "total_amount": 500,
+				"product_id": cfg.ProductID5EUR, "metadata": map[string]any{"user_id": alice.Id},
+			},
+		}},
+		{"zero_total_amount", map[string]any{
+			"type": "order.paid",
+			"data": map[string]any{
+				"id": "ord_zero_1", "status": "paid", "paid": true,
+				"currency": "eur", "net_amount": 0, "total_amount": 0,
+				"product_id": cfg.ProductID5EUR, "metadata": map[string]any{"user_id": alice.Id},
+			},
+		}},
+	} {
+		w := sendPolarWebhook(t, h, cfg.WebhookSecret, "msg_"+tc.name, now, tc.payload)
+		if w.Code != http.StatusBadRequest {
+			t.Fatalf("%s status=%d body=%s, want 400", tc.name, w.Code, w.Body.String())
+		}
+		if bal := num(h.MustOp(aliceTok, "billing.get", nil)["state"].(map[string]any)["balance"]); bal != 0 {
+			t.Fatalf("%s credited balance=%d, want 0", tc.name, bal)
+		}
 	}
 }

@@ -105,7 +105,7 @@ func ExpireAllCredits(app core.App, now int64) error {
 }
 
 // expireOwnerCredits reconciles an owner's FIFO credit lots and expires any
-// lots past their 365-day expiry, opening a write transaction only if work is
+// lots past their 3-year end-of-year expiry, opening a write transaction only if work is
 // needed.
 func expireOwnerCredits(app core.App, owner string, now int64) error {
 	needsWork, err := ownerNeedsLotReconcile(app, owner, now)
@@ -138,7 +138,7 @@ func ownerNeedsLotReconcile(app core.App, owner string, now int64) (bool, error)
 // reconcileAndExpireCreditsTx replays unprocessed drop_credit_ledger rows for
 // owner in chronological ID order into drop_credit_lots (FIFO consumption of
 // oldest-expiring purchased packs) and writes immutable 'expiry' ledger entries
-// for any lots whose 365-day window has elapsed by now.
+// for any lots whose 3-year end-of-year window has elapsed by now.
 func reconcileAndExpireCreditsTx(tx core.App, owner string, now int64) error {
 	var cursor struct {
 		LastLedgerID int64 `db:"last_ledger_id"`
@@ -216,6 +216,38 @@ func reconcileAndExpireCreditsTx(tx core.App, owner string, now int64) error {
 				return err
 			}
 
+		case row.Delta > 0 && row.Kind == "withdrawal_release":
+			// Restore remaining_microcredits on the original order lot when an upstream
+			// withdrawal submission fails before Polar accepts the refund.
+			restored := int64(0)
+			if orderID := polarWithdrawalReleaseOrderID(row.Source); orderID != "" {
+				var lot struct {
+					ID        int64 `db:"id"`
+					Original  int64 `db:"original_microcredits"`
+					Remaining int64 `db:"remaining_microcredits"`
+				}
+				err := tx.DB().NewQuery(`SELECT id, original_microcredits, remaining_microcredits
+					FROM drop_credit_lots
+					WHERE owner={:o} AND order_id={:oid} AND expired_at=0
+					ORDER BY id ASC LIMIT 1`).
+					Bind(dbx.Params{"o": owner, "oid": orderID}).One(&lot)
+				if err == nil {
+					add := min(row.Delta, max(int64(0), lot.Original-lot.Remaining))
+					if add > 0 {
+						if _, err := tx.DB().NewQuery("UPDATE drop_credit_lots SET remaining_microcredits=remaining_microcredits+{:add} WHERE id={:id}").
+							Bind(dbx.Params{"add": add, "id": lot.ID}).Execute(); err != nil {
+							return err
+						}
+						restored = add
+					}
+				} else if !errors.Is(err, sql.ErrNoRows) {
+					return err
+				}
+			}
+			if rem := row.Delta - restored; rem > 0 {
+				nonExpiring += rem
+			}
+
 		case row.Delta > 0:
 			// Non-expiring grant (e.g. starting grant or positive admin adjustment).
 			nonExpiring += row.Delta
@@ -244,7 +276,7 @@ func reconcileAndExpireCreditsTx(tx core.App, owner string, now int64) error {
 		}
 	}
 
-	// Expire any lots whose 365-day window has elapsed as of now.
+	// Expire any lots whose 3-year end-of-year window has elapsed as of now.
 	didExpire, err := expireLotsDueTx(tx, owner, now)
 	if err != nil {
 		return err
@@ -388,13 +420,25 @@ func polarPaidOrderID(source string) string {
 }
 
 func polarRefundOrderID(source string) string {
-	rest, ok := strings.CutPrefix(source, "polar:order.refunded:")
+	if rest, ok := strings.CutPrefix(source, "polar:order.refunded:"); ok {
+		orderID, _, ok := strings.Cut(rest, ":")
+		if ok {
+			return orderID
+		}
+		return ""
+	}
+	if rest, ok := strings.CutPrefix(source, "polar:withdrawal:"); ok {
+		orderID, _, _ := strings.Cut(rest, ":")
+		return orderID
+	}
+	return ""
+}
+
+func polarWithdrawalReleaseOrderID(source string) string {
+	rest, ok := strings.CutPrefix(source, "polar:withdrawal_release:")
 	if !ok {
 		return ""
 	}
-	orderID, _, ok := strings.Cut(rest, ":")
-	if !ok {
-		return ""
-	}
+	orderID, _, _ := strings.Cut(rest, ":")
 	return orderID
 }

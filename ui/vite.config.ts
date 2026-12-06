@@ -2,9 +2,11 @@ import { defineConfig } from "vitest/config";
 import react from "@vitejs/plugin-react";
 import { fileURLToPath } from "node:url";
 import { readFileSync } from "node:fs";
-import { marked } from "marked";
+import { Marked } from "marked";
 
 // Compile only the reviewed, versioned documents from the release source.
+// Strip any raw HTML blocks/inlines as defense in depth before dangerouslySetInnerHTML.
+const legalMarked = new Marked({ renderer: { html: () => "" } });
 const legalDocuments = Object.fromEntries(
   ["2026-11-26", "2026-11-26-waitlist", "2026-12-05"].flatMap((version) =>
     ["terms", "privacy"].map((name) => {
@@ -14,7 +16,7 @@ const legalDocuments = Object.fromEntries(
       );
       return [
         `#/legal/${version}/${name}`,
-        marked.parse(readFileSync(path, "utf8"), { async: false }),
+        legalMarked.parse(readFileSync(path, "utf8"), { async: false }),
       ];
     }),
   ),

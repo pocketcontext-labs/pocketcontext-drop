@@ -285,8 +285,8 @@ def run(args, root):
         for phase, index, release in phases:
             app = apps[index]
             if phase == "topped-up-crew":
-                bought = operation(server, users[index], "credits.buy", key="fixture-crew-top-up")
-                replay = operation(server, users[index], "credits.buy", key="fixture-crew-top-up")
+                bought = operation(server, users[index], "billing.buy", key="fixture-crew-top-up")
+                replay = operation(server, users[index], "billing.buy", key="fixture-crew-top-up")
                 assert bought["balance"] == replay["balance"] == 500_000_000
             if phase == "upgraded-crew":
                 publish(server, args.assets, release, RELEASES[0][3])
@@ -396,11 +396,11 @@ def run(args, root):
         after = operation(server, users[1], "app.get", app=atlas_id)["app"]
         assert after["desired_state"] == current["desired_state"]
         assert after["volume_id"] == apps[1]["volume_id"]
-        crew_balance = operation(server, users[0], "credits.get")["state"]["balance"]
-        bought = operation(server, users[1], "credits.buy", key="fixture-top-up")
-        replay = operation(server, users[1], "credits.buy", key="fixture-top-up")
+        crew_balance = operation(server, users[0], "billing.get")["state"]["balance"]
+        bought = operation(server, users[1], "billing.buy", key="fixture-top-up")
+        replay = operation(server, users[1], "billing.buy", key="fixture-top-up")
         assert bought["balance"] == replay["balance"] and bought["balance"] > 0
-        assert operation(server, users[0], "credits.get")["state"]["balance"] == crew_balance
+        assert operation(server, users[0], "billing.get")["state"]["balance"] == crew_balance
         evidence["atlas-controls"] = {
             "manual_stop_start_denied": True,
             "purchase_replay": True,

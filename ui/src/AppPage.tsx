@@ -85,12 +85,20 @@ function NumberInput({
 
 /** An environment or secret name (internal/appspec). */
 const ENV_NAME = /^[A-Z][A-Z0-9_]{0,63}$/;
+const RESERVED_ENV_NAMES = new Set([
+  "HOME",
+  "PATH",
+  "AWS_ROLE_ARN",
+  "AWS_WEB_IDENTITY_TOKEN_FILE",
+  "AWS_ROLE_SESSION_NAME",
+  "AWS_WORKLOAD_IDENTITY",
+  "DROP_IDENTITY_CONFIG",
+]);
 export function envNameProblem(name: string): string {
   if (!ENV_NAME.test(name))
     return "Names are A-Z, 0-9 and _, starting with a letter (at most 64).";
   if (
-    name === "HOME" ||
-    name === "PATH" ||
+    RESERVED_ENV_NAMES.has(name) ||
     name.startsWith("NIBRUN_") ||
     name.startsWith("DROP_")
   )
@@ -138,7 +146,7 @@ function Phase({ app }: { app: App }) {
       }
     };
     void load();
-    const timer = window.setInterval(() => void load(), PHASE_REFRESH_MS);
+    const timer = window.setInterval(() => { if (!document.hidden) void load(); }, PHASE_REFRESH_MS);
     return () => {
       active = false;
       window.clearInterval(timer);

@@ -8,40 +8,31 @@
 drop app list [--all] [--archived] [--limit N]
 drop app show APP
 drop app status APP
-drop app set APP [--name NAME] [--sign-in-email enabled|disabled] [--replica-sync-interval 10s] [...]
-drop app env APP KEY=VALUE|-KEY ...
-drop app start|stop|archive|restore APP
+drop app delete APP_ID --confirm-slug SLUG
 ```
 
-APP is an app's id or slug; another account's app is "not found" (exit 1).
+APP is an app's id or slug; another account's app is "not found" (exit 1). The host-local CLI acts as the instance owner/admin; tenant app configuration (`app.set`, `app.start`/`app.stop`, `secret.set`/`secret.delete`) is performed by account owners in the web reader or MCP.
 
-- Apps are created from the catalog (`drop op catalog.install '{"product":"crew","name":"My Crew","multiplier":4}'`) or by developers from an inspected `--drop-manifest` executable (`developer.build_upload` / `developer.build_import` + `developer.build_create`).
+- Apps are created from the catalog (`catalog.install`) or by developers from an inspected `--drop-manifest` executable (`developer.build_upload` / `developer.build_import` + `developer.build_create`).
 - An app: `id`, `name`, `slug`, `owner`, `owner_email`, `product`, `target_sha256`, `installed_version`, `developer_private`, `nib_app_id` (`d-<id>`), `volume_id`, `hostname` (`SLUG.<app domain>`), `desired_state`, `idle_timeout_ms`, `vcpu`, `memory_mib`, `disk_mib`, `http_port`, `hook_port`, `executable_name`, `args`, `env` (plain values only), `health_kind`, `health_path`, `deployment_seq`, `deployment_id`, `current_release`, `archived`, `archived_at`, `created`, `updated`.
 - `app list` prints `{"apps", "has_more", "quota"}` newest first; `quota` is retained disk MiB `{"used", "limit", "unlimited"}`. `--archived` lists archived apps; `--all` (admins) every account's.
-- `app set` prints `{"app", "deployment_bumped"}`; the slug never changes. `app env` sets `KEY=VALUE` and removes `-KEY` (plain values only; never put passwords or keys there).
-- `app archive` stops an app and retains its volume; writes to an archived app exit 4 (`app_archived`). Permanent deletion requires `app.delete` with the immutable app ID and exact typed slug.
+- `app delete` permanently removes an app after confirming its exact slug (`app.delete`).
 
 ## secret
 
 ```sh
 drop secret list APP
-printf '%s' "$VALUE" | drop secret set APP NAME
-drop secret delete APP NAME
 ```
 
-- `secret set` reads the value (1-4096 bytes; one trailing newline removed) from standard input only, stores it in the secret store as a new version and starts a new deployment. Prints `{"secret", "deployment_bumped", "deployment_id"}`.
-- A secret: `name`, `version`, `length`, `set_via` (`ui` or `mcp`), `updated_by`, `updated`. No command, operation or log ever returns a value.
-- `secret delete` removes the secret from the app, bumps the deployment and queues SSM deletion.
+- A secret: `name`, `version`, `length`, `set_via` (`ui` or `mcp`), `updated_by`, `updated`. No command, operation or log ever returns a value. Setting or deleting secrets belongs to the app's owner via the web reader or developer MCP.
 
 ## release
 
 ```sh
 drop release list APP [--limit N]
-drop release upload APP FILE [--activate] [--note TEXT]
-drop release deploy APP RELEASE_ID
 ```
 
-- For custom developer apps, `release upload` requests a one-time link (`developer.upload_link`, valid 15 minutes) and uploads a static linux/amd64 ELF executable (up to 90 MiB). `--activate` deploys it immediately. `release deploy` calls `developer.deploy`.
+- For custom developer apps, uploads go through `developer.upload_link` and `developer.deploy` (or the web reader / developer MCP).
 - For catalog apps, admins browse and filter apps/releases through `catalog.apps` and `catalog.releases`, stage and publish forward-compatible releases through `catalog.upload` and `catalog.publish`, and retire a current release with `catalog.archive`; owners upgrade forward from any prior version through `app.upgrade`.
 
 ## Invites and accounts (admins)
@@ -66,6 +57,7 @@ drop node create NAME --host-id HOST_ID
 drop node rotate-secret NODE
 drop node set-state NODE active|draining|disabled
 drop node set-pool NODE shared|owner|""
+drop node delete NODE --confirm-name NAME
 drop place APP NODE
 drop place APP --clear
 ```

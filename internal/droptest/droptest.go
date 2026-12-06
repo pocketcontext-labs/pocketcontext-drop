@@ -296,6 +296,8 @@ func NewHosted(t *testing.T, opts Options) *Hosted {
 			h.PolarClient = polarx.NewFakeClient()
 			services.PolarClient = h.PolarClient
 		}
+	} else {
+		services.AllowSimulatedCredits = true
 	}
 	if existing, ok := app.Store().Get("dropServices").(dropserver.Services); ok && existing.GuestIdentity != nil {
 		services.GuestIdentity = existing.GuestIdentity

@@ -6,6 +6,7 @@ import (
 	"strings"
 	"time"
 
+	"ganigeorgiev.com/pocketbase/dbx"
 	"ganigeorgiev.com/pocketbase/pocketbase/core"
 
 	"github.com/pocketcontext-labs/pocketcontext-drop/internal/dnsx"
@@ -41,38 +42,49 @@ func desiredDNS(app core.App) (map[string]string, error) {
 	if !ValidAppDomain(domain) {
 		return out, nil
 	}
-	placements, err := app.FindAllRecords("placements")
+	var rows []struct {
+		TunnelID     string `db:"tunnel_id"`
+		Slug         string `db:"slug"`
+		CustomDomain string `db:"custom_domain"`
+	}
+	err := app.DB().NewQuery(`SELECT n.tunnel_id, a.slug, '' AS custom_domain
+		FROM placements p
+		JOIN nodes n ON n.id = p.node
+		JOIN apps a ON a.id = p.app
+		WHERE n.state != {:disabled} AND a.archived = 0`).
+		Bind(dbx.Params{"disabled": dropapi.NodeDisabled}).All(&rows)
 	if err != nil {
 		return nil, err
 	}
-	for _, p := range placements {
-		node, err := app.FindRecordById(dropapi.NodeCollection, p.GetString("node"))
-		if err != nil {
-			return nil, err
-		}
-		tunnel := node.GetString("tunnel_id")
-		if !dropapi.TunnelIDPattern.MatchString(tunnel) || node.GetString("state") == dropapi.NodeDisabled {
+	for _, row := range rows {
+		if !dropapi.TunnelIDPattern.MatchString(row.TunnelID) || row.Slug == "" {
 			continue
 		}
-		a, err := app.FindRecordById("apps", p.GetString("app"))
-		if err != nil {
-			return nil, err
-		}
-		if a.GetBool("archived") {
+		host := row.Slug + "." + domain
+		if !isAppDomainChild(host, domain) {
 			continue
 		}
-		host := appHostname(a, domain)
-		if host == "" || !strings.HasSuffix(host, "."+domain) || strings.Count(host, ".") != strings.Count(domain, ".")+1 {
-			continue
-		}
-		out[host] = dnsx.Target(tunnel)
+		out[host] = dnsx.Target(row.TunnelID)
 	}
 	return out, nil
 }
 
-// syncDNS brings the zone's managed records to the desired set once. Nothing
-// is deleted unless both the database and the zone were read completely.
+func isAppDomainChild(name, domain string) bool {
+	name = strings.ToLower(strings.TrimSuffix(name, "."))
+	domain = strings.ToLower(strings.TrimSuffix(domain, "."))
+	return name != "" && domain != "" &&
+		strings.HasSuffix(name, "."+domain) &&
+		strings.Count(name, ".") == strings.Count(domain, ".")+1
+}
+
+// syncDNS brings the zone's managed records under AppDomain to the desired set
+// once. Nothing is deleted unless AppDomain is valid and both the database and
+// the zone were read completely. Records outside AppDomain are never touched.
 func syncDNS(ctx context.Context, app core.App, zone dnsx.Provider) error {
+	domain := servicesOf(app).AppDomain
+	if !ValidAppDomain(domain) {
+		return nil
+	}
 	want, err := desiredDNS(app)
 	if err != nil {
 		return err
@@ -87,14 +99,18 @@ func syncDNS(ctx context.Context, app core.App, zone dnsx.Provider) error {
 	}
 	byName := map[string]dnsx.Record{}
 	for _, r := range have {
-		if _, dup := byName[r.Name]; dup || want[r.Name] == "" {
+		name := strings.ToLower(strings.TrimSuffix(r.Name, "."))
+		if !isAppDomainChild(name, domain) {
+			continue
+		}
+		if _, dup := byName[name]; dup || want[name] == "" {
 			if err := zone.Delete(ctx, r.ID); err != nil {
 				return err
 			}
-			app.Logger().Info("Drop removed an app DNS record", "hostname", r.Name)
+			app.Logger().Info("Drop removed an app DNS record", "hostname", name)
 			continue
 		}
-		byName[r.Name] = r
+		byName[name] = r
 	}
 	names := make([]string, 0, len(want))
 	for name := range want {
@@ -106,10 +122,13 @@ func syncDNS(ctx context.Context, app core.App, zone dnsx.Provider) error {
 		target := want[name]
 		if r, ok := byName[name]; ok {
 			if r.Content != target {
-				if err := zone.Update(ctx, r.ID, target); err != nil && firstErr == nil {
-					firstErr = err
+				if err := zone.Update(ctx, r.ID, target); err != nil {
+					if firstErr == nil {
+						firstErr = err
+					}
+				} else {
+					app.Logger().Info("Drop moved an app DNS record", "hostname", name, "target", target)
 				}
-				app.Logger().Info("Drop moved an app DNS record", "hostname", name, "target", target)
 			}
 			continue
 		}
@@ -121,10 +140,13 @@ func syncDNS(ctx context.Context, app core.App, zone dnsx.Provider) error {
 			app.Logger().Warn("Drop left an app hostname alone: it has a DNS record Drop does not manage", "hostname", name)
 			continue
 		}
-		if err := zone.Create(ctx, name, target); err != nil && firstErr == nil {
-			firstErr = err
+		if err := zone.Create(ctx, name, target); err != nil {
+			if firstErr == nil {
+				firstErr = err
+			}
+		} else {
+			app.Logger().Info("Drop added an app DNS record", "hostname", name, "target", target)
 		}
-		app.Logger().Info("Drop added an app DNS record", "hostname", name, "target", target)
 	}
 	return firstErr
 }

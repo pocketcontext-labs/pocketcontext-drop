@@ -7,10 +7,10 @@ description: Create and configure apps and their secrets in Drop, inspect status
 
 When this assistant has Drop's MCP connector (a hosted Drop at `https://HOST/mcp`, added by the user and approved in their browser; you cannot approve it for them), it has exactly two tools, acting with the account that approved the connection:
 
-- `drop_read {what, app?, all?, limit?, offset?}` reads: start with `what: "me"`, then `catalog`, `apps`, `app`, `releases`, `secrets`, `backups`, `status`, `usage`, `events`; admins also `users`, `invites` and `nodes`.
+- `drop_read {what, app?, all?, archived?, limit?, offset?}` reads: start with `what: "me"`, then `catalog`, `apps`, `app`, `releases`, `secrets`, `backups`, `schedules`, `credits`, `status`, `usage`, `events`; admins also `users`, `invites` and `nodes`.
 - `drop_write {op, input, idempotency_key?}` calls one of Drop's operations, filtered to the account's role. Reuse the same `idempotency_key` when retrying a write whose result you did not see.
 
-The official catalog is always active. Read `what: "catalog"` and use `catalog.install {product, name, multiplier}` for Crew, Atlas or other published products (1–8, recommended 4, 1 credit per unit per awake hour). Resize through `app.resize`, and install a new release only on the owner's selection through `app.upgrade {app, sha256}`.
+The official catalog is always active. Read `what: "catalog"` and use `catalog.install {product, name}` (or with `multiplier` for developers) for Crew, Atlas or other published products (1–8, recommended 4, 1 credit per unit per awake hour). Upgrade forward on the owner's selection through `app.upgrade {app, sha256}`, manage backups (`backup.*`) and cron schedules (`schedule.*`), and resize through `app.resize` (developers).
 
 Developers can also inspect a custom `--drop-manifest` executable (`developer.build_upload` or `developer.build_import`), create a custom app (`developer.build_create`), deploy updates (`developer.upload_link`, `developer.deploy`), and submit a reviewed GitHub commit (`developer.submit`).
 

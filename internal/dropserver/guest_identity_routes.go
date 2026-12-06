@@ -2,6 +2,7 @@ package dropserver
 
 import (
 	"net/http"
+	"time"
 
 	"ganigeorgiev.com/pocketbase/pocketbase/core"
 	"golang.org/x/time/rate"
@@ -24,9 +25,10 @@ func registerGuestIdentityRoutes(e *core.ServeEvent) {
 		issuer.ServeJWKS(re.Response, re.Request)
 		return nil
 	})
-	limit := rate.NewLimiter(30, 60)
+	perClient := newClientLimiter(30, 60)
+	globalCeiling := rate.NewLimiter(200, 400)
 	e.Router.POST(guestlogin.TokenPath, func(re *core.RequestEvent) error {
-		if !limit.Allow() {
+		if !perClient.allow(re.Request.RemoteAddr, time.Now()) || !globalCeiling.Allow() {
 			re.Response.Header().Set("Cache-Control", "no-store")
 			return re.JSON(http.StatusTooManyRequests, map[string]string{"error": "temporarily_unavailable"})
 		}

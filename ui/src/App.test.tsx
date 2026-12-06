@@ -177,15 +177,16 @@ it("keeps hosted admins on administration pages and never reads tenant apps for 
 });
 
 it("hides the admin waitlist from a hosted member including direct navigation", async () => {
+  const apiModule = await import("./dropApi");
   pb.authStore.save(token, user);
   vi.spyOn(dropApi,"me").mockResolvedValue({...member, hosted:true});
   vi.spyOn(api,"refreshSession").mockResolvedValue();
-  const list = vi.spyOn(dropApi,"listWaitlist");
+  const opSpy = vi.spyOn(apiModule, "op");
   history.replaceState(null,"","/#/admin/waitlist");
   render(<App />);
   expect(await screen.findByRole("heading",{name:"Not found"})).toBeInTheDocument();
   expect(screen.queryByRole("link",{name:"Waitlist"})).toBeNull();
-  expect(list).not.toHaveBeenCalled();
+  expect(opSpy).not.toHaveBeenCalledWith("waitlist.list", expect.anything());
 });
 
 it("shows the official catalog to a hosted developer at #/catalog", async () => {

@@ -64,13 +64,24 @@ const resumeOnlineWindow = time.Hour
 // raise its floor (a lost window holds a handful of deployments).
 const maxDeploymentLead = 1000
 
+// maxDesiredSeqLead bounds how far ahead of the database a node's report can
+// advance its own desired_seq on resume (prevents a compromised node from
+// exhausting desired_seq).
+const maxDesiredSeqLead = 1000
+
+// foreignHoldingTTL bounds how long a resume-only holding from a node not in
+// the app's placement history can survive after the resume barrier opens.
+const foreignHoldingTTL = 2 * time.Minute
+
 type resumeState struct {
-	mu       sync.Mutex
-	ready    bool
-	open     bool
-	opening  bool
-	expected map[string]bool
-	reported map[string]bool
+	mu            sync.Mutex
+	ready         bool
+	open          bool
+	opening       bool
+	openedAt      time.Time
+	expected      map[string]bool
+	reported      map[string]bool
+	aheadAccepted map[string]bool
 	// live: per node, the app ids its reports since start said Live.
 	live map[string]map[string]bool
 	// bumped: apps whose deployment number went up while the barrier was
@@ -98,7 +109,7 @@ func (s *agentState) resumeStart(app core.App) {
 			newest = t
 		}
 	}
-	r.expected, r.reported, r.live, r.bumped = map[string]bool{}, map[string]bool{}, map[string]map[string]bool{}, map[string]bool{}
+	r.expected, r.reported, r.aheadAccepted, r.live, r.bumped = map[string]bool{}, map[string]bool{}, map[string]bool{}, map[string]map[string]bool{}, map[string]bool{}
 	var names []string
 	for _, n := range nodes {
 		t := n.GetDateTime("last_heartbeat").Time()
@@ -110,6 +121,9 @@ func (s *agentState) resumeStart(app core.App) {
 	}
 	r.ready = true
 	r.open = len(r.expected) == 0
+	if r.open {
+		r.openedAt = s.clock()
+	}
 	if !r.open {
 		slices.Sort(names)
 		app.Logger().Info("Drop resume: waiting for every recent node to report before serving desired documents", "nodes", strings.Join(names, ","))
@@ -159,6 +173,30 @@ func (s *agentState) resumeReported(nodeID string, live map[string]bool) {
 	s.resume.live[nodeID] = live
 }
 
+func (s *agentState) resumeCanAcceptAhead(nodeID string) bool {
+	s.resume.mu.Lock()
+	defer s.resume.mu.Unlock()
+	if s.resume.aheadAccepted == nil {
+		return true
+	}
+	return !s.resume.aheadAccepted[nodeID]
+}
+
+func (s *agentState) resumeMarkAhead(nodeID string) {
+	s.resume.mu.Lock()
+	defer s.resume.mu.Unlock()
+	if s.resume.aheadAccepted == nil {
+		s.resume.aheadAccepted = map[string]bool{}
+	}
+	s.resume.aheadAccepted[nodeID] = true
+}
+
+func (s *agentState) resumeOpenedAt() time.Time {
+	s.resume.mu.Lock()
+	defer s.resume.mu.Unlock()
+	return s.resume.openedAt
+}
+
 // resumeLive reports whether node said app runs in a report since start.
 func (s *agentState) resumeLive(nodeID, nib string) bool {
 	s.resume.mu.Lock()
@@ -195,6 +233,7 @@ func (s *agentState) maybeOpenResume(app core.App) bool {
 		r.opening = false
 		if done {
 			r.open = true
+			r.openedAt = s.clock()
 		}
 		r.mu.Unlock()
 	}()
@@ -328,8 +367,12 @@ func reconcileReport(app core.App, state *agentState, node *core.Record, r *drop
 	closed := state.resumeClosed()
 	seq := int64(node.GetInt("desired_seq"))
 	// ahead: the node applied a document the database does not know (a
-	// higher seq, or the same seq with other content).
-	ahead := r.DesiredSeq > seq || (r.DesiredHash != "" && r.DesiredSeq == seq && seq > 0 && r.DesiredHash != node.GetString("desired_hash"))
+	// higher seq within maxDesiredSeqLead, or the same seq with other content).
+	// Each node may jump ahead at most once per server startup (or while the
+	// resume barrier is closed), preventing desired_seq exhaustion and spam.
+	rawAhead := (r.DesiredSeq > seq && r.DesiredSeq <= seq+maxDesiredSeqLead) ||
+		(r.DesiredHash != "" && r.DesiredSeq == seq && seq > 0 && r.DesiredHash != node.GetString("desired_hash"))
+	ahead := rawAhead && (closed || state.resumeCanAcceptAhead(node.Id))
 	if ahead {
 		out.changed = true
 		if apply {
@@ -340,6 +383,7 @@ func reconcileReport(app core.App, state *agentState, node *core.Record, r *drop
 			if err := forceDesiredSeq(app, fresh, r.DesiredSeq); err != nil {
 				return out, err
 			}
+			state.resumeMarkAhead(node.Id)
 			if err := WriteEvent(app, EventRecord{ActorNode: node.Id, Action: "node.desired_seq_resumed", Detail: map[string]any{
 				"node": node.Id, "reported": r.DesiredSeq, "previous": seq, "desired_seq": fresh.GetInt("desired_seq"),
 			}}); err != nil {
@@ -348,8 +392,13 @@ func reconcileReport(app core.App, state *agentState, node *core.Record, r *drop
 		}
 	}
 	// An older agent sends no desiredHash: at the database's own seq it may
-	// still have applied lost content, so it is trusted as ahead.
+	// still have applied lost content, so it is trusted as ahead during resume.
 	trusted := closed && (ahead || (r.DesiredHash == "" && r.DesiredSeq == seq))
+	// When the durability barrier is active, committed placements are never
+	// lost; only nodes in the app's placement history may take holdings.
+	allowUntrackedResume := servicesOf(app).Replica == nil
+	openedAt := state.resumeOpenedAt()
+	foreignHoldExpired := !closed && !openedAt.IsZero() && now.Sub(openedAt) > foreignHoldingTTL
 	var held, stored []holding
 	rows := []struct {
 		Nib        string `db:"nib"`
@@ -384,13 +433,21 @@ func reconcileReport(app core.App, state *agentState, node *core.Record, r *drop
 			return out, err
 		}
 		placedHere := p != nil && p.GetString("node") == node.Id
-		// A holding, once taken, lasts while the node reports the app live.
-		allowed := placedHere || trusted || (live && holds[rep.AppID])
-		if !allowed {
-			if allowed, err = mayHold(app, a.Id, node.Id); err != nil {
+		history := placedHere
+		if !history {
+			var err error
+			if history, err = mayHold(app, a.Id, node.Id); err != nil {
 				return out, err
 			}
 		}
+		placedLiveElsewhere := p != nil && !placedHere && state.resumeLive(p.GetString("node"), rep.AppID)
+		// A node in the app's placement history may hold it while it reports it
+		// live. An untracked node may only take a temporary holding during
+		// un-replicated resume if the placed node has not reported the app live,
+		// and that holding expires once the resume barrier has been open past
+		// foreignHoldingTTL so a compromised node can never stop apps permanently.
+		untrackedOK := allowUntrackedResume && !placedLiveElsewhere && (trusted || (live && holds[rep.AppID] && !foreignHoldExpired))
+		allowed := history || untrackedOK
 		if !allowed {
 			continue
 		}
@@ -409,20 +466,14 @@ func reconcileReport(app core.App, state *agentState, node *core.Record, r *drop
 		}
 		// Adoption: the node ran a move the database lost.
 		if trusted && p != nil && !a.GetBool("archived") && node.GetString("state") == dropapi.NodeActive &&
-			!state.resumeLive(p.GetString("node"), rep.AppID) {
-			history, err := mayHold(app, a.Id, node.Id)
-			if err != nil {
-				return out, err
-			}
-			if history {
-				out.changed, out.syncAll, out.moved = true, true, true
-				if apply {
-					if err := adoptPlacement(app, a, p, node.Id); err != nil {
-						return out, err
-					}
+			!placedLiveElsewhere && history {
+			out.changed, out.syncAll, out.moved = true, true, true
+			if apply {
+				if err := adoptPlacement(app, a, p, node.Id); err != nil {
+					return out, err
 				}
-				continue
 			}
+			continue
 		}
 		held = append(held, holding{rep.AppID, rep.HeldDeploymentID})
 	}

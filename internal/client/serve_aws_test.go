@@ -14,13 +14,14 @@ func TestServeFakeAWSNeedsLoopback(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	noenv := func(string) string { return "" }
 	for _, listen := range []string{":80", "0.0.0.0:8100", "10.0.0.5:8100"} {
-		if _, err := openServeStores(a, listen); err == nil || !strings.Contains(err.Error(), "--fake-aws") {
+		if _, err := openServeStores(a, listen, noenv); err == nil || !strings.Contains(err.Error(), "--fake-aws") {
 			t.Fatalf("listen %q: want a --fake-aws refusal, got %v", listen, err)
 		}
 	}
 	for _, listen := range []string{"127.0.0.1:0", "127.0.0.1:8100"} {
-		stores, err := openServeStores(a, listen)
+		stores, err := openServeStores(a, listen, noenv)
 		if err != nil || stores == nil || !stores.Fake {
 			t.Fatalf("listen %q: want fake stores, got %v, %v", listen, stores, err)
 		}
@@ -29,7 +30,7 @@ func TestServeFakeAWSNeedsLoopback(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := openServeStores(empty, "127.0.0.1:0"); err == nil {
+	if _, err := openServeStores(empty, "127.0.0.1:0", noenv); err == nil {
 		t.Fatal("an empty --fake-aws directory must be refused")
 	}
 }

@@ -21,7 +21,7 @@ export function formatBytes(n: number): string {
 }
 
 function formatValue(limit: Pick<UsageLimit, "metric">, n: number): string {
-  return limit.metric === "bytes_out" || limit.metric === "stored"
+  return limit.metric === "bytes_out" || limit.metric === "stored_bytes"
     ? formatBytes(n)
     : n.toLocaleString("en-US");
 }
@@ -80,7 +80,7 @@ function LimitsForm({ app, usage, onSaved }: { app: App; usage: Usage; onSaved: 
   const [requestsA, setRequestsA] = useState(String(soft("requests_a")));
   const [requestsB, setRequestsB] = useState(String(soft("requests_b")));
   const [bytesOut, setBytesOut] = useState(String(soft("bytes_out") / GB));
-  const [stored, setStored] = useState(String(soft("stored") / GB));
+  const [stored, setStored] = useState(String(soft("stored_bytes") / GB));
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [status, setStatus] = useState("");

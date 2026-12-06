@@ -71,10 +71,12 @@ type Services struct {
 	// NewDNS builds the zone provider from a stored dns credential
 	// (dnsx.NewCloudflareToken when nil; tests supply a fake).
 	NewDNS func(zoneID, token string) (dnsx.Provider, error)
-	// Polar configures Polar.sh checkout and webhook handling (POLAR_*); nil
-	// disables Polar billing and keeps simulated credits.buy available.
+	// Polar configures Polar.sh checkout and webhook handling (POLAR_*).
 	Polar       *polarx.Config
 	PolarClient polarx.Client
+	// AllowSimulatedCredits explicitly permits simulated credits.buy when Polar
+	// is unconfigured (only enabled in --fake-aws / test mode; production fails closed).
+	AllowSimulatedCredits bool
 }
 
 func (s Services) polarClient() polarx.Client {

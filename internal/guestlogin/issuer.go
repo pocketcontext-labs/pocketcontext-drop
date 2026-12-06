@@ -100,12 +100,26 @@ func (i *Issuer) Issue(request Request, subject string) (string, error) {
 	code := base64.RawURLEncoding.EncodeToString(random[:])
 	hash := sha256.Sum256([]byte(code))
 
+	const maxCodesPerSubject = 16
 	i.mu.Lock()
 	defer i.mu.Unlock()
+	var subjCount int
+	var oldestKey [32]byte
+	var oldestExp time.Time
 	for key, existing := range i.codes {
 		if !now.Before(existing.expires) {
 			delete(i.codes, key)
+			continue
 		}
+		if existing.subject == subject {
+			subjCount++
+			if oldestExp.IsZero() || existing.expires.Before(oldestExp) {
+				oldestKey, oldestExp = key, existing.expires
+			}
+		}
+	}
+	if subjCount >= maxCodesPerSubject {
+		delete(i.codes, oldestKey)
 	}
 	if len(i.codes) >= maxCodes {
 		return "", ErrCapacity

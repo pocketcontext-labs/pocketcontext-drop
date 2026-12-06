@@ -33,18 +33,19 @@ export const OPS = [
   "app.upgrade",
   "user.directory",
 
-  "credits.accounts",
-  "credits.get",
+  "billing.accounts",
+  "billing.get",
   "developer.build_upload",
   "developer.build_import",
   "developer.build_create",
   "developer.upload_link",
   "developer.deploy",
-  "credits.buy",
+  "billing.buy",
+  "billing.checkout",
   "billing.withdraw",
   "billing.portal",
-  "credits.adjust",
-  "credits.configure",
+  "billing.adjust",
+  "billing.configure",
   "me",
   "event.list",
   "user.list",
@@ -69,7 +70,7 @@ export const OPS = [
   "secret.set",
   "secret.delete",
   "release.list",
-  "status",
+  "app.status",
   "node.list",
   "node.create",
   "node.rotate_secret",
@@ -179,9 +180,9 @@ export interface App {
     at: number;
   };
   volume_usage?: {
-    totalBytes: number;
-    usedBytes: number;
-    measuredAt: string;
+    total_bytes: number;
+    used_bytes: number;
+    measured_at: string;
   };
   http_port: number;
   hook_port: number;
@@ -314,7 +315,7 @@ export interface AppStatus {
   node?: string;
   restart_count: number;
   last_exit_code: number | null;
-  last_hook?: { event: string; outcome: string; time: string; durationMs: number };
+  last_hook?: { event: string; outcome: string; time: string; duration_ms: number };
   converged_at: string;
   observed_at: string;
   last_seen: string;
@@ -380,6 +381,7 @@ export class OpError extends Error {
     readonly status: number,
     readonly code: string,
     message: string,
+    readonly field?: string,
   ) {
     super(message);
   }
@@ -396,26 +398,7 @@ export interface BillingCheckout {
 
 /** Start a Polar hosted checkout session for a prepaid credit pack. */
 export async function createBillingCheckout(pack = "5eur"): Promise<BillingCheckout> {
-  try {
-    return await pb.send<BillingCheckout>("/api/billing/checkout", {
-      method: "POST",
-      body: { pack },
-    });
-  } catch (error) {
-    const e = error as {
-      status?: number;
-      response?: { code?: unknown; message?: unknown };
-    };
-    const message =
-      typeof e.response?.message === "string" && e.response.message
-        ? e.response.message
-        : "Something went wrong. Please retry.";
-    throw new OpError(
-      e.status ?? 0,
-      typeof e.response?.code === "string" ? e.response.code : "",
-      message,
-    );
-  }
+  return op<BillingCheckout>("billing.checkout", { pack });
 }
 
 /** Call one operation and return its result. */
@@ -429,16 +412,21 @@ export async function op<T>(name: Op, input: object = {}, idempotencyKey?: strin
   } catch (error) {
     const e = error as {
       status?: number;
-      response?: { code?: unknown; message?: unknown };
+      response?: { code?: unknown; message?: unknown; data?: { field?: unknown } };
     };
     const message =
       typeof e.response?.message === "string" && e.response.message
         ? e.response.message
         : "Something went wrong. Please retry.";
+    const field =
+      typeof e.response?.data?.field === "string" && e.response.data.field
+        ? e.response.data.field
+        : undefined;
     throw new OpError(
       e.status ?? 0,
       typeof e.response?.code === "string" ? e.response.code : "",
       message,
+      field,
     );
   }
 }
@@ -446,9 +434,6 @@ export async function op<T>(name: Op, input: object = {}, idempotencyKey?: strin
 /** The signed-in account. */
 async function me(): Promise<Me> {
   return op<Me>("me");
-}
-async function listUsers(): Promise<User[]> {
-  return (await op<{ users: User[] }>("user.list", { limit: 500 })).users;
 }
 async function setUser(
   user: string,
@@ -462,10 +447,6 @@ async function createInvite(input: {
   expires_days?: number;
 }): Promise<{ invite: Invite; sign_in_url: string }> {
   return op("invite.create", input);
-}
-async function listInvites(): Promise<Invite[]> {
-  return (await op<{ invites: Invite[] }>("invite.list", { limit: 200 }))
-    .invites;
 }
 async function revokeInvite(invite: string): Promise<Invite> {
   return (await op<{ invite: Invite }>("invite.revoke", { invite })).invite;
@@ -597,7 +578,7 @@ export interface EventEntry {
 }
 
 async function appStatus(app: string, verifyUrl = false): Promise<AppStatus> {
-  return op("status", { app, ...(verifyUrl && { verify_url: true }) });
+  return op("app.status", { app, ...(verifyUrl && { verify_url: true }) });
 }
 async function listEvents(app: string, limit = 30): Promise<{ events: EventEntry[]; has_more: boolean }> {
   return op("event.list", { app, limit });
@@ -639,7 +620,7 @@ export interface UsageCounts {
   status_5xx: number;
   denied: number;
 }
-export type UsageMetric = "requests_a" | "requests_b" | "bytes_out" | "stored";
+export type UsageMetric = "requests_a" | "requests_b" | "bytes_out" | "stored_bytes";
 export interface UsageLimit {
   metric: UsageMetric;
   label: string;
@@ -720,15 +701,11 @@ export interface WaitlistEntry {
 }
 
 export const dropApi = {
-  listWaitlist: (search: string, offset: number, limit: number) =>
-    op<{entries: WaitlistEntry[]; has_more: boolean}>("waitlist.list", {search, offset, limit}),
   changeWaitlist: (action: "invite" | "resend" | "revoke", id: string, role?: Role) =>
     op<{ok: boolean}>(`waitlist.${action}`, { id, role }),
   me,
-  listUsers,
   setUser,
   createInvite,
-  listInvites,
   revokeInvite,
   listApps,
   getApp,

@@ -136,8 +136,7 @@ def main():
                 ('POST', '/mcp', HOSTED_DOMAIN, (401,)),
                 ('POST', '/api/drop/op', HOSTED_DOMAIN, (401,)),
                 ('GET', '/api/drop/me', HOSTED_DOMAIN, (401,)),
-                ('POST', '/api/billing/checkout', HOSTED_DOMAIN, (401,)),
-                ('POST', '/api/webhooks/polar', HOSTED_DOMAIN, (503,)),
+                ('POST', '/api/drop/webhooks/polar', HOSTED_DOMAIN, (503,)),
             ):
                 status, _ = request(port, method, path, host=host)
                 if status not in expected:
@@ -155,16 +154,16 @@ def main():
                 ('POST', '/api/bundle/stop'), ('POST', '/api/bundle/enable-tcp'),
                 ('GET', '/api/collections/users/records'), ('POST', '/api/collections/users/auth-with-password'),
                 ('POST', '/api/collections/_superusers/auth-with-password'),
+                ('POST', '/api/billing/checkout'),
+                ('POST', '/api/webhooks/polar'),
+                ('GET', '/api/collections/apps/records'),
+                ('GET', '/api/collections/invites/records'),
+                ('GET', '/api/collections/events/records'),
                 ('POST', '/api/collections/apps/records'), ('GET', '/api/files/users/aaaaaaaaaaaaaaa/file.txt'),
             ):
                 status, _ = request(port, method, path)
                 if status != 404:
                     problems.append(f'anonymous {method} {path}: HTTP {status}, want 404')
-
-            # Anonymous requests see no app records.
-            status, data = request(port, 'GET', '/api/collections/apps/records')
-            if status not in (401, 403, 404) and (status != 200 or json.loads(data).get('items')):
-                problems.append(f'an anonymous request lists records: HTTP {status}')
 
             # A foreign Host is refused on hosted routes.
             for path in ('/', '/api/bundle/auth-mode', '/api/drop/me'):

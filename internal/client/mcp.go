@@ -77,9 +77,9 @@ func newMCPHandler(api http.Handler) http.Handler {
 	})
 }
 
-// mcpAccount asks GET /api/drop/me, with the caller's own token, which
-// server to show. Anything but a confirmed admin gets the user server; the
-// role only shapes what is listed, since every call is checked again.
+// mcpAccount asks GET /api/drop/me, with the caller's own token, which of the
+// three role-scoped servers (user, developer, admin) to show. The role only
+// shapes what is listed, since every call is checked again on the server.
 func mcpAccount(api http.Handler, caller *mcpCaller) dropapi.Me {
 	if caller == nil || caller.token == "" {
 		return dropapi.Me{}

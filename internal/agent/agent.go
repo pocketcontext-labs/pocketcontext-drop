@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/pocketcontext-labs/pocketcontext-drop/internal/appspec"
@@ -265,10 +266,18 @@ func (a *Agent) Run(ctx context.Context) error {
 	}
 	wakes := make(chan Wake, 16)
 	rtCtx, stopRealtime := context.WithCancel(ctx)
-	defer stopRealtime()
-	go a.jobLoop(rtCtx)
-	go a.probeLoop(rtCtx)
-	go (&Realtime{client: a.client, logf: a.logf, min: time.Second, max: 30 * time.Second}).Run(rtCtx, wakes)
+	var bgWG sync.WaitGroup
+	defer func() {
+		stopRealtime()
+		bgWG.Wait()
+	}()
+	bgWG.Add(3)
+	go func() { defer bgWG.Done(); a.jobLoop(rtCtx) }()
+	go func() { defer bgWG.Done(); a.probeLoop(rtCtx) }()
+	go func() {
+		defer bgWG.Done()
+		(&Realtime{client: a.client, logf: a.logf, min: time.Second, max: 30 * time.Second}).Run(rtCtx, wakes)
+	}()
 
 	pull := time.NewTicker(a.cfg.PullInterval)
 	defer pull.Stop()
@@ -504,6 +513,28 @@ func (a *Agent) reconcile(ctx context.Context) (wrote bool, err error) {
 		if a.cfg.HostServices && app.ManagedCrew && !app.LocalOnly {
 			app.HostS3 = true
 		}
+		if app.Handoff > 0 {
+			a.jobs.CancelApp(id)
+		}
+		if !appspec.AppIDPattern.MatchString(id) || !appspec.DeploymentIDOK(id, app.DeploymentID) {
+			fail(id, app.DeploymentID, "failed", "refused on the node: invalid app or deployment id")
+			continue
+		}
+		if len(app.Secrets) > appspec.MaxEnvEntries {
+			fail(id, app.DeploymentID, "failed", "refused on the node: too many secrets")
+			continue
+		}
+		badSecret := ""
+		for _, s := range app.Secrets {
+			if reason := appspec.CheckAppEnvName(s.Name, app.ManagedCrew); reason != "" {
+				badSecret = reason
+				break
+			}
+		}
+		if badSecret != "" {
+			fail(id, app.DeploymentID, "failed", cut("refused on the node: "+badSecret, dropapi.MaxReportMessage))
+			continue
+		}
 		if err := a.stager.Stage(ctx, app.Release); err != nil {
 			fail(id, app.DeploymentID, "staging_failed", cut(err.Error(), dropapi.MaxReportMessage))
 			continue
@@ -583,6 +614,9 @@ func (a *Agent) reconcile(ctx context.Context) (wrote bool, err error) {
 	}
 	if currentHash != out.ContentHash {
 		if err := writeDesired(a.cfg.Desired, a.cfg.BackupPath(), current, out.Document); err != nil {
+			if a.host != nil {
+				_, _ = a.writeHostApps(*a.host, nil)
+			}
 			return false, fmt.Errorf("writing %s: %w", a.cfg.Desired, err)
 		}
 		wrote = true

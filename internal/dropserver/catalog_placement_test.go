@@ -84,17 +84,17 @@ func TestCatalogRevocationAndPlacementHeadroom(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if r := h.Op(admin, "credits.adjust", map[string]any{"account": aliceUser.Id, "target_microcredits": -500_000_000}, "exhaust-alice"); r.Status != 200 {
+	if r := h.Op(admin, "billing.adjust", map[string]any{"account": aliceUser.Id, "target_microcredits": -500_000_000}, "exhaust-alice"); r.Status != 200 {
 		t.Fatal(r.Raw)
 	}
 	wantError(t, h.Op(alice, "catalog.install", map[string]any{"product": "crew", "name": "Unpaid", "multiplier": 1}), 409, "storage_credits_required")
 	for i, user := range []string{alice, bob} {
-		if result := h.Op(user, "credits.buy", map[string]any{}, "storage-pack-"+string(rune('a'+i))); result.Status != 200 {
+		if result := h.Op(user, "billing.buy", map[string]any{}, "storage-pack-"+string(rune('a'+i))); result.Status != 200 {
 			t.Fatal(result.Raw)
 		}
 	}
 	// Alice was blocked at -500 credits, so bringing her strictly above €0.00 requires a second pack.
-	if result := h.Op(alice, "credits.buy", map[string]any{}, "storage-pack-alice-positive"); result.Status != 200 {
+	if result := h.Op(alice, "billing.buy", map[string]any{}, "storage-pack-alice-positive"); result.Status != 200 {
 		t.Fatal(result.Raw)
 	}
 
@@ -236,16 +236,16 @@ func TestCatalogIndependentServicesAndStorageEntitlement(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
-				if r := h.Op(admin, "credits.adjust", map[string]any{"account": uRec.Id, "target_microcredits": -500_000_000}, "exhaust-storage"); r.Status != 200 {
+				if r := h.Op(admin, "billing.adjust", map[string]any{"account": uRec.Id, "target_microcredits": -500_000_000}, "exhaust-storage"); r.Status != 200 {
 					t.Fatal(r.Raw)
 				}
 				wantError(t, h.Op(user, "catalog.install", args), 409, "storage_credits_required")
-				if r := h.Op(user, "credits.buy", nil, "storage-1"); r.Status != 200 {
+				if r := h.Op(user, "billing.buy", nil, "storage-1"); r.Status != 200 {
 					t.Fatal(r.Raw)
 				}
 				// Still at €0.00 after one pack; must return strictly > €0.00 to unblock.
 				wantError(t, h.Op(user, "catalog.install", args), 409, "storage_credits_required")
-				if r := h.Op(user, "credits.buy", nil, "storage-2"); r.Status != 200 {
+				if r := h.Op(user, "billing.buy", nil, "storage-2"); r.Status != 200 {
 					t.Fatal(r.Raw)
 				}
 			}

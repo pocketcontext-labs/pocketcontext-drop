@@ -9,6 +9,7 @@ import {
   formatEuro,
   formatSignedCredits,
 } from "./creditRunway";
+import type { PublishedLegal } from "./api";
 import { createBillingCheckout, op } from "./dropApi";
 import { message } from "./errors";
 import { browserNavigation } from "./routes";
@@ -141,7 +142,7 @@ function accountStatusBadge(a: Account): { label: string; cls: string } {
   return { label: "Active", cls: "active" };
 }
 
-export default function Credits({ admin, onPurchase }: { admin: boolean; onPurchase?: () => void }) {
+export default function Credits({ admin, onPurchase, legal }: { admin: boolean; onPurchase?: () => void; legal?: PublishedLegal }) {
   const [page, setPage] = useState<AccountsPage | null>(null);
   const [selected, setSelected] = useState<Account | null>(() => {
     if (!admin) return null;
@@ -177,7 +178,6 @@ export default function Credits({ admin, onPurchase }: { admin: boolean; onPurch
   const [version, setVersion] = useState(0);
   const pending = useRef<{ intent: string; key: string } | null>(null);
   const refresh = useCallback(() => setVersion(v => v + 1), []);
-  const supportsHistoryFilters = useRef<boolean | undefined>(undefined);
   const pageSize = 25;
   const ordersPageSize = 10;
   useEffect(() => {
@@ -202,10 +202,10 @@ export default function Credits({ admin, onPurchase }: { admin: boolean; onPurch
     if (!admin) return;
     let active = true;
     const timer = window.setTimeout(() => {
-      const req: Record<string, unknown> = { query, offset, limit: pageSize };
+      const req: Record<string, unknown> = { search: query, offset, limit: pageSize };
       if (sort !== "email") req.sort = sort;
       if (statusFilter) req.status = statusFilter;
-      void op<{ accounts: Account[]; total?: number; has_more: boolean; summary?: FleetSummary }>("credits.accounts", req)
+      void op<{ accounts: Account[]; total?: number; has_more: boolean; summary?: FleetSummary }>("billing.accounts", req)
         .then(result => {
           if (active) {
             setPage({ ...result, query, sort, status: statusFilter, offset });
@@ -229,33 +229,12 @@ export default function Credits({ admin, onPurchase }: { admin: boolean; onPurch
     let active = true;
     if (admin && !account) return;
     async function load() {
-      let result: Ledger;
       const ordersReq = ordersOffset > 0 ? { orders_limit: ordersPageSize, orders_offset: ordersOffset } : {};
-      if (supportsHistoryFilters.current === true) {
-        result = await op<Ledger>("credits.get", { account, before, limit: pageSize, query: historyQuery, kind, ...ordersReq });
-      } else {
-        result = await op<Ledger>("credits.get", { account, before, ...ordersReq });
-        if (!active) return;
-        supportsHistoryFilters.current = typeof result.has_more === "boolean";
-        const search = historyQuery.trim().toLowerCase();
-        const names = new Map(result.apps.map(app => [app.id, app.name]));
-        const matches: Ledger["entries"] = [];
-        let chunk = result;
-        while (active) {
-          for (const entry of chunk.entries) {
-            const label = entryLabel(entry.kind);
-            if ((!kind || entry.kind === kind) && [entry.app, names.get(entry.app), entry.kind, label]
-              .some(value => (value || "").toLowerCase().includes(search))) matches.push(entry);
-          }
-          if (matches.length > pageSize || chunk.entries.length < 100 || chunk.has_more === false) break;
-          chunk = await op<Ledger>("credits.get", { account, before: chunk.entries[chunk.entries.length - 1].id });
-        }
-        result = { ...result, entries: matches.slice(0, pageSize), has_more: matches.length > pageSize || (result.has_more === true && !search && !kind) };
-      }
+      const result = await op<Ledger>("billing.get", { account, before, limit: pageSize, search: historyQuery, kind, ...ordersReq });
       if (active) { setData(result); setHistoryLoading(false); setError(""); }
     }
     const loadTimer = window.setTimeout(() => void load().catch(e => { if (active) { setHistoryLoading(false); setError(message(e)); } }), 150);
-    const timer = window.setInterval(refresh, 30_000);
+    const timer = window.setInterval(() => { if (!document.hidden) refresh(); }, 30_000);
     return () => { active = false; window.clearTimeout(loadTimer); window.clearInterval(timer); };
   }, [admin, account, before, historyQuery, kind, ordersOffset, refresh, version]);
 
@@ -266,8 +245,8 @@ export default function Credits({ admin, onPurchase }: { admin: boolean; onPurch
     if (pending.current?.intent !== intent) pending.current = { intent, key: crypto.randomUUID() };
     setBusy(true);
     try {
-      if (admin) await op("credits.adjust", { account: data.account, microcredits: amount }, pending.current.key);
-      else await op("credits.buy", {}, pending.current.key);
+      if (admin) await op("billing.adjust", { account: data.account, microcredits: amount }, pending.current.key);
+      else await op("billing.buy", {}, pending.current.key);
       window.dispatchEvent(new Event("drop-credits-changed"));
       pending.current = null; setDelta(""); setCursors([0]); refresh();
       if (!admin) onPurchase?.();
@@ -644,9 +623,9 @@ export default function Credits({ admin, onPurchase }: { admin: boolean; onPurch
           <p className="quiet credit-legal-note">
             {data.billing.environment === "sandbox" ? "Polar Sandbox checkout (Merchant of Record)." : "Checkout via Polar (Merchant of Record)."}{" "}
             Purchased credits remain valid through Dec 31 of the 3rd calendar year after purchase (§ 195 BGB). Consumers have a 14-day statutory right of withdrawal for unused credits (§ 355 BGB).{" "}
-            <a href="#/legal/2026-12-05/terms" target="_blank" rel="noreferrer">Terms &amp; withdrawal policy</a>
+            <a href={legal?.termsURL || "#/legal/2026-12-05/terms"} target="_blank" rel="noreferrer">Terms &amp; withdrawal policy</a>
             {" · "}
-            <a href="#/legal/2026-12-05/privacy" target="_blank" rel="noreferrer">Privacy Policy</a>
+            <a href={legal?.privacyURL || "#/legal/2026-12-05/privacy"} target="_blank" rel="noreferrer">Privacy Policy</a>
           </p>
         </div>
       ) : (

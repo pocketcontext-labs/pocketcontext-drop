@@ -74,16 +74,18 @@ func TestParseRequestAllowsOnlyTheAppsOperations(t *testing.T) {
 
 func TestDeleteListStaysUnderThePrefixAndNeverNamesAVersion(t *testing.T) {
 	ok := `<Delete><Object><Key>` + testApp + `/a</Key></Object><Object><Key>` + testApp + `/b</Key></Object><Quiet>true</Quiet></Delete>`
-	if _, keys, e := readDeleteKeys(strings.NewReader(ok), testApp+"/"); e != nil || len(keys) != 2 {
+	clean, keys, md5B64, shaHex, e := readDeleteKeys(strings.NewReader(ok), testApp+"/")
+	if e != nil || len(keys) != 2 || len(clean) == 0 || md5B64 == "" || len(shaHex) != 64 {
 		t.Fatalf("valid list: %v %v", keys, e)
 	}
 	for _, body := range []string{
 		`<Delete><Object><Key>d-000000000000002/a</Key></Object></Delete>`,
 		`<Delete><Object><Key>` + testApp + `/a</Key><VersionId>v1</VersionId></Object></Delete>`,
+		`<Delete><Object><Key>` + testApp + `/a</Key><VersionId>v1</VersionId><VersionId></VersionId></Object></Delete>`,
 		`<Delete></Delete>`,
 		`not xml`,
 	} {
-		if _, _, e := readDeleteKeys(strings.NewReader(body), testApp+"/"); e == nil {
+		if _, _, _, _, e := readDeleteKeys(strings.NewReader(body), testApp+"/"); e == nil {
 			t.Errorf("accepted %s", body)
 		}
 	}
@@ -98,10 +100,22 @@ func TestSignedChunksAreDecodedToTheirData(t *testing.T) {
 	if _, err := io.ReadAll(&exactReader{r: newChunkDecoder(strings.NewReader("5;x\r\nhel")), n: 5}); err == nil {
 		t.Fatal("truncated chunk accepted")
 	}
+	// Oversized chunk header without newline must fail immediately without buffering beyond 4 KiB.
+	if _, err := io.ReadAll(&exactReader{r: newChunkDecoder(strings.NewReader(strings.Repeat("a", 8192))), n: 1}); err == nil {
+		t.Fatal("oversized chunk header accepted")
+	}
 	r := httptest.NewRequest("PUT", "/b/k", strings.NewReader(body))
 	r.Header.Set("X-Amz-Content-Sha256", "STREAMING-AWS4-HMAC-SHA256-PAYLOAD-TRAILER")
-	if _, e := preparePayload(r); e == nil {
+	if _, e := preparePayload(r, DefaultMaxObjectBytes); e == nil {
 		t.Fatal("signed trailer accepted")
+	}
+	// Oversized Content-Length relative to decoded length must be rejected.
+	r2 := httptest.NewRequest("PUT", "/b/k", strings.NewReader("x"))
+	r2.ContentLength = 10 << 20
+	r2.Header.Set("X-Amz-Content-Sha256", streamingSigned)
+	r2.Header.Set("X-Amz-Decoded-Content-Length", "1")
+	if _, e := preparePayload(r2, DefaultMaxObjectBytes); e == nil || e.code != "EntityTooLarge" {
+		t.Fatalf("oversized wire framing accepted: %+v", e)
 	}
 }
 

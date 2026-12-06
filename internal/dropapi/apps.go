@@ -32,7 +32,7 @@ const (
 // <nib_app_id>-dep-<deployment_seq>; the deployment number goes up whenever
 // the instance configuration changes (see docs/ops.md). Env holds plain values
 // only: secrets are listed by name with secret.list and never returned.
-type WorkspaceDiskResize struct {
+type AppDiskResize struct {
 	Multiplier     int    `json:"multiplier"`
 	Outcome        string `json:"outcome"`
 	Auto           bool   `json:"auto,omitempty"`
@@ -40,14 +40,18 @@ type WorkspaceDiskResize struct {
 	UsedPercent    int    `json:"used_percent,omitempty"`
 }
 
-// WorkspaceAutoResize records the most recent completed automatic disk upscale
+// AppAutoResize records the most recent completed automatic disk upscale
 // so the UI can explain why the app's resource tier increased.
-type WorkspaceAutoResize struct {
+type AppAutoResize struct {
 	FromMultiplier int   `json:"from_multiplier"`
 	ToMultiplier   int   `json:"to_multiplier"`
 	UsedPercent    int   `json:"used_percent"`
 	At             int64 `json:"at"`
 }
+
+// WorkspaceDiskResize and WorkspaceAutoResize are deprecated aliases for AppDiskResize/AppAutoResize.
+type WorkspaceDiskResize = AppDiskResize
+type WorkspaceAutoResize = AppAutoResize
 
 // AppCreditSummary breaks down credits spent by one app across compute, S3 &
 // egress, and backup storage, plus today's ephemeral live S3 estimate.
@@ -78,9 +82,9 @@ type AppS3Summary struct {
 }
 
 type App struct {
-	DiskResize          *WorkspaceDiskResize `json:"disk_resize,omitempty"`
-	AutoResize          *WorkspaceAutoResize `json:"auto_resize,omitempty"`
-	VolumeUsage         *VolumeUsage         `json:"volume_usage,omitempty"`
+	DiskResize          *AppDiskResize  `json:"disk_resize,omitempty"`
+	AutoResize          *AppAutoResize  `json:"auto_resize,omitempty"`
+	VolumeUsage         *AppVolumeUsage `json:"volume_usage,omitempty"`
 	DiskResizeSupported bool                 `json:"disk_resize_supported,omitempty"`
 	BackupSupported     bool                 `json:"backup_supported,omitempty"`
 	Restoring           bool                 `json:"restoring,omitempty"`

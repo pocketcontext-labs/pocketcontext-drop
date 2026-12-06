@@ -437,7 +437,7 @@ it("lets the admin assign a new product's prefix at publication without upgrade_
 
 it("shows a single forward-only Upgrade button for any prior release without upgrade_from", async () => {
   const ops = vi.spyOn(api, "op").mockImplementation(async (name) => {
-    if (name === "status") {
+    if (name === "app.status") {
       return { phase: "running", deployment_id: "d-1-dep-1", reported_deployment_id: "d-1-dep-1", placed: true };
     }
     return { app: { id: "app1" } };
@@ -545,7 +545,7 @@ it("shows local disk usage, S3 ingress/egress/storage, credits breakdown, and au
         created: "", updated: "", kind: "crew", crew_owner_email: "u@example.test", sign_in_email_enabled: true,
         product: "crew", installed_version: "0.45.4-drop.17", target_sha256: "sha1", minimum_multiplier: 2,
         disk_resize_supported: true,
-        volume_usage: { totalBytes, usedBytes, measuredAt: "2026-12-04T22:00:00Z" },
+        volume_usage: { total_bytes: totalBytes, used_bytes: usedBytes, measured_at: "2026-12-04T22:00:00Z" },
         auto_resize: { from_multiplier: 2, to_multiplier: 3, used_percent: 82, at: 1_796_420_000 },
       }}
       credits={{

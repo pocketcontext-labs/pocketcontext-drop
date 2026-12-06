@@ -69,8 +69,9 @@ func TestEveryCommandHasHelp(t *testing.T) {
 
 func TestDataHelpDocumentsShapes(t *testing.T) {
 	for command, wants := range map[string][]string{
-		"app":    {`"apps"`, `"quota"`, `"app"`, `"secrets"`, `"deployment_bumped"`, "80", "quota_exceeded", "exit 4"},
-		"secret": {`"secret"`, `"secrets"`, "standard input", "never", "secrets_unavailable"},
+		"app":    {`"apps"`, `"quota"`, `"app"`, `"secrets"`, `"phase"`, "app delete"},
+		"secret": {"secret metadata", "AWS SSM", "never"},
+		"node":   {`"nodes"`, `"password"`, "node delete"},
 		"invite": {`"invite"`, `"sign_in_url"`, `"invites"`, "Drop emails admin invitations", "exit 4"},
 		"user":   {`"users"`, "role", "suspended"},
 		"op":     {"--idempotency-key", "exit 4", "docs/ops.md"},

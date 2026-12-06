@@ -75,21 +75,20 @@ func (r *Realtime) stream(ctx context.Context, wakes chan<- Wake) error {
 	}
 	topic := ""
 	subscribed := false
-	reader := bufio.NewReaderSize(resp.Body, 64<<10)
+	const maxSSELineBytes = 1 << 20
+	const sseIdleTimeout = 6 * time.Minute
+	idleTimer := time.AfterFunc(sseIdleTimeout, cancel)
+	defer idleTimer.Stop()
+	scanner := bufio.NewScanner(resp.Body)
+	scanner.Buffer(make([]byte, 64<<10), maxSSELineBytes)
 	var event string
 	var data strings.Builder
-	for {
-		line, err := reader.ReadString('\n')
-		if err != nil {
-			if errors.Is(err, context.Canceled) || ctx.Err() != nil {
-				return nil
-			}
-			return fmt.Errorf("stream closed: %w", err)
-		}
-		if data.Len() > 1<<20 {
+	for scanner.Scan() {
+		idleTimer.Reset(sseIdleTimeout)
+		line := strings.TrimRight(scanner.Text(), "\r")
+		if data.Len()+len(line) > maxSSELineBytes {
 			return errors.New("realtime event too large")
 		}
-		line = strings.TrimRight(line, "\r\n")
 		switch {
 		case strings.HasPrefix(line, "event:"):
 			event = strings.TrimSpace(line[len("event:"):])
@@ -127,6 +126,13 @@ func (r *Realtime) stream(ctx context.Context, wakes chan<- Wake) error {
 			}
 		}
 	}
+	if ctx.Err() != nil {
+		return nil
+	}
+	if err := scanner.Err(); err != nil {
+		return fmt.Errorf("stream closed: %w", err)
+	}
+	return errors.New("stream closed: EOF")
 }
 
 func send(ctx context.Context, wakes chan<- Wake, w Wake) {

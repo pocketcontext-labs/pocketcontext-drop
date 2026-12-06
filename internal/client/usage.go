@@ -21,19 +21,13 @@ Server:
   skill [--agent claude-code|codex|antigravity|all] [--dir DIR]
                        install the agent skill with this computer's paths
 
-Apps (through Drop's operations; APP is an app's id or slug):
+Apps (owner/admin inspection & deletion through Drop's operations):
   app list [--all] [--archived]      apps and retained-disk allowance
   app show APP                       one app and its secret names
-  app set APP [--name NAME] [--vcpu N] [--memory MIB] [--disk MIB] ...
-                                     change settings; a new deployment when
-                                     what the app runs with changes
-  app env APP KEY=VALUE|-KEY ...     set or remove plain environment variables
-  app start|stop|archive|restore APP
   app status APP                     runtime phase: pending, running, sleeping, failed...
+  app delete APP_ID --confirm-slug SLUG
+                                     permanently remove an app
   secret list APP                    secret names, versions and lengths
-  secret set APP NAME                store a secret value read from standard
-                                     input (kept in SSM, never shown again)
-  secret delete APP NAME             remove a secret
   release list APP                   uploaded executables, newest first
 
 Accounts and nodes (admins; Drop emails admin invitations):
@@ -49,6 +43,8 @@ Accounts and nodes (admins; Drop emails admin invitations):
   node rotate-secret NODE            replace a node's password (shown once)
   node set-state NODE active|draining|disabled
   node set-pool NODE shared|owner|none
+  node delete NODE --confirm-name NAME
+                                     permanently remove a disabled, empty node
   place APP NODE | place APP --clear put an app on a node, or take it off
   usage show APP                     an app's S3 usage, limits and estimated cost
   usage limits APP [--requests-a N] [--requests-b N] [--bytes-out B] [--stored-bytes B] [--reset]

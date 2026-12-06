@@ -223,6 +223,7 @@ func (s *Store) Sync(apps []SyncApp, keepApps []string, now time.Time) (map[stri
 	desiredIDs := map[string]bool{}
 	rejected := map[string]string{}
 
+	globalSeenID := map[string]string{}
 	for _, app := range apps {
 		if !appspec.AppIDPattern.MatchString(app.AppID) || !appspec.DeploymentIDOK(app.AppID, app.DeploymentID) {
 			continue
@@ -245,6 +246,14 @@ func (s *Store) Sync(apps []SyncApp, keepApps []string, now time.Time) (map[stri
 		for _, raw := range app.Schedules {
 			if seenID[raw.ID] {
 				appErr = "duplicate schedule id"
+				break
+			}
+			if owner, dup := globalSeenID[raw.ID]; dup && owner != app.AppID {
+				appErr = "schedule id belongs to another app"
+				break
+			}
+			if prev, ok := existing[raw.ID]; ok && prev.appID != app.AppID {
+				appErr = "schedule id belongs to another app"
 				break
 			}
 			seenID[raw.ID] = true
@@ -276,11 +285,11 @@ func (s *Store) Sync(apps []SyncApp, keepApps []string, now time.Time) (map[stri
 			activeInt = 1
 		}
 		for _, item := range valid {
+			globalSeenID[item.s.ID] = app.AppID
 			desiredIDs[item.s.ID] = true
 			if _, err := tx.Exec(`INSERT INTO schedules(id,app_id,deployment_id,name,cron_expr,timezone,job_name,params_json,timeout_sec,next_at,active,handoff)
 VALUES(?,?,?,?,?,?,?,?,?,?,?,?)
 ON CONFLICT(id) DO UPDATE SET
-	app_id=excluded.app_id,
 	deployment_id=excluded.deployment_id,
 	name=excluded.name,
 	cron_expr=excluded.cron_expr,
@@ -290,7 +299,8 @@ ON CONFLICT(id) DO UPDATE SET
 	timeout_sec=excluded.timeout_sec,
 	next_at=excluded.next_at,
 	active=excluded.active,
-	handoff=excluded.handoff`,
+	handoff=excluded.handoff
+WHERE schedules.app_id = excluded.app_id`,
 				item.s.ID, app.AppID, app.DeploymentID, item.s.Name, item.s.CronExpr, item.s.Timezone,
 				item.s.JobName, item.s.ParamsJSON, item.s.TimeoutSec, item.nextAt, activeInt, app.Handoff); err != nil {
 				return nil, err

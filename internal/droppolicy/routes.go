@@ -10,14 +10,6 @@ import (
 	"github.com/pocketcontext-labs/pocketcontext-drop/internal/dropapi"
 )
 
-// readableCollections are the collections whose record reads are public
-// routes; their list and view rules decide who sees which record (invites:
-// admins only; events: admins, and each account those of its own apps).
-// Record writes are never public: Drop's writes go through its own
-// operations. users records stay off (core's common denied list); admins
-// list accounts with the user.list operation.
-var readableCollections = map[string]bool{"apps": true, "invites": true, "events": true}
-
 var recordID = regexp.MustCompile(`^[a-z0-9]{15}$`)
 
 // PublicRoute is the public route allowlist of the hosted origin. It is
@@ -25,6 +17,10 @@ var recordID = regexp.MustCompile(`^[a-z0-9]{15}$`)
 // router does not become public merely by existing. Core adds the sign-in
 // email routes, /up and, with --mcp, /oauth/*, /mcp and /.well-known/*
 // itself. testdata/public_routes.json is its golden table.
+//
+// All account reads and writes go through POST /api/drop/op (and GET /api/drop/me),
+// with /api/realtime for live updates; raw PocketBase record collection routes
+// (/api/collections/*/records) are closed.
 func PublicRoute(method, p string) bool {
 	switch p {
 	case "/.well-known/openid-configuration", "/oidc/jwks":
@@ -62,13 +58,10 @@ func PublicRoute(method, p string) bool {
 		if strings.HasPrefix(p, "/assets/") && appserver.ReaderAssetName(strings.TrimPrefix(p, "/assets/")) {
 			return true
 		}
-		if collection, id, ok := recordPath(p); ok && readableCollections[collection] && (id == "" || recordID.MatchString(id)) {
-			return true
-		}
 	}
 	if method == http.MethodPost {
 		switch p {
-		// /api/drop/op is every write: the operation framework checks the
+		// /api/drop/op is every account read/write: the operation framework checks the
 		// account, its role and the input (internal/dropserver/ops.go).
 		case "/api/drop/waitlist/request", "/api/drop/waitlist/verify", "/api/drop/waitlist/leave", "/api/realtime", "/api/collections/users/auth-refresh", "/api/drop/op":
 			return true
@@ -77,9 +70,9 @@ func PublicRoute(method, p string) bool {
 		// report (node tokens only). A node token reaches nothing else.
 		case dropapi.NodeAuthRoute, dropapi.NodeRefreshRoute, dropapi.AgentReportRoute:
 			return true
-		// Polar billing: authenticated customer checkout creation and Standard
-		// Webhooks signed Polar event delivery (internal/dropserver/billing_polar.go).
-		case dropapi.BillingCheckoutRoute, dropapi.PolarWebhookRoute:
+		// Polar billing: Standard Webhooks signed Polar event delivery
+		// (internal/dropserver/billing_polar.go). Checkout creation uses POST /api/drop/op (billing.checkout).
+		case dropapi.PolarWebhookRoute:
 			return true
 		}
 	}
@@ -91,19 +84,4 @@ func PublicRoute(method, p string) bool {
 		}
 	}
 	return false
-}
-
-// recordPath splits /api/collections/{collection}/records[/{id}].
-func recordPath(p string) (collection, id string, ok bool) {
-	parts := strings.Split(strings.TrimPrefix(p, "/"), "/")
-	if len(parts) < 4 || len(parts) > 5 || parts[0] != "api" || parts[1] != "collections" || parts[3] != "records" || parts[2] == "" {
-		return "", "", false
-	}
-	if len(parts) == 5 {
-		if parts[4] == "" {
-			return "", "", false
-		}
-		id = parts[4]
-	}
-	return parts[2], id, true
 }

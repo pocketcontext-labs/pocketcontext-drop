@@ -14,6 +14,8 @@ import (
 // share. The link stays for browsers and still asks to confirm Log in, so mail
 // scanners that open links cannot spend it. Mail clients drop SVG and remote
 // images are often blocked, so the mark and the footer wordmark are styled text.
+const otpExpiryLabel = "15 minutes"
+
 func signInCodeEmail(m appserver.OTPCodeEmail) (subject, body, plain string) {
 	code := html.EscapeString(m.Code)
 	domain := html.EscapeString(m.Domain)
@@ -25,7 +27,7 @@ func signInCodeEmail(m appserver.OTPCodeEmail) (subject, body, plain string) {
 		`<tr><td align="center" style="padding-bottom:28px"><span style="display:inline-block;width:40px;height:40px;line-height:40px;border-radius:12px;background:#24364f;color:#e6ecf5;font-size:22px;font-weight:700;text-align:center">&#9679;</span></td></tr>` +
 		`<tr><td align="center" style="font-size:44px;line-height:52px;font-weight:700;letter-spacing:4px;color:#1f2a37">` + code + `</td></tr>` +
 		`<tr><td align="center" style="padding-top:8px;font-size:18px;line-height:26px;color:#1f2a37">is your Drop sign-in code.</td></tr>` +
-		`<tr><td align="center" style="padding-top:16px;font-size:15px;line-height:22px;color:#24364f">The code expires in 15 minutes.</td></tr>` +
+		`<tr><td align="center" style="padding-top:16px;font-size:15px;line-height:22px;color:#24364f">The code expires in ` + otpExpiryLabel + `.</td></tr>` +
 		`<tr><td align="center" style="padding-top:28px;font-size:13px;line-height:20px;color:#536175">Never share this code or enter it anywhere other than <a href="https://` + domain + `" style="color:#2f5b8f;text-decoration:underline">` + domain + `</a>.</td></tr>` +
 		`<tr><td align="center" style="padding-top:8px;font-size:13px;line-height:20px;color:#536175">If you didn't request this code, you can ignore this email.</td></tr>` +
 		`<tr><td align="center" style="padding-top:20px;font-size:13px;line-height:20px;color:#536175">Or open this link in your browser: <a href="` + link + `" style="color:#2f5b8f;text-decoration:underline">Log in to Drop</a></td></tr>` +
@@ -34,7 +36,7 @@ func signInCodeEmail(m appserver.OTPCodeEmail) (subject, body, plain string) {
 		`</table></td></tr></table></body></html>`
 	plain = m.Code + "\n\n" +
 		"is your Drop sign-in code.\n" +
-		"The code expires in 15 minutes.\n\n" +
+		"The code expires in " + otpExpiryLabel + ".\n\n" +
 		"Never share this code or enter it anywhere other than " + m.Domain + ".\n" +
 		"If you didn't request this code, you can ignore this email.\n\n" +
 		"Or open this link in your browser: " + m.Link + "\n\n" +

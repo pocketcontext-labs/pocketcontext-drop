@@ -5,6 +5,7 @@ import (
 
 	"ganigeorgiev.com/pocketbase/pocketbase/core"
 
+	"github.com/pocketcontext-labs/pocketcontext-drop/internal/appspec"
 	"github.com/pocketcontext-labs/pocketcontext-drop/internal/render"
 )
 
@@ -65,8 +66,13 @@ func syncNode(tx core.App, node *core.Record) (bool, error) {
 	if d.ContentHash == node.GetString("desired_hash") {
 		return false, nil
 	}
-	// The field's maximum (999999999, render's limit) refuses a save beyond it.
-	node.Set("desired_seq", node.GetInt("desired_seq")+1)
+	// Guard against exhausting desired_seq so one node never aborts fleet mutations.
+	next := node.GetInt("desired_seq") + 1
+	if next > appspec.MaxDeploymentSeq {
+		tx.Logger().Error("Drop desired_seq exhausted", "node", node.Id)
+		return false, nil
+	}
+	node.Set("desired_seq", next)
 	node.Set("desired_hash", d.ContentHash)
 	return true, tx.Save(node)
 }

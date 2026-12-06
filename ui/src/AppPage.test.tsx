@@ -236,7 +236,7 @@ const usage = {
     { metric: "requests_a" as const, label: "Class A and DELETE requests", value: 1240, soft: 100000, hard: 1000000, level: "ok" as const },
     { metric: "requests_b" as const, label: "Class B requests", value: 30000, soft: 1000000, hard: 10000000, level: "ok" as const },
     { metric: "bytes_out" as const, label: "Bytes sent", value: 3 * 2 ** 30, soft: 2 * 2 ** 30, hard: 20 * 2 ** 30, level: "soft" as const },
-    { metric: "stored" as const, label: "Stored bytes", value: 2 ** 20, soft: 2 ** 30, hard: 10 * 2 ** 30, level: "ok" as const },
+    { metric: "stored_bytes" as const, label: "Stored bytes", value: 2 ** 20, soft: 2 ** 30, hard: 10 * 2 ** 30, level: "ok" as const },
   ],
   limits_override: {},
   estimate: { class_a_usd: 0.006, class_b_usd: 0.012, egress_usd: 0.27, storage_usd: 0, total_usd: 0.288 },

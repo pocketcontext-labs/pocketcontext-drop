@@ -99,7 +99,7 @@ function useSchedules(appFilter?: string) {
   const pending = !!data?.runs?.some((r) => r.state === "pending");
   useEffect(() => {
     if (!pending) return;
-    const timer = window.setInterval(() => void refresh(), 3000);
+    const timer = window.setInterval(() => { if (!document.hidden) void refresh(); }, 3000);
     return () => window.clearInterval(timer);
   }, [pending, refresh]);
 

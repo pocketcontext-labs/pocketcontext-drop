@@ -422,7 +422,7 @@ func TestHeartbeatWritesAtMostEveryFiveMinutes(t *testing.T) {
 	if w := writes.take(); len(w) != 0 {
 		t.Fatalf("steady state wrote %v", w)
 	}
-	status := h.MustOp(tokenA, "status", map[string]any{"app": app})
+	status := h.MustOp(tokenA, "app.status", map[string]any{"app": app})
 	if status["phase"] != "running" || status["node"] != nil || status["placed"] != true {
 		t.Fatalf("status %v", status)
 	}
@@ -447,7 +447,7 @@ func TestHeartbeatWritesAtMostEveryFiveMinutes(t *testing.T) {
 	}
 	// The node stopped reporting: unknown. Admins see its name.
 	advance(2 * time.Minute)
-	status = h.MustOp(owner, "status", map[string]any{"app": app})
+	status = h.MustOp(owner, "app.status", map[string]any{"app": app})
 	if status["phase"] != "unknown" || status["node"] != "node-one" {
 		t.Fatalf("stale status %v", status)
 	}
@@ -466,12 +466,12 @@ func TestStatusPhases(t *testing.T) {
 	app := newApp(t, h, tokenA, "app-one")
 	phase := func(token string) map[string]any {
 		t.Helper()
-		return h.MustOp(token, "status", map[string]any{"app": app})
+		return h.MustOp(token, "app.status", map[string]any{"app": app})
 	}
 	if s := phase(tokenA); s["phase"] != "no_release" {
 		t.Fatalf("%v", s)
 	}
-	wantError(t, h.Op(tokenB, "status", map[string]any{"app": app}), 404, dropapi.CodeNotFound)
+	wantError(t, h.Op(tokenB, "app.status", map[string]any{"app": app}), 404, dropapi.CodeNotFound)
 	seedRelease(t, h, tokenA, app, droptest.ELF(4096, 3), true)
 	if s := phase(tokenA); s["phase"] != "unplaced" || s["placed"] != false {
 		t.Fatalf("%v", s)

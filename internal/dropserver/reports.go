@@ -96,7 +96,7 @@ func serveReport(re *core.RequestEvent, state *agentState) error {
 	var memory *dropapi.GuestMemory
 	if h := report.Nibrunner; h != nil && h.State == "ready" && h.GuestMemory != nil {
 		m := h.GuestMemory
-		if m.At <= sampleAt && m.At >= now.Unix()-60 {
+		if m.At <= sampleAt && m.At >= now.Unix()-60 && (writeNode || state.shouldPersistMemory(node.Id, *m, now)) {
 			memory = m
 		}
 	}
@@ -202,6 +202,9 @@ func serveReport(re *core.RequestEvent, state *agentState) error {
 		probeHubOf(re.App).notify(probesDone)
 		if writeNode {
 			state.persisted(node.Id, fingerprint, now)
+		}
+		if memory != nil {
+			state.memoryPersisted(node.Id, *memory, now)
 		}
 	}
 	state.resumeReported(node.Id, resumed.live)
@@ -516,6 +519,7 @@ func ingestApps(app core.App, nodeID string, reports []dropapi.AppReport, now ti
 					if err := app.Save(fresh); err != nil {
 						return out, err
 					}
+					appRecord = fresh
 				}
 			}
 		}

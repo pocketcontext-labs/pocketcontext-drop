@@ -234,9 +234,9 @@ type Status struct {
 	Hostname             string      `json:"hostname"`
 	Placed               bool        `json:"placed"`
 	Node                 string      `json:"node,omitempty"`
-	RestartCount         int         `json:"restart_count"`
-	LastExitCode         *int        `json:"last_exit_code"`
-	LastHook             *HookResult `json:"last_hook,omitempty"`
+	RestartCount         int               `json:"restart_count"`
+	LastExitCode         *int              `json:"last_exit_code"`
+	LastHook             *StatusHookResult `json:"last_hook,omitempty"`
 	ConvergedAt          string      `json:"converged_at"`
 	ObservedAt           string      `json:"observed_at"`
 	LastSeen             string      `json:"last_seen"`

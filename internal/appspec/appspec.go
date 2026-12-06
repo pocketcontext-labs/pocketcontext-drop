@@ -26,6 +26,55 @@ func VMMemoryFootprintMiB(memoryMiB int) int {
 	return memoryMiB + 64 + (memoryMiB+7)/8
 }
 
+// Compute tier sizing constants (1x..8x multipliers).
+const (
+	MinMultiplier       = 1
+	MaxMultiplier       = 8
+	TierMemoryUnitMiB   = 256
+	TierDiskUnitMiB     = 2048
+	TierCPUWeightPerUnit = 100
+)
+
+// TierResources holds the canonical vCPU, memory, disk, and CPU weight for a
+// compute multiplier (1..8).
+type TierResources struct {
+	Multiplier int
+	VCPU       int
+	MemoryMiB  int
+	DiskMiB    int
+	CPUWeight  int
+}
+
+// TierSpec returns the canonical resources for multiplier (clamped to 1..8).
+func TierSpec(multiplier int) TierResources {
+	if multiplier < MinMultiplier {
+		multiplier = MinMultiplier
+	}
+	if multiplier > MaxMultiplier {
+		multiplier = MaxMultiplier
+	}
+	return TierResources{
+		Multiplier: multiplier,
+		VCPU:       (multiplier + 3) / 4,
+		MemoryMiB:  multiplier * TierMemoryUnitMiB,
+		DiskMiB:    multiplier * TierDiskUnitMiB,
+		CPUWeight:  multiplier * TierCPUWeightPerUnit,
+	}
+}
+
+// MultiplierFromMemory returns the canonical tier multiplier for a tiered app's
+// memory_mib value (minimum 1).
+func MultiplierFromMemory(memoryMiB int) int {
+	if memoryMiB <= 0 {
+		return MinMultiplier
+	}
+	m := memoryMiB / TierMemoryUnitMiB
+	if m < MinMultiplier {
+		return MinMultiplier
+	}
+	return m
+}
+
 // Bounds and defaults of the data model (plan section 3, decision 15).
 const (
 	MinDiskMiB, MaxDiskMiB, DefaultDiskMiB       = 256, 16384, 1024
@@ -85,6 +134,8 @@ var (
 	RecordIDPattern = regexp.MustCompile(`^[a-z0-9]{15}$`)
 	// ScheduleNamePattern matches a cron schedule or job name.
 	ScheduleNamePattern = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$`)
+	// AWSRegionPattern matches a valid AWS region identifier (e.g. eu-north-1, us-gov-west-1).
+	AWSRegionPattern = regexp.MustCompile(`^[a-z]{2}(-[a-z0-9]+)+-[0-9]+$`)
 
 	deployTail = regexp.MustCompile(`^-dep-[0-9]{1,9}$`)
 	nibrunRef  = regexp.MustCompile(`\$\{NIBRUN_[^}]*\}`)

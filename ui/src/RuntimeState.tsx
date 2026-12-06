@@ -172,8 +172,24 @@ export function useRuntimeStatusDetail(id: string, deployment?: string) {
         void read();
         return;
       }
-      timer = setTimeout(read, !status || deploymentInProgress(status) ? 3000 : 30000);
+      const nextDelay = !status || deploymentInProgress(status) ? 3000 : 30000;
+      timer = setTimeout(() => {
+        if (!active) return;
+        if (document.hidden) {
+          pendingRead = true;
+          return;
+        }
+        void read();
+      }, nextDelay);
     }
+
+    const onVisibility = () => {
+      if (!document.hidden && pendingRead && active) {
+        pendingRead = false;
+        void read();
+      }
+    };
+    document.addEventListener("visibilitychange", onVisibility);
 
     triggerRef.current = () => {
       void read();
@@ -204,6 +220,7 @@ export function useRuntimeStatusDetail(id: string, deployment?: string) {
       active = false;
       triggerRef.current = null;
       clearTimeout(timer);
+      document.removeEventListener("visibilitychange", onVisibility);
       stopRealtime?.();
     };
   }, [id, deployment]);

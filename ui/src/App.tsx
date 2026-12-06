@@ -1,6 +1,6 @@
 import { closeOnBackdropClick } from "./dialog";
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
-import { api, pb, type SignInOptions } from "./api";
+import { api, pb, type PublishedLegal, type SignInOptions } from "./api";
 import UserDirectory from "./UserDirectory";
 import {CreateWorkspace,OfficialCatalog,OfficialReleases} from "./Catalog";
 import AdminNodes from "./AdminNodes";
@@ -102,10 +102,12 @@ function Workspace({
   fromSignIn,
   view,
   hash,
+  legal,
 }: {
   fromSignIn: boolean;
   view: View;
   hash: string;
+  legal?: PublishedLegal;
 }) {
   const email = accountEmail();
   // The account's role decides which pages it has; the server checks it on
@@ -134,7 +136,7 @@ function Workspace({
     if (!me) return;
     let active = true;
     const update = () => { void dropApi.me().then(next => { if (active) setMe(next); }).catch(() => {}); };
-    const timer = window.setInterval(update, 30_000);
+    const timer = window.setInterval(() => { if (!document.hidden) update(); }, 30_000);
     window.addEventListener("drop-credits-changed", update);
     return () => { active = false; window.clearInterval(timer); window.removeEventListener("drop-credits-changed", update); };
   }, [me?.id, me?.admin]);
@@ -148,7 +150,8 @@ function Workspace({
     else if (defaultPage || view === "admin-waitlist" || view === "admin-users")
       page = <UserDirectory me={me} waiting={view === "admin-waitlist"} />;
     else if (view === "admin-nodes") page = <AdminNodes />;
-    else if (view === "credits") page = <Credits admin />;
+    else if (view === "credits") page = <Credits admin legal={legal} />;
+    else if (view === "connect") page = <Connect />;
     else page = <NotFound admin />;
   } else if (view === "admin-releases" || view === "admin-waitlist" || view === "admin-users" || view === "admin-nodes") {
     page = <NotFound />;
@@ -159,7 +162,7 @@ function Workspace({
   } else if (view === "schedules") {
     page = <Schedules key={hash} initialApp={new URLSearchParams(hash.split("?")[1]).get("app") || ""} />;
   } else if (view === "credits") {
-    page = <Credits admin={false} />;
+    page = <Credits admin={false} legal={legal} />;
   } else if (view === "connect") {
     page = <Connect />;
   } else if (view === "catalog") {
@@ -211,7 +214,7 @@ function Workspace({
           {!mobile && !me.admin && (
             <a href={viewHashes.schedules} aria-current={view === "schedules" ? "page" : undefined}><NavIcon path="M12 6v6l4 2 M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0z" />Schedules</a>
           )}
-          {!mobile && !me.admin && <a
+          {!mobile && <a
             href={viewHashes.connect}
             aria-current={view === "connect" ? "page" : undefined}
           >
@@ -242,7 +245,7 @@ function Workspace({
               <button type="button" className="primary" onClick={() => moreSheet.current?.close()}>Done</button>
             </div>
             {!me.admin && <a href={viewHashes.schedules} aria-current={view === "schedules" ? "page" : undefined} onClick={() => moreSheet.current?.close()}>Schedules</a>}
-            {!me.admin && <a href={viewHashes.connect} aria-current={view === "connect" ? "page" : undefined} onClick={() => moreSheet.current?.close()}>Connect an assistant</a>}
+            <a href={viewHashes.connect} aria-current={view === "connect" ? "page" : undefined} onClick={() => moreSheet.current?.close()}>Connect an assistant</a>
             <button className="secondary" type="button" onClick={() => api.logout()}>Sign out</button>
             {email && <p>{email}</p>}
           </dialog>
@@ -443,5 +446,5 @@ export default function App() {
       </Status>
     );
   // Remount per session so no state survives a change of identity.
-  return <Workspace key={signedIn} fromSignIn={signedIn !== initialIdentity.current} view={view} hash={hash} />;
+  return <Workspace key={signedIn} fromSignIn={signedIn !== initialIdentity.current} view={view} hash={hash} legal={options.legal} />;
 }

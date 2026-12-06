@@ -10,10 +10,10 @@ const GB = int64(1) << 30
 
 // Metric names of the monthly limits.
 const (
-	MetricRequestsA = "requests_a" // Class A + DELETE requests
-	MetricRequestsB = "requests_b" // Class B requests
-	MetricBytesOut  = "bytes_out"  // bytes sent
-	MetricStored    = "stored"     // current + noncurrent bytes, latest inventory
+	MetricRequestsA = "requests_a"   // Class A + DELETE requests
+	MetricRequestsB = "requests_b"   // Class B requests
+	MetricBytesOut  = "bytes_out"    // bytes sent
+	MetricStored    = "stored_bytes" // current + noncurrent bytes, latest inventory
 )
 
 // Metrics lists the limit metrics in display order.
@@ -147,13 +147,20 @@ func Format(metric string, v int64) string {
 	return fmt.Sprintf("%d", v)
 }
 
-// Prices in USD (S3 Standard, eu-north-1 list prices, rounded): estimates
-// only, never a bill.
+// S3 Standard eu-north-1 list prices as exact integer micro-USD numerators/denominators,
+// shared between real billing (dropapi.StorageCost) and USD estimates (EstimateCost).
 const (
-	PriceClassAPer1000 = 0.005
-	PriceClassBPer1000 = 0.0004
-	PriceEgressPerGB   = 0.09
-	PriceStoragePerGB  = 0.023 // per GB-month
+	PriceClassAMicroUSDNum   int64 = 5     // $0.005 / 1000 = 5 micro-USD / 1
+	PriceClassAMicroUSDDen   int64 = 1
+	PriceClassBMicroUSDNum   int64 = 4     // $0.0004 / 1000 = 0.4 micro-USD / 1
+	PriceClassBMicroUSDDen   int64 = 10
+	PriceEgressMicroUSDPerGB int64 = 90000 // $0.09 / GB
+	PriceStorageMicroUSDPerGB int64 = 23000 // $0.023 / GB-month
+
+	PriceClassAPer1000 = float64(PriceClassAMicroUSDNum) / float64(PriceClassAMicroUSDDen) / 1000.0
+	PriceClassBPer1000 = float64(PriceClassBMicroUSDNum) / float64(PriceClassBMicroUSDDen) / 1000.0
+	PriceEgressPerGB   = float64(PriceEgressMicroUSDPerGB) / 1_000_000.0
+	PriceStoragePerGB  = float64(PriceStorageMicroUSDPerGB) / 1_000_000.0
 )
 
 // Estimate is a period's estimated S3 cost in USD.

@@ -80,14 +80,14 @@ func storeCatalogBlob(ctx context.Context, store awsx.BlobStore, file *os.File, 
 	}
 	created, err := store.PutIfAbsent(ctx, publicKey, file, size, digest)
 	if err != nil {
-		return Conflict("store_unavailable", "The catalog release could not be stored. Retry the upload.")
+		return ServiceUnavailable("store_unavailable", "The catalog release could not be stored. Retry the upload.")
 	}
 	if !created {
 		// An existing key skips PutIfAbsent's byte checks. Verify its contents
 		// before linking it to an officially reviewed catalog entry.
 		existing, info, err := awsx.OpenRelease(ctx, store, publicKey)
 		if err != nil {
-			return Conflict("store_unavailable", "The existing catalog executable could not be read. Retry the upload.")
+			return ServiceUnavailable("store_unavailable", "The existing catalog executable could not be read. Retry the upload.")
 		}
 		defer existing.Close()
 		hash := sha256.New()

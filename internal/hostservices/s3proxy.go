@@ -12,6 +12,9 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"crypto/md5"
+	"crypto/sha256"
+	"encoding/base64"
 	"encoding/hex"
 	"encoding/xml"
 	"errors"
@@ -19,6 +22,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"os"
 	"strconv"
 	"strings"
 	"time"
@@ -311,11 +315,27 @@ func s3Escape(s string, keepSlash bool) string {
 
 // payload describes how the guest's body travels upstream.
 type payload struct {
-	hash    string    // x-amz-content-sha256 sent upstream
-	body    io.Reader // what is sent
-	length  int64     // Content-Length sent upstream (-1 none)
-	decoded int64     // object bytes the request carries
-	chunked bool      // aws-chunked framing kept (unsigned trailer)
+	hash       string    // x-amz-content-sha256 sent upstream
+	body       io.Reader // what is sent
+	length     int64     // Content-Length sent upstream (-1 none)
+	decoded    int64     // object bytes the request carries
+	chunked    bool      // aws-chunked framing kept (unsigned trailer)
+	contentMD5 string    // optional replacement Content-MD5 for re-marshaled XML
+}
+
+// maxChunkedWireLength bounds the framed Content-Length of an aws-chunked body
+// relative to its declared decoded size so a guest cannot stream gigabytes of
+// framing overhead past MaxObjectBytes.
+func maxChunkedWireLength(decoded, maxObjectBytes int64) int64 {
+	overhead := max(int64(64<<10), decoded/4)
+	limit := decoded + overhead
+	if maxObjectBytes > 0 {
+		capLimit := maxObjectBytes + max(int64(64<<10), maxObjectBytes/4)
+		if limit > capLimit {
+			limit = capLimit
+		}
+	}
+	return limit
 }
 
 // preparePayload maps the guest's payload mode. A hex hash or
@@ -324,7 +344,7 @@ type payload struct {
 // carries chunk signatures chained from the guest's dummy key: the proxy
 // strips the framing and sends the bytes unsigned. Its trailer variant is
 // refused.
-func preparePayload(r *http.Request) (*payload, *s3Error) {
+func preparePayload(r *http.Request, maxObjectBytes int64) (*payload, *s3Error) {
 	mode := r.Header.Get("X-Amz-Content-Sha256")
 	if r.ContentLength < 0 && r.Body != nil && r.Body != http.NoBody {
 		return nil, refuse(http.StatusLengthRequired, "MissingContentLength", "requests with a body need Content-Length")
@@ -343,14 +363,20 @@ func preparePayload(r *http.Request) (*payload, *s3Error) {
 		if err != nil || decoded < 0 {
 			return nil, refuse(http.StatusBadRequest, "InvalidArgument", "aws-chunked requests need x-amz-decoded-content-length")
 		}
+		if (maxObjectBytes > 0 && decoded > maxObjectBytes) || length > maxChunkedWireLength(decoded, maxObjectBytes) {
+			return nil, refuse(http.StatusBadRequest, "EntityTooLarge", "the aws-chunked request exceeds the maximum allowed size")
+		}
 		p.decoded, p.chunked = decoded, true
 	case mode == streamingSigned:
 		decoded, err := strconv.ParseInt(r.Header.Get("X-Amz-Decoded-Content-Length"), 10, 64)
 		if err != nil || decoded < 0 {
 			return nil, refuse(http.StatusBadRequest, "InvalidArgument", "aws-chunked requests need x-amz-decoded-content-length")
 		}
+		if (maxObjectBytes > 0 && decoded > maxObjectBytes) || length > maxChunkedWireLength(decoded, maxObjectBytes) {
+			return nil, refuse(http.StatusBadRequest, "EntityTooLarge", "the aws-chunked request exceeds the maximum allowed size")
+		}
 		p.hash, p.decoded, p.length = unsignedPayload, decoded, decoded
-		p.body = &exactReader{r: newChunkDecoder(r.Body), n: decoded}
+		p.body = &exactReader{r: newChunkDecoder(io.LimitReader(r.Body, length)), n: decoded}
 	default:
 		return nil, refuse(http.StatusNotImplemented, "NotImplemented", "this payload signing mode is not available through Drop host services")
 	}
@@ -373,7 +399,11 @@ type chunkDecoder struct {
 	err  error
 }
 
-func newChunkDecoder(r io.Reader) *chunkDecoder { return &chunkDecoder{r: bufio.NewReader(r)} }
+const maxChunkHeaderBytes = 4096
+
+func newChunkDecoder(r io.Reader) *chunkDecoder {
+	return &chunkDecoder{r: bufio.NewReaderSize(r, maxChunkHeaderBytes)}
+}
 
 func (c *chunkDecoder) Read(p []byte) (int, error) {
 	for c.left == 0 {
@@ -383,12 +413,13 @@ func (c *chunkDecoder) Read(p []byte) (int, error) {
 		if c.done {
 			return 0, io.EOF
 		}
-		line, err := c.r.ReadString('\n')
-		if err != nil || len(line) > 4096 || !strings.HasSuffix(line, "\r\n") {
+		// ReadSlice caps allocation to the 4 KiB buffer, refusing unbounded lines.
+		rawLine, err := c.r.ReadSlice('\n')
+		if err != nil || len(rawLine) < 2 || rawLine[len(rawLine)-2] != '\r' || rawLine[len(rawLine)-1] != '\n' {
 			c.err = errors.New("invalid aws-chunked framing")
 			return 0, c.err
 		}
-		sizeHex, _, _ := strings.Cut(strings.TrimSuffix(line, "\r\n"), ";")
+		sizeHex, _, _ := strings.Cut(string(rawLine[:len(rawLine)-2]), ";")
 		size, err := strconv.ParseInt(sizeHex, 16, 64)
 		if err != nil || size < 0 {
 			c.err = errors.New("invalid aws-chunked size")
@@ -468,6 +499,9 @@ func (u *Upstream) base(region string) (*url.URL, error) {
 	if u.Endpoint != "" {
 		return url.Parse(u.Endpoint)
 	}
+	if env := strings.TrimSpace(os.Getenv("DROP_S3_ENDPOINT")); env != "" {
+		return url.Parse(env)
+	}
 	return url.Parse("https://s3." + region + ".amazonaws.com")
 }
 
@@ -517,6 +551,9 @@ func (u *Upstream) build(ctx context.Context, in *http.Request, req *s3Request, 
 		out.Header.Del("X-Amz-Decoded-Content-Length")
 		out.Header.Del("X-Amz-Trailer")
 	}
+	if p.contentMD5 != "" {
+		out.Header.Set("Content-Md5", p.contentMD5)
+	}
 	out.Header.Set("X-Amz-Content-Sha256", p.hash)
 	if p.length > 0 {
 		// S3 answers a failed precondition before reading the body; without
@@ -532,32 +569,54 @@ func (u *Upstream) build(ctx context.Context, in *http.Request, req *s3Request, 
 // deleteList is the body of DeleteObjects.
 type deleteList struct {
 	XMLName xml.Name `xml:"Delete"`
+	Quiet   bool     `xml:"Quiet,omitempty"`
 	Objects []struct {
-		Key       string `xml:"Key"`
-		VersionID string `xml:"VersionId"`
+		Key        string   `xml:"Key"`
+		VersionIDs []string `xml:"VersionId"`
 	} `xml:"Object"`
 }
 
-// readDeleteKeys reads and checks a DeleteObjects body: at most 1000 keys,
-// each under the prefix, never a version (that would delete permanently).
-func readDeleteKeys(body io.Reader, prefix string) ([]byte, []string, *s3Error) {
+type cleanDeleteObject struct {
+	Key string `xml:"Key"`
+}
+
+type cleanDeleteList struct {
+	XMLName xml.Name            `xml:"Delete"`
+	Quiet   bool                `xml:"Quiet,omitempty"`
+	Objects []cleanDeleteObject `xml:"Object"`
+}
+
+// readDeleteKeys reads, checks, and re-serializes a DeleteObjects body: at most
+// 1000 keys, each under the prefix, never a version (that would delete
+// permanently). Re-marshaling prevents XML parser differentials between Go and S3.
+func readDeleteKeys(body io.Reader, prefix string) (clean []byte, keys []string, md5B64, shaHex string, s3err *s3Error) {
 	raw, err := io.ReadAll(io.LimitReader(body, maxXMLBody+1))
 	if err != nil || len(raw) > maxXMLBody {
-		return nil, nil, refuse(http.StatusBadRequest, "MalformedXML", "the delete list is too large")
+		return nil, nil, "", "", refuse(http.StatusBadRequest, "MalformedXML", "the delete list is too large")
 	}
 	var d deleteList
 	if err := xml.Unmarshal(raw, &d); err != nil || len(d.Objects) == 0 || len(d.Objects) > 1000 {
-		return nil, nil, refuse(http.StatusBadRequest, "MalformedXML", "invalid delete list")
+		return nil, nil, "", "", refuse(http.StatusBadRequest, "MalformedXML", "invalid delete list")
 	}
-	keys := make([]string, 0, len(d.Objects))
+	keys = make([]string, 0, len(d.Objects))
+	out := cleanDeleteList{Quiet: d.Quiet, Objects: make([]cleanDeleteObject, 0, len(d.Objects))}
 	for _, o := range d.Objects {
-		if o.VersionID != "" {
-			return nil, nil, accessDenied("version deletes are not available through Drop host services")
+		for _, v := range o.VersionIDs {
+			if v != "" {
+				return nil, nil, "", "", accessDenied("version deletes are not available through Drop host services")
+			}
 		}
 		if e := checkKey(o.Key, prefix); e != nil {
-			return nil, nil, e
+			return nil, nil, "", "", e
 		}
 		keys = append(keys, o.Key)
+		out.Objects = append(out.Objects, cleanDeleteObject{Key: o.Key})
 	}
-	return raw, keys, nil
+	clean, err = xml.Marshal(out)
+	if err != nil {
+		return nil, nil, "", "", refuse(http.StatusInternalServerError, "InternalError", "could not encode delete list")
+	}
+	mSum := md5.Sum(clean)
+	sSum := sha256.Sum256(clean)
+	return clean, keys, base64.StdEncoding.EncodeToString(mSum[:]), hex.EncodeToString(sSum[:]), nil
 }

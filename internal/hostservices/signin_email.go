@@ -41,6 +41,9 @@ type SignInEmail struct {
 	submissions      chan struct{}
 	mu               sync.Mutex
 	apps, recipients mailWindow
+	cacheChecked     time.Time
+	cacheStamp       fileStamp
+	cacheRecipients  map[appKey]string
 }
 
 func NewSignInEmail(credentialPath, desiredPath string) (*SignInEmail, error) {
@@ -75,9 +78,21 @@ func NewSignInEmail(credentialPath, desiredPath string) (*SignInEmail, error) {
 }
 
 func (s *SignInEmail) recipient(app, dep string) string {
-	raw, err := os.ReadFile(s.desiredPath)
+	stamp := stampOf(s.desiredPath)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if stamp != s.cacheStamp || s.cacheRecipients == nil {
+		s.cacheRecipients = loadDesiredRecipients(s.desiredPath)
+		s.cacheStamp = stamp
+	}
+	return s.cacheRecipients[appKey{appID: app, deploymentID: dep}]
+}
+
+func loadDesiredRecipients(path string) map[appKey]string {
+	out := map[appKey]string{}
+	raw, err := os.ReadFile(path)
 	if err != nil {
-		return ""
+		return out
 	}
 	var desired struct {
 		Instances []struct {
@@ -88,14 +103,14 @@ func (s *SignInEmail) recipient(app, dep string) string {
 		}
 	}
 	if json.Unmarshal(raw, &desired) != nil {
-		return ""
+		return out
 	}
 	for _, i := range desired.Instances {
-		if i.AppID == app && i.DeploymentID == dep && (i.DesiredState == "on-request" || i.DesiredState == "running") && appspec.ValidSignInMailbox(i.SignInEmail.Recipient) {
-			return i.SignInEmail.Recipient
+		if (i.DesiredState == "on-request" || i.DesiredState == "running") && appspec.ValidSignInMailbox(i.SignInEmail.Recipient) {
+			out[appKey{appID: i.AppID, deploymentID: i.DeploymentID}] = i.SignInEmail.Recipient
 		}
 	}
-	return ""
+	return out
 }
 
 type mailWindow map[string][]time.Time
@@ -161,16 +176,16 @@ func (s *SignInEmail) serve(c *guestConn) {
 		mailReply(c, "invalid_request")
 		return
 	}
-	recipient := s.recipient(c.appID, c.deploymentID)
-	if recipient == "" {
-		mailReply(c, "disabled")
-		return
-	}
 	select {
 	case s.submissions <- struct{}{}:
 		defer func() { <-s.submissions }()
 	default:
 		mailReply(c, "throttled")
+		return
+	}
+	recipient := s.recipient(c.appID, c.deploymentID)
+	if recipient == "" {
+		mailReply(c, "disabled")
 		return
 	}
 	if !s.admit(c.appID, recipient, time.Now()) {

@@ -95,7 +95,7 @@ func TestPresignedBackupsAndUnifiedSchedules(t *testing.T) {
 	_, bob := h.User("bob-sched@example.test", "user")
 
 	// Fund Alice so she can enable backups and use 1-minute schedules.
-	if r := h.Op(alice, "credits.buy", nil, "fund-sched"); r.Status != 200 {
+	if r := h.Op(alice, "billing.buy", nil, "fund-sched"); r.Status != 200 {
 		t.Fatal(r.Raw)
 	}
 
@@ -359,7 +359,7 @@ func TestNodeDelegatedCronSchedulingAndIsolation(t *testing.T) {
 	h.MustOp(admin, "catalog.publish", map[string]any{"sha256": digest})
 
 	_, alice := h.User("alice-local-cron@example.test", "user")
-	if r := h.Op(alice, "credits.buy", nil, "fund-local-cron"); r.Status != 200 {
+	if r := h.Op(alice, "billing.buy", nil, "fund-local-cron"); r.Status != 200 {
 		t.Fatal(r.Raw)
 	}
 	installed := h.MustOp(alice, "catalog.install", map[string]any{"product": "atlas", "name": "Cron App"})

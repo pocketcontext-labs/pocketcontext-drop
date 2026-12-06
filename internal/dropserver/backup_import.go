@@ -28,10 +28,13 @@ import (
 )
 
 const (
-	importLinkTTL        = time.Hour
-	importChunkBytes     = 16 << 20 // 16 MiB per chunk: smooth progress, >= S3 5 MiB part min, well below Cloudflare's 100 MiB cap
-	importMinS3PartBytes = 5 << 20  // AWS S3 minimum multipart upload part size (except last part)
-	importMaxChunkBytes  = dropapi.MaxLegacyBackupProxyBytes
+	importLinkTTL          = time.Hour
+	importChunkBytes       = 16 << 20 // 16 MiB per chunk: smooth progress, >= S3 5 MiB part min, well below Cloudflare's 100 MiB cap
+	importMinS3PartBytes   = 5 << 20  // AWS S3 minimum multipart upload part size (except last part)
+	importMaxChunkBytes    = dropapi.MaxLegacyBackupProxyBytes
+	maxActiveImportUploads = 4       // per-owner cap on concurrent unfinished external backup uploads
+	maxRangeReadBytes      = 4 << 20 // max single S3 Range GET during ZIP manifest verification
+	maxZipVerifyBytes      = 8 << 20 // max cumulative bytes read from S3 during ZIP manifest verification
 )
 
 var (
@@ -41,6 +44,7 @@ var (
 func init() {
 	register("backup.import_begin", backupImportBegin)
 	register("backup.import_apply", backupImportApply)
+	registerPre("backup.import_apply", backupImportApplyPre)
 }
 
 type importLinkRow struct {
@@ -93,7 +97,7 @@ func parseContentRange(raw string) (start, end, total int64, ok bool) {
 func backupImportBegin(c *Ctx, in *dropapi.BackupImportBeginInput) (any, error) {
 	store := servicesOf(c.App).Backups
 	if store == nil {
-		return nil, Conflict("backups_unavailable", "Backup storage is unavailable.")
+		return nil, ServiceUnavailable("backups_unavailable", "Backup storage is unavailable.")
 	}
 	if hostedAdmin(c.App, c.Auth) {
 		return nil, Forbidden("Sign in with a customer account to import backups.")
@@ -113,6 +117,9 @@ func backupImportBegin(c *Ctx, in *dropapi.BackupImportBeginInput) (any, error) 
 		a, err := c.LoadOwned("apps", in.TargetApp, "owner", "App")
 		if err != nil {
 			return nil, err
+		}
+		if a.GetBool("developer_private") && !isDeveloper(c.Auth) {
+			return nil, Forbidden("Only developer accounts can manage custom apps.")
 		}
 		if err := backupSupported(c.App, a); err != nil {
 			return nil, err
@@ -180,6 +187,18 @@ func backupImportBegin(c *Ctx, in *dropapi.BackupImportBeginInput) (any, error) 
 	if in.SHA256 != "" && !appspec.SHA256Pattern.MatchString(in.SHA256) {
 		return nil, Invalid("sha256", "Provide a 64-character lowercase SHA-256 hex digest.")
 	}
+	if err := requireBackupFunds(c.App, c.Auth.Id); err != nil {
+		return nil, err
+	}
+	var activeUploads int
+	if err := c.App.DB().NewQuery(`SELECT COUNT(*) FROM drop_backups
+		WHERE owner={:o} AND origin='external' AND state='uploading' AND created > unixepoch()-3600`).
+		Bind(dbx.Params{"o": c.Auth.Id}).Row(&activeUploads); err != nil {
+		return nil, err
+	}
+	if activeUploads >= maxActiveImportUploads {
+		return nil, Conflict("import_limit", "Too many unfinished backup uploads in progress. Finish or wait for existing uploads to expire.")
+	}
 
 	backupID := core.GenerateDefaultRandomId()
 	now := agentStateOf(c.App).clock()
@@ -246,6 +265,70 @@ func backupImportBegin(c *Ctx, in *dropapi.BackupImportBeginInput) (any, error) 
 	return result, nil
 }
 
+type preparedBackupImport struct {
+	backupID string
+	size     int64
+	digest   string
+}
+
+// backupImportApplyPre performs S3 HeadObject and bounded ZIP manifest
+// verification outside SQLite's write lock, closing the presigned-upload
+// manifest-validation bypass.
+func backupImportApplyPre(c *Ctx, in *dropapi.BackupImportApplyInput) (any, error) {
+	if in.Backup == "" {
+		return nil, Invalid("backup", "Choose an uploaded backup to import.")
+	}
+	if (in.SameApp == "") == (in.NewName == "") {
+		return nil, Invalid("backup", "Provide the target app slug for replacement or a name for a new app.")
+	}
+	var b backupRow
+	err := c.App.DB().NewQuery(`SELECT id,app,name,release_sha,multiplier,state,sha256,bytes,product,origin
+		FROM drop_backups WHERE id={:b} AND owner={:o} AND origin='external' AND state IN ('uploading','ready') AND created > unixepoch()-604800`).
+		Bind(dbx.Params{"b": in.Backup, "o": c.Auth.Id}).One(&b)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, NotFound("Backup")
+	}
+	if err != nil {
+		return nil, err
+	}
+	if b.State != "uploading" {
+		return nil, nil
+	}
+	store := servicesOf(c.App).Backups
+	if store == nil {
+		return nil, &dropapi.Error{Status: http.StatusServiceUnavailable, Code: "backups_unavailable", Message: "Backup storage is unavailable."}
+	}
+	ctx := c.Request.Context()
+	key := backupKey(c.Auth.Id, b.ID)
+	info, err := store.Head(ctx, key)
+	if err != nil {
+		return nil, Conflict("backup_missing", "Upload the archive first before starting the import.")
+	}
+	if info.Size < 1 || info.Size > dropapi.MaxBackupBytes || (b.Bytes > 0 && info.Size != b.Bytes) {
+		return nil, Conflict("backup_corrupt", "Uploaded archive size does not match the registered import.")
+	}
+	digest := b.SHA256
+	if info.SHA256 != "" {
+		if digest != "" && info.SHA256 != digest {
+			return nil, Conflict("backup_corrupt", "Uploaded archive checksum does not match.")
+		}
+		digest = info.SHA256
+	}
+	if !appspec.SHA256Pattern.MatchString(digest) {
+		return nil, Conflict("backup_corrupt", "Uploaded archive checksum could not be verified.")
+	}
+	mpStore, ok := store.(awsx.MultipartBackupStore)
+	if !ok {
+		return nil, &dropapi.Error{Status: http.StatusServiceUnavailable, Code: "backups_unavailable", Message: "Backup storage cannot verify direct uploads."}
+	}
+	readerAt := &s3RangeReaderAt{ctx: ctx, store: mpStore, key: key, size: info.Size}
+	if err := verifyPortableZipManifest(readerAt, info.Size, b.Product); err != nil {
+		_ = store.PurgeBackup(ctx, key)
+		return nil, Invalid("archive", err.Error())
+	}
+	return &preparedBackupImport{backupID: b.ID, size: info.Size, digest: digest}, nil
+}
+
 func backupImportApply(c *Ctx, in *dropapi.BackupImportApplyInput) (any, error) {
 	if in.Backup == "" {
 		return nil, Invalid("backup", "Choose an uploaded backup to import.")
@@ -264,34 +347,17 @@ func backupImportApply(c *Ctx, in *dropapi.BackupImportApplyInput) (any, error) 
 		return nil, err
 	}
 	if b.State == "uploading" {
-		store := servicesOf(c.App).Backups
-		if store == nil {
-			return nil, Conflict("backups_unavailable", "Backup storage is unavailable.")
-		}
-		info, err := store.Head(c.Request.Context(), backupKey(c.Auth.Id, b.ID))
-		if err != nil {
+		prep, _ := c.pre.(*preparedBackupImport)
+		if prep == nil || prep.backupID != b.ID {
 			return nil, Conflict("backup_missing", "Upload the archive first before starting the import.")
 		}
-		if info.Size < 1 || (b.Bytes > 0 && info.Size != b.Bytes) {
-			return nil, Conflict("backup_corrupt", "Uploaded archive size does not match the registered import.")
-		}
-		digest := b.SHA256
-		if info.SHA256 != "" {
-			if digest != "" && info.SHA256 != digest {
-				return nil, Conflict("backup_corrupt", "Uploaded archive checksum does not match.")
-			}
-			digest = info.SHA256
-		}
-		if !appspec.SHA256Pattern.MatchString(digest) {
-			return nil, Conflict("backup_corrupt", "Uploaded archive checksum could not be verified.")
-		}
 		if err := waitExec(c.App, "UPDATE drop_backups SET state='ready',created=unixepoch(),bytes={:n},sha256={:d} WHERE id={:b}",
-			dbx.Params{"n": info.Size, "d": digest, "b": b.ID}); err != nil {
+			dbx.Params{"n": prep.size, "d": prep.digest, "b": b.ID}); err != nil {
 			return nil, err
 		}
 		b.State = "ready"
-		b.Bytes = info.Size
-		b.SHA256 = digest
+		b.Bytes = prep.size
+		b.SHA256 = prep.digest
 	}
 	return applyBackupRestore(c, b, in.SameApp, in.TargetApp, in.NewName, in.Multiplier)
 }
@@ -313,7 +379,7 @@ func (u *uploader) backupImportUpload(re *core.RequestEvent, hash string) error 
 	}
 	store := servicesOf(re.App).Backups
 	if store == nil {
-		return writeError(re, Conflict("backups_unavailable", "Backup storage is unavailable."))
+		return writeError(re, ServiceUnavailable("backups_unavailable", "Backup storage is unavailable."))
 	}
 	if !u.claim(hash) {
 		return writeError(re, Conflict(dropapi.CodeUploadInProgress, "This backup is already uploading."))
@@ -438,7 +504,7 @@ func (u *uploader) backupImportUploadChunk(
 
 	mpStore, ok := store.(awsx.MultipartBackupStore)
 	if !ok {
-		return writeError(re, Conflict("backups_unavailable", "Chunked backup upload is unavailable on this storage backend."))
+		return writeError(re, ServiceUnavailable("backups_unavailable", "Chunked backup upload is unavailable on this storage backend."))
 	}
 	if start != link.ReceivedBytes {
 		return writeError(re, &dropapi.Error{
@@ -568,6 +634,10 @@ func (u *uploader) backupImportUploadChunk(
 
 func markBackupImportReady(re *core.RequestEvent, hash string, link importLinkRow, n int64, digest string) error {
 	if err := re.App.RunInTransaction(func(tx core.App) error {
+		owner, err := tx.FindRecordById("users", link.Owner)
+		if err != nil || owner.GetBool("suspended") || tokenHash(owner.TokenKey()) != link.AccountKey {
+			return uploadLinkInvalid()
+		}
 		r, err := tx.DB().NewQuery(`UPDATE drop_backup_import_links SET used_at=unixepoch(), upload_id='', parts_json='[]', sha256_state=''
 			WHERE token_hash={:h} AND used_at=0 AND expires_at>unixepoch()`).Bind(dbx.Params{"h": hash}).Execute()
 		if err != nil {
@@ -579,6 +649,9 @@ func markBackupImportReady(re *core.RequestEvent, hash string, link importLinkRo
 		return waitExec(tx, "UPDATE drop_backups SET state='ready',created=unixepoch(),bytes={:n},sha256={:d} WHERE id={:b} AND owner={:o}",
 			dbx.Params{"n": n, "d": digest, "b": link.BackupID, "o": link.Owner})
 	}); err != nil {
+		if store := servicesOf(re.App).Backups; store != nil {
+			_ = store.PurgeBackup(re.Request.Context(), backupKey(link.Owner, link.BackupID))
+		}
 		return writeError(re, err)
 	}
 	if err := awaitReplica(re.Request.Context(), re.App, "backup import upload"); err != nil {
@@ -599,6 +672,7 @@ type s3RangeReaderAt struct {
 	size      int64
 	tailStart int64
 	tailBuf   []byte
+	totalRead int64
 }
 
 func (r *s3RangeReaderAt) ReadAt(p []byte, off int64) (int, error) {
@@ -615,10 +689,15 @@ func (r *s3RangeReaderAt) ReadAt(p []byte, off int64) (int, error) {
 	tailStart := max(int64(0), r.size-tailWindow)
 	if off >= tailStart {
 		if r.tailBuf == nil {
-			buf, err := r.store.GetRange(r.ctx, r.key, tailStart, r.size-tailStart)
+			tailLen := r.size - tailStart
+			if r.totalRead+tailLen > maxZipVerifyBytes {
+				return 0, errors.New("backup ZIP metadata exceeds verification limit")
+			}
+			buf, err := r.store.GetRange(r.ctx, r.key, tailStart, tailLen)
 			if err != nil {
 				return 0, err
 			}
+			r.totalRead += int64(len(buf))
 			r.tailStart = tailStart
 			r.tailBuf = buf
 		}
@@ -629,10 +708,14 @@ func (r *s3RangeReaderAt) ReadAt(p []byte, off int64) (int, error) {
 		}
 		return n, nil
 	}
+	if want > maxRangeReadBytes || r.totalRead+want > maxZipVerifyBytes {
+		return 0, errors.New("backup ZIP metadata exceeds verification limit")
+	}
 	buf, err := r.store.GetRange(r.ctx, r.key, off, want)
 	if err != nil {
 		return 0, err
 	}
+	r.totalRead += int64(len(buf))
 	n := copy(p, buf)
 	if n < len(p) && off+int64(n) >= r.size {
 		return n, io.EOF

@@ -6,6 +6,7 @@ import (
 	"encoding/xml"
 	"errors"
 	"io"
+	"net"
 	"net/http"
 	"strconv"
 	"sync"
@@ -72,26 +73,73 @@ type Proxy struct {
 	upstreamOnce sync.Once
 	upstreamHTTP *http.Client
 
-	mu        sync.Mutex
-	limiters  map[string]*limiter
-	stored    map[string]*inventory
-	uploads   map[string]map[int]int64 // uploadId → part → bytes
-	uploadKey map[string]string        // uploadId → appId
+	mu            sync.Mutex
+	limiters      map[string]*limiter
+	stored        map[string]*inventory
+	inFlight      map[string]int64         // appId → reserved bytes of in-flight writes
+	uploads       map[string]map[int]int64 // uploadId → part → bytes
+	uploadKey     map[string]string        // uploadId → appId
+	uploadUpdated map[string]time.Time     // uploadId → last activity
 }
+
+const (
+	maxTrackedUploadsPerApp = 64
+	trackedUploadTTL        = 24 * time.Hour
+)
 
 func (p *Proxy) upstreamClient() *http.Client {
 	p.upstreamOnce.Do(func() {
 		base := p.Upstream.Client
-		if base == nil {
-			base = http.DefaultClient
+		var transport http.RoundTripper
+		var timeout time.Duration
+		if base != nil {
+			transport = base.Transport
+			timeout = base.Timeout
+		}
+		if transport == nil {
+			transport = &http.Transport{
+				DialContext: (&net.Dialer{
+					Timeout:   15 * time.Second,
+					KeepAlive: 30 * time.Second,
+				}).DialContext,
+				TLSHandshakeTimeout:   15 * time.Second,
+				ResponseHeaderTimeout: 60 * time.Second,
+				IdleConnTimeout:       90 * time.Second,
+				ExpectContinueTimeout: 2 * time.Second,
+				MaxIdleConns:          100,
+				MaxIdleConnsPerHost:   32,
+			}
 		}
 		p.upstreamHTTP = &http.Client{
-			Transport:     base.Transport,
-			Timeout:       base.Timeout,
+			Transport:     transport,
+			Timeout:       timeout,
 			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 		}
 	})
 	return p.upstreamHTTP
+}
+
+// PruneApps removes cached per-app state for apps no longer registered on this node.
+func (p *Proxy) PruneApps(active map[string]bool) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	for id := range p.limiters {
+		if !active[id] {
+			delete(p.limiters, id)
+		}
+	}
+	for id := range p.stored {
+		if !active[id] {
+			delete(p.stored, id)
+		}
+	}
+	for uid, owner := range p.uploadKey {
+		if !active[owner] {
+			delete(p.uploads, uid)
+			delete(p.uploadKey, uid)
+			delete(p.uploadUpdated, uid)
+		}
+	}
 }
 
 type limiter struct {
@@ -134,7 +182,11 @@ func (p *Proxy) ServeApp(w http.ResponseWriter, r *http.Request, app App) {
 	prefix := app.AppID + "/"
 	usage := p.Usage.deployment(app.AppID, app.DeploymentID)
 	fail := func(e *s3Error) {
-		usage.reject()
+		if e.code == "QuotaExceeded" || e.code == "DownloadBudgetExceeded" {
+			usage.budgetRefusal()
+		} else {
+			usage.reject()
+		}
 		writeError(w, e)
 	}
 	if !p.allow(app) {
@@ -146,7 +198,7 @@ func (p *Proxy) ServeApp(w http.ResponseWriter, r *http.Request, app App) {
 		fail(e)
 		return
 	}
-	pl, e := preparePayload(r)
+	pl, e := preparePayload(r, app.Limits.MaxObjectBytes)
 	if e != nil {
 		fail(e)
 		return
@@ -154,26 +206,40 @@ func (p *Proxy) ServeApp(w http.ResponseWriter, r *http.Request, app App) {
 	in := &countingReader{r: pl.body}
 	pl.body = in
 	var deleted []string
+	var reserved int64
+	defer func() {
+		if reserved > 0 {
+			p.releaseInFlight(app.AppID, reserved)
+		}
+	}()
 	switch req.op {
 	case OpPutObject, OpUploadPart:
 		req.size = pl.decoded
-		if e := p.admitWrite(r.Context(), app, req); e != nil {
+		var e *s3Error
+		reserved, e = p.admitWrite(r.Context(), app, req)
+		if e != nil {
 			fail(e)
 			return
 		}
 	case OpDeleteObjects:
-		raw, keys, e := readDeleteKeys(pl.body, prefix)
+		clean, keys, md5B64, shaHex, e := readDeleteKeys(pl.body, prefix)
 		if e != nil {
 			fail(e)
 			return
 		}
 		deleted = keys
-		pl.body = bytes.NewReader(raw)
-		pl.length = int64(len(raw))
+		pl.body = bytes.NewReader(clean)
+		pl.length = int64(len(clean))
+		pl.hash = shaHex
+		pl.contentMD5 = md5B64
 	case OpCompleteUpload:
 		raw, err := io.ReadAll(io.LimitReader(pl.body, maxXMLBody+1))
 		if err != nil || len(raw) > maxXMLBody {
 			fail(refuse(http.StatusBadRequest, "MalformedXML", "the part list is too large"))
+			return
+		}
+		if e := p.admitCompleteUpload(r.Context(), app, req); e != nil {
+			fail(e)
 			return
 		}
 		pl.body = bytes.NewReader(raw)
@@ -209,7 +275,7 @@ func (p *Proxy) ServeApp(w http.ResponseWriter, r *http.Request, app App) {
 	defer resp.Body.Close()
 	if req.op == OpGetObject && resp.StatusCode/100 == 2 && app.Limits.MonthlyBytesOut > 0 &&
 		resp.ContentLength > 0 && p.Usage.monthOut(app.AppID, p.now())+resp.ContentLength > app.Limits.MonthlyBytesOut {
-		usage.reject()
+		usage.budgetRefusal()
 		writeError(w, refuse(http.StatusForbidden, "DownloadBudgetExceeded", "The app's monthly download budget does not cover this object."))
 		return
 	}
@@ -226,42 +292,125 @@ func (p *Proxy) ServeApp(w http.ResponseWriter, r *http.Request, app App) {
 	p.afterResponse(app, req, resp.StatusCode, deleted)
 }
 
-// admitWrite checks the object size cap and the stored-bytes quota before
-// any byte is sent.
-func (p *Proxy) admitWrite(ctx context.Context, app App, req *s3Request) *s3Error {
-	if req.size > app.Limits.MaxObjectBytes {
-		return refuse(http.StatusBadRequest, "EntityTooLarge", "The object exceeds the app's maximum object size.")
-	}
-	var uploadTotal int64
-	if req.op == OpUploadPart {
-		p.mu.Lock()
-		if owner, ok := p.uploadKey[req.upload]; ok && owner != app.AppID {
-			p.mu.Unlock()
-			return accessDenied("unknown upload")
+func (p *Proxy) releaseInFlight(appID string, n int64) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.inFlight != nil {
+		p.inFlight[appID] -= n
+		if p.inFlight[appID] <= 0 {
+			delete(p.inFlight, appID)
 		}
-		for part, n := range p.uploads[req.upload] {
-			if part != req.part {
-				uploadTotal += n
+	}
+}
+
+// pruneExpiredUploadsLocked sweeps stale abandoned multipart bookkeeping entries.
+func (p *Proxy) pruneExpiredUploadsLocked(now time.Time) {
+	for uid, ts := range p.uploadUpdated {
+		if now.Sub(ts) > trackedUploadTTL {
+			delete(p.uploads, uid)
+			delete(p.uploadKey, uid)
+			delete(p.uploadUpdated, uid)
+		}
+	}
+}
+
+// appUploadStatsLocked returns the total uncommitted bytes across all tracked
+// multipart uploads for appID, the bytes of excludeUpload (excluding replacePart),
+// and the number of active uploads for appID.
+func (p *Proxy) appUploadStatsLocked(appID, excludeUpload string, replacePart int) (allUploads, thisUpload int64, count int) {
+	for uid, owner := range p.uploadKey {
+		if owner != appID {
+			continue
+		}
+		count++
+		for part, n := range p.uploads[uid] {
+			if uid == excludeUpload && part == replacePart {
+				continue
+			}
+			allUploads += n
+			if uid == excludeUpload {
+				thisUpload += n
 			}
 		}
-		p.mu.Unlock()
-		if uploadTotal+req.size > app.Limits.MaxObjectBytes {
-			return refuse(http.StatusBadRequest, "EntityTooLarge", "The object exceeds the app's maximum object size.")
+	}
+	return allUploads, thisUpload, count
+}
+
+// admitWrite checks the object size cap and the stored-bytes quota before
+// any byte is sent, and reserves req.size in p.inFlight to prevent concurrent TOCTOU overshoot.
+func (p *Proxy) admitWrite(ctx context.Context, app App, req *s3Request) (int64, *s3Error) {
+	if req.size > app.Limits.MaxObjectBytes {
+		return 0, refuse(http.StatusBadRequest, "EntityTooLarge", "The object exceeds the app's maximum object size.")
+	}
+	var stored, existing int64
+	if app.Limits.StoredBytesQuota > 0 {
+		var err error
+		stored, existing, err = p.storedBytes(ctx, app, req.key)
+		if err != nil {
+			p.logf("host services: %s: inventory: %v", app.AppID, err)
+			return 0, refuse(http.StatusServiceUnavailable, "ServiceUnavailable", "Stored bytes are temporarily unknown.")
 		}
 	}
-	if app.Limits.StoredBytesQuota <= 0 {
-		return nil
-	}
-	stored, existing, err := p.storedBytes(ctx, app, req.key)
-	if err != nil {
-		p.logf("host services: %s: inventory: %v", app.AppID, err)
-		return refuse(http.StatusServiceUnavailable, "ServiceUnavailable", "Stored bytes are temporarily unknown.")
-	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.pruneExpiredUploadsLocked(p.now())
+	var allUploads, thisUpload int64
 	if req.op == OpUploadPart {
+		if owner, ok := p.uploadKey[req.upload]; ok && owner != app.AppID {
+			return 0, accessDenied("unknown upload")
+		}
+		var activeCount int
+		allUploads, thisUpload, activeCount = p.appUploadStatsLocked(app.AppID, req.upload, req.part)
+		if _, exists := p.uploadKey[req.upload]; !exists && activeCount >= maxTrackedUploadsPerApp {
+			return 0, refuse(http.StatusTooManyRequests, "TooManyUploads", "Too many concurrent multipart uploads for this app.")
+		}
+		if thisUpload+req.size > app.Limits.MaxObjectBytes {
+			return 0, refuse(http.StatusBadRequest, "EntityTooLarge", "The object exceeds the app's maximum object size.")
+		}
 		existing = 0
+	} else {
+		allUploads, _, _ = p.appUploadStatsLocked(app.AppID, "", 0)
 	}
-	if stored-existing+uploadTotal+req.size > app.Limits.StoredBytesQuota {
-		return refuse(http.StatusForbidden, "QuotaExceeded", "The app's stored-bytes quota is used up.")
+	if app.Limits.StoredBytesQuota > 0 {
+		if p.inFlight == nil {
+			p.inFlight = map[string]int64{}
+		}
+		projected := stored - existing + allUploads + p.inFlight[app.AppID] + req.size
+		if projected > app.Limits.StoredBytesQuota {
+			return 0, refuse(http.StatusForbidden, "QuotaExceeded", "The app's stored-bytes quota is used up.")
+		}
+		p.inFlight[app.AppID] += req.size
+		return req.size, nil
+	}
+	return 0, nil
+}
+
+// admitCompleteUpload enforces ownership, object size, and stored-bytes quota
+// when finalizing a multipart upload.
+func (p *Proxy) admitCompleteUpload(ctx context.Context, app App, req *s3Request) *s3Error {
+	var stored, existing int64
+	if app.Limits.StoredBytesQuota > 0 {
+		var err error
+		stored, existing, err = p.storedBytes(ctx, app, req.key)
+		if err != nil {
+			p.logf("host services: %s: inventory: %v", app.AppID, err)
+			return refuse(http.StatusServiceUnavailable, "ServiceUnavailable", "Stored bytes are temporarily unknown.")
+		}
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if owner, ok := p.uploadKey[req.upload]; ok && owner != app.AppID {
+		return accessDenied("unknown upload")
+	}
+	allUploads, thisUpload, _ := p.appUploadStatsLocked(app.AppID, req.upload, -1)
+	if thisUpload > app.Limits.MaxObjectBytes {
+		return refuse(http.StatusBadRequest, "EntityTooLarge", "The object exceeds the app's maximum object size.")
+	}
+	if app.Limits.StoredBytesQuota > 0 {
+		projected := stored - existing + allUploads + p.inFlight[app.AppID]
+		if projected > app.Limits.StoredBytesQuota {
+			return refuse(http.StatusForbidden, "QuotaExceeded", "The app's stored-bytes quota is used up.")
+		}
 	}
 	return nil
 }
@@ -286,13 +435,16 @@ func (p *Proxy) afterResponse(app App, req *s3Request, status int, deleted []str
 		}
 	case OpUploadPart:
 		if p.uploads == nil {
-			p.uploads, p.uploadKey = map[string]map[int]int64{}, map[string]string{}
+			p.uploads = map[string]map[int]int64{}
+			p.uploadKey = map[string]string{}
+			p.uploadUpdated = map[string]time.Time{}
 		}
 		if p.uploads[req.upload] == nil {
 			p.uploads[req.upload] = map[int]int64{}
 		}
 		p.uploads[req.upload][req.part] = req.size
 		p.uploadKey[req.upload] = app.AppID
+		p.uploadUpdated[req.upload] = p.now()
 	case OpCompleteUpload, OpAbortUpload:
 		var total int64
 		for _, n := range p.uploads[req.upload] {
@@ -300,6 +452,7 @@ func (p *Proxy) afterResponse(app App, req *s3Request, status int, deleted []str
 		}
 		delete(p.uploads, req.upload)
 		delete(p.uploadKey, req.upload)
+		delete(p.uploadUpdated, req.upload)
 		if inv != nil {
 			if req.op == OpCompleteUpload {
 				inv.put(req.key, total)

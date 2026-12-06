@@ -72,7 +72,7 @@ func TestPrivateAppMetadataOnlyVisibleToOwner(t *testing.T) {
 	slug := created["slug"].(string)
 	releaseID := created["current_release"].(string)
 	ref := map[string]any{"app": id}
-	for _, op := range []string{"app.get", "release.list", "secret.list", "status", "usage.get", "event.list", "placement.clear", "catalog.upgrade_app"} {
+	for _, op := range []string{"app.get", "release.list", "secret.list", "app.status", "usage.get", "event.list", "placement.clear", "catalog.upgrade_app"} {
 		wantError(t, h.Op(operator, op, ref), 404, "not_found")
 	}
 	all := h.MustOp(operator, "app.list", map[string]any{"all": true})["apps"].([]any)
@@ -95,24 +95,24 @@ func TestPrivateAppMetadataOnlyVisibleToOwner(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, token := range []string{operator, developer} {
-		input := map[string]any{"account": account.Id, "query": slug, "kind": "adjustment", "limit": 1}
-		result := h.MustOp(token, "credits.get", input)
+		input := map[string]any{"account": account.Id, "search": slug, "kind": "adjustment", "limit": 1}
+		result := h.MustOp(token, "billing.get", input)
 		count := len(result["entries"].([]any))
 		if (token == operator && count != 0) || (token == developer && count != 1) {
 			t.Fatalf("search visibility returned %d entries", count)
 		}
 	}
 	for i := range 2 {
-		if r := h.Op(operator, "credits.adjust", map[string]any{"account": account.Id, "microcredits": i + 1}, "adjust-"+strconv.Itoa(i)); r.Status != 200 {
+		if r := h.Op(operator, "billing.adjust", map[string]any{"account": account.Id, "microcredits": i + 1}, "adjust-"+strconv.Itoa(i)); r.Status != 200 {
 			t.Fatal(r.Raw)
 		}
 	}
-	first := h.MustOp(developer, "credits.get", map[string]any{"kind": "adjustment", "limit": 1})
+	first := h.MustOp(developer, "billing.get", map[string]any{"kind": "adjustment", "limit": 1})
 	firstID := first["entries"].([]any)[0].(map[string]any)["id"].(float64)
 	if !first["has_more"].(bool) {
 		t.Fatal("missing more entries")
 	}
-	second := h.MustOp(developer, "credits.get", map[string]any{"kind": "adjustment", "limit": 1, "before": firstID})
+	second := h.MustOp(developer, "billing.get", map[string]any{"kind": "adjustment", "limit": 1, "before": firstID})
 	if second["entries"].([]any)[0].(map[string]any)["id"].(float64) >= firstID {
 		t.Fatal("repeated cursor")
 	}
@@ -121,7 +121,7 @@ func TestPrivateAppMetadataOnlyVisibleToOwner(t *testing.T) {
 		for _, q := range []struct {
 			op    string
 			input map[string]any
-		}{{"event.list", map[string]any{"all": true}}, {"credits.get", map[string]any{"account": account.Id}}, {"app.deletions", ref}} {
+		}{{"event.list", map[string]any{"all": true}}, {"billing.get", map[string]any{"account": account.Id}}, {"app.deletions", ref}} {
 			res := h.Op(operator, q.op, q.input)
 			if res.Status != 200 || strings.Contains(res.Raw, id) || strings.Contains(res.Raw, slug) {
 				t.Fatalf("private metadata in %s: %s", q.op, res.Raw)

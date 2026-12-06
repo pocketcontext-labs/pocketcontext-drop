@@ -65,7 +65,9 @@ type guestConn struct {
 func (c *guestConn) Read(p []byte) (int, error) { return c.r.Read(p) }
 
 func (c *guestConn) Close() error {
-	c.once.Do(c.release)
+	if c.release != nil {
+		c.once.Do(c.release)
+	}
 	return c.Conn.Close()
 }
 
@@ -139,6 +141,8 @@ func (s *Server) Serve(ctx context.Context, l *net.UnixListener) error {
 	srv := &http.Server{
 		Handler:           http.HandlerFunc(s.serveHTTP),
 		ReadHeaderTimeout: 30 * time.Second,
+		ReadTimeout:       5 * time.Minute,
+		WriteTimeout:      5 * time.Minute,
 		IdleTimeout:       2 * time.Minute,
 		MaxHeaderBytes:    64 << 10,
 		ConnContext: func(ctx context.Context, c net.Conn) context.Context {
@@ -146,8 +150,15 @@ func (s *Server) Serve(ctx context.Context, l *net.UnixListener) error {
 		},
 		ErrorLog: nil,
 	}
-	go func() { _ = srv.Serve(cl) }()
+	var wg sync.WaitGroup
+	wg.Add(1)
 	go func() {
+		defer wg.Done()
+		_ = srv.Serve(cl)
+	}()
+	shutdownDone := make(chan struct{})
+	go func() {
+		defer close(shutdownDone)
 		<-ctx.Done()
 		_ = l.Close()
 		cl.Close()
@@ -159,15 +170,27 @@ func (s *Server) Serve(ctx context.Context, l *net.UnixListener) error {
 		c, err := l.AcceptUnix()
 		if err != nil {
 			if ctx.Err() != nil {
+				<-shutdownDone
+				wg.Wait()
 				return nil
 			}
 			var ne net.Error
 			if errors.As(err, &ne) && ne.Timeout() {
 				continue
 			}
+			_ = l.Close()
+			cl.Close()
+			shutdown, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			_ = srv.Shutdown(shutdown)
+			cancel()
+			wg.Wait()
 			return err
 		}
-		go s.handshake(c, cl)
+		wg.Add(1)
+		go func(conn *net.UnixConn) {
+			defer wg.Done()
+			s.handshake(conn, cl)
+		}(c)
 	}
 }
 
@@ -237,15 +260,17 @@ func (s *Server) handshake(c *net.UnixConn, cl *chanListener) {
 			return
 		}
 	}
+	if mail {
+		_ = c.SetReadDeadline(time.Time{})
+		gc := &guestConn{Conn: c, r: r, appID: appID, deploymentID: deploymentID}
+		s.Mail.serve(gc)
+		_ = gc.Close()
+		return
+	}
 	s.mu.Lock()
 	if s.total >= s.MaxConns || s.active[appID] >= s.MaxPerApp {
 		s.mu.Unlock()
-		if mail {
-			mailReply(c, "throttled")
-			_ = c.Close()
-		} else {
-			refuseConn(c, http.StatusServiceUnavailable)
-		}
+		refuseConn(c, http.StatusServiceUnavailable)
 		return
 	}
 	s.total++
@@ -261,11 +286,6 @@ func (s *Server) handshake(c *net.UnixConn, cl *chanListener) {
 		}
 		s.mu.Unlock()
 	}}
-	if mail {
-		defer gc.Close()
-		s.Mail.serve(gc)
-		return
-	}
 	select {
 	case cl.conns <- gc:
 	case <-cl.done:
