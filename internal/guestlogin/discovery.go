@@ -33,12 +33,19 @@ func (i *Issuer) ServeDiscovery(w http.ResponseWriter, _ *http.Request) {
 
 func (i *Issuer) ServeJWKS(w http.ResponseWriter, _ *http.Request) {
 	w.Header().Set("Content-Type", "application/json")
+	jwks := make([]map[string]string, 0, 1+len(i.additionalKeys))
 	public := i.key.PublicKey
-	_ = json.NewEncoder(w).Encode(map[string]any{
-		"keys": []map[string]string{{
-			"kty": "RSA", "use": "sig", "alg": "RS256", "kid": i.keyID,
-			"n": base64.RawURLEncoding.EncodeToString(public.N.Bytes()),
-			"e": base64.RawURLEncoding.EncodeToString(big.NewInt(int64(public.E)).Bytes()),
-		}},
+	jwks = append(jwks, map[string]string{
+		"kty": "RSA", "use": "sig", "alg": "RS256", "kid": i.keyID,
+		"n": base64.RawURLEncoding.EncodeToString(public.N.Bytes()),
+		"e": base64.RawURLEncoding.EncodeToString(big.NewInt(int64(public.E)).Bytes()),
 	})
+	for _, extra := range i.additionalKeys {
+		jwks = append(jwks, map[string]string{
+			"kty": "RSA", "use": "sig", "alg": "RS256", "kid": extra.KeyID,
+			"n": base64.RawURLEncoding.EncodeToString(extra.Key.N.Bytes()),
+			"e": base64.RawURLEncoding.EncodeToString(big.NewInt(int64(extra.Key.E)).Bytes()),
+		})
+	}
+	_ = json.NewEncoder(w).Encode(map[string]any{"keys": jwks})
 }

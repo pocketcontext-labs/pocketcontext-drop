@@ -15,9 +15,21 @@ func (i *Issuer) GuestConfiguration(subject string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	data, err := json.Marshal(map[string]string{
+	payload := map[string]any{
 		"issuer": i.origin, "authorization_url": i.origin + "/", "token_url": i.origin + TokenPath,
 		"subject": subject, "key_id": i.keyID, "public_key": base64.StdEncoding.EncodeToString(der),
-	})
+	}
+	if len(i.additionalKeys) > 0 {
+		keys := map[string]string{i.keyID: base64.StdEncoding.EncodeToString(der)}
+		for _, extra := range i.additionalKeys {
+			extraDER, err := x509.MarshalPKIXPublicKey(extra.Key)
+			if err != nil {
+				return "", err
+			}
+			keys[extra.KeyID] = base64.StdEncoding.EncodeToString(extraDER)
+		}
+		payload["keys"] = keys
+	}
+	data, err := json.Marshal(payload)
 	return string(data), err
 }

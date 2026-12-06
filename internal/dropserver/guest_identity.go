@@ -14,8 +14,9 @@ import (
 )
 
 const (
-	featureIdentityLogin = "identity_login_v1"
-	guestIdentityEnvName = "POCKETCONTEXT_IDENTITY_LOGIN"
+	featureIdentityLogin       = "identity_login_v1"
+	guestIdentityCanonicalEnv  = "DROP_IDENTITY_LOGIN"
+	guestIdentityEnvName       = "POCKETCONTEXT_IDENTITY_LOGIN"
 )
 
 func manifestDeclaresGuestIdentity(m dropapi.AppManifest) bool {
@@ -120,13 +121,24 @@ func applyGuestIdentityForManifest(app core.App, workspace *core.Record, manifes
 		}
 	}
 	env := appEnv(workspace)
-	if env[guestIdentityEnvName] == config {
+	dropEnvOnly := manifest != nil && manifest.EnvContract == "drop/v2"
+	wantCanonical := config
+	wantLegacy := config
+	if dropEnvOnly {
+		wantLegacy = ""
+	}
+	if env[guestIdentityCanonicalEnv] == wantCanonical && env[guestIdentityEnvName] == wantLegacy {
 		return false, nil
 	}
-	if config == "" {
+	if wantCanonical == "" {
+		delete(env, guestIdentityCanonicalEnv)
+	} else {
+		env[guestIdentityCanonicalEnv] = wantCanonical
+	}
+	if wantLegacy == "" {
 		delete(env, guestIdentityEnvName)
 	} else {
-		env[guestIdentityEnvName] = config
+		env[guestIdentityEnvName] = wantLegacy
 	}
 	workspace.Set("env", env)
 	return true, nil

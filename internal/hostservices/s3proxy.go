@@ -500,7 +500,16 @@ func (u *Upstream) base(region string) (*url.URL, error) {
 		return url.Parse(u.Endpoint)
 	}
 	if env := strings.TrimSpace(os.Getenv("DROP_S3_ENDPOINT")); env != "" {
-		return url.Parse(env)
+		parsed, err := url.Parse(env)
+		if err != nil || parsed.Host == "" || parsed.User != nil || parsed.RawQuery != "" || parsed.Fragment != "" {
+			return nil, errors.New("invalid DROP_S3_ENDPOINT")
+		}
+		h := parsed.Hostname()
+		isLoopback := h == "127.0.0.1" || h == "::1" || h == "localhost"
+		if parsed.Scheme != "https" && !(parsed.Scheme == "http" && isLoopback) {
+			return nil, errors.New("DROP_S3_ENDPOINT must use https (or http on loopback)")
+		}
+		return parsed, nil
 	}
 	return url.Parse("https://s3." + region + ".amazonaws.com")
 }

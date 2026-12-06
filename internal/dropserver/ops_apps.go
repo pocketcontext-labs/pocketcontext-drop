@@ -178,13 +178,12 @@ func (c *Ctx) appOutWithRestoring(r *core.Record, emails map[string]string, rest
 		}
 	}
 	installedVersion := r.GetString("official_version")
-	if c.Spec.Name == "app.get" && r.GetBool("developer_private") && r.GetString("current_release") != "" {
-		if rel, err := c.App.FindRecordById("releases", r.GetString("current_release")); err == nil {
-			var manifest dropapi.AppManifest
-			if rel.UnmarshalJSONField("private_manifest", &manifest) == nil {
-				installedVersion = manifest.Version
-			}
+	identityLoginPath := ""
+	if m, _, merr := appRuntimeManifest(c.App, r); merr == nil {
+		if c.Spec.Name == "app.get" && r.GetBool("developer_private") && m.Version != "" {
+			installedVersion = m.Version
 		}
+		identityLoginPath = m.IdentityLoginPath
 	}
 	isRestoring := false
 	if restoring != nil {
@@ -197,6 +196,7 @@ func (c *Ctx) appOutWithRestoring(r *core.Record, emails map[string]string, rest
 		DiskResize:          resizing,
 		AutoResize:          autoResize,
 		Restoring:           isRestoring,
+		IdentityLoginPath:   identityLoginPath,
 		DeveloperPrivate:    r.GetBool("developer_private"),
 		MinimumMultiplier:   r.GetInt("official_minimum"), InstalledVersion: installedVersion, Product: r.GetString("official_product"),
 		TargetSHA256:        digest,

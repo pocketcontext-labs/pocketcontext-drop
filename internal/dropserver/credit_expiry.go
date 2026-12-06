@@ -56,7 +56,7 @@ type openLotRow struct {
 }
 
 // runCreditExpiry periodically sweeps accounts with due credit lots so unused
-// purchased credits expire after 365 days even while an account is idle.
+// purchased credits expire at the end of the third calendar year (BGB) even while idle.
 func runCreditExpiry(ctx context.Context, app core.App) {
 	run := func() {
 		if err := ExpireAllCredits(app, agentStateOf(app).clock().Unix()); err != nil {

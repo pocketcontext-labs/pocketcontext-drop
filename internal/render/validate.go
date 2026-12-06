@@ -129,7 +129,12 @@ func validateApp(app App, lim Limits) *AppError {
 		return fail("genericBeta", "generic apps accept only the selected HTTP port")
 	}
 	if (app.CrewOwnerEmail != "" || app.SignInEmailEnabled) && (!appspec.ValidSignInMailbox(app.CrewOwnerEmail) || strings.ToLower(app.CrewOwnerEmail) != app.CrewOwnerEmail) {
-		return fail("crewOwnerEmail", "must be a canonical verified mailbox for a Crew app")
+		return fail("crewOwnerEmail", "must be a canonical verified mailbox for a managed app")
+	}
+	if app.IdentityLogin != "" {
+		if reason := appspec.CheckEnvValue("DROP_IDENTITY_LOGIN", app.IdentityLogin); reason != "" {
+			return fail("identityLogin", "%s", reason)
+		}
 	}
 	if app.DeferUntilRequest && (!lim.DeferUntilRequest || app.DesiredState != "on-request") {
 		return fail("deferUntilRequest", "requires node support and an on-request app")

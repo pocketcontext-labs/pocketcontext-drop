@@ -29,8 +29,9 @@ type AppEntry struct {
 	GrantID      string     `json:"grantId,omitempty"`
 	AppID        string     `json:"appId"`
 	DeploymentID string     `json:"deploymentId"`
-	Bucket       string     `json:"bucket"`
-	Region       string     `json:"region"`
+	Bucket       string     `json:"bucket,omitempty"`
+	Region       string     `json:"region,omitempty"`
+	SignInEmail  string     `json:"signInEmail,omitempty"`
 	Limits       FileLimits `json:"limits"`
 }
 
@@ -87,8 +88,26 @@ func stampOf(path string) fileStamp {
 	return fileStamp{size: st.Size(), mtime: st.ModTime(), ok: true}
 }
 
-// Lookup implements Lookup.
+// Lookup implements Lookup for S3 proxy grants (requires bucket and region).
 func (r *Registry) Lookup(appID, deploymentID string) (App, bool) {
+	a, ok := r.lookupRaw(appID, deploymentID)
+	if !ok || a.Bucket == "" || a.Region == "" {
+		return App{}, false
+	}
+	return a, true
+}
+
+// LookupSignInEmail returns the configured sign-in email recipient for a live
+// app deployment from host-services.json (without reading desired.json).
+func (r *Registry) LookupSignInEmail(appID, deploymentID string) string {
+	a, ok := r.lookupRaw(appID, deploymentID)
+	if !ok {
+		return ""
+	}
+	return a.SignInEmail
+}
+
+func (r *Registry) lookupRaw(appID, deploymentID string) (App, bool) {
 	var onReload func(map[string]bool)
 	var active map[string]bool
 	r.mu.Lock()
@@ -134,14 +153,31 @@ func load(appsPath string) (map[appKey]App, error) {
 	}
 	apps := map[appKey]App{}
 	for _, e := range f.Apps {
-		if !appIDPattern.MatchString(e.AppID) || !bucketPattern.MatchString(e.Bucket) || !regionPattern.MatchString(e.Region) ||
-			!appspec.DeploymentIDOK(e.AppID, e.DeploymentID) {
+		if !appIDPattern.MatchString(e.AppID) || !appspec.DeploymentIDOK(e.AppID, e.DeploymentID) {
+			continue
+		}
+		hasS3 := e.Bucket != "" || e.Region != ""
+		if hasS3 && (!bucketPattern.MatchString(e.Bucket) || !regionPattern.MatchString(e.Region)) {
+			continue
+		}
+		mail := ""
+		if e.SignInEmail != "" {
+			if !appspec.ValidSignInMailbox(e.SignInEmail) {
+				continue
+			}
+			mail = e.SignInEmail
+		}
+		if !hasS3 && mail == "" {
 			continue
 		}
 		l := e.Limits
-		apps[appKey{e.AppID, e.DeploymentID}] = App{GrantID: e.GrantID, AppID: e.AppID, DeploymentID: e.DeploymentID, Bucket: e.Bucket, Region: e.Region, Limits: Limits{
-			RPS: float64(l.RPS), Burst: l.Burst, MaxObjectBytes: l.MaxObjectBytes, StoredBytesQuota: l.StoredBytesQuota, MonthlyBytesOut: l.MonthlyBytesOut,
-		}}
+		apps[appKey{e.AppID, e.DeploymentID}] = App{
+			GrantID: e.GrantID, AppID: e.AppID, DeploymentID: e.DeploymentID,
+			Bucket: e.Bucket, Region: e.Region, SignInEmail: mail,
+			Limits: Limits{
+				RPS: float64(l.RPS), Burst: l.Burst, MaxObjectBytes: l.MaxObjectBytes, StoredBytesQuota: l.StoredBytesQuota, MonthlyBytesOut: l.MonthlyBytesOut,
+			},
+		}
 	}
 	return apps, nil
 }

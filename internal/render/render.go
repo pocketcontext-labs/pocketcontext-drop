@@ -71,6 +71,8 @@ type App struct {
 	LocalOnly           bool          `json:"localOnly,omitzero"`
 	ProxyOnly           bool          `json:"proxyOnly,omitzero"`
 	ManagedCrew         bool          `json:"managedCrew,omitzero"`
+	DropEnvOnly         bool          `json:"dropEnvOnly,omitzero"`
+	IdentityLogin       string        `json:"identityLogin,omitempty"`
 	CrewFreshEnrollment bool          `json:"crewFreshEnrollment,omitzero"`
 	CrewReplicaBucket   string        `json:"crewReplicaBucket,omitempty"`
 	AWSRegion           string        `json:"awsRegion,omitempty"`
@@ -318,6 +320,10 @@ func Render(in Input) (*Output, error) {
 		inst.DeferUntilRequest = false
 		inst.SignInEmail = nil
 		inst.HostServices = nil
+		// Strip secrets and hostnames from stopped tombstones so unplaced/moved
+		// apps neither retain plaintext secrets on disk nor block hostname reuse.
+		inst.Config.Command.Environment = map[string]string{}
+		inst.Hostnames = []hostname{}
 		instances[id] = inst
 		out.Tombstoned = append(out.Tombstoned, id)
 	}
@@ -410,17 +416,34 @@ func renderEnvironment(app App) map[string]string {
 		env["DROP_OWNER_EMAIL"] = app.CrewOwnerEmail
 	}
 	if app.ManagedCrew {
-		env["POCKETCONTEXT_DOMAIN"] = app.platformHostname()
-		env["CREW_DROP_APP_ID"] = app.AppID
+		host := app.platformHostname()
+		env["DROP_DOMAIN"] = host
+		env["DROP_APP_ID"] = app.AppID
 		if !app.LocalOnly {
-			env["CREW_DROP_BUCKET"] = app.CrewReplicaBucket
+			env["DROP_REPLICA_BUCKET"] = app.CrewReplicaBucket
 			env["AWS_REGION"] = app.AWSRegion
 		}
 		if app.CrewFreshEnrollment {
-			env["CREW_DROP_BOOTSTRAP"] = "1"
+			env["DROP_BOOTSTRAP"] = "1"
+		}
+		if !app.DropEnvOnly {
+			env["POCKETCONTEXT_DOMAIN"] = host
+			env["CREW_DROP_APP_ID"] = app.AppID
+			if !app.LocalOnly {
+				env["CREW_DROP_BUCKET"] = app.CrewReplicaBucket
+			}
+			if app.CrewFreshEnrollment {
+				env["CREW_DROP_BOOTSTRAP"] = "1"
+			}
 		}
 		if app.ReplicaSyncSeconds != 0 {
 			env[appspec.EnvReplicaSyncInterval] = appspec.ReplicaSyncInterval(app.ReplicaSyncSeconds)
+		}
+	}
+	if app.IdentityLogin != "" {
+		env["DROP_IDENTITY_LOGIN"] = app.IdentityLogin
+		if !app.DropEnvOnly {
+			env["POCKETCONTEXT_IDENTITY_LOGIN"] = app.IdentityLogin
 		}
 	}
 	env[envHost] = envHostRef

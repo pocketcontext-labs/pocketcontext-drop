@@ -851,11 +851,11 @@ func billingWithdraw(c *Ctx, in *dropapi.BillingWithdrawInput) (any, error) {
 		return nil, err
 	}
 
-	ctx := context.Background()
-	if c.Request != nil {
-		ctx = c.Request.Context()
-	}
-	refund, err := svc.polarClient().CreateRefund(ctx, polarx.RefundRequest{
+	// Detach from the caller's request context so a client disconnect mid-refund
+	// cannot abort the call after Polar accepts it.
+	refundCtx, cancelRefund := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancelRefund()
+	refund, err := svc.polarClient().CreateRefund(refundCtx, polarx.RefundRequest{
 		OrderID:        orderID,
 		Amount:         polarNetCents,
 		Reason:         "customer_request",
@@ -868,27 +868,43 @@ func billingWithdraw(c *Ctx, in *dropapi.BillingWithdrawInput) (any, error) {
 	})
 	if err != nil {
 		c.App.Logger().Error("Polar refund request failed", "error", err.Error(), "order_id", orderID, "owner", c.Auth.Id)
+		var apiErr *polarx.APIError
+		definitiveReject := errors.As(err, &apiErr) && apiErr.StatusCode >= 400 && apiErr.StatusCode < 500
+		if definitiveReject {
+			_ = c.App.RunInTransaction(func(tx core.App) error {
+				if _, delErr := tx.DB().NewQuery("DELETE FROM drop_billing_withdrawals WHERE order_id={:oid} AND status='submitting'").
+					Bind(dbx.Params{"oid": orderID}).Execute(); delErr != nil {
+					return delErr
+				}
+				before, bErr := balanceOf(tx, c.Auth.Id)
+				if bErr != nil {
+					return bErr
+				}
+				if aErr := appendCreditAt(tx, c.Auth.Id, "", "withdrawal_release", "polar:withdrawal_release:"+orderID+":"+holdNonce, holdMicros, now); aErr != nil {
+					return aErr
+				}
+				if rErr := reconcileAndExpireCreditsTx(tx, c.Auth.Id, now); rErr != nil {
+					return rErr
+				}
+				return settleWalletChange(tx, c.Auth.Id, before)
+			})
+			return nil, &dropapi.Error{
+				Status:  http.StatusBadGateway,
+				Code:    "billing_upstream_error",
+				Message: "Could not submit the refund to Polar. Ensure the Polar token has refunds:write scope and retry.",
+			}
+		}
+		// Ambiguous network/5xx/timeout failure: keep the withdrawal hold in place
+		// as 'uncertain' so credits cannot be double-spent before Polar settles.
 		_ = c.App.RunInTransaction(func(tx core.App) error {
-			if _, delErr := tx.DB().NewQuery("DELETE FROM drop_billing_withdrawals WHERE order_id={:oid} AND status='submitting'").
-				Bind(dbx.Params{"oid": orderID}).Execute(); delErr != nil {
-				return delErr
-			}
-			before, bErr := balanceOf(tx, c.Auth.Id)
-			if bErr != nil {
-				return bErr
-			}
-			if aErr := appendCreditAt(tx, c.Auth.Id, "", "withdrawal_release", "polar:withdrawal_release:"+orderID+":"+holdNonce, holdMicros, now); aErr != nil {
-				return aErr
-			}
-			if rErr := reconcileAndExpireCreditsTx(tx, c.Auth.Id, now); rErr != nil {
-				return rErr
-			}
-			return settleWalletChange(tx, c.Auth.Id, before)
+			_, uErr := tx.DB().NewQuery("UPDATE drop_billing_withdrawals SET status='uncertain' WHERE order_id={:oid} AND status='submitting'").
+				Bind(dbx.Params{"oid": orderID}).Execute()
+			return uErr
 		})
 		return nil, &dropapi.Error{
 			Status:  http.StatusBadGateway,
-			Code:    "billing_upstream_error",
-			Message: "Could not submit the refund to Polar. Ensure the Polar token has refunds:write scope and retry.",
+			Code:    "billing_upstream_uncertain",
+			Message: "The refund request timed out or failed before Polar confirmed it. Your withdrawal hold remains active while status is reconciled.",
 		}
 	}
 

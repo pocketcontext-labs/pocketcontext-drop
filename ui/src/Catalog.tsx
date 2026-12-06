@@ -17,6 +17,8 @@ export type Published = {
   built_by?: string;
   archived?: boolean;
   product: string;
+  display_name?: string;
+  summary?: string;
   version: string;
   sha256: string;
   size_bytes: number;
@@ -282,14 +284,12 @@ export function CreateWorkspace({ catalog, loadError, releaseSelection = true, p
           ) : (
             <>
               <ul className="catalog-grid">
-                {visibleProducts.map((r) => (
+                {visibleProducts.map((r) => {
+                  const title = r.display_name || productName(r.product);
+                  return (
                   <li key={r.product}>
-                    <h3>{["crew", "atlas"].includes(r.product) && "PocketContext "}{productName(r.product)}</h3>
-                    {["crew", "atlas"].includes(r.product) && <p>
-                      {r.product === "crew"
-                        ? "Notes, tasks and human review."
-                        : "Your knowledge base and project files."}
-                    </p>}
+                    <h3>{title}</h3>
+                    {r.summary && <p>{r.summary}</p>}
                     {releaseSelection && <small>{r.archived ? "Archived releases available" : "Version " + r.version}</small>}
                     <button
                       className="primary"
@@ -305,7 +305,8 @@ export function CreateWorkspace({ catalog, loadError, releaseSelection = true, p
                       Choose {productName(r.product)}
                     </button>
                   </li>
-                ))}
+                  );
+                })}
               </ul>
               {totalCatalogPages > 1 && (
                 <div className="row heading" style={{ marginTop: 14 }}>

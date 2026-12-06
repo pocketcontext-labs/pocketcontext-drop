@@ -142,8 +142,9 @@ export type HealthKind = "tcp" | "http";
 export interface App {
   developer_private?: boolean;
   private_tiered?: boolean;
-  minimum_multiplier?:number;
-  installed_version?:string;
+  minimum_multiplier?: number;
+  installed_version?: string;
+  identity_login_path?: string;
   product?: string;
   kind: AppKind;
   target_sha256?: string;

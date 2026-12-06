@@ -11,8 +11,12 @@ export function appOpenURL(app: App): string {
   const url = appURL(app.hostname);
   if (!url || app.archived) return url;
   try {
-    const configuration = JSON.parse(app.env.POCKETCONTEXT_IDENTITY_LOGIN ?? "null");
-    if (configuration?.issuer === location.origin) return url + "/api/drop/sign-in";
+    const raw = app.env.DROP_IDENTITY_LOGIN ?? app.env.POCKETCONTEXT_IDENTITY_LOGIN ?? "null";
+    const configuration = JSON.parse(raw);
+    if (configuration?.issuer === location.origin) {
+      const loginPath = app.identity_login_path || "/api/drop/sign-in";
+      return url + loginPath;
+    }
   } catch {
     // An unavailable configuration leaves the workspace's normal entry point usable.
   }

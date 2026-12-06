@@ -92,6 +92,26 @@ func (s *Stager) Stage(ctx context.Context, rel render.Release) error {
 	return s.remember(dest, rel.SHA256)
 }
 
+// Prune removes staged release files from s.Dir that are not in keep, keeping
+// temporary download files untouched.
+func (s *Stager) Prune(keep map[string]bool) {
+	if s.Dir == "" {
+		return
+	}
+	entries, err := os.ReadDir(s.Dir)
+	if err != nil {
+		return
+	}
+	for _, entry := range entries {
+		name := entry.Name()
+		if !awsx.ValidSHA256(name) || keep[name] {
+			continue
+		}
+		_ = os.Remove(filepath.Join(s.Dir, name))
+		delete(s.Cache, name)
+	}
+}
+
 // fetchRelease writes exactly the release's verified bytes to tmp (private,
 // mode 0600) and syncs it: it refuses a stored size, length or digest
 // mismatch and decrypts an encrypted release with its key.

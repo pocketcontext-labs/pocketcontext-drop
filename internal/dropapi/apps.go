@@ -87,6 +87,7 @@ type App struct {
 	VolumeUsage         *AppVolumeUsage `json:"volume_usage,omitempty"`
 	DiskResizeSupported bool                 `json:"disk_resize_supported,omitempty"`
 	BackupSupported     bool                 `json:"backup_supported,omitempty"`
+	IdentityLoginPath   string               `json:"identity_login_path,omitempty"`
 	Restoring           bool                 `json:"restoring,omitempty"`
 	CronSupported       bool                 `json:"cron_supported,omitempty"`
 	PrivateTiered       bool                 `json:"private_tiered,omitempty"`

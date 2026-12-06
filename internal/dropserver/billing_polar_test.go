@@ -747,15 +747,31 @@ func TestGermanB2CStatutoryWithdrawalAndPortal(t *testing.T) {
 		t.Fatalf("balance after partial withdrawal=%d, want 0", bal)
 	}
 
-	// Order 3: failed Polar refund releases the pre-held balance cleanly.
+	// Order 3: definitive 4xx Polar rejection releases the pre-held balance cleanly.
 	payTaxInclusive("ord_de_fail")
-	fake.RefundErr = errors.New("polar temporary outage")
+	fake.RefundErr = &polarx.APIError{Label: "refund", StatusCode: http.StatusForbidden}
 	if res := h.Op(aliceTok, "billing.withdraw", map[string]any{"order_id": "ord_de_fail", "confirm": true}); res.Status != http.StatusBadGateway {
-		t.Fatalf("polar outage withdrawal status=%d, want 502", res.Status)
+		t.Fatalf("polar 4xx withdrawal status=%d, want 502", res.Status)
 	}
 	fake.RefundErr = nil
 	if bal := num(h.MustOp(aliceTok, "billing.get", nil)["state"].(map[string]any)["balance"]); bal != 500_000_000 {
-		t.Fatalf("balance after failed withdrawal release=%d, want 500000000", bal)
+		t.Fatalf("balance after definitive 4xx withdrawal release=%d, want 500000000", bal)
+	}
+
+	// Order 3b: ambiguous network/timeout error keeps the hold as 'uncertain' (no double-spend).
+	payTaxInclusive("ord_de_timeout")
+	fake.RefundErr = errors.New("polar temporary outage")
+	if res := h.Op(aliceTok, "billing.withdraw", map[string]any{"order_id": "ord_de_timeout", "confirm": true}); res.Status != http.StatusBadGateway {
+		t.Fatalf("polar outage withdrawal status=%d, want 502", res.Status)
+	}
+	fake.RefundErr = nil
+	var uncertainStatus string
+	_ = h.App.DB().NewQuery("SELECT status FROM drop_billing_withdrawals WHERE order_id='ord_de_timeout'").Row(&uncertainStatus)
+	if uncertainStatus != "uncertain" {
+		t.Fatalf("expected uncertain withdrawal status on network error, got %q", uncertainStatus)
+	}
+	if bal := num(h.MustOp(aliceTok, "billing.get", nil)["state"].(map[string]any)["balance"]); bal != 500_000_000 {
+		t.Fatalf("balance after uncertain withdrawal hold=%d, want 500000000", bal)
 	}
 
 	// Order 4: after 14 days, withdrawal window is expired.

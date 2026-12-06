@@ -320,7 +320,9 @@ func queueBackupJob(app core.App, a *core.Record, backup, kind string) (map[stri
 	if rows == 0 {
 		return nil, Conflict("backup_busy", "Another backup operation is in progress.")
 	}
-	_ = bumpNodeJobSeq(app, p.GetString("node"))
+	if err := bumpNodeJobSeq(app, p.GetString("node")); err != nil {
+		return nil, err
+	}
 	return map[string]string{"backup": backup, "job": job, "app": a.Id, "hostname": a.GetString("hostname")}, nil
 }
 
@@ -423,6 +425,17 @@ func applyBackupRestore(c *Ctx, b backupRow, sameApp, targetApp, newName string,
 	}
 	if a.GetBool("developer_private") && !isDeveloper(c.Auth) {
 		return nil, Forbidden("Only developer accounts can manage custom apps.")
+	}
+	if a.GetBool("archived") || a.GetBool("deleting") {
+		return nil, Conflict("app_archived", "Restore into an active app.")
+	}
+	if pendingDiskRequest(a) {
+		return nil, resizeBusy()
+	}
+	if newName == "" {
+		if err := allowCreditDeployment(c.App, a.GetString("owner")); err != nil {
+			return nil, err
+		}
 	}
 	if sameApp != "" && a.GetString("slug") != sameApp {
 		return nil, Invalid("same_app", "Enter the target app slug to confirm replacement.")

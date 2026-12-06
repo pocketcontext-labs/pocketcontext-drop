@@ -10,6 +10,8 @@ import (
 	"os"
 
 	"ganigeorgiev.com/pocketbase/pocketbase/core"
+
+	"github.com/pocketcontext-labs/pocketcontext-drop/internal/guestlogin"
 )
 
 func configureGuestIdentity(app core.App, domain string) error {
@@ -27,8 +29,12 @@ func configureGuestIdentity(app core.App, domain string) error {
 		return errors.New("workspace identity configuration must be a private regular file of at most 32 KiB")
 	}
 	var config struct {
-		KeyID         string          `json:"key_id"`
-		PrivateKey    string          `json:"private_key"`
+		KeyID          string `json:"key_id"`
+		PrivateKey     string `json:"private_key"`
+		AdditionalKeys []struct {
+			KeyID     string `json:"key_id"`
+			PublicKey string `json:"public_key"`
+		} `json:"additional_keys"`
 		LegacyClients json.RawMessage `json:"clients"` // Accepted during upgrade.
 	}
 	decoder := json.NewDecoder(io.LimitReader(file, 32<<10))
@@ -55,6 +61,27 @@ func configureGuestIdentity(app core.App, domain string) error {
 	issuer, err := NewGuestIdentityIssuer(app, "https://"+domain, config.KeyID, key)
 	if err != nil {
 		return err
+	}
+	if len(config.AdditionalKeys) > 0 {
+		var extras []guestlogin.VerificationKey
+		for _, item := range config.AdditionalKeys {
+			pb, prem := pem.Decode([]byte(item.PublicKey))
+			if pb == nil || pb.Type != "PUBLIC KEY" || len(prem) != 0 {
+				return errors.New("additional workspace identity keys must be PEM PKIX public keys")
+			}
+			pub, err := x509.ParsePKIXPublicKey(pb.Bytes)
+			if err != nil {
+				return errors.New("invalid additional workspace identity public key")
+			}
+			rsaPub, ok := pub.(*rsa.PublicKey)
+			if !ok {
+				return errors.New("additional workspace identity keys must be RSA")
+			}
+			extras = append(extras, guestlogin.VerificationKey{KeyID: item.KeyID, Key: rsaPub})
+		}
+		if err := issuer.SetAdditionalKeys(extras); err != nil {
+			return err
+		}
 	}
 	services := servicesOf(app)
 	services.GuestIdentity = issuer

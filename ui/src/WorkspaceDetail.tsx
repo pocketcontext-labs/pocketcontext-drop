@@ -450,7 +450,7 @@ export function WorkspaceDetail({
             </button>
           )}
           {(error || loadError) && <p role="alert">{error || loadError}</p>}
-          {(app.backup_supported || app.product === "crew") && !app.archived && <AppBackupSetting app={app.id} />}
+          {app.backup_supported && !app.archived && <AppBackupSetting app={app.id} />}
           {app.cron_supported && !app.archived && <AppSchedulesPanel app={app.id} />}
           <div className="workspace-delete">
             <DeleteApp app={app} status={status} />

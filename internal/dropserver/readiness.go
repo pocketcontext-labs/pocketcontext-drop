@@ -38,12 +38,17 @@ func crewURLReady(ctx context.Context, domain, slug, hostname string, client *ht
 	return err == nil && len(body) <= limit && json.Unmarshal(body, &mode) == nil && mode.Mode == "email"
 }
 
-// betaURLReady checks the assigned public origin with a HEAD probe.
-func betaURLReady(ctx context.Context, domain, slug, hostname string, client *http.Client) bool {
+// manifestURLReady checks the assigned public origin using the manifest's
+// declared readiness_path (GET expecting 200) or HEAD / when unspecified.
+func manifestURLReady(ctx context.Context, domain, slug, hostname, readinessPath string, client *http.Client) bool {
 	if !ValidAppDomain(domain) || !slugPattern.MatchString(slug) || hostname != slug+"."+domain {
 		return false
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodHead, "https://"+hostname+"/", nil)
+	method, target := http.MethodHead, "https://"+hostname+"/"
+	if readinessPath != "" {
+		method, target = http.MethodGet, "https://"+hostname+readinessPath
+	}
+	req, err := http.NewRequestWithContext(ctx, method, target, nil)
 	if err != nil {
 		return false
 	}
@@ -53,5 +58,13 @@ func betaURLReady(ctx context.Context, domain, slug, hostname string, client *ht
 		return false
 	}
 	defer resp.Body.Close()
+	if readinessPath != "" {
+		return resp.StatusCode == http.StatusOK
+	}
 	return resp.StatusCode >= 200 && resp.StatusCode < 500
+}
+
+// betaURLReady checks the assigned public origin with a HEAD probe.
+func betaURLReady(ctx context.Context, domain, slug, hostname string, client *http.Client) bool {
+	return manifestURLReady(ctx, domain, slug, hostname, "", client)
 }

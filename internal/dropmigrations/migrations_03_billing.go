@@ -624,4 +624,22 @@ func init() {
 		}
 		return nil
 	}, noRollback("Restore the pre-upgrade backup to roll back hardening and scale indexes."), "1820003080_hardening_and_indexes.js")
+
+	// Migration 76: Restore private-app visibility guard on placements rules
+	// (preventing admin /api/realtime subscriptions from observing developer_private
+	// placements) and drop the retired drop_catalog_submissions table.
+	core.AppMigrations.Register(func(app core.App) error {
+		if placements, err := app.FindCollectionByNameOrId("placements"); err == nil {
+			admin := "@request.auth.id != '' && @request.auth.collectionName = 'users' && @request.auth.suspended = false && @request.auth.role = 'admin' && (app.developer_private = false || app.owner = @request.auth.id)"
+			self := "@request.auth.id != '' && @request.auth.collectionName = 'nodes' && @request.auth.state != 'disabled' && node = @request.auth.id"
+			rule := "(" + admin + ") || (" + self + ")"
+			placements.ListRule = types.Pointer(rule)
+			placements.ViewRule = types.Pointer(rule)
+			if err := app.Save(placements); err != nil {
+				return err
+			}
+		}
+		_, err := app.DB().NewQuery("DROP TABLE IF EXISTS drop_catalog_submissions").Execute()
+		return err
+	}, noRollback("Restore the pre-upgrade backup to roll back placements visibility hardening."), "1820003090_placements_private_visibility.js")
 }

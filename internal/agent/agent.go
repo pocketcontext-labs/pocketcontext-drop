@@ -76,6 +76,34 @@ func docAppIDs(doc []byte) []string {
 	return ids
 }
 
+// docArtifactSHAs returns all layer digests and objectKeys referenced in a
+// desired document so Stager.Prune never removes an active binary.
+func docArtifactSHAs(doc []byte) []string {
+	var loose struct {
+		Instances []struct {
+			Layers []struct {
+				Digest    string `json:"digest"`
+				ObjectKey string `json:"objectKey"`
+			} `json:"layers"`
+		} `json:"instances"`
+	}
+	if json.Unmarshal(doc, &loose) != nil {
+		return nil
+	}
+	var shas []string
+	for _, inst := range loose.Instances {
+		for _, layer := range inst.Layers {
+			if layer.Digest != "" {
+				shas = append(shas, layer.Digest)
+			}
+			if layer.ObjectKey != "" {
+				shas = append(shas, layer.ObjectKey)
+			}
+		}
+	}
+	return shas
+}
+
 func docField(doc []byte, field string) string {
 	var m map[string]json.RawMessage
 	if json.Unmarshal(doc, &m) != nil {
@@ -548,9 +576,10 @@ func (a *Agent) reconcile(ctx context.Context) (wrote bool, err error) {
 			used[secretKey{app.DeploymentID, s.Parameter, s.Version}] = true
 		}
 		apps = append(apps, app.RenderApp(values))
-		// A stopped app never gains host S3; one it already holds is kept
-		// while its VM is alive (hostPlan).
-		if app.HostS3 && !app.S3Blocked && app.DesiredState != appspec.StateStopped {
+		// A stopped app never gains host services; one it already holds is kept
+		// while its VM is alive (hostPlan). Include both S3-backed and sign-in-email
+		// apps so host-services.json is the sole source of truth for host-services.
+		if app.DesiredState != appspec.StateStopped && ((app.HostS3 && !app.S3Blocked) || (app.SignInEmailEnabled && app.CrewOwnerEmail != "")) {
 			hostApps[id] = app
 		}
 		intents = append(intents, appIntent{AppID: id, DeploymentID: app.DeploymentID,
@@ -625,6 +654,18 @@ func (a *Agent) reconcile(ctx context.Context) (wrote bool, err error) {
 		a.logf("wrote %s revision %s (%d apps, %d kept, %d tombstoned, %d refused)", a.cfg.Desired, out.Revision, len(apps), len(keep), len(out.Tombstoned), len(out.Rejected))
 	} else {
 		a.writtenRevision = docField(current, "revision")
+		if rep != nil && rep.AcceptedRevision != nil && *rep.AcceptedRevision == a.writtenRevision && a.writtenRevision != "" {
+			keepSHAs := make(map[string]bool, len(d.Apps))
+			for _, app := range d.Apps {
+				if app.Release.SHA256 != "" {
+					keepSHAs[app.Release.SHA256] = true
+				}
+			}
+			for _, sha := range docArtifactSHAs(out.Document) {
+				keepSHAs[sha] = true
+			}
+			a.stager.Prune(keepSHAs)
+		}
 	}
 	if a.schedStore != nil {
 		keepSched := append([]string(nil), keep...)

@@ -583,7 +583,7 @@ function ImportBackupDialog({
     initialAppId || apps[0]?.id || "",
   );
   const [slugConfirm, setSlugConfirm] = useState("");
-  const [product, setProduct] = useState(products[0]?.product || "crew");
+  const [product, setProduct] = useState(products[0]?.product || "");
   const [newName, setNewName] = useState("");
   const [multiplier, setMultiplier] = useState(
     products[0]?.minimum_multiplier || 2,
@@ -936,7 +936,7 @@ function ImportBackupDialog({
               <input
                 value={newName}
                 disabled={busy}
-                placeholder="My Crew"
+                placeholder="My Workspace"
                 onChange={(e) => setNewName(e.target.value)}
                 required
               />

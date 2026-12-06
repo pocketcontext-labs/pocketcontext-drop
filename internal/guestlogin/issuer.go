@@ -45,15 +45,41 @@ type grant struct {
 	expires time.Time
 }
 
+// VerificationKey is an additional public RSA key served in JWKS and guest configs
+// during key rotation overlap windows.
+type VerificationKey struct {
+	KeyID string
+	Key   *rsa.PublicKey
+}
+
 // Issuer stores short-lived pending codes in memory. Restarting invalidates them.
 type Issuer struct {
-	origin   string
-	keyID    string
-	key      *rsa.PrivateKey
-	eligible Eligible
+	origin         string
+	keyID          string
+	key            *rsa.PrivateKey
+	additionalKeys []VerificationKey
+	eligible       Eligible
 
 	mu    sync.Mutex
 	codes map[[sha256.Size]byte]grant
+}
+
+// SetAdditionalKeys registers extra verification public keys (for zero-downtime key rotation).
+func (i *Issuer) SetAdditionalKeys(keys []VerificationKey) error {
+	if len(keys) > 7 {
+		return errors.New("too many additional verification keys")
+	}
+	seen := map[string]bool{i.keyID: true}
+	out := make([]VerificationKey, 0, len(keys))
+	for _, k := range keys {
+		if k.KeyID == "" || k.Key == nil || k.Key.N == nil || k.Key.N.BitLen() < 2048 || seen[k.KeyID] {
+			return errors.New("invalid or duplicate additional verification key")
+		}
+		seen[k.KeyID] = true
+		out = append(out, k)
+	}
+	i.additionalKeys = out
+	return nil
 }
 
 func New(origin, keyID string, key *rsa.PrivateKey, eligible Eligible) (*Issuer, error) {

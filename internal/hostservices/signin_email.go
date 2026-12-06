@@ -35,18 +35,28 @@ type smtpCredential struct {
 // SignInEmail handles one code per guest connection. Recipient and sender are
 // supplied exclusively by the applied deployment and the service credential.
 type SignInEmail struct {
-	credential       smtpCredential
-	tlsConfig        *tls.Config
-	desiredPath      string
-	submissions      chan struct{}
-	mu               sync.Mutex
+	credential      smtpCredential
+	tlsConfig       *tls.Config
+	desiredPath     string
+	lookupRecipient func(app, dep string) string
+	submissions     chan struct{}
+	mu              sync.Mutex
 	apps, recipients mailWindow
-	cacheChecked     time.Time
-	cacheStamp       fileStamp
-	cacheRecipients  map[appKey]string
+	cacheStamp      fileStamp
+	cacheRecipients map[appKey]string
 }
 
 func NewSignInEmail(credentialPath, desiredPath string) (*SignInEmail, error) {
+	return newSignInEmail(credentialPath, desiredPath, nil)
+}
+
+// NewSignInEmailWithLookup reads recipient addresses from lookup (backed by
+// host-services.json) so the host-services process never needs access to desired.json.
+func NewSignInEmailWithLookup(credentialPath string, lookup func(app, dep string) string) (*SignInEmail, error) {
+	return newSignInEmail(credentialPath, "", lookup)
+}
+
+func newSignInEmail(credentialPath, desiredPath string, lookup func(app, dep string) string) (*SignInEmail, error) {
 	file, err := os.Open(credentialPath)
 	if err != nil {
 		return nil, err
@@ -74,10 +84,16 @@ func NewSignInEmail(credentialPath, desiredPath string) (*SignInEmail, error) {
 		}
 		cfg.RootCAs = roots
 	}
-	return &SignInEmail{credential: cred, tlsConfig: cfg, desiredPath: desiredPath, submissions: make(chan struct{}, 16), apps: make(mailWindow), recipients: make(mailWindow)}, nil
+	return &SignInEmail{credential: cred, tlsConfig: cfg, desiredPath: desiredPath, lookupRecipient: lookup, submissions: make(chan struct{}, 16), apps: make(mailWindow), recipients: make(mailWindow)}, nil
 }
 
 func (s *SignInEmail) recipient(app, dep string) string {
+	if s.lookupRecipient != nil {
+		if r := s.lookupRecipient(app, dep); appspec.ValidSignInMailbox(r) {
+			return r
+		}
+		return ""
+	}
 	stamp := stampOf(s.desiredPath)
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -115,9 +131,15 @@ func loadDesiredRecipients(path string) map[appKey]string {
 
 type mailWindow map[string][]time.Time
 
+const (
+	mailPerMinute = 5
+	mailPerHour   = 20
+	mailPerDay    = 50
+)
+
 func (window mailWindow) hasRoom(key string, now time.Time) bool {
 	for principal, times := range window {
-		for len(times) > 0 && now.Sub(times[0]) >= time.Minute {
+		for len(times) > 0 && now.Sub(times[0]) >= 24*time.Hour {
 			times = times[1:]
 		}
 		if len(times) == 0 {
@@ -127,7 +149,23 @@ func (window mailWindow) hasRoom(key string, now time.Time) bool {
 		}
 	}
 	times, exists := window[key]
-	return len(times) < 5 && (exists || len(window) < 4096)
+	if !exists && len(window) >= 4096 {
+		return false
+	}
+	if len(times) >= mailPerDay {
+		return false
+	}
+	var perMin, perHour int
+	for _, ts := range times {
+		age := now.Sub(ts)
+		if age < time.Minute {
+			perMin++
+		}
+		if age < time.Hour {
+			perHour++
+		}
+	}
+	return perMin < mailPerMinute && perHour < mailPerHour
 }
 
 func (s *SignInEmail) admit(app, recipient string, now time.Time) bool {

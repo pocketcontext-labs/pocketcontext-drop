@@ -88,6 +88,13 @@ func TestPrivateAppMetadataOnlyVisibleToOwner(t *testing.T) {
 			t.Fatalf("%s returned %d for owner", pair.collection, w.Code)
 		}
 	}
+	// Migration 76 regression guard: hosted admins must NOT see private-app placements.
+	if n := listCount(t, h, "/api/collections/placements/records?filter="+url.QueryEscape("app='"+id+"'"), operator); n != 0 {
+		t.Fatalf("admin sees %d placements for developer_private app", n)
+	}
+	if w := routerGet(h, "/api/collections/placements/records?filter="+url.QueryEscape("app='"+public+"'"), operator); w.Code != 200 {
+		t.Fatalf("admin should still see non-private placements, got %d", w.Code)
+	}
 
 	// Known immutable IDs and slugs must not confirm or expose deleted private
 	// apps through shared audit, admin billing and deletion receipt interfaces.

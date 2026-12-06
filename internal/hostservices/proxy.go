@@ -24,6 +24,7 @@ type App struct {
 	DeploymentID string
 	Bucket       string
 	Region       string
+	SignInEmail  string
 	Limits       Limits
 }
 
@@ -76,7 +77,9 @@ type Proxy struct {
 	mu            sync.Mutex
 	limiters      map[string]*limiter
 	stored        map[string]*inventory
+	listing       map[string]chan struct{} // appId → in-flight ListObjectsV2 singleflight
 	inFlight      map[string]int64         // appId → reserved bytes of in-flight writes
+	inFlightOut   map[string]int64         // appId → reserved bytes of in-flight downloads
 	uploads       map[string]map[int]int64 // uploadId → part → bytes
 	uploadKey     map[string]string        // uploadId → appId
 	uploadUpdated map[string]time.Time     // uploadId → last activity
@@ -244,8 +247,13 @@ func (p *Proxy) ServeApp(w http.ResponseWriter, r *http.Request, app App) {
 		}
 		pl.body = bytes.NewReader(raw)
 		pl.length = int64(len(raw))
+	case OpCreateUpload:
+		if e := p.admitCreateUpload(app); e != nil {
+			fail(e)
+			return
+		}
 	case OpGetObject:
-		if app.Limits.MonthlyBytesOut > 0 && p.Usage.monthOut(app.AppID, p.now()) >= app.Limits.MonthlyBytesOut {
+		if app.Limits.MonthlyBytesOut > 0 && p.Usage.monthOut(app.AppID, p.now())+p.reservedOut(app.AppID) >= app.Limits.MonthlyBytesOut {
 			fail(refuse(http.StatusForbidden, "DownloadBudgetExceeded", "The app's monthly download budget is used up."))
 			return
 		}
@@ -273,11 +281,31 @@ func (p *Proxy) ServeApp(w http.ResponseWriter, r *http.Request, app App) {
 		return
 	}
 	defer resp.Body.Close()
-	if req.op == OpGetObject && resp.StatusCode/100 == 2 && app.Limits.MonthlyBytesOut > 0 &&
-		resp.ContentLength > 0 && p.Usage.monthOut(app.AppID, p.now())+resp.ContentLength > app.Limits.MonthlyBytesOut {
-		usage.budgetRefusal()
-		writeError(w, refuse(http.StatusForbidden, "DownloadBudgetExceeded", "The app's monthly download budget does not cover this object."))
-		return
+	var reservedOut int64
+	var remainingOut int64 = -1
+	if req.op == OpGetObject && resp.StatusCode/100 == 2 && app.Limits.MonthlyBytesOut > 0 {
+		used := p.Usage.monthOut(app.AppID, p.now())
+		p.mu.Lock()
+		inFlight := p.inFlightOut[app.AppID]
+		rem := app.Limits.MonthlyBytesOut - used - inFlight
+		if rem <= 0 || (resp.ContentLength > 0 && resp.ContentLength > rem) {
+			p.mu.Unlock()
+			usage.budgetRefusal()
+			writeError(w, refuse(http.StatusForbidden, "DownloadBudgetExceeded", "The app's monthly download budget does not cover this object."))
+			return
+		}
+		if resp.ContentLength > 0 {
+			reservedOut = resp.ContentLength
+			if p.inFlightOut == nil {
+				p.inFlightOut = map[string]int64{}
+			}
+			p.inFlightOut[app.AppID] += reservedOut
+		}
+		remainingOut = rem
+		p.mu.Unlock()
+		if reservedOut > 0 {
+			defer p.releaseInFlightOut(app.AppID, reservedOut)
+		}
 	}
 	for name, values := range resp.Header {
 		switch name {
@@ -286,10 +314,69 @@ func (p *Proxy) ServeApp(w http.ResponseWriter, r *http.Request, app App) {
 		}
 		w.Header()[name] = values
 	}
+	if req.op == OpCreateUpload && resp.StatusCode/100 == 2 {
+		raw, _ := io.ReadAll(io.LimitReader(resp.Body, 64<<10))
+		var created createResult
+		if xml.Unmarshal(raw, &created) == nil && created.UploadID != "" {
+			p.registerUpload(app.AppID, created.UploadID)
+		}
+		w.WriteHeader(resp.StatusCode)
+		n, _ := w.Write(raw)
+		p.Usage.bytesOut(app.AppID, app.DeploymentID, int64(n), p.now())
+		p.afterResponse(app, req, resp.StatusCode, deleted)
+		return
+	}
 	w.WriteHeader(resp.StatusCode)
-	n, _ := io.Copy(w, resp.Body)
+	var body io.Reader = resp.Body
+	if remainingOut >= 0 {
+		body = io.LimitReader(resp.Body, remainingOut)
+	}
+	n, _ := io.Copy(w, body)
 	p.Usage.bytesOut(app.AppID, app.DeploymentID, n, p.now())
 	p.afterResponse(app, req, resp.StatusCode, deleted)
+}
+
+func (p *Proxy) reservedOut(appID string) int64 {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.inFlightOut[appID]
+}
+
+func (p *Proxy) releaseInFlightOut(appID string, n int64) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.inFlightOut != nil {
+		p.inFlightOut[appID] -= n
+		if p.inFlightOut[appID] <= 0 {
+			delete(p.inFlightOut, appID)
+		}
+	}
+}
+
+func (p *Proxy) admitCreateUpload(app App) *s3Error {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.pruneExpiredUploadsLocked(p.now())
+	_, _, count := p.appUploadStatsLocked(app.AppID, "", -1)
+	if count >= maxTrackedUploadsPerApp {
+		return refuse(http.StatusTooManyRequests, "TooManyUploads", "Too many concurrent multipart uploads for this app.")
+	}
+	return nil
+}
+
+func (p *Proxy) registerUpload(appID, uploadID string) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.uploads == nil {
+		p.uploads = map[string]map[int]int64{}
+		p.uploadKey = map[string]string{}
+		p.uploadUpdated = map[string]time.Time{}
+	}
+	if p.uploads[uploadID] == nil {
+		p.uploads[uploadID] = map[int]int64{}
+	}
+	p.uploadKey[uploadID] = appID
+	p.uploadUpdated[uploadID] = p.now()
 }
 
 func (p *Proxy) releaseInFlight(appID string, n int64) {
@@ -399,7 +486,12 @@ func (p *Proxy) admitCompleteUpload(ctx context.Context, app App, req *s3Request
 	}
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	if owner, ok := p.uploadKey[req.upload]; ok && owner != app.AppID {
+	p.pruneExpiredUploadsLocked(p.now())
+	owner, ok := p.uploadKey[req.upload]
+	if !ok {
+		return refuse(http.StatusNotFound, "NoSuchUpload", "The multipart upload is unknown or expired.")
+	}
+	if owner != app.AppID {
 		return accessDenied("unknown upload")
 	}
 	allUploads, thisUpload, _ := p.appUploadStatsLocked(app.AppID, req.upload, -1)
@@ -506,31 +598,52 @@ func (p *Proxy) inventoryLocked(appID string) *inventory {
 }
 
 // storedBytes returns the app's stored total and the current size of key,
-// listing the prefix first when the inventory is missing or due.
+// listing the prefix first when the inventory is missing or due. Concurrent
+// callers for the same app coalesce onto a single ListObjectsV2 scan.
 func (p *Proxy) storedBytes(ctx context.Context, app App, key string) (total, existing int64, err error) {
-	p.mu.Lock()
-	inv := p.inventoryLocked(app.AppID)
-	now := p.now()
-	due := inv == nil || now.Sub(inv.listedAt) >= inventoryTTL || (inv.dirty && now.Sub(inv.listedAt) >= inventoryDirtyTTL)
-	p.mu.Unlock()
-	if due {
-		listed, err := p.list(ctx, app)
+	for {
 		p.mu.Lock()
+		inv := p.inventoryLocked(app.AppID)
+		now := p.now()
+		due := inv == nil || now.Sub(inv.listedAt) >= inventoryTTL || (inv.dirty && now.Sub(inv.listedAt) >= inventoryDirtyTTL)
+		if !due {
+			total, existing = inv.total, inv.objects[key]
+			p.mu.Unlock()
+			return total, existing, nil
+		}
+		if wait, busy := p.listing[app.AppID]; busy {
+			p.mu.Unlock()
+			select {
+			case <-wait:
+				continue
+			case <-ctx.Done():
+				return 0, 0, ctx.Err()
+			}
+		}
+		if p.listing == nil {
+			p.listing = map[string]chan struct{}{}
+		}
+		done := make(chan struct{})
+		p.listing[app.AppID] = done
+		p.mu.Unlock()
+
+		listed, listErr := p.list(ctx, app)
+		p.mu.Lock()
+		delete(p.listing, app.AppID)
+		close(done)
 		switch {
-		case err == nil:
+		case listErr == nil:
 			listed.listedAt = now
 			p.stored[app.AppID] = listed
 		case p.stored[app.AppID] == nil:
 			p.mu.Unlock()
-			return 0, 0, err
+			return 0, 0, listErr
 		}
-		// A stale listing still bounds the app better than none.
+		inv = p.stored[app.AppID]
+		total, existing = inv.total, inv.objects[key]
 		p.mu.Unlock()
+		return total, existing, nil
 	}
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	inv = p.stored[app.AppID]
-	return inv.total, inv.objects[key], nil
 }
 
 type listResult struct {

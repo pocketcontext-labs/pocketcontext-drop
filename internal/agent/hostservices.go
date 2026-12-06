@@ -86,9 +86,10 @@ func endpointOK(raw string) bool {
 	return u.Scheme == "https" || (u.Scheme == "http" && awsx.IsLoopbackHost(u.Hostname()))
 }
 
-// LoadHostServicesConfig reads the same environment file as `drop agent run`.
+// LoadHostServicesConfig reads the same environment file as `drop agent run`,
+// without requiring the control-plane node secret.
 func LoadHostServicesConfig(getenv func(string) string, o Overrides) (HostServicesConfig, error) {
-	base, err := LoadConfig(getenv, o, true)
+	base, err := LoadConfig(getenv, o, false)
 	if err != nil {
 		return HostServicesConfig{}, err
 	}
@@ -104,8 +105,8 @@ func LoadHostServicesConfig(getenv func(string) string, o Overrides) (HostServic
 	if c.Socket == "" {
 		c.Socket = hostservices.DefaultSocketPath
 	}
-	if c.Desired == "" || !filepath.IsAbs(c.Desired) || !filepath.IsAbs(c.StateDir) || !filepath.IsAbs(c.Socket) {
-		return c, fmt.Errorf("%s, the state directory and %s must be absolute paths", EnvDesired, EnvHostServicesSocket)
+	if !filepath.IsAbs(c.StateDir) || !filepath.IsAbs(c.Socket) {
+		return c, fmt.Errorf("the state directory and %s must be absolute paths", EnvHostServicesSocket)
 	}
 	if raw := getenv(EnvHostServicesPeer); raw != "" {
 		n, err := strconv.ParseUint(raw, 10, 32)
@@ -194,6 +195,16 @@ func (s *stsSessions) Credentials(ctx context.Context, appID string) (aws.Creden
 	return sess.creds, nil
 }
 
+func (s *stsSessions) PruneApps(active map[string]bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for id := range s.sessions {
+		if !active[id] {
+			delete(s.sessions, id)
+		}
+	}
+}
+
 // RunHostServices serves host services until ctx ends.
 func RunHostServices(ctx context.Context, c HostServicesConfig, logf func(string, ...any)) error {
 	signer, err := c.identity.load()
@@ -207,7 +218,7 @@ func runHostServices(ctx context.Context, c HostServicesConfig, signer *workload
 	registry := &hostservices.Registry{AppsPath: c.appsPath()}
 	srv := &hostservices.Server{Socket: c.Socket, PeerUID: c.PeerUID, Lookup: registry.Lookup, Logf: logf}
 	if c.mailCredential != "" {
-		mail, err := hostservices.NewSignInEmail(c.mailCredential, c.Desired)
+		mail, err := hostservices.NewSignInEmailWithLookup(c.mailCredential, registry.LookupSignInEmail)
 		if err != nil {
 			if signer == nil {
 				return errors.New("host services could not load the sign-in email credential")
@@ -246,7 +257,10 @@ func runHostServices(ctx context.Context, c HostServicesConfig, signer *workload
 	region := c.STSRegion
 	creds := &stsSessions{signer: signer, region: region, endpoint: c.STSEndpoint, client: client, now: time.Now}
 	srv.Proxy = &hostservices.Proxy{Upstream: hostservices.Upstream{Endpoint: c.S3Endpoint, Client: client}, Creds: creds, Usage: usage, Logf: logf}
-	registry.OnReload = srv.Proxy.PruneApps
+	registry.OnReload = func(active map[string]bool) {
+		srv.Proxy.PruneApps(active)
+		creds.PruneApps(active)
+	}
 	flushed := make(chan struct{})
 	go func() {
 		defer close(flushed)
@@ -273,7 +287,14 @@ func runHostServices(ctx context.Context, c HostServicesConfig, signer *workload
 
 // hostAppEntry is the host-services.json entry of one rendered app.
 func hostAppEntry(app dropapi.DesiredApp) hostservices.AppEntry {
-	e := hostservices.AppEntry{AppID: app.AppID, DeploymentID: app.DeploymentID, Bucket: app.CrewReplicaBucket, Region: app.AWSRegion}
+	e := hostservices.AppEntry{AppID: app.AppID, DeploymentID: app.DeploymentID}
+	if app.HostS3 && !app.S3Blocked {
+		e.Bucket = app.CrewReplicaBucket
+		e.Region = app.AWSRegion
+	}
+	if app.SignInEmailEnabled && app.CrewOwnerEmail != "" {
+		e.SignInEmail = app.CrewOwnerEmail
+	}
 	if app.Grant != nil {
 		e.GrantID = app.Grant.ID
 	}

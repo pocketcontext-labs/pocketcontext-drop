@@ -71,6 +71,11 @@ func deleteApp(c *Ctx, in *dropapi.AppDeleteInput) (any, error) {
 	if appHasPendingRestore(c.App, a.Id) {
 		return nil, restoreBusy()
 	}
+	if p, pErr := placementOf(c.App, a.Id); pErr != nil {
+		return nil, pErr
+	} else if p != nil && moving(p) {
+		return nil, Conflict("move_in_progress", "Wait for the active move to finish before deleting this app.")
+	}
 	if in.ConfirmSlug != a.GetString("slug") {
 		return nil, Invalid("confirm_slug", "Type the app slug exactly.")
 	}
@@ -166,14 +171,10 @@ func finishAppDeletion(ctx context.Context, app core.App, id string) error {
 		var hashes []string
 		if err := tx.DB().NewQuery(`WITH candidates(digest) AS (
  SELECT substr(s3_key,10) FROM releases WHERE app={:app}
- UNION SELECT s.digest FROM drop_catalog_submissions s JOIN releases r ON r.id=s.release
- WHERE r.app={:app} AND s.disclosure_approved_by!=''
  )
  SELECT c.digest FROM candidates c
  WHERE NOT EXISTS (SELECT 1 FROM drop_official_releases o WHERE o.digest=c.digest)
- AND NOT EXISTS (SELECT 1 FROM releases r WHERE r.s3_key='releases/'||c.digest AND r.app!={:app})
- AND NOT EXISTS (SELECT 1 FROM drop_catalog_submissions s JOIN releases r ON r.id=s.release
- WHERE r.app!={:app} AND s.digest=c.digest AND s.disclosure_approved_by!='')`).Bind(p).Column(&hashes); err != nil {
+ AND NOT EXISTS (SELECT 1 FROM releases r WHERE r.s3_key='releases/'||c.digest AND r.app!={:app})`).Bind(p).Column(&hashes); err != nil {
 			return err
 		}
 		for _, digest := range hashes {

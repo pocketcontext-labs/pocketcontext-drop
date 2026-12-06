@@ -173,9 +173,8 @@ func (r *Runner) launch(ctx context.Context, run DueRun) {
 	}
 	select {
 	case r.sem <- struct{}{}:
-	default:
+	case <-ctx.Done():
 		r.mu.Unlock()
-		r.logf("node scheduler: worker pool full; skipping due run for schedule %s", run.ScheduleID)
 		return
 	}
 	sec := run.TimeoutSec

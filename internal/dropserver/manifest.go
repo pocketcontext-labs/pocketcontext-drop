@@ -5,6 +5,7 @@ import (
 	"errors"
 	"regexp"
 	"slices"
+	"strings"
 
 	"ganigeorgiev.com/pocketbase/dbx"
 	"ganigeorgiev.com/pocketbase/pocketbase/core"
@@ -108,6 +109,17 @@ func parseAppManifest(raw []byte) (dropapi.AppManifest, error) {
 		}
 		seen[feature] = true
 	}
+	if len(m.DisplayName) > 80 || len(m.Summary) > 200 || strings.ContainsAny(m.DisplayName+m.Summary, "\x00\r\n") {
+		return m, Invalid("manifest", "Invalid manifest display metadata.")
+	}
+	for _, p := range []string{m.ReadinessPath, m.IdentityLoginPath} {
+		if p != "" && (!strings.HasPrefix(p, "/") || len(p) > 128 || strings.ContainsAny(p, " \t\r\n?#\\") || strings.Contains(p, "..")) {
+			return m, Invalid("manifest", "Invalid manifest HTTP path.")
+		}
+	}
+	if m.EnvContract != "" && m.EnvContract != "drop/v1" && m.EnvContract != "drop/v2" {
+		return m, Invalid("manifest", "Unsupported env_contract value.")
+	}
 	return m, nil
 }
 
@@ -147,7 +159,7 @@ func approvedManifest(app core.App, digest string) (dropapi.AppManifest, error) 
 	case "valid":
 		return parseAppManifest([]byte(p.Manifest))
 	case "invalid":
-		return m, nil
+		return m, Invalid("manifest", "This release failed manifest inspection.")
 	default:
 		return m, Conflict("probe_pending", "This release is being prepared. Try again later.")
 	}

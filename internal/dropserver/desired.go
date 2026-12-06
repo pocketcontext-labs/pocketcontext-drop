@@ -193,8 +193,15 @@ func desiredApp(app core.App, record *core.Record, services Services, publicCust
 			delete(a.Env, name)
 		}
 	}
+	if idCfg, ok := a.Env[guestIdentityCanonicalEnv]; ok {
+		a.IdentityLogin = idCfg
+		delete(a.Env, guestIdentityCanonicalEnv)
+	}
 	if state := record.GetString("crew_enrollment"); state != "" {
 		a.ManagedCrew = true
+		if m, _, merr := appRuntimeManifest(app, record); merr == nil && m.EnvContract == "drop/v2" {
+			a.DropEnvOnly = true
+		}
 		eligible, err := replicaEligible(app, record)
 		if err != nil {
 			return a, false, err
@@ -214,14 +221,12 @@ func desiredApp(app core.App, record *core.Record, services Services, publicCust
 	if a.HealthCheck.Kind != appspec.HealthHTTP {
 		a.HealthCheck.Path = ""
 	}
-	if record.GetBool("developer_private") {
-		owner, err := app.FindRecordById("users", record.GetString("owner"))
-		if err != nil {
-			return a, false, err
-		}
-		if !isDeveloper(owner) || owner.GetBool("suspended") {
-			a.DesiredState = appspec.StateStopped
-		}
+	owner, err := app.FindRecordById("users", record.GetString("owner"))
+	if err != nil {
+		return a, false, err
+	}
+	if owner.GetBool("suspended") || (record.GetBool("developer_private") && !isDeveloper(owner)) {
+		a.DesiredState = appspec.StateStopped
 	}
 	host := appHostname(record, services.AppDomain)
 	if record.GetBool("developer_private") && !publicCustom {

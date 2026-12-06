@@ -144,10 +144,10 @@ var (
 var crewLocalPart = regexp.MustCompile("^[A-Za-z0-9!#$%&'*+/=?^_`{|}~-]+(\\.[A-Za-z0-9!#$%&'*+/=?^_`{|}~-]+)*$")
 var mailDomainLabel = regexp.MustCompile(`^[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?$`)
 
-// ValidSignInMailbox accepts ASCII dot-atom mailboxes with DNS domains.
+// ValidSignInMailbox accepts ASCII dot-atom mailboxes with multi-label DNS domains.
 func ValidSignInMailbox(address string) bool {
 	local, domain, ok := strings.Cut(address, "@")
-	if !ok || len(address) > 254 || len(local) > 64 || !crewLocalPart.MatchString(local) {
+	if !ok || !strings.Contains(domain, ".") || len(address) > 254 || len(local) > 64 || !crewLocalPart.MatchString(local) {
 		return false
 	}
 	for label := range strings.SplitSeq(domain, ".") {
@@ -163,12 +163,12 @@ func ValidHookPort(port, httpPort int) bool {
 	return port == 0 || (port >= MinPort && port <= MaxPort && port != httpPort)
 }
 
-// CheckAppEnvName reserves identity and recovery inputs on managed Crew apps.
-func CheckAppEnvName(name string, crew bool) string {
-	if crew {
+// CheckAppEnvName reserves identity and recovery inputs on managed apps.
+func CheckAppEnvName(name string, managed bool) string {
+	if managed {
 		switch name {
 		case "CREW_DROP_APP_ID", "CREW_DROP_BUCKET", "CREW_DROP_BOOTSTRAP", "AWS_REGION", "POCKETCONTEXT_DOMAIN":
-			return name + " is reserved for Crew"
+			return name + " is reserved by Drop"
 		}
 	}
 	return CheckEnvName(name)

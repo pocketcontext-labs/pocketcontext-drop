@@ -747,7 +747,12 @@ func TestPreviewRedactsPreviousEnvironment(t *testing.T) {
 				t.Fatal(err)
 			}
 			leakscan.Require(t, []leakscan.Sentinel{{Label: "previous API key", Value: testSentinel}}, leakscan.Bytes("agent render output", data))
-			if parse(t, out.Document).Instances[0].Config.Command.Environment["API_KEY"] != RedactedValue {
+			got := parse(t, out.Document).Instances[0].Config.Command.Environment["API_KEY"]
+			if tc.name == "tombstoned" {
+				if got != "" {
+					t.Fatalf("tombstoned app retained environment secret: %q", got)
+				}
+			} else if got != RedactedValue {
 				t.Fatal("preview exposed a carried-over environment value")
 			}
 		})

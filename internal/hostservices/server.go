@@ -260,24 +260,21 @@ func (s *Server) handshake(c *net.UnixConn, cl *chanListener) {
 			return
 		}
 	}
-	if mail {
-		_ = c.SetReadDeadline(time.Time{})
-		gc := &guestConn{Conn: c, r: r, appID: appID, deploymentID: deploymentID}
-		s.Mail.serve(gc)
-		_ = gc.Close()
-		return
-	}
 	s.mu.Lock()
 	if s.total >= s.MaxConns || s.active[appID] >= s.MaxPerApp {
 		s.mu.Unlock()
-		refuseConn(c, http.StatusServiceUnavailable)
+		if mail {
+			mailReply(c, "rate_limited")
+			_ = c.Close()
+		} else {
+			refuseConn(c, http.StatusServiceUnavailable)
+		}
 		return
 	}
 	s.total++
 	s.active[appID]++
 	s.mu.Unlock()
-	_ = c.SetReadDeadline(time.Time{})
-	gc := &guestConn{Conn: c, r: r, appID: appID, deploymentID: deploymentID, release: func() {
+	release := func() {
 		s.mu.Lock()
 		s.total--
 		s.active[appID]--
@@ -285,7 +282,16 @@ func (s *Server) handshake(c *net.UnixConn, cl *chanListener) {
 			delete(s.active, appID)
 		}
 		s.mu.Unlock()
-	}}
+	}
+	if mail {
+		_ = c.SetReadDeadline(time.Time{})
+		gc := &guestConn{Conn: c, r: r, appID: appID, deploymentID: deploymentID, release: release}
+		s.Mail.serve(gc)
+		_ = gc.Close()
+		return
+	}
+	_ = c.SetReadDeadline(time.Time{})
+	gc := &guestConn{Conn: c, r: r, appID: appID, deploymentID: deploymentID, release: release}
 	select {
 	case cl.conns <- gc:
 	case <-cl.done:

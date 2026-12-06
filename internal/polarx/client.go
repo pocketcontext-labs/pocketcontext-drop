@@ -152,14 +152,38 @@ func (c *HTTPClient) CreateCheckout(ctx context.Context, req CheckoutRequest) (C
 	if out.ID == "" || out.URL == "" {
 		return CheckoutResponse{}, errors.New("polar checkout response missing id or url")
 	}
-	u, err := url.Parse(out.URL)
-	if err != nil || (u.Scheme != "https" && u.Scheme != "http") || u.Host == "" {
+	if !validPolarRedirectURL(out.URL) {
 		return CheckoutResponse{}, errors.New("polar checkout response returned invalid url")
 	}
 	return out, nil
 }
 
 // CreateRefund calls POST <BaseURL>/refunds/ to issue a full or partial refund.
+
+// APIError reports an HTTP status error returned by Polar's API.
+type APIError struct {
+	Label      string
+	StatusCode int
+}
+
+func (e *APIError) Error() string {
+	return fmt.Sprintf("polar %s returned HTTP %d", e.Label, e.StatusCode)
+}
+
+func validPolarRedirectURL(raw string) bool {
+	u, err := url.Parse(raw)
+	if err != nil || u.Host == "" {
+		return false
+	}
+	if u.Scheme == "https" {
+		return true
+	}
+	if u.Scheme == "http" {
+		h := u.Hostname()
+		return h == "127.0.0.1" || h == "::1" || h == "localhost"
+	}
+	return false
+}
 func (c *HTTPClient) CreateRefund(ctx context.Context, req RefundRequest) (RefundResponse, error) {
 	if c == nil || c.BaseURL == "" || c.AccessToken == "" {
 		return RefundResponse{}, errors.New("polar client is not configured")
@@ -201,8 +225,7 @@ func (c *HTTPClient) CreateCustomerSession(ctx context.Context, req CustomerSess
 	if err := json.Unmarshal(raw, &out); err != nil {
 		return CustomerSessionResponse{}, fmt.Errorf("decode polar customer session response: %w", err)
 	}
-	u, err := url.Parse(out.CustomerPortalURL)
-	if err != nil || (u.Scheme != "https" && u.Scheme != "http") || u.Host == "" {
+	if !validPolarRedirectURL(out.CustomerPortalURL) {
 		return CustomerSessionResponse{}, errors.New("polar customer session response returned invalid url")
 	}
 	return out, nil
@@ -241,7 +264,7 @@ func (c *HTTPClient) postJSON(ctx context.Context, path string, payload any, lab
 		return nil, fmt.Errorf("polar %s response too large", label)
 	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return nil, fmt.Errorf("polar %s returned HTTP %d", label, resp.StatusCode)
+		return nil, &APIError{Label: label, StatusCode: resp.StatusCode}
 	}
 	return raw, nil
 }

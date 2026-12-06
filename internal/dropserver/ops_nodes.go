@@ -682,8 +682,11 @@ func appHasPendingRestore(app core.App, appID string) bool {
 		return false
 	}
 	var n int
-	_ = app.DB().NewQuery("SELECT EXISTS(SELECT 1 FROM drop_backup_jobs WHERE target={:a} AND kind='restore' AND state='pending')").
-		Bind(dbx.Params{"a": appID}).Row(&n)
+	if err := app.DB().NewQuery("SELECT EXISTS(SELECT 1 FROM drop_backup_jobs WHERE target={:a} AND kind='restore' AND state='pending')").
+		Bind(dbx.Params{"a": appID}).Row(&n); err != nil {
+		// Fail closed on transient DB errors so mutations never race with an in-flight restore.
+		return true
+	}
 	return n != 0
 }
 
@@ -772,11 +775,11 @@ func appStatus(c *Ctx, in *dropapi.StatusInput) (any, error) {
 	}
 	if in.VerifyURL && out.ReportedDeploymentID == out.DeploymentID &&
 		(out.Phase == "running" || out.Phase == "sleeping") {
-		if app.GetString("beta_digest") != "" && (app.GetString("executable_name") != "crew" || app.GetString("crew_owner_email") == "") {
-			out.URLReady = betaURLReady(c.Request.Context(), servicesOf(c.App).AppDomain, app.GetString("slug"), out.Hostname, readinessClient)
-		} else if app.GetString("crew_owner_email") != "" {
-			out.URLReady = crewURLReady(c.Request.Context(), servicesOf(c.App).AppDomain, app.GetString("slug"), out.Hostname, readinessClient)
+		readinessPath := ""
+		if m, _, err := appRuntimeManifest(c.App, app); err == nil {
+			readinessPath = m.ReadinessPath
 		}
+		out.URLReady = manifestURLReady(c.Request.Context(), servicesOf(c.App).AppDomain, app.GetString("slug"), out.Hostname, readinessPath, readinessClient)
 	}
 
 	return out, nil

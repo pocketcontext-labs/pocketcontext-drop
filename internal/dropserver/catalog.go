@@ -28,16 +28,18 @@ func init() {
 }
 
 type catalogRelease struct {
-	Prefix    string `db:"prefix" json:"prefix,omitempty"`
-	Archived  bool   `db:"archived" json:"archived"`
-	Minimum   int    `db:"min_size" json:"minimum_multiplier"`
-	CommitURL string `db:"commit_url" json:"commit_url,omitempty"`
-	BuiltBy   string `db:"built_by" json:"built_by,omitempty"`
-	Product   string `db:"product" json:"product"`
-	Version   string `db:"version" json:"version"`
-	Digest    string `db:"digest" json:"sha256"`
-	Size      int64  `db:"size" json:"size_bytes"`
-	Published int64  `db:"published" json:"published"`
+	Prefix      string `db:"prefix" json:"prefix,omitempty"`
+	Archived    bool   `db:"archived" json:"archived"`
+	Minimum     int    `db:"min_size" json:"minimum_multiplier"`
+	CommitURL   string `db:"commit_url" json:"commit_url,omitempty"`
+	BuiltBy     string `db:"built_by" json:"built_by,omitempty"`
+	Product     string `db:"product" json:"product"`
+	DisplayName string `db:"display_name" json:"display_name,omitempty"`
+	Summary     string `db:"summary" json:"summary,omitempty"`
+	Version     string `db:"version" json:"version"`
+	Digest      string `db:"digest" json:"sha256"`
+	Size        int64  `db:"size" json:"size_bytes"`
+	Published   int64  `db:"published" json:"published"`
 }
 
 func catalogList(c *Ctx, in *dropapi.CatalogListInput) (any, error) {
@@ -52,7 +54,10 @@ func catalogList(c *Ctx, in *dropapi.CatalogListInput) (any, error) {
 		}
 	}
 	rows := []catalogRelease{}
-	const columns = "r.*,COALESCE((SELECT prefix FROM drop_official_products WHERE product=r.product),'') AS prefix"
+	const columns = `r.*,
+		COALESCE((SELECT prefix FROM drop_official_products WHERE product=r.product),'') AS prefix,
+		COALESCE((SELECT json_extract(p.manifest,'$.display_name') FROM drop_beta_probes p WHERE p.digest=r.digest AND p.state='valid' LIMIT 1),'') AS display_name,
+		COALESCE((SELECT json_extract(p.manifest,'$.summary') FROM drop_beta_probes p WHERE p.digest=r.digest AND p.state='valid' LIMIT 1),'') AS summary`
 	product := strings.TrimSpace(in.Product)
 	search := strings.ToLower(strings.TrimSpace(in.Search))
 	params := dbx.Params{

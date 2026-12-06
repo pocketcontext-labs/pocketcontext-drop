@@ -99,9 +99,12 @@ Resources:
           - Effect: Allow
             Action: [s3:ListBucket]
             Resource: !Sub 'arn:${AWS::Partition}:s3:::pocketcontext-drop-ax41-replicas-${AWS::AccountId}'
+            Condition:
+              StringLike:
+                's3:prefix': ['${aws:PrincipalTag/app_id}/*', '${aws:PrincipalTag/app_id}']
           - Effect: Allow
             Action: [s3:GetObject, s3:PutObject, s3:DeleteObject, s3:AbortMultipartUpload, s3:ListMultipartUploadParts]
-            Resource: !Sub 'arn:${AWS::Partition}:s3:::pocketcontext-drop-ax41-replicas-${AWS::AccountId}/*'
+            Resource: !Sub 'arn:${AWS::Partition}:s3:::pocketcontext-drop-ax41-replicas-${AWS::AccountId}/${aws:PrincipalTag/app_id}/*'
   CfnRole:
     Type: AWS::IAM::Role
     Properties:
@@ -128,7 +131,7 @@ Resources:
                   - !Sub 'arn:${AWS::Partition}:s3:::pocketcontext-drop-ax41-issuer-${AWS::AccountId}'
               - Sid: NoReplicaOrLogDataOrPublicAccess
                 Effect: Deny
-                Action: [s3:PutBucketPublicAccessBlock, s3:DeleteBucketPolicy, s3:DeleteBucket, s3:PutBucketVersioning]
+                Action: [s3:PutBucketPublicAccessBlock, s3:DeleteBucketPolicy, s3:DeleteBucket, s3:PutBucketVersioning, s3:PutBucketLifecycleConfiguration]
                 Resource:
                   - !Sub 'arn:${AWS::Partition}:s3:::pocketcontext-drop-ax41-replicas-${AWS::AccountId}'
                   - !Sub 'arn:${AWS::Partition}:s3:::pocketcontext-drop-ax41-logs-${AWS::AccountId}'
@@ -190,10 +193,15 @@ Resources:
                   - !Sub 'arn:${AWS::Partition}:s3:::pocketcontext-drop-ax41-issuer-${AWS::AccountId}/.well-known/openid-configuration'
               - Sid: ReadForChecks
                 Effect: Allow
-                Action: [s3:ListBucket, s3:ListBucketVersions, s3:GetObject, s3:GetObjectVersion, 's3:GetBucket*', 's3:GetLifecycleConfiguration', 's3:GetInventoryConfiguration', 's3:GetMetricsConfiguration', 's3:GetEncryptionConfiguration', 's3:ListBucketMetricsConfigurations', 's3:ListBucketInventoryConfigurations']
+                Action: [s3:ListBucket, s3:ListBucketVersions, 's3:GetBucket*', 's3:GetLifecycleConfiguration', 's3:GetInventoryConfiguration', 's3:GetMetricsConfiguration', 's3:GetEncryptionConfiguration', 's3:ListBucketMetricsConfigurations', 's3:ListBucketInventoryConfigurations']
                 Resource:
                   - !Sub 'arn:${AWS::Partition}:s3:::pocketcontext-drop-ax41-*'
-                  - !Sub 'arn:${AWS::Partition}:s3:::pocketcontext-drop-ax41-*/*'
+              - Sid: ReadVerificationObjects
+                Effect: Allow
+                Action: [s3:GetObject, s3:GetObjectVersion]
+                Resource:
+                  - !Sub 'arn:${AWS::Partition}:s3:::pocketcontext-drop-ax41-issuer-${AWS::AccountId}/*'
+                  - !Sub 'arn:${AWS::Partition}:s3:::pocketcontext-drop-ax41-replicas-${AWS::AccountId}/*/verify-*'
               - Sid: CleanUpVerificationObjects
                 Effect: Allow
                 Action: [s3:DeleteObjectVersion]
@@ -278,11 +286,6 @@ Resources:
     Type: AWS::IAM::User
     Properties:
       UserName: drop-ax41-node-ex44
-      ManagedPolicyArns: [!Ref NodeReader]
-  NodeAx41:
-    Type: AWS::IAM::User
-    Properties:
-      UserName: drop-ax41-node-ax41
       ManagedPolicyArns: [!Ref NodeReader]
 Outputs:
   WorkspaceBackupBucket: {Value: !Ref WorkspaceBackups}

@@ -627,6 +627,8 @@ func (u *uploader) backupImportUploadChunk(
 	readerAt := &s3RangeReaderAt{ctx: ctx, store: mpStore, key: key, size: total}
 	if err := verifyPortableZipManifest(readerAt, total, expectedProduct); err != nil {
 		_ = store.PurgeBackup(ctx, key)
+		_, _ = re.App.DB().NewQuery(`UPDATE drop_backup_import_links SET upload_id='', received_bytes=0, parts_json='[]', sha256_state='' WHERE token_hash={:h} AND used_at=0`).
+			Bind(dbx.Params{"h": hash}).Execute()
 		return writeError(re, Invalid("archive", err.Error()))
 	}
 	return markBackupImportReady(re, hash, link, total, digest)

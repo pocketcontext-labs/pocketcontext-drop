@@ -17,7 +17,7 @@ require (
 	github.com/golang-jwt/jwt/v5 v5.3.1
 	github.com/mattn/go-sqlite3 v1.14.52
 	github.com/modelcontextprotocol/go-sdk v1.7.0
-	github.com/pocketcontext-labs/pocketcontext-core v0.4.0
+	github.com/pocketcontext-labs/pocketcontext-core v0.4.1
 	golang.org/x/sys v0.49.0
 	golang.org/x/time v0.15.0
 )
