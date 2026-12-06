@@ -175,3 +175,7 @@ To download the release archives directly, use `gh release download vX.Y.Z -R po
 | `scripts` | `release.py`, installer template, license notices |
 | `tests` | `e2e.py`, `drop_e2e.py`, `fake_agent.py`, `fixtures/hello`, `public_routes.py`, `name_check.py`, `identity_check.py`, `leak_scan.py`, `test_leak_scan.py`, `test_release.py`, `tenant_reader_test.go` |
 | `docs` | data model, [Operations](docs/ops.md), origin, [Hosting](docs/hosting.md), [MCP](docs/mcp.md) and [Node agent](docs/agent.md) manuals |
+
+## License
+
+This repository is under the [MIT license](LICENSE).
