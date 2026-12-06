@@ -82,3 +82,17 @@ it("updates a node's placement pool to shared", async () => {
   fireEvent.change(pool, { target: { value: "shared" } });
   expect(setPool).toHaveBeenCalledWith(node.id, "shared");
 });
+
+it("offers Delete node only for disabled offline empty nodes and confirms before calling node.delete", async () => {
+  vi.spyOn(dropApi, "me").mockResolvedValue({ ...member, role: "admin", admin: true });
+  const retired: DropNode = { ...node, id: "node00000000009", name: "drop-legacy", state: "disabled", online: false, apps: 0 };
+  vi.spyOn(dropApi, "listNodes").mockResolvedValue([node, retired]);
+  const del = vi.spyOn(dropApi, "deleteNode").mockResolvedValue({ deleted: true, node: retired.id, name: retired.name });
+  const confirm = vi.spyOn(window, "confirm").mockReturnValue(true);
+  render(<App />);
+  const buttons = await screen.findAllByRole("button", { name: "Delete node" });
+  expect(buttons).toHaveLength(1);
+  fireEvent.click(buttons[0]);
+  expect(confirm).toHaveBeenCalled();
+  expect(del).toHaveBeenCalledWith(retired.id, retired.name);
+});

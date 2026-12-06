@@ -30,6 +30,7 @@ func init() {
 	register("node.rotate_secret", nodeRotateSecret)
 	register("node.set_state", nodeSetState)
 	register("node.set_pool", nodeSetPool)
+	register("node.delete", nodeDelete)
 	register("placement.set", placementSet)
 	register("placement.clear", placementClear)
 }
@@ -232,6 +233,60 @@ func nodeSetPool(c *Ctx, in *dropapi.NodeSetPoolInput) (any, error) {
 		return nil, err
 	}
 	return dropapi.NodeResult{Node: n}, nil
+}
+
+func nodeDelete(c *Ctx, in *dropapi.NodeDeleteInput) (any, error) {
+	node, err := c.findNode(in.Node)
+	if err != nil {
+		return nil, err
+	}
+	name := node.GetString("name")
+	if in.ConfirmName != name {
+		return nil, Invalid("confirm_name", "Type the node name exactly.")
+	}
+	if node.GetString("state") != dropapi.NodeDisabled {
+		return nil, Conflict("node_not_disabled", "Disable the node before deleting it.")
+	}
+	state := agentStateOf(c.App)
+	if online(state, node, state.clock()) {
+		return nil, Conflict("node_online", "Wait for the disabled node to go offline before deleting it.")
+	}
+	var count int
+	if err := c.App.DB().NewQuery("SELECT COUNT(*) FROM placements WHERE node={:n} OR moving_to={:n}").
+		Bind(dbx.Params{"n": node.Id}).Row(&count); err != nil {
+		return nil, err
+	}
+	if count > 0 {
+		return nil, Conflict("node_has_apps", "Move or clear every app placed on this node before deleting it.")
+	}
+	if err := c.App.DB().NewQuery("SELECT COUNT(*) FROM drop_volume_deletions WHERE node={:n}").
+		Bind(dbx.Params{"n": node.Id}).Row(&count); err != nil {
+		return nil, err
+	}
+	if count > 0 {
+		return nil, Conflict("node_has_pending_deletions", "Wait for pending volume deletions on this node to finish before deleting it.")
+	}
+	if err := c.App.DB().NewQuery("SELECT COUNT(*) FROM drop_backup_jobs WHERE node={:n} AND state='pending'").
+		Bind(dbx.Params{"n": node.Id}).Row(&count); err != nil {
+		return nil, err
+	}
+	if count > 0 {
+		return nil, Conflict("node_has_pending_backups", "Wait for pending backup jobs on this node to finish before deleting it.")
+	}
+	if _, err := c.App.DB().Delete("node_reports", dbx.HashExp{"node": node.Id}).Execute(); err != nil {
+		return nil, err
+	}
+	if _, err := c.App.DB().Delete("drop_probe_jobs", dbx.HashExp{"node": node.Id}).Execute(); err != nil {
+		return nil, err
+	}
+	hostID := node.GetString("host_id")
+	if err := c.App.Delete(node); err != nil {
+		return nil, err
+	}
+	state.forget(node.Id)
+	c.Event(Event{Detail: map[string]any{"node": node.Id, "name": name, "host_id": hostID}})
+	c.AnswerAfterReplica()
+	return dropapi.NodeDeleteResult{Deleted: true, Node: node.Id, Name: name}, nil
 }
 
 func placementOf(app core.App, appID string) (*core.Record, error) {

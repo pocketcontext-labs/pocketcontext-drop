@@ -34,7 +34,7 @@ import (
 //	             record POST/PATCH/DELETE refused for every token              TestUserAndInviteIsolation, TestIsolationMatrix
 //	Operations   B's app by id or slug is 404 for A on every app, secret,     TestAppAndSecretIsolation, TestIsolationMatrix
 //	             release, status and upload-link op; admins read, never write
-//	             user, invite, node and placement ops: 403 for users          TestUserAndInviteIsolation, TestIsolationMatrix
+//	             user, invite, node and placement ops: 403 for users          TestUserAndInviteIsolation, TestIsolationMatrix, TestNodeDelete
 //	             node tokens on /api/drop/op and /api/drop/me: 403            TestNodeIsolation
 //	             deletion receipts scoped by account and immutable app ID     TestDeletionReceiptAfterNodeConfirmationAndRetry
 //	Beta         admission and probe completion require admin, uploads and   TestBetaProbeLeasesAndDeployment

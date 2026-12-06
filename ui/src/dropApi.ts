@@ -75,6 +75,7 @@ export const OPS = [
   "node.rotate_secret",
   "node.set_state",
   "node.set_pool",
+  "node.delete",
   "placement.set",
   "placement.clear",
   "usage.get",
@@ -747,6 +748,8 @@ export const dropApi = {
   rotateNodeSecret,
   setNodeState,
   setNodePool,
+  deleteNode: (node: string, confirm_name: string) =>
+    op<{ deleted: boolean; node: string; name: string }>("node.delete", { node, confirm_name }),
   placeApp,
   clearPlacement,
   getUsage,

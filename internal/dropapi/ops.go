@@ -185,6 +185,8 @@ var specs = []Spec{
 		Summary: "Set a node active, draining (keeps its apps, takes no new ones) or disabled (its agent is locked out and its apps stop being updated)."},
 	{Name: "node.set_pool", Role: RoleAdmin, Input: &NodeSetPoolInput{},
 		Summary: "Put a node in a placement pool: shared (places every account's new apps there), owner (the instance owner's own apps first) or empty (no automatic placement). Placed apps stay."},
+	{Name: "node.delete", Role: RoleAdmin, Input: &NodeDeleteInput{},
+		Summary: "Permanently remove a disabled, offline node with no placed apps or pending volume deletions/backups after confirming its exact name."},
 	{Name: "placement.set", Role: RoleAdmin, MCP: true, Input: &PlacementSetInput{},
 		Summary: "Place an app (any account's) on an active node, or move it to another one; its disk size is fixed from the first placement. A moved app stops on the old node, whose copy of its data stays there."},
 	{Name: "placement.clear", Role: RoleAdmin, MCP: true, Input: &PlacementClearInput{},

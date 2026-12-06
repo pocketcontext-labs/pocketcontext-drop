@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"ganigeorgiev.com/pocketbase/dbx"
 	"ganigeorgiev.com/pocketbase/pocketbase/core"
 
 	"github.com/pocketcontext-labs/pocketcontext-drop/internal/dropapi"
@@ -507,5 +508,80 @@ func TestStatusPhases(t *testing.T) {
 	extra["cron"] = []any{}
 	if status, _ := report(t, h, t1, extra); status != 400 {
 		t.Fatalf("unknown field: %d", status)
+	}
+}
+
+func TestNodeDelete(t *testing.T) {
+	h := droptest.NewHosted(t, droptest.Options{})
+	owner := h.Token(h.Owner())
+	_, userToken := h.User("a@example.test", "developer")
+	nodeID, _, nodeToken := h.Node("legacy-node", hostA)
+	appID := deployedApp(t, h, userToken, "app-on-legacy", 1)
+	h.MustOp(owner, "placement.set", map[string]any{"app": appID, "node": "legacy-node"})
+
+	// Report once so node is online and has a node_reports row and an app.phase event (actor_node).
+	rec := appRecord(t, h, appID)
+	nib := rec.GetString("nib_app_id")
+	dep := nib + "-dep-" + rec.GetString("deployment_seq")
+	if status, out := report(t, h, nodeToken, reportOf(hostA, appReport(nib, dep, "running"))); status != 200 {
+		t.Fatal(out)
+	}
+
+	// Isolation: non-admins and node tokens get 403.
+	del := map[string]any{"node": "legacy-node", "confirm_name": "legacy-node"}
+	wantError(t, h.Op(userToken, "node.delete", del), 403, dropapi.CodeForbidden)
+	wantError(t, h.Op(nodeToken, "node.delete", del), 403, dropapi.CodeForbidden)
+
+	// Confirmation name must match exactly.
+	wantError(t, h.Op(owner, "node.delete", map[string]any{"node": nodeID, "confirm_name": "wrong"}), 400, dropapi.CodeInvalidInput)
+
+	// Must be disabled first.
+	wantError(t, h.Op(owner, "node.delete", del), 409, "node_not_disabled")
+	h.MustOp(owner, "node.set_state", map[string]any{"node": nodeID, "state": "disabled"})
+
+	// Refused while still online (heartbeat within 90s).
+	wantError(t, h.Op(owner, "node.delete", del), 409, "node_online")
+
+	// Move clock past the online window so the disabled node is offline.
+	now := time.Now().Add(time.Hour)
+	dropserver.SetAgentClock(h.App, func() time.Time { return now })
+
+	// Refused while an app is still placed on it.
+	wantError(t, h.Op(owner, "node.delete", del), 409, "node_has_apps")
+	h.MustOp(owner, "placement.clear", map[string]any{"app": appID})
+
+	// Refused while a pending volume deletion exists for this node.
+	if _, err := h.App.DB().NewQuery("INSERT INTO drop_volume_deletions(node,nib) VALUES({:n},{:nib})").
+		Bind(dbx.Params{"n": nodeID, "nib": nib}).Execute(); err != nil {
+		t.Fatal(err)
+	}
+	wantError(t, h.Op(owner, "node.delete", del), 409, "node_has_pending_deletions")
+	if _, err := h.App.DB().Delete("drop_volume_deletions", dbx.HashExp{"node": nodeID}).Execute(); err != nil {
+		t.Fatal(err)
+	}
+
+	// Verify there was an event with actor_node pointing to legacy-node before deletion.
+	var phaseEventsBefore int
+	if err := h.App.DB().NewQuery("SELECT COUNT(*) FROM events WHERE actor_node={:n}").Bind(dbx.Params{"n": nodeID}).Row(&phaseEventsBefore); err != nil || phaseEventsBefore == 0 {
+		t.Fatalf("expected actor_node events before delete, got %d (%v)", phaseEventsBefore, err)
+	}
+
+	// Delete succeeds, removes node from node.list, preserves historical events, and writes audit event.
+	res := h.MustOp(owner, "node.delete", del)
+	if res["deleted"] != true || res["node"] != nodeID || res["name"] != "legacy-node" {
+		t.Fatalf("unexpected node.delete result: %v", res)
+	}
+	if nodes := h.MustOp(owner, "node.list", nil)["nodes"].([]any); len(nodes) != 0 {
+		t.Fatalf("expected 0 nodes after delete, got %v", nodes)
+	}
+	wantError(t, h.Op(owner, "node.delete", del), 404, dropapi.CodeNotFound)
+
+	var phaseEventsAfter int
+	if err := h.App.DB().NewQuery("SELECT COUNT(*) FROM events WHERE action='app.phase' AND app={:a}").Bind(dbx.Params{"a": appID}).Row(&phaseEventsAfter); err != nil || phaseEventsAfter != phaseEventsBefore {
+		t.Fatalf("historical events lost: before=%d after=%d (%v)", phaseEventsBefore, phaseEventsAfter, err)
+	}
+	evs := events(t, h, "node.delete")
+	if len(evs) != 1 || evs[0].GetString("actor") != h.Owner().Id {
+		t.Fatalf("unexpected node.delete event: %+v", evs)
 	}
 }

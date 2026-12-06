@@ -113,6 +113,20 @@ type NodeSetPoolInput struct {
 	Pool string `json:"pool"`
 }
 
+// NodeDeleteInput permanently removes a disabled, offline node with no placed
+// apps or pending maintenance work after confirming its exact name.
+type NodeDeleteInput struct {
+	Node        string `json:"node"`
+	ConfirmName string `json:"confirm_name"`
+}
+
+// NodeDeleteResult is the answer of node.delete.
+type NodeDeleteResult struct {
+	Deleted bool   `json:"deleted"`
+	Node    string `json:"node"`
+	Name    string `json:"name"`
+}
+
 // NodeSecret is the answer of node.create and node.rotate_secret. Password
 // is shown once and never stored in clear: give it to the agent as its
 // node-secret credential (docs/agent-api.md). Identity and Collection are how

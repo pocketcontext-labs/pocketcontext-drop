@@ -383,6 +383,24 @@ function Nodes({
               >
                 Rotate password
               </button>
+              {node.state === "disabled" && !node.online && node.apps === 0 && (
+                <button
+                  type="button"
+                  className="secondary"
+                  disabled={busy === node.id}
+                  onClick={() => {
+                    if (
+                      !window.confirm(
+                        `Permanently delete disabled node ${node.name}? Historical events are kept without the node link.`,
+                      )
+                    )
+                      return;
+                    void act(node, () => dropApi.deleteNode(node.id, node.name));
+                  }}
+                >
+                  Delete node
+                </button>
+              )}
               </div>
               <MemoryHistory node={node} />
             </li>
