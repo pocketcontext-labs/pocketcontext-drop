@@ -30,7 +30,6 @@ import (
 
 	"ganigeorgiev.com/pocketbase/dbx"
 	"ganigeorgiev.com/pocketbase/pocketbase/core"
-	"ganigeorgiev.com/pocketbase/pocketbase/plugins/jsvm"
 	"ganigeorgiev.com/pocketbase/pocketbase/tools/hook"
 
 	"github.com/pocketcontext-labs/pocketcontext-core/appserver"
@@ -160,7 +159,7 @@ func hostedTemplateDB(root string) ([]byte, error) {
 			templateErr = err
 			return
 		}
-		jsvm.MustRegister(app, appconfig.Runtime.HooksConfig(root, ""))
+		appconfig.Runtime.RegisterAccountAccess(app)
 		if err := hooks.Register(app, appserver.RegisterContext{AppDir: root, LivePath: filepath.Join(app.DataDir(), "data.db")}); err != nil {
 			templateErr = err
 			return
@@ -231,7 +230,7 @@ func NewHosted(t *testing.T, opts Options) *Hosted {
 	if err := hooks.PreRegister(app, nil, appserver.ServeOptions{Hosted: true, HTTPSDomain: Domain, HostedConfig: HostedConfig()}); err != nil {
 		t.Fatal(err)
 	}
-	jsvm.MustRegister(app, appconfig.Runtime.HooksConfig(root, ""))
+	appconfig.Runtime.RegisterAccountAccess(app)
 	if err := hooks.Register(app, appserver.RegisterContext{AppDir: root, LivePath: filepath.Join(app.DataDir(), "data.db")}); err != nil {
 		t.Fatal(err)
 	}

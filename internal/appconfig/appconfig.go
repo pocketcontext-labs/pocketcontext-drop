@@ -12,6 +12,7 @@ import (
 
 	assets "github.com/pocketcontext-labs/pocketcontext-drop"
 	"github.com/pocketcontext-labs/pocketcontext-drop/internal/buildinfo"
+	_ "github.com/pocketcontext-labs/pocketcontext-drop/internal/dropmigrations"
 	"github.com/pocketcontext-labs/pocketcontext-drop/internal/droppolicy"
 	"github.com/pocketcontext-labs/pocketcontext-drop/internal/dropserver"
 )

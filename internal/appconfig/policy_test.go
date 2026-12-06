@@ -1,12 +1,10 @@
 package appconfig
 
 import (
-	"path/filepath"
 	"strings"
 	"testing"
 
 	"ganigeorgiev.com/pocketbase/pocketbase/core"
-	"ganigeorgiev.com/pocketbase/pocketbase/plugins/jsvm"
 )
 
 // TestRealHooksAllowAccountsButKeepSignedIn: account_access.js accepts more
@@ -47,12 +45,8 @@ func TestRealHooksAllowAccountsButKeepSignedIn(t *testing.T) {
 
 func newHookApp(t *testing.T) core.App {
 	t.Helper()
-	root, err := filepath.Abs("../..")
-	if err != nil {
-		t.Fatal(err)
-	}
 	app := core.NewBaseApp(core.BaseAppConfig{DataDir: t.TempDir()})
-	jsvm.MustRegister(app, Runtime.HooksConfig(root, ""))
+	Runtime.RegisterAccountAccess(app)
 	if err := app.Bootstrap(); err != nil {
 		t.Fatal(err)
 	}

@@ -39,7 +39,6 @@ var Identity = appidentity.Identity{
 	LocalKeyHeader:    "X-Drop-Local-Key",
 	LocalAccountEmail: "account@drop.invalid", // persisted; nobody chooses or sees it, and .invalid never receives mail
 	ReaderStorageKey:  "drop.reader.auth",
-	HookGlobal:        "$drop",
 }
 
 // Text is the copy shown to people. Hosted accounts are all named AccountName

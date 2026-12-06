@@ -3,7 +3,6 @@ package appconfig
 import (
 	"database/sql"
 	"errors"
-	"io/fs"
 	"path/filepath"
 	"reflect"
 	"strings"
@@ -12,8 +11,6 @@ import (
 	"ganigeorgiev.com/pocketbase/pocketbase/core"
 
 	"github.com/pocketcontext-labs/pocketcontext-core/appserver"
-
-	assets "github.com/pocketcontext-labs/pocketcontext-drop"
 )
 
 func TestAppHTTPPortMigration(t *testing.T) {
@@ -113,16 +110,16 @@ func migrationsDB(t *testing.T, files ...string) string {
 // earlier schema, is refused before PocketBase
 // opens it; a new or current database is accepted.
 func TestCheckDatabaseRefusesOtherReleases(t *testing.T) {
-	entries, err := fs.ReadDir(assets.Assets, "pb_migrations")
-	if err != nil || len(entries) == 0 {
-		t.Fatal("no embedded migrations", err)
+	appMigrations := core.AppMigrations.Items()
+	if len(appMigrations) == 0 {
+		t.Fatal("no compiled app migrations")
 	}
 	var current []string
 	for _, m := range core.SystemMigrations.Items() {
 		current = append(current, m.File) // PocketBase's own migrations are Go
 	}
-	for _, e := range entries {
-		current = append(current, e.Name())
+	for _, m := range appMigrations {
+		current = append(current, m.File)
 	}
 	for name, path := range map[string]string{
 		"empty":   migrationsDB(t),

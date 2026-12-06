@@ -54,7 +54,6 @@ ALLOWED = [
 # of these strings (compared case-sensitively).
 ALLOWED_BINARY = [
     ('bogus ' + TEMPLATE_COLLECTION + ' %q', 'Go standard library net/http HTTP/2 server error'),
-    ('{"' + TEMPLATE_COLLECTION + '": "Hello world"}', 'PocketBase jsvm types.d.ts example, embedded by the jsvm plugin'),
 ]
 
 # Files and folders the template must contain with its identity, so that the
@@ -72,7 +71,7 @@ IDENTITY_FIELDS = {
     'CacheRoot': TEMPLATE_ID, 'SocketHost': TEMPLATE_ID + '.internal', 'SocketDirPrefix': TEMPLATE_ID,
     'DefaultPort': TEMPLATE_PORT, 'DatabaseFile': TEMPLATE_ID + '.db', 'ConfigFile': TEMPLATE_ID + '.json',
     'EnvPrefix': TEMPLATE_ID.upper(), 'LocalKeyHeader': 'X-' + DISPLAY_NAME + '-Local-Key',
-    'ReaderStorageKey': TEMPLATE_ID + '.reader.auth', 'HookGlobal': '$' + TEMPLATE_ID,
+    'ReaderStorageKey': TEMPLATE_ID + '.reader.auth',
 }
 IDENTITY_FIELD = re.compile(r'^\s*(\w+):\s*"?([^",\s]*)"?,', re.M)
 

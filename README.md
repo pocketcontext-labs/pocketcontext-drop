@@ -168,9 +168,9 @@ To download the release archives directly, use `gh release download vX.Y.Z -R po
 | `internal/buildinfo` | version and commit stamped at build time |
 | `cmd/drop` | entry point (`main.go`, Linux) and the refusal on every other system (`main_other.go`) |
 | `internal/client` | hosted-only CLI commands, hosted serve options (`serve_hosted.go`), operations (`ops.go`), skill installation, the MCP adapter and its two tools (`mcp.go`, `drop_mcp.go`), help |
-| `pb_hooks`, `pb_migrations` | schema and server-side rules |
+| `internal/dropmigrations` | compiled Go schema migrations (preserving original `.js` migration keys) |
 | `ui` | browser reader (React 19, Vite) |
-| `embed.go` | embeds `pb_hooks`, `pb_migrations`, `ui/dist` and `skills/drop` |
+| `embed.go` | embeds `ui/dist` and `skills/drop` |
 | `skills/drop` | skill template; `drop skill` fills in absolute paths |
 | `scripts` | `release.py`, installer template, license notices |
 | `tests` | `e2e.py`, `drop_e2e.py`, `fake_agent.py`, `fixtures/hello`, `public_routes.py`, `name_check.py`, `identity_check.py`, `leak_scan.py`, `test_leak_scan.py`, `test_release.py`, `tenant_reader_test.go` |
