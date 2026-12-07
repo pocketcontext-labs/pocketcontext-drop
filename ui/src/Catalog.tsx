@@ -38,7 +38,7 @@ type CatalogGuide = {
   description: string;
   highlights: string[];
   docsUrl: string;
-  icon: "atlas" | "crew";
+  icon: "atlas" | "crew" | "forms";
 };
 
 const officialGuides: Record<string, CatalogGuide> = {
@@ -70,9 +70,23 @@ const officialGuides: Record<string, CatalogGuide> = {
     docsUrl: "https://www.pocketcontext.com/crew/",
     icon: "crew",
   },
+  forms: {
+    displayName: "PocketContext Forms",
+    category: "Conversational forms",
+    tagline: "Conversational forms, owned by you.",
+    description:
+      "Build clean one-question-at-a-time forms, publish public links or embeds, and track completion and drop-off. Your AI agents can draft, publish, and query responses directly.",
+    highlights: [
+      "11 question types, 9 themes, live preview, and iframe embeds",
+      "Step-by-step response saving with drop-off analytics and CSV export",
+      "Draft, publish, and query responses via MCP, CLI, or read-only SQL",
+    ],
+    docsUrl: "https://github.com/pocketcontext-labs/pocketcontext-forms",
+    icon: "forms",
+  },
 };
 
-function CatalogAppIcon({ kind }: { kind?: "atlas" | "crew" }) {
+function CatalogAppIcon({ kind }: { kind?: "atlas" | "crew" | "forms" }) {
   return (
     <span className="catalog-icon" aria-hidden="true">
       {kind === "atlas" ? (
@@ -85,6 +99,12 @@ function CatalogAppIcon({ kind }: { kind?: "atlas" | "crew" }) {
           <rect x="3" y="4" width="18" height="16" rx="2" />
           <path d="M9 4v16M15 4v16" />
           <path d="M5.5 9h1M11.5 9h1M17.5 13h1" />
+        </svg>
+      ) : kind === "forms" ? (
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+          <rect x="4" y="3" width="16" height="18" rx="2" />
+          <path d="M8 8h8M8 12h6M8 16h4" />
+          <circle cx="16" cy="16" r="1" fill="currentColor" stroke="none" />
         </svg>
       ) : (
         <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">

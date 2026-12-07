@@ -672,14 +672,15 @@ it("lets an admin force-upgrade behind official apps from the Releases detail ca
   );
 });
 
-it("shows rich descriptions for Atlas, Crew, and generic catalog apps even when older releases omit manifest summary", async () => {
+it("shows rich descriptions for Atlas, Crew, Forms, and generic catalog apps even when older releases omit manifest summary", async () => {
   vi.spyOn(api, "op").mockResolvedValue({
     enabled: true,
     releases: [
       { product: "atlas", version: "0.26.0", sha256: "sha-atlas", published: 1, minimum_multiplier: 1 },
       { product: "crew", version: "0.46.1", sha256: "sha-crew", published: 2, minimum_multiplier: 1 },
-      { product: "dealbook", display_name: "DealBook", summary: "Track deals, contacts, and follow-ups.", version: "1.0.0", sha256: "sha-db", published: 3, minimum_multiplier: 1 },
-      { product: "bare-tool", version: "0.1.0", sha256: "sha-bare", published: 4, minimum_multiplier: 1 },
+      { product: "forms", version: "0.1.0", sha256: "sha-forms", published: 3, minimum_multiplier: 2 },
+      { product: "dealbook", display_name: "DealBook", summary: "Track deals, contacts, and follow-ups.", version: "1.0.0", sha256: "sha-db", published: 4, minimum_multiplier: 1 },
+      { product: "bare-tool", version: "0.1.0", sha256: "sha-bare", published: 5, minimum_multiplier: 1 },
     ],
   });
   render(<OfficialCatalog releaseSelection={false} />);
@@ -689,12 +690,16 @@ it("shows rich descriptions for Atlas, Crew, and generic catalog apps even when 
   expect(screen.getByRole("heading", { name: "PocketContext Crew" })).toBeVisible();
   expect(screen.getByText(/One board for you and your AI agents/i)).toBeVisible();
   expect(screen.getByText(/Write down what your agents should know, once/i)).toBeVisible();
+  expect(screen.getByRole("heading", { name: "PocketContext Forms" })).toBeVisible();
+  expect(screen.getByText("Conversational forms, owned by you.")).toBeVisible();
+  expect(screen.getByText(/Build clean one-question-at-a-time forms/i)).toBeVisible();
   expect(screen.getByRole("heading", { name: "DealBook" })).toBeVisible();
   expect(screen.getByText("Track deals, contacts, and follow-ups.")).toBeVisible();
   expect(screen.getByRole("heading", { name: "Bare Tool" })).toBeVisible();
   expect(screen.getByText(/Official hosted app ready to launch/i)).toBeVisible();
   const learnMore = screen.getAllByRole("link", { name: /Learn more/i });
   expect(learnMore.map((el) => el.getAttribute("href"))).toEqual([
+    "https://github.com/pocketcontext-labs/pocketcontext-forms",
     "https://www.pocketcontext.com/crew/",
     "https://www.pocketcontext.com/atlas/",
   ]);
