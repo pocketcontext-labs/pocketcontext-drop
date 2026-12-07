@@ -61,7 +61,7 @@ try {
   await admin.goto(origin + "/#/admin/releases");
   await admin.getByRole("heading", { name: "Releases" }).waitFor();
   for (const product of ["crew", "atlas"]) {
-    await admin.getByRole("button", { name: "+ Stage release" }).click();
+    await admin.getByRole("button", { name: "Stage release", exact: true }).click();
     const stageDialog = admin.getByRole("dialog");
     await stageDialog.getByLabel("App", { exact: true }).fill(product);
     await stageDialog
