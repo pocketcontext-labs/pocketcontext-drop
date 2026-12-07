@@ -307,3 +307,117 @@ it("lets an admin customize the negative credit allowance for all accounts", asy
   );
   expect(await screen.findByText(/Saved: customer accounts can now use up to −100 credits \(−€1\.00\)/i)).toBeVisible();
 });
+
+it("lets an admin configure default app limits and per-account personal app limits", async () => {
+  let defaultUnfunded = 2;
+  let defaultFunded = 10;
+  let personalUnfunded = 2;
+  let personalFunded = 10;
+  vi.mocked(op).mockImplementation(async (name, input) => {
+    if (name === "billing.accounts") {
+      return {
+        accounts: [{
+          id: "u1",
+          email: "alice@example.test",
+          balance: 0,
+          purchases: 0,
+          apps_count: 2,
+          unfunded_app_limit: personalUnfunded,
+          funded_app_limit: personalFunded,
+        }],
+        total: 1,
+        has_more: false,
+        summary: { total_accounts: 1, blocked_accounts: 0, overdraft_accounts: 0, disputed_accounts: 0 },
+        settings: {
+          pack: 500,
+          cap: 10000,
+          starting: 0,
+          overdraft_limit: 50,
+          euro_micros_per_credit: 10000,
+          markup_ppm: 1250000,
+          eur_per_usd_ppm: 1000000,
+          default_unfunded_app_limit: defaultUnfunded,
+          default_funded_app_limit: defaultFunded,
+        },
+      };
+    }
+    if (name === "billing.configure") {
+      const cfg = input as { default_unfunded_app_limit?: number; default_funded_app_limit?: number };
+      if (cfg.default_unfunded_app_limit !== undefined) defaultUnfunded = cfg.default_unfunded_app_limit;
+      if (cfg.default_funded_app_limit !== undefined) defaultFunded = cfg.default_funded_app_limit;
+      return {
+        pack: 500,
+        cap: 10000,
+        starting: 0,
+        overdraft_limit: 50,
+        euro_micros_per_credit: 10000,
+        markup_ppm: 1250000,
+        eur_per_usd_ppm: 1000000,
+        default_unfunded_app_limit: defaultUnfunded,
+        default_funded_app_limit: defaultFunded,
+      };
+    }
+    if (name === "billing.get") {
+      return {
+        account: "u1",
+        state: {
+          balance: 0,
+          available: 50_000_000,
+          overdraft_limit: 50,
+          apps_count: 2,
+          app_limit: personalUnfunded,
+          unfunded_app_limit: personalUnfunded,
+          funded_app_limit: personalFunded,
+        },
+        settings: { pack: 500, euro_micros_per_credit: 10000, overdraft_limit: 50 },
+        entries: [],
+        apps: [],
+        orders: [],
+        has_more: false,
+      };
+    }
+    if (name === "user.set") {
+      const req = input as { unfunded_app_limit: number; funded_app_limit: number };
+      personalUnfunded = req.unfunded_app_limit;
+      personalFunded = req.funded_app_limit;
+      return { user: { id: "u1", unfunded_app_limit: personalUnfunded, funded_app_limit: personalFunded } };
+    }
+    throw new Error("unexpected op " + name);
+  });
+
+  render(<Credits admin={true} />);
+  const defaultUnfundedField = await screen.findByLabelText("Default max apps (no credits)");
+  const defaultFundedField = screen.getByLabelText("Default max apps (with credits)");
+  expect(defaultUnfundedField).toHaveValue(2);
+  expect(defaultFundedField).toHaveValue(10);
+
+  fireEvent.change(defaultUnfundedField, { target: { value: "3" } });
+  fireEvent.change(defaultFundedField, { target: { value: "15" } });
+  fireEvent.click(screen.getByRole("button", { name: "Save defaults" }));
+  await waitFor(() =>
+    expect(op).toHaveBeenCalledWith("billing.configure", {
+      default_unfunded_app_limit: 3,
+      default_funded_app_limit: 15,
+    }),
+  );
+  expect(await screen.findByText(/new accounts will start with up to 3 apps without credits and up to 15 apps with credits/i)).toBeVisible();
+
+  // Inspect alice and raise her personal app limits.
+  fireEvent.click(screen.getByRole("button", { name: "Inspect" }));
+  const personalUnfundedField = await screen.findByLabelText("Max apps without credits");
+  const personalFundedField = screen.getByLabelText("Max apps with credits");
+  expect(personalUnfundedField).toHaveValue(2);
+  expect(personalFundedField).toHaveValue(10);
+
+  fireEvent.change(personalUnfundedField, { target: { value: "5" } });
+  fireEvent.change(personalFundedField, { target: { value: "20" } });
+  fireEvent.click(screen.getByRole("button", { name: "Save limits" }));
+  await waitFor(() =>
+    expect(op).toHaveBeenCalledWith("user.set", {
+      user: "u1",
+      unfunded_app_limit: 5,
+      funded_app_limit: 20,
+    }),
+  );
+  expect(await screen.findByText(/Saved personal app limits: up to 5 without credits, up to 20 with credits/i)).toBeVisible();
+});

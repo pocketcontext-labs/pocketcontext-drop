@@ -15,6 +15,8 @@ type DirectoryUser = {
   status: string;
   apps: number;
   microcredits: number;
+  unfunded_app_limit?: number;
+  funded_app_limit?: number;
   joined: string;
 };
 type DirectorySummary = {
@@ -81,6 +83,7 @@ type DirectoryResult = {
   total: number;
   summary?: DirectorySummary;
   activation_paused: boolean;
+  waitlist_enabled?: boolean;
 };
 
 export default function UserDirectory({
@@ -99,8 +102,14 @@ export default function UserDirectory({
   const [jumpPage, setJumpPage] = useState("");
   const [results, setResults] = useState<DirectoryResult>();
   const [summary, setSummary] = useState<DirectorySummary>();
+  const [waitlistEnabled, setWaitlistEnabled] = useState<boolean | null>(null);
+  const [waitlistBusy, setWaitlistBusy] = useState(false);
+  const [waitlistNotice, setWaitlistNotice] = useState("");
   const [revision, setRevision] = useState(0);
   const [detail, setDetail] = useState<DirectoryUser>();
+  const [limitUnfunded, setLimitUnfunded] = useState("");
+  const [limitFunded, setLimitFunded] = useState("");
+  const [limitNotice, setLimitNotice] = useState("");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const [invite, setInvite] = useState(false);
@@ -128,6 +137,9 @@ export default function UserDirectory({
             if (active) {
               setResults(v);
               if (v.summary) setSummary(v.summary);
+              if (typeof v.waitlist_enabled === "boolean") {
+                setWaitlistEnabled(v.waitlist_enabled);
+              }
             }
           })
           .catch((e) => {
@@ -161,6 +173,77 @@ export default function UserDirectory({
       setRevision((r) => r + 1);
     } catch (e) {
       setError(message(e));
+    } finally {
+      setBusy(false);
+    }
+  }
+  async function toggleWaitlistMode() {
+    if (waitlistBusy || waitlistEnabled === null) return;
+    const next = !waitlistEnabled;
+    setWaitlistBusy(true);
+    setError("");
+    setWaitlistNotice("");
+    try {
+      const updated = await op<{ enabled: boolean }>("waitlist.configure", { enabled: next });
+      setWaitlistEnabled(updated.enabled);
+      setWaitlistNotice(
+        updated.enabled
+          ? "Saved: waitlist enabled — new visitors without an invitation will join the waitlist."
+          : "Saved: waitlist disabled — anyone with a valid email can now sign in directly with a 6-digit code.",
+      );
+      setRevision((r) => r + 1);
+    } catch (e) {
+      setError(message(e));
+    } finally {
+      setWaitlistBusy(false);
+    }
+  }
+  function selectDetail(user: DirectoryUser) {
+    setDetail(user);
+    setLimitUnfunded(user.unfunded_app_limit !== undefined ? String(user.unfunded_app_limit) : "");
+    setLimitFunded(user.funded_app_limit !== undefined ? String(user.funded_app_limit) : "");
+    setLimitNotice("");
+    setError("");
+  }
+  async function saveUserLimits(e: React.FormEvent) {
+    e.preventDefault();
+    if (!detail?.account || busy) return;
+    const uRaw = limitUnfunded.trim();
+    const fRaw = limitFunded.trim();
+    if (!/^\d+$/.test(uRaw) || !/^\d+$/.test(fRaw)) {
+      setError("Enter whole numbers for personal app limits.");
+      return;
+    }
+    const nextUnfunded = Number(uRaw);
+    const nextFunded = Number(fRaw);
+    if (nextUnfunded < 0 || nextUnfunded > 10_000 || nextFunded < 1 || nextFunded > 10_000) {
+      setError("Choose limits between 0–10,000 (without credits) and 1–10,000 (with credits).");
+      return;
+    }
+    if (nextUnfunded > nextFunded) {
+      setError("The limit without credits cannot exceed the limit with credits.");
+      return;
+    }
+    setBusy(true);
+    setError("");
+    setLimitNotice("");
+    try {
+      await op("user.set", {
+        user: detail.account,
+        unfunded_app_limit: nextUnfunded,
+        funded_app_limit: nextFunded,
+      });
+      setDetail((prev) =>
+        prev
+          ? { ...prev, unfunded_app_limit: nextUnfunded, funded_app_limit: nextFunded }
+          : prev,
+      );
+      setLimitNotice(
+        `Saved app limits: up to ${nextUnfunded} without credits, up to ${nextFunded} with credits.`,
+      );
+      setRevision((r) => r + 1);
+    } catch (err) {
+      setError(message(err));
     } finally {
       setBusy(false);
     }
@@ -263,6 +346,40 @@ export default function UserDirectory({
             <span className="credit-stat-label">Suspended</span>
             <strong>{summary.suspended.toLocaleString()}</strong>
           </button>
+        </div>
+      )}
+      {waitlistEnabled !== null && (
+        <div className="overdraft-config waitlist-config" role="region" aria-label="Waiting list access">
+          <div className="overdraft-config-copy">
+            <strong>Waiting list</strong>
+            <span className={`directory-state ${waitlistEnabled ? "waiting" : "active"}`}>
+              {waitlistEnabled ? "Enabled · invite-only" : "Disabled · open sign-in"}
+            </span>
+            <span className="quiet">
+              {waitlistEnabled
+                ? "New visitors without an invitation join the waitlist instead of signing in directly."
+                : "Anyone with a valid email address can sign in with a 6-digit code and try Drop without an invitation."}
+            </span>
+          </div>
+          <div className="waitlist-config-controls">
+            <button
+              type="button"
+              className={waitlistEnabled ? "secondary" : "primary"}
+              disabled={waitlistBusy}
+              onClick={() => void toggleWaitlistMode()}
+            >
+              {waitlistBusy
+                ? "Saving…"
+                : waitlistEnabled
+                  ? "Disable waitlist"
+                  : "Enable waitlist"}
+            </button>
+          </div>
+          {waitlistNotice && (
+            <p className="quiet overdraft-notice" role="status">
+              {waitlistNotice}
+            </p>
+          )}
         </div>
       )}
       <div className="directory-filters">
@@ -436,6 +553,65 @@ export default function UserDirectory({
               </button>
             </div>
           )}
+          {detail.account &&
+            detail.role !== "admin" &&
+            detail.unfunded_app_limit !== undefined &&
+            detail.funded_app_limit !== undefined && (() => {
+              const parsedU = /^\d+$/.test(limitUnfunded.trim()) ? Number(limitUnfunded.trim()) : NaN;
+              const parsedF = /^\d+$/.test(limitFunded.trim()) ? Number(limitFunded.trim()) : NaN;
+              const valid =
+                Number.isInteger(parsedU) &&
+                Number.isInteger(parsedF) &&
+                parsedU >= 0 &&
+                parsedU <= 10_000 &&
+                parsedF >= 1 &&
+                parsedF <= 10_000 &&
+                parsedU <= parsedF;
+              const unchanged =
+                valid &&
+                parsedU === detail.unfunded_app_limit &&
+                parsedF === detail.funded_app_limit;
+              return (
+                <form className="overdraft-config" onSubmit={(e) => void saveUserLimits(e)}>
+                  <div className="overdraft-config-copy">
+                    <strong>Personal app limits</strong>
+                    <span className="quiet">
+                      Currently {detail.apps} {detail.apps === 1 ? "app" : "apps"} · limit {detail.unfunded_app_limit} without credits, {detail.funded_app_limit} with credits.
+                    </span>
+                  </div>
+                  <div className="overdraft-config-controls">
+                    <label>
+                      Max apps without credits
+                      <input
+                        type="number"
+                        min={0}
+                        max={10000}
+                        step={1}
+                        value={limitUnfunded}
+                        disabled={busy}
+                        onChange={(e) => { setLimitUnfunded(e.target.value); setLimitNotice(""); }}
+                      />
+                    </label>
+                    <label>
+                      Max apps with credits
+                      <input
+                        type="number"
+                        min={1}
+                        max={10000}
+                        step={1}
+                        value={limitFunded}
+                        disabled={busy}
+                        onChange={(e) => { setLimitFunded(e.target.value); setLimitNotice(""); }}
+                      />
+                    </label>
+                    <button className="primary" type="submit" disabled={busy || !valid || unchanged}>
+                      {busy ? "Saving…" : "Save limits"}
+                    </button>
+                  </div>
+                  {limitNotice && <p className="quiet overdraft-notice" role="status">{limitNotice}</p>}
+                </form>
+              );
+            })()}
         </section>
       )}
       {!results && !error && <p role="status">Loading users…</p>}
@@ -544,7 +720,7 @@ export default function UserDirectory({
                   {results.users.map((r) => (
                     <tr key={r.email}>
                       <td>
-                        <button className="link" onClick={() => setDetail(r)}>
+                        <button className="link" onClick={() => selectDetail(r)}>
                           {r.email}
                         </button>
                         <small>{r.account}</small>

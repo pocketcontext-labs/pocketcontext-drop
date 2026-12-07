@@ -24,13 +24,15 @@ The table describes developer and admin results. Users see catalog product names
 | `secrets` | user | `secret.list` | an app's secrets (`app`): `name`, `length`, `updated`, `set_via` only |
 | `backups` | user | `backup.list` | portable app backup schedules, archives and jobs |
 | `schedules` | user | `schedule.list` | cron webhook schedules and recent runs |
-| `credits` | user | `billing.get` | credit balance, daily burn, orders, and ledger entries |
+| `credits` | user | `billing.get` | credit balance, personal app limits, daily burn, orders, and ledger entries |
 | `usage` | user | `usage.get` | an app's S3 usage (`app`): the last 24 hours by hour, the month to date against its soft and hard limits, stored bytes and an estimated cost |
 | `status` | user | `app.status` | an app's runtime status (`app`): phase, message, deployment, restarts; the node's name for admins |
 | `events` | user | `event.list` | events of the caller's apps or of one app (`app`); `all` (admins) every event |
-| `users` | admin | `user.list` | every account |
+| `users` | admin | `user.list` | every account with role, suspension and personal app limits |
 | `invites` | admin | `invite.list` | invites and their state |
 | `nodes` | admin | `node.list` | nodes (hosts): state, online, desired_seq, capacity and app count |
+| `billing_accounts` | admin | `billing.accounts` | customer credit accounts, personal app limits, fleet summary, and credit settings including `overdraft_limit` and default app limits |
+| `waitlist_settings` | admin | `waitlist.settings` | whether the waitlist is enabled (invite-only) or disabled (open email sign-in) |
 
 A `what` whose operation is not registered yet stays listed, marked "(not available yet)" in the description, and answers `not_available`. Registering the operation under that name, as a read, makes it work with no MCP change.
 
@@ -42,7 +44,7 @@ The op enum and the op table in the tool description (name, role, input signatur
 
 - users: create a catalog app with `catalog.install {product,name}`, upgrade forward with `app.upgrade {app,sha256}`, permanently delete their own app with `app.delete {app,confirm_slug}` after explicit confirmation, manage backups with `backup.configure`, `backup.create`, `backup.restore`, `backup.import_begin`, `backup.import_apply`, and manage cron schedules with `schedule.create`, `schedule.update`, `schedule.delete`, `schedule.run`;
 - developers: user operations, release selection, resizing, upgrades and custom apps, including build inspection, custom app creation and release submission;
-- admins: `app.delete`, `invite.create`, `invite.revoke`, `user.set`, `node.create`, `node.rotate_secret`, `node.set_state`, `placement.set`, `placement.clear`.
+- admins: `app.delete`, `billing.configure`, `invite.create`, `invite.revoke`, `user.set`, `waitlist.configure`, `node.create`, `node.rotate_secret`, `node.set_state`, `placement.set`, `placement.clear`.
 
 Every operation on these lists is registered (`node.create` and `node.rotate_secret` return a node's agent password once: it passes through the conversation, so the instructions ask admins to hand it only to whoever installs the agent). Reads sent to `drop_write` are refused (use `drop_read`), and so are operations not offered through MCP (`app.archive`, `app.restore`).
 

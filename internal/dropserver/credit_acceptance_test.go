@@ -1,11 +1,18 @@
 package dropserver_test
 
 import (
+	"bufio"
+	"encoding/json"
 	"fmt"
+	"io"
+	"net"
+	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
 	"time"
 
+	"github.com/pocketcontext-labs/pocketcontext-drop/internal/dropapi"
 	"github.com/pocketcontext-labs/pocketcontext-drop/internal/dropserver"
 	"github.com/pocketcontext-labs/pocketcontext-drop/internal/droptest"
 )
@@ -330,4 +337,194 @@ func TestHourlyComputeFlushingAndEarlyOverdraftEnforcement(t *testing.T) {
 	if bal := num(h.MustOp(token, "billing.get", nil)["state"].(map[string]any)["balance"]); bal != -1_000_000 {
 		t.Fatalf("balance at overdraft floor = %d, want -1000000", bal)
 	}
+}
+
+func TestBillingConfigurePartialOverdraftUpdate(t *testing.T) {
+	h := droptest.NewHosted(t, droptest.Options{})
+	admin := h.Token(h.Owner())
+	_, user := h.User("partial-cfg@example.test", "user")
+
+	wantError(t, h.Op(user, "billing.configure", map[string]any{"overdraft_limit": 200}), 403, "forbidden")
+	wantError(t, h.Op(admin, "billing.configure", map[string]any{}), 400, "invalid_input")
+	wantError(t, h.Op(admin, "billing.configure", map[string]any{"overdraft_limit": -1}), 400, "invalid_input")
+
+	updated := h.MustOp(admin, "billing.configure", map[string]any{"overdraft_limit": 175})
+	if num(updated["overdraft_limit"]) != 175 || num(updated["pack"]) != 500 || num(updated["cap"]) != 10000 || num(updated["euro_micros_per_credit"]) != 10000 {
+		t.Fatalf("partial billing.configure = %+v", updated)
+	}
+	// Verify an audit event with before/after settings was recorded.
+	events := h.MustOp(admin, "event.list", map[string]any{"all": true, "limit": 5})["events"].([]any)
+	if len(events) == 0 || events[0].(map[string]any)["action"] != "billing.configure" {
+		t.Fatalf("expected billing.configure audit event, got %+v", events)
+	}
+}
+
+func TestSoftAppCreationLimits(t *testing.T) {
+	sock := filepath.Join(t.TempDir(), "probe.sock")
+	ln, err := net.Listen("unix", sock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = ln.Close() })
+	go func() {
+		for {
+			c, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			func() {
+				defer c.Close()
+				r := bufio.NewReader(c)
+				line, err := r.ReadString('\n')
+				if err != nil {
+					return
+				}
+				var digest string
+				var size int64
+				if _, err := fmt.Sscan(line, &digest, &size); err != nil {
+					return
+				}
+				if _, err := io.CopyN(io.Discard, r, size); err != nil {
+					return
+				}
+				_, _ = io.WriteString(c, `{"outcome":"success","manifest":{"schema":"drop.manifest/v1","app":"demo","version":"1.0.0","http_port":8080,"health":"tcp","minimum":{"memory_mib":256,"cpu_quarters":1,"disk_mib":1024}}}`)
+			}()
+		}
+	}()
+	h := droptest.NewHosted(t, droptest.Options{ProbeSocket: sock})
+	admin := h.Token(h.Owner())
+	node := h.MustOp(admin, "node.create", map[string]any{"name": "limits-node", "host_id": hostA})
+	h.MustOp(admin, "node.set_pool", map[string]any{"node": "limits-node", "pool": "shared"})
+	_, nodeToken := h.NodeLogin("limits-node", node["password"].(string))
+	ready := reportOf(hostA)
+	ready["nibrunner"].(map[string]any)["capacity"].(map[string]any)["vcpuCount"] = 16
+	ready["nibrunner"].(map[string]any)["capacity"].(map[string]any)["memoryMib"] = 32768
+	ready["nibrunner"].(map[string]any)["capacity"].(map[string]any)["cacheBytes"] = 200 * 1024 * 1024 * 1024
+	ready["nibrunner"].(map[string]any)["allocatable"].(map[string]any)["vcpuCount"] = 16
+	ready["nibrunner"].(map[string]any)["allocatable"].(map[string]any)["memoryMib"] = 32768
+	ready["nibrunner"].(map[string]any)["allocatable"].(map[string]any)["cacheBytes"] = 200 * 1024 * 1024 * 1024
+	ready["nibrunner"].(map[string]any)["versions"].(map[string]any)["cpuQuarterQuota"] = true
+	if code, body := report(t, h, nodeToken, ready); code != 200 {
+		t.Fatal(body)
+	}
+	release := droptest.ELF(4096, 77)
+	publishSimple := func() {
+		t.Helper()
+		link := h.MustOp(admin, "catalog.upload", map[string]any{
+			"product":    "demo",
+			"version":    "1.0.0",
+			"commit_url": "https://github.com/example/demo/commit/" + strings.Repeat("1", 40),
+		})
+		res := h.Upload(link["path"].(string), release)
+		if res.Code != 200 {
+			t.Fatalf("catalog upload: %d %s", res.Code, res.Body)
+		}
+		var out struct {
+			SHA256 string `json:"sha256"`
+		}
+		if err := json.Unmarshal(res.Body.Bytes(), &out); err != nil {
+			t.Fatal(err)
+		}
+		h.MustOp(admin, "catalog.publish", map[string]any{"sha256": out.SHA256, "prefix": "demo"})
+	}
+	publishSimple()
+
+	// Default global limits are 2 unfunded / 10 funded.
+	accountsView := h.MustOp(admin, "billing.accounts", nil)
+	settings := accountsView["settings"].(map[string]any)
+	if num(settings["default_unfunded_app_limit"]) != 2 || num(settings["default_funded_app_limit"]) != 10 {
+		t.Fatalf("initial default app limits = %+v, want 2/10", settings)
+	}
+
+	// New user alice inherits (2, 10) personal limits.
+	aliceRec, alice := h.User("alice-limits@example.test", "user")
+	meCredits := h.MustOp(alice, "me", nil)["credits"].(map[string]any)
+	if num(meCredits["apps_count"]) != 0 || num(meCredits["app_limit"]) != 2 || num(meCredits["unfunded_app_limit"]) != 2 || num(meCredits["funded_app_limit"]) != 10 {
+		t.Fatalf("alice initial me.credits = %+v", meCredits)
+	}
+
+	// Unfunded alice creates 2 apps; 3rd is refused with 409 app_limit_reached + top-up guidance.
+	h.MustOp(alice, "catalog.install", map[string]any{"product": "demo", "name": "App 1"})
+	h.MustOp(alice, "catalog.install", map[string]any{"product": "demo", "name": "App 2"})
+	errThird := h.Op(alice, "catalog.install", map[string]any{"product": "demo", "name": "App 3"})
+	wantError(t, errThird, 409, dropapi.CodeAppLimitReached)
+	if !strings.Contains(errThird.Raw, "€5.00") {
+		t.Fatalf("expected top-up guidance (€5.00) in error body, got %s", errThird.Raw)
+	}
+
+	// Buying credits unlocks funded_app_limit (10). Alice creates 3 more apps (total 5).
+	if res := h.Op(alice, "billing.buy", nil, "alice-topup-1"); res.Status != 200 {
+		t.Fatalf("billing.buy failed: %d %s", res.Status, res.Raw)
+	}
+	meCredits = h.MustOp(alice, "me", nil)["credits"].(map[string]any)
+	if num(meCredits["apps_count"]) != 2 || num(meCredits["app_limit"]) != 10 {
+		t.Fatalf("alice funded me.credits = %+v, want apps_count=2 app_limit=10", meCredits)
+	}
+	var appIDs []string
+	for _, name := range []string{"App 3", "App 4", "App 5"} {
+		res := h.MustOp(alice, "catalog.install", map[string]any{"product": "demo", "name": name})
+		appIDs = append(appIDs, res["app"].(map[string]any)["id"].(string))
+	}
+
+	// Alice's balance drops into negative overdraft (-10 credits, still above -50 floor):
+	// all 5 existing apps remain untouched (not stopped), but creating a 6th is blocked.
+	if res := h.Op(admin, "billing.adjust", map[string]any{
+		"account":             aliceRec.Id,
+		"target_microcredits": -10 * 1_000_000,
+	}, "alice-into-overdraft"); res.Status != 200 {
+		t.Fatalf("billing.adjust failed: %d %s", res.Status, res.Raw)
+	}
+	for _, id := range appIDs {
+		if st := appRecord(t, h, id).GetString("desired_state"); st == "stopped" {
+			t.Fatalf("existing app %s was stopped when balance dropped negative, want untouched", id)
+		}
+	}
+	wantError(t, h.Op(alice, "catalog.install", map[string]any{"product": "demo", "name": "App 6"}), 409, dropapi.CodeAppLimitReached)
+
+	// AWS-style soft limits: changing defaults via billing.configure affects NEW users only.
+	wantError(t, h.Op(alice, "billing.configure", map[string]any{"default_unfunded_app_limit": 5}), 403, dropapi.CodeForbidden)
+	wantError(t, h.Op(admin, "billing.configure", map[string]any{"default_unfunded_app_limit": 12, "default_funded_app_limit": 10}), 400, dropapi.CodeInvalidInput)
+	updatedSettings := h.MustOp(admin, "billing.configure", map[string]any{
+		"default_unfunded_app_limit": 3,
+		"default_funded_app_limit":   15,
+	})
+	if num(updatedSettings["default_unfunded_app_limit"]) != 3 || num(updatedSettings["default_funded_app_limit"]) != 15 {
+		t.Fatalf("updated defaults = %+v, want 3/15", updatedSettings)
+	}
+	// Existing alice still has personal limits (2, 10).
+	aliceCreditsAfter := h.MustOp(alice, "me", nil)["credits"].(map[string]any)
+	if num(aliceCreditsAfter["unfunded_app_limit"]) != 2 || num(aliceCreditsAfter["funded_app_limit"]) != 10 {
+		t.Fatalf("existing user limits changed after default update: %+v", aliceCreditsAfter)
+	}
+	// Newly created bob inherits (3, 15) and can create 3 unfunded apps (4th blocked).
+	_, bob := h.User("bob-limits@example.test", "user")
+	bobCredits := h.MustOp(bob, "me", nil)["credits"].(map[string]any)
+	if num(bobCredits["unfunded_app_limit"]) != 3 || num(bobCredits["funded_app_limit"]) != 15 {
+		t.Fatalf("new user bob did not inherit updated defaults: %+v", bobCredits)
+	}
+	for i := 1; i <= 3; i++ {
+		h.MustOp(bob, "catalog.install", map[string]any{"product": "demo", "name": fmt.Sprintf("Bob %d", i)})
+	}
+	wantError(t, h.Op(bob, "catalog.install", map[string]any{"product": "demo", "name": "Bob 4"}), 409, dropapi.CodeAppLimitReached)
+
+	// Admin raises alice's personal limits via user.set -> alice can now create a 6th app even in overdraft.
+	wantError(t, h.Op(alice, "user.set", map[string]any{"user": aliceRec.Id, "unfunded_app_limit": 6}), 403, dropapi.CodeForbidden)
+	wantError(t, h.Op(admin, "user.set", map[string]any{"user": h.Owner().Id, "unfunded_app_limit": 6}), 400, dropapi.CodeInvalidInput)
+	wantError(t, h.Op(admin, "user.set", map[string]any{"user": aliceRec.Id, "unfunded_app_limit": 12, "funded_app_limit": 10}), 400, dropapi.CodeInvalidInput)
+	setRes := h.MustOp(admin, "user.set", map[string]any{
+		"user":               aliceRec.Email(),
+		"unfunded_app_limit": 6,
+		"funded_app_limit":   20,
+	})["user"].(map[string]any)
+	if num(setRes["unfunded_app_limit"]) != 6 || num(setRes["funded_app_limit"]) != 20 {
+		t.Fatalf("user.set personal limits = %+v, want 6/20", setRes)
+	}
+	// Directory exposes alice's custom personal limits.
+	dirUsers := h.MustOp(admin, "user.directory", map[string]any{"search": "alice-limits"})["users"].([]any)
+	if len(dirUsers) != 1 || num(dirUsers[0].(map[string]any)["unfunded_app_limit"]) != 6 || num(dirUsers[0].(map[string]any)["funded_app_limit"]) != 20 {
+		t.Fatalf("user.directory personal limits = %+v", dirUsers)
+	}
+	// Alice can now create her 6th app (5 < 6), and a 7th is blocked.
+	h.MustOp(alice, "catalog.install", map[string]any{"product": "demo", "name": "App 6"})
+	wantError(t, h.Op(alice, "catalog.install", map[string]any{"product": "demo", "name": "App 7"}), 409, dropapi.CodeAppLimitReached)
 }

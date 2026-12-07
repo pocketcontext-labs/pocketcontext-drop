@@ -50,11 +50,13 @@ var dropReads = []dropRead{
 	{"events", "event.list", dropapi.RoleUser, "events (who changed what), newest first, of your apps or of one app (app); all:true (admins) lists every event"},
 	{"backups", "backup.list", dropapi.RoleUser, "your app backup archives, schedules and restore jobs"},
 	{"schedules", "schedule.list", dropapi.RoleUser, "your cron webhook schedules and recent runs (optional app)"},
-	{"credits", "billing.get", dropapi.RoleUser, "your credit balance, recent ledger entries, orders and billing status"},
+	{"credits", "billing.get", dropapi.RoleUser, "your credit balance, personal app limits, recent ledger entries, orders and billing status"},
 	{"catalog", "catalog.list", dropapi.RoleUser, "published product releases in the app catalog"},
-	{"users", "user.list", dropapi.RoleAdmin, "every account with role, suspension and sign-in status"},
+	{"users", "user.list", dropapi.RoleAdmin, "every account with role, suspension, personal app limits and sign-in status"},
 	{"invites", "invite.list", dropapi.RoleAdmin, "invites and their state (open, used, revoked, expired)"},
 	{"nodes", "node.list", dropapi.RoleAdmin, "hosts and their state"},
+	{"billing_accounts", "billing.accounts", dropapi.RoleAdmin, "customer credit accounts, personal app limits, fleet summary, and credit settings including overdraft_limit and default app limits"},
+	{"waitlist_settings", "waitlist.settings", dropapi.RoleAdmin, "whether the waitlist is enabled (invite-only) or disabled (open email sign-in)"},
 }
 
 // readSpec returns the registered read operation of a `what`, if any.
@@ -205,7 +207,7 @@ func dropInstructions(role dropapi.Role) string {
 	}
 	admin := ""
 	if role == dropapi.RoleAdmin {
-		admin = " As an admin you also read accounts and invites and invite people (invite.create returns a sign-in URL and emails admin invitations) and change accounts with user.set: do so only when the person asks, naming the address. You also manage nodes (node.create and node.rotate_secret return the node's agent password once: pass it on only to whoever installs the agent) and place apps on them (placement.set, placement.clear), only on the person's request."
+		admin = " As an admin you also read accounts and invites and invite people (invite.create returns a sign-in URL and emails admin invitations) and change accounts (role, suspension, or personal unfunded_app_limit/funded_app_limit) with user.set: do so only when the person asks, naming the address. You also manage nodes (node.create and node.rotate_secret return the node's agent password once: pass it on only to whoever installs the agent), place apps on them (placement.set, placement.clear), read and adjust credit settings such as overdraft_limit and default_unfunded_app_limit/default_funded_app_limit (billing_accounts, billing.configure), and toggle the waitlist between invite-only and open email sign-in (waitlist_settings, waitlist.configure), only on the person's request."
 	}
 	custom := ""
 	if role == dropapi.RoleDeveloper {

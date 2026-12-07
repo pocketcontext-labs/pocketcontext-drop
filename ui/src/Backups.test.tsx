@@ -101,7 +101,7 @@ it("queues a manual capture even when automatic backups are off, and toggles the
   );
 });
 
-it("requires the exact original slug before replacement", async () => {
+it("requires sliding all the way right before replacing the original app", async () => {
   const op = vi.spyOn(operations, "op").mockResolvedValue(snapshot());
   render(<Backups />);
   fireEvent.click(await screen.findByRole("button", { name: "Restore" }));
@@ -109,12 +109,22 @@ it("requires the exact original slug before replacement", async () => {
   fireEvent.change(dialog.getByLabelText("Destination"), {
     target: { value: "same" },
   });
-  const confirm = dialog.getByRole("button", { name: "Replace original app" });
-  expect(confirm).toBeDisabled();
-  fireEvent.change(dialog.getByLabelText(/Enter the app slug/), {
-    target: { value: workspace.slug },
+  expect(
+    dialog.queryByRole("button", { name: "Replace original app" }),
+  ).toBeNull();
+  const slider = dialog.getByRole("slider", {
+    name: "Slide to replace original app",
   });
-  fireEvent.click(confirm);
+  fireEvent.click(slider);
+  fireEvent.keyDown(slider, { key: "ArrowRight" });
+  fireEvent.keyDown(slider, { key: "Enter" });
+  expect(op).not.toHaveBeenCalledWith(
+    "backup.restore",
+    expect.anything(),
+    expect.anything(),
+  );
+  for (let i = 1; i < 10; i++) fireEvent.keyDown(slider, { key: "ArrowRight" });
+  fireEvent.keyDown(slider, { key: "Enter" });
   await waitFor(() =>
     expect(op).toHaveBeenCalledWith(
       "backup.restore",
@@ -562,4 +572,71 @@ it("resumes chunked upload on 409 upload_offset_mismatch and shows Open app when
   } finally {
     vi.useRealTimers();
   }
+});
+
+it("requires sliding all the way right to replace an existing app during backup import", async () => {
+  const op = vi
+    .spyOn(operations, "op")
+    .mockImplementation(async (name, input) => {
+      if (name === "backup.list") return snapshot();
+      if (name === "backup.import_begin") {
+        expect(input).toEqual({ target_app: workspace.id, bytes: 4 });
+        return {
+          backup: "imp000000000003",
+          product: "crew",
+          max_bytes: 1024,
+          expires_at: "2026-12-04T12:00:00Z",
+          proxy_upload: {
+            path: "/api/drop/upload/replacetoken12345678901234567890",
+            method: "PUT",
+            max_bytes: 1024,
+            chunk_bytes: 1024,
+          },
+        };
+      }
+      if (name === "backup.import_apply") {
+        expect(input).toEqual({
+          backup: "imp000000000003",
+          target_app: workspace.id,
+          same_app: workspace.slug,
+        });
+        return { backup: "imp000000000003", job: "job-imp-1", app: workspace.id };
+      }
+      return {};
+    });
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async () => new Response(JSON.stringify({ state: "ready" }), { status: 200 })),
+  );
+
+  render(<Backups developer={false} />);
+  fireEvent.click(await screen.findByRole("button", { name: "Import backup" }));
+  const dialog = within(screen.getByRole("dialog"));
+  const slider = dialog.getByRole("slider", {
+    name: "Slide to replace app with backup",
+  });
+  expect(slider).toHaveAttribute("aria-disabled", "true");
+
+  const file = new File([new Uint8Array(4)], "backup.zip", {
+    type: "application/zip",
+  });
+  fireEvent.change(dialog.getByLabelText("Backup archive (.zip)"), {
+    target: { files: [file] },
+  });
+  expect(slider).toHaveAttribute("aria-disabled", "false");
+
+  for (let i = 0; i < 10; i++) fireEvent.keyDown(slider, { key: "ArrowRight" });
+  fireEvent.keyDown(slider, { key: "Enter" });
+
+  await waitFor(() =>
+    expect(op).toHaveBeenCalledWith(
+      "backup.import_apply",
+      {
+        backup: "imp000000000003",
+        target_app: workspace.id,
+        same_app: workspace.slug,
+      },
+      expect.any(String),
+    ),
+  );
 });

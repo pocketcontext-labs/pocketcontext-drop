@@ -41,14 +41,16 @@ type UserListInput struct {
 // User is an account as admins see it. SignedIn is false until the first
 // sign-in (core prunes such accounts after 15 minutes).
 type User struct {
-	ID        string `json:"id"`
-	Email     string `json:"email"`
-	Role      Role   `json:"role"`
-	Suspended bool   `json:"suspended"`
-	Owner     bool   `json:"owner"`
-	SignedIn  bool   `json:"signed_in"`
-	InvitedBy string `json:"invited_by"`
-	Created   string `json:"created"`
+	ID               string `json:"id"`
+	Email            string `json:"email"`
+	Role             Role   `json:"role"`
+	Suspended        bool   `json:"suspended"`
+	Owner            bool   `json:"owner"`
+	SignedIn         bool   `json:"signed_in"`
+	InvitedBy        string `json:"invited_by"`
+	Created          string `json:"created"`
+	UnfundedAppLimit *int   `json:"unfunded_app_limit,omitempty"`
+	FundedAppLimit   *int   `json:"funded_app_limit,omitempty"`
 }
 
 // UserList is a page of accounts.
@@ -59,9 +61,11 @@ type UserList struct {
 
 // UserSetInput changes one account, named by id or email. Absent fields stay.
 type UserSetInput struct {
-	User      string `json:"user"`
-	Role      *Role  `json:"role,omitempty"`
-	Suspended *bool  `json:"suspended,omitempty"`
+	User             string `json:"user"`
+	Role             *Role  `json:"role,omitempty"`
+	Suspended        *bool  `json:"suspended,omitempty"`
+	UnfundedAppLimit *int   `json:"unfunded_app_limit,omitempty"`
+	FundedAppLimit   *int   `json:"funded_app_limit,omitempty"`
 }
 
 // UserResult is the changed account.

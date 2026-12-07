@@ -69,17 +69,33 @@ func me(c *Ctx) (dropapi.Me, error) {
 			AwakeRate:           awakeRate,
 			ActiveRate:          activeRate,
 			Blocked:             state.Blocked,
+			AppsCount:           state.AppsCount,
+			AppLimit:            state.AppLimit,
+			UnfundedAppLimit:    state.UnfundedAppLimit,
+			FundedAppLimit:      state.FundedAppLimit,
 		}
 	}
 	return out, nil
 }
 
 func userOut(app core.App, r *core.Record) dropapi.User {
-	return dropapi.User{
+	out := dropapi.User{
 		ID: r.Id, Email: r.Email(), Role: dropapi.Role(r.GetString("role")),
 		Suspended: r.GetBool("suspended"), Owner: isOwner(app, r), SignedIn: r.Verified(),
 		InvitedBy: r.GetString("invited_by"), Created: r.GetDateTime("created").String(),
 	}
+	if !hostedAdmin(app, r) {
+		var limits struct {
+			Unfunded int `db:"unfunded_app_limit"`
+			Funded   int `db:"funded_app_limit"`
+		}
+		if err := app.DB().NewQuery("SELECT unfunded_app_limit,funded_app_limit FROM drop_credit_accounts WHERE owner={:o}").
+			Bind(dbx.Params{"o": r.Id}).One(&limits); err == nil {
+			out.UnfundedAppLimit = &limits.Unfunded
+			out.FundedAppLimit = &limits.Funded
+		}
+	}
+	return out
 }
 
 func inviteOut(r *core.Record) dropapi.Invite {
@@ -168,8 +184,8 @@ func userSet(c *Ctx, in *dropapi.UserSetInput) (any, error) {
 	if in.User == "" {
 		return nil, Invalid("user", "Name the account by id or email.")
 	}
-	if in.Role == nil && in.Suspended == nil {
-		return nil, Invalid("user", "Change at least one of role or suspended.")
+	if in.Role == nil && in.Suspended == nil && in.UnfundedAppLimit == nil && in.FundedAppLimit == nil {
+		return nil, Invalid("user", "Change at least one of role, suspended, unfunded_app_limit, or funded_app_limit.")
 	}
 	target, err := findUser(c.App, in.User)
 	if err != nil {
@@ -178,6 +194,7 @@ func userSet(c *Ctx, in *dropapi.UserSetInput) (any, error) {
 	wasDeveloper := isDeveloper(target)
 	self, owner := target.Id == c.Auth.Id, isOwner(c.App, target)
 	changes := map[string]any{}
+	recordChanged := false
 	if in.Role != nil {
 		if !validRole(*in.Role) {
 			return nil, Invalid("role", "Choose user, developer or admin.")
@@ -195,6 +212,7 @@ func userSet(c *Ctx, in *dropapi.UserSetInput) (any, error) {
 			}
 			target.Set("role", string(*in.Role))
 			changes["role"] = map[string]any{"from": from, "to": *in.Role}
+			recordChanged = true
 		}
 	}
 	if in.Suspended != nil && *in.Suspended != target.GetBool("suspended") {
@@ -217,8 +235,53 @@ func userSet(c *Ctx, in *dropapi.UserSetInput) (any, error) {
 			return nil, err
 		}
 		changes["suspended"] = map[string]any{"from": !*in.Suspended, "to": *in.Suspended}
+		recordChanged = true
 	}
-	if len(changes) > 0 {
+	if in.UnfundedAppLimit != nil || in.FundedAppLimit != nil {
+		if hostedAdmin(c.App, target) {
+			return nil, Invalid("unfunded_app_limit", "App limits apply only to customer accounts.")
+		}
+		var cur struct {
+			Unfunded int `db:"unfunded_app_limit"`
+			Funded   int `db:"funded_app_limit"`
+		}
+		if err := c.App.DB().NewQuery("SELECT unfunded_app_limit,funded_app_limit FROM drop_credit_accounts WHERE owner={:o}").
+			Bind(dbx.Params{"o": target.Id}).One(&cur); err != nil {
+			return nil, err
+		}
+		nextUnfunded := cur.Unfunded
+		nextFunded := cur.Funded
+		if in.UnfundedAppLimit != nil {
+			nextUnfunded = *in.UnfundedAppLimit
+		}
+		if in.FundedAppLimit != nil {
+			nextFunded = *in.FundedAppLimit
+		}
+		if nextUnfunded < 0 || nextUnfunded > 10_000 {
+			return nil, Invalid("unfunded_app_limit", "Choose an unfunded app limit between 0 and 10,000.")
+		}
+		if nextFunded < 1 || nextFunded > 10_000 {
+			return nil, Invalid("funded_app_limit", "Choose a funded app limit between 1 and 10,000.")
+		}
+		if nextUnfunded > nextFunded {
+			return nil, Invalid("unfunded_app_limit", "The unfunded app limit cannot exceed the funded app limit.")
+		}
+		if nextUnfunded != cur.Unfunded || nextFunded != cur.Funded {
+			if _, err := c.App.DB().Update("drop_credit_accounts", dbx.Params{
+				"unfunded_app_limit": nextUnfunded,
+				"funded_app_limit":   nextFunded,
+			}, dbx.HashExp{"owner": target.Id}).Execute(); err != nil {
+				return nil, err
+			}
+			if nextUnfunded != cur.Unfunded {
+				changes["unfunded_app_limit"] = map[string]any{"from": cur.Unfunded, "to": nextUnfunded}
+			}
+			if nextFunded != cur.Funded {
+				changes["funded_app_limit"] = map[string]any{"from": cur.Funded, "to": nextFunded}
+			}
+		}
+	}
+	if recordChanged {
 		if err := c.App.Save(target); err != nil {
 			return nil, err
 		}

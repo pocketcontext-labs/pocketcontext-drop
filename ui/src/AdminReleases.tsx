@@ -121,14 +121,6 @@ function formatEpoch(sec?: number) {
   return new Date(sec * 1000).toLocaleDateString();
 }
 
-function formatCompactCount(n: number) {
-  if (n >= 1_000_000) {
-    const m = n / 1_000_000;
-    return `${m % 1 === 0 ? m.toFixed(0) : m.toFixed(1)}M`;
-  }
-  return n.toLocaleString();
-}
-
 function StatePill({ state }: { state: CatalogReleaseRow["state"] }) {
   if (state === "staged") return <span className="release-pill staged">Manifest checked</span>;
   if (state === "current") return <span className="release-pill current">Current</span>;
@@ -505,20 +497,13 @@ export function OfficialReleases() {
   );
 
   return (
-    <section className="release-page">
+    <section className="panel wide official-page release-page">
       {view === "app" && selectedProduct ? (
         <>
-          <button
-            type="button"
-            className="release-back"
-            onClick={() => setView("apps")}
-          >
-            ← All apps ({totalApps.toLocaleString()})
-          </button>
-          <div className="release-head">
+          <div className="row heading">
             <div>
               <h2>{productName(selectedProduct)}</h2>
-              <p className="quiet tabular">
+              <p className="quiet tabular release-sub">
                 <code>{selectedProduct}</code>
                 {appRels?.app?.prefix && (
                   <>
@@ -539,6 +524,13 @@ export function OfficialReleases() {
               </p>
             </div>
             <div className="release-head-actions">
+              <button
+                type="button"
+                className="secondary"
+                onClick={() => setView("apps")}
+              >
+                ← All apps ({totalApps.toLocaleString()})
+              </button>
               {appRels?.current && (
                 <button
                   type="button"
@@ -564,10 +556,10 @@ export function OfficialReleases() {
               )}
               <button
                 type="button"
-                className="primary"
+                className="secondary"
                 onClick={() => openStageDialog(selectedProduct)}
               >
-                + Stage release
+                Stage release
               </button>
             </div>
           </div>
@@ -853,61 +845,51 @@ export function OfficialReleases() {
         </>
       ) : (
         <>
-          <div className="release-head">
-            <div>
-              <h2>Releases</h2>
-              <p className="quiet tabular">
-                {totalApps.toLocaleString()} {totalApps === 1 ? "app" : "apps"} ·{" "}
-                {totalReleases.toLocaleString()}{" "}
-                {totalReleases === 1 ? "release" : "releases"}
-              </p>
-            </div>
+          <div className="row heading">
+            <h2>Releases</h2>
             <button
               type="button"
-              className="primary"
+              className="secondary"
               onClick={() => openStageDialog()}
             >
-              + Stage release
+              Stage release
             </button>
           </div>
 
-          <div className="release-tabs" role="tablist" aria-label="Release views">
+          <div
+            className="credit-fleet-grid release-fleet-grid"
+            role="tablist"
+            aria-label="Release views"
+          >
             <button
               type="button"
               role="tab"
               aria-selected={view === "apps"}
-              className="release-tab"
+              className={`credit-fleet-card${view === "apps" ? " active" : ""}`}
               onClick={() => setView("apps")}
             >
-              Apps <span className="release-count">{totalApps.toLocaleString()}</span>
+              <span className="credit-stat-label">Apps</span>
+              <strong>{totalApps.toLocaleString()}</strong>
             </button>
             <button
               type="button"
               role="tab"
               aria-selected={view === "queue"}
-              className="release-tab"
+              className={`credit-fleet-card${view === "queue" ? " active" : ""}${queueCount > 0 ? " warn" : ""}`}
               onClick={() => setView("queue")}
             >
-              <span>
-                <span className="release-hide-sm">Review </span>Queue
-              </span>{" "}
-              <span className={`release-count ${queueCount > 0 ? "attention" : ""}`}>
-                {queueCount.toLocaleString()}
-              </span>
+              <span className="credit-stat-label">Review Queue</span>
+              <strong>{queueCount.toLocaleString()}</strong>
             </button>
             <button
               type="button"
               role="tab"
               aria-selected={view === "all"}
-              className="release-tab"
+              className={`credit-fleet-card${view === "all" ? " active" : ""}`}
               onClick={() => setView("all")}
             >
-              <span>
-                All<span className="release-hide-sm"> releases</span>
-              </span>{" "}
-              <span className="release-count">
-                {formatCompactCount(totalReleases)}
-              </span>
+              <span className="credit-stat-label">All releases</span>
+              <strong>{totalReleases.toLocaleString()}</strong>
             </button>
           </div>
 
@@ -1063,7 +1045,7 @@ export function OfficialReleases() {
                         {appsData.apps.length === 0 && (
                           <tr>
                             <td colSpan={6} className="quiet" style={{ textAlign: "center", padding: "24px" }}>
-                              No catalog apps yet. Use <strong>+ Stage release</strong> to upload the first reviewed build.
+                              No catalog apps yet. Use <strong>Stage release</strong> to upload the first reviewed build.
                             </td>
                           </tr>
                         )}

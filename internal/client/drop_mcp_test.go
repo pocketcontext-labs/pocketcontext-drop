@@ -34,9 +34,9 @@ import (
 // on their specs.
 var (
 	ticketUserWrites  = []string{"backup.configure", "backup.create", "backup.restore", "backup.import_begin", "backup.import_apply", "schedule.create", "schedule.update", "schedule.delete", "schedule.run", "app.delete", "catalog.install", "app.upgrade", "app.set", "app.start", "app.stop", "secret.set", "secret.delete"}
-	ticketAdminWrites = []string{"app.delete", "invite.create", "invite.revoke", "user.set", "node.create", "node.rotate_secret", "node.set_state", "placement.set", "placement.clear"}
+	ticketAdminWrites = []string{"app.delete", "billing.configure", "invite.create", "invite.revoke", "user.set", "waitlist.configure", "node.create", "node.rotate_secret", "node.set_state", "placement.set", "placement.clear"}
 	ticketUserReads   = []string{"me", "apps", "app", "releases", "secrets", "status", "usage", "events", "backups", "schedules", "credits", "catalog"} // usage: owner decision 6 of S3 metering (Phase 1)
-	ticketAdminReads  = []string{"users", "invites", "nodes"}
+	ticketAdminReads  = []string{"users", "invites", "nodes", "billing_accounts", "waitlist_settings"}
 )
 
 // mcpTool is one entry of tools/list.
@@ -462,15 +462,24 @@ func TestMCPAdminOpAsUserForbidden(t *testing.T) {
 	bearer := h.OAuthToken(session)
 	invite := h.Invite("someone@example.test", "user")
 	for op, input := range map[string]map[string]any{
-		"invite.create": {"email": "new@example.test"},
-		"invite.revoke": {"invite": invite},
-		"user.set":      {"user": "user@example.test", "role": "admin"},
+		"invite.create":      {"email": "new@example.test"},
+		"invite.revoke":      {"invite": invite},
+		"user.set":           {"user": "user@example.test", "role": "admin"},
+		"billing.configure":  {"overdraft_limit": 200},
+		"waitlist.configure": {"enabled": false},
 	} {
 		wantToolError(t, callTool(t, h, bearer, "drop_write", map[string]any{"op": op, "input": input}), 403, "forbidden")
 	}
-	for _, args := range []map[string]any{{"what": "users"}, {"what": "invites"}, {"what": "apps", "all": true}, {"what": "events", "all": true}} {
+	for _, args := range []map[string]any{{"what": "users"}, {"what": "invites"}, {"what": "billing_accounts"}, {"what": "waitlist_settings"}, {"what": "apps", "all": true}, {"what": "events", "all": true}} {
 		wantToolError(t, callTool(t, h, bearer, "drop_read", args), 403, "forbidden")
 	}
+	// Developers are also refused admin billing/waitlist controls.
+	_, devSession := h.User("dev-forbidden@example.test", "developer")
+	devBearer := h.OAuthToken(devSession)
+	wantToolError(t, callTool(t, h, devBearer, "drop_read", map[string]any{"what": "billing_accounts"}), 403, "forbidden")
+	wantToolError(t, callTool(t, h, devBearer, "drop_read", map[string]any{"what": "waitlist_settings"}), 403, "forbidden")
+	wantToolError(t, callTool(t, h, devBearer, "drop_write", map[string]any{"op": "billing.configure", "input": map[string]any{"overdraft_limit": 200}}), 403, "forbidden")
+	wantToolError(t, callTool(t, h, devBearer, "drop_write", map[string]any{"op": "waitlist.configure", "input": map[string]any{"enabled": false}}), 403, "forbidden")
 	if me := h.MustOp(session, "me", nil); me["role"] != "user" {
 		t.Fatalf("the user became %v", me["role"])
 	}
@@ -483,8 +492,68 @@ func TestMCPAdminOpAsUserForbidden(t *testing.T) {
 	if url, _ := dig(created, "result", "sign_in_url").(string); url == "" {
 		t.Errorf("invite.create %v", created)
 	}
-	if users := mustTool(t, h, owner, "drop_read", map[string]any{"what": "users"}); len(users["users"].([]any)) != 2 {
+	if users := mustTool(t, h, owner, "drop_read", map[string]any{"what": "users"}); len(users["users"].([]any)) != 3 {
 		t.Errorf("users %v", users)
+	}
+	// Admin can read and adjust negative credit allowance (overdraft_limit), default app limits, personal app limits, and waitlist mode via MCP.
+	billingBefore := mustTool(t, h, owner, "drop_read", map[string]any{"what": "billing_accounts"})
+	if got := dig(billingBefore, "settings", "overdraft_limit"); got != float64(50) {
+		t.Fatalf("billing_accounts initial overdraft_limit = %v, want 50", got)
+	}
+	if got := dig(billingBefore, "settings", "default_unfunded_app_limit"); got != float64(2) {
+		t.Fatalf("billing_accounts initial default_unfunded_app_limit = %v, want 2", got)
+	}
+	if got := dig(billingBefore, "settings", "default_funded_app_limit"); got != float64(10) {
+		t.Fatalf("billing_accounts initial default_funded_app_limit = %v, want 10", got)
+	}
+	billingUpdated := mustTool(t, h, owner, "drop_write", map[string]any{
+		"op": "billing.configure",
+		"input": map[string]any{
+			"overdraft_limit":            125,
+			"default_unfunded_app_limit": 4,
+			"default_funded_app_limit":   12,
+		},
+	})
+	if got := dig(billingUpdated, "result", "overdraft_limit"); got != float64(125) {
+		t.Fatalf("billing.configure overdraft_limit = %v, want 125", got)
+	}
+	if got := dig(billingUpdated, "result", "default_unfunded_app_limit"); got != float64(4) {
+		t.Fatalf("billing.configure default_unfunded_app_limit = %v, want 4", got)
+	}
+	if got := dig(billingUpdated, "result", "default_funded_app_limit"); got != float64(12) {
+		t.Fatalf("billing.configure default_funded_app_limit = %v, want 12", got)
+	}
+	if got := dig(billingUpdated, "result", "pack"); got != float64(500) {
+		t.Fatalf("billing.configure clobbered pack = %v, want 500", got)
+	}
+	userUpdated := mustTool(t, h, owner, "drop_write", map[string]any{
+		"op": "user.set",
+		"input": map[string]any{
+			"user":               "user@example.test",
+			"unfunded_app_limit": 5,
+			"funded_app_limit":   25,
+		},
+	})
+	if got := dig(userUpdated, "result", "user", "unfunded_app_limit"); got != float64(5) {
+		t.Fatalf("user.set unfunded_app_limit = %v, want 5", got)
+	}
+	if got := dig(userUpdated, "result", "user", "funded_app_limit"); got != float64(25) {
+		t.Fatalf("user.set funded_app_limit = %v, want 25", got)
+	}
+	wsBefore := mustTool(t, h, owner, "drop_read", map[string]any{"what": "waitlist_settings"})
+	if wsBefore["enabled"] != true {
+		t.Fatalf("waitlist_settings initial = %v, want enabled=true", wsBefore)
+	}
+	wsUpdated := mustTool(t, h, owner, "drop_write", map[string]any{
+		"op":    "waitlist.configure",
+		"input": map[string]any{"enabled": false},
+	})
+	if got := dig(wsUpdated, "result", "enabled"); got != false {
+		t.Fatalf("waitlist.configure result = %v, want enabled=false", wsUpdated)
+	}
+	wsAfter := mustTool(t, h, owner, "drop_read", map[string]any{"what": "waitlist_settings"})
+	if wsAfter["enabled"] != false {
+		t.Fatalf("waitlist_settings after = %v, want enabled=false", wsAfter)
 	}
 }
 

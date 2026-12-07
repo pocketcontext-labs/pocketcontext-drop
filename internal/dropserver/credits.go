@@ -23,7 +23,7 @@ func init() {
 
 func creditSettings(app core.App) (dropapi.CreditSettings, error) {
 	var s dropapi.CreditSettings
-	err := app.DB().NewQuery("SELECT euro_micros_per_credit,pack,cap,starting,overdraft_limit,markup_ppm,eur_per_usd_ppm FROM drop_credit_settings WHERE id=1").One(&s)
+	err := app.DB().NewQuery("SELECT euro_micros_per_credit,pack,cap,starting,overdraft_limit,markup_ppm,eur_per_usd_ppm,default_unfunded_app_limit,default_funded_app_limit FROM drop_credit_settings WHERE id=1").One(&s)
 	return s, err
 }
 
@@ -40,16 +40,28 @@ type creditAccount struct {
 	NextExpiryMicrocredits int64 `db:"-" json:"next_expiry_microcredits,omitempty"`
 	Blocked                bool  `db:"blocked" json:"blocked,omitempty"`
 	Paid                   bool  `db:"paid" json:"paid"`
+	AppsCount              int   `db:"-" json:"apps_count"`
+	AppLimit               int   `db:"-" json:"app_limit"`
+	UnfundedAppLimit       int   `db:"unfunded_app_limit" json:"unfunded_app_limit"`
+	FundedAppLimit         int   `db:"funded_app_limit" json:"funded_app_limit"`
 }
 
 func balanceOf(app core.App, owner string) (creditAccount, error) {
 	var a creditAccount
-	if err := app.DB().NewQuery("SELECT balance,paid,blocked FROM drop_credit_accounts WHERE owner={:o}").Bind(dbx.Params{"o": owner}).One(&a); err != nil {
+	if err := app.DB().NewQuery("SELECT balance,paid,blocked,unfunded_app_limit,funded_app_limit FROM drop_credit_accounts WHERE owner={:o}").Bind(dbx.Params{"o": owner}).One(&a); err != nil {
 		return a, err
 	}
 	s, err := creditSettings(app)
 	if err != nil {
 		return a, err
+	}
+	if err := app.DB().NewQuery("SELECT COUNT(*) FROM apps WHERE owner={:o} AND deleting=0").Bind(dbx.Params{"o": owner}).Row(&a.AppsCount); err != nil {
+		return a, err
+	}
+	if a.Balance <= 0 {
+		a.AppLimit = a.UnfundedAppLimit
+	} else {
+		a.AppLimit = a.FundedAppLimit
 	}
 	floor := -s.OverdraftLimit * microcredits
 	a.OverdraftLimit = s.OverdraftLimit
@@ -60,6 +72,59 @@ func balanceOf(app core.App, owner string) (creditAccount, error) {
 		a.Available = max(0, a.Balance-floor)
 	}
 	return a, nil
+}
+
+func pluralApps(n int) string {
+	if n == 1 {
+		return "app"
+	}
+	return "apps"
+}
+
+func minTopUpLabel(app core.App, s dropapi.CreditSettings) string {
+	var minCents int64
+	if polarCfg := servicesOf(app).Polar; polarCfg != nil {
+		for _, p := range polarCfg.Packs() {
+			if p.AmountCents > 0 && (minCents == 0 || p.AmountCents < minCents) {
+				minCents = p.AmountCents
+			}
+		}
+	}
+	if minCents == 0 && s.Pack > 0 && s.EuroMicrosPerCredit > 0 {
+		minCents = (s.Pack * s.EuroMicrosPerCredit) / 10_000
+	}
+	if minCents <= 0 {
+		minCents = 500
+	}
+	return fmt.Sprintf("€%d.%02d", minCents/100, minCents%100)
+}
+
+func allowAppCreation(app core.App, owner string) error {
+	state, err := balanceOf(app, owner)
+	if err != nil {
+		return err
+	}
+	if state.Balance <= 0 {
+		if state.AppsCount >= state.UnfundedAppLimit {
+			if state.FundedAppLimit > state.UnfundedAppLimit {
+				s, err := creditSettings(app)
+				if err != nil {
+					return err
+				}
+				minTopUp := minTopUpLabel(app, s)
+				if state.UnfundedAppLimit == 0 {
+					return Conflict(dropapi.CodeAppLimitReached, fmt.Sprintf("Add credits (from %s) to create apps. Accounts with a positive credit balance can create up to %d %s.", minTopUp, state.FundedAppLimit, pluralApps(state.FundedAppLimit)))
+				}
+				return Conflict(dropapi.CodeAppLimitReached, fmt.Sprintf("You've reached the limit of %d %s without credits. Add credits (from %s) to create up to %d %s, or delete an unused app.", state.UnfundedAppLimit, pluralApps(state.UnfundedAppLimit), minTopUp, state.FundedAppLimit, pluralApps(state.FundedAppLimit)))
+			}
+			return Conflict(dropapi.CodeAppLimitReached, fmt.Sprintf("You've reached your account limit of %d %s. Delete an unused app or contact support to increase your limit.", state.UnfundedAppLimit, pluralApps(state.UnfundedAppLimit)))
+		}
+		return nil
+	}
+	if state.AppsCount >= state.FundedAppLimit {
+		return Conflict(dropapi.CodeAppLimitReached, fmt.Sprintf("You've reached your account limit of %d %s. Delete an unused app or contact support to increase your limit.", state.FundedAppLimit, pluralApps(state.FundedAppLimit)))
+	}
+	return nil
 }
 
 func accountBurnSummary(app core.App, owner string, now int64) (dailyCost, awakeRate, activeRate int64, err error) {
@@ -272,18 +337,64 @@ func creditsGet(c *Ctx, in *dropapi.CreditViewInput) (any, error) {
 	return resp, nil
 }
 
-func creditsConfigure(c *Ctx, s *dropapi.CreditSettings) (any, error) {
+func creditsConfigure(c *Ctx, in *dropapi.CreditConfigureInput) (any, error) {
+	if in.EuroMicrosPerCredit == nil && in.Pack == nil && in.Cap == nil && in.Starting == nil && in.OverdraftLimit == nil && in.MarkupPPM == nil && in.EURPerUSDPPM == nil && in.DefaultUnfundedAppLimit == nil && in.DefaultFundedAppLimit == nil {
+		return nil, Invalid("settings", "Change at least one credit setting.")
+	}
+	before, err := creditSettings(c.App)
+	if err != nil {
+		return nil, err
+	}
+	s := before
+	if in.EuroMicrosPerCredit != nil {
+		s.EuroMicrosPerCredit = *in.EuroMicrosPerCredit
+	}
+	if in.Pack != nil {
+		s.Pack = *in.Pack
+	}
+	if in.Cap != nil {
+		s.Cap = *in.Cap
+	}
+	if in.Starting != nil {
+		s.Starting = *in.Starting
+	}
+	if in.OverdraftLimit != nil {
+		s.OverdraftLimit = *in.OverdraftLimit
+	}
+	if in.MarkupPPM != nil {
+		s.MarkupPPM = *in.MarkupPPM
+	}
+	if in.EURPerUSDPPM != nil {
+		s.EURPerUSDPPM = *in.EURPerUSDPPM
+	}
+	if in.DefaultUnfundedAppLimit != nil {
+		s.DefaultUnfundedAppLimit = *in.DefaultUnfundedAppLimit
+	}
+	if in.DefaultFundedAppLimit != nil {
+		s.DefaultFundedAppLimit = *in.DefaultFundedAppLimit
+	}
 	if s.Pack < 1 || s.Pack > s.Cap || s.Cap > 1_000_000 || s.Starting < 0 || s.Starting > s.Cap || s.OverdraftLimit < 0 || s.OverdraftLimit > 1_000_000 || s.EuroMicrosPerCredit < 1 || s.EuroMicrosPerCredit > 1_000_000 || s.MarkupPPM < 1 || s.MarkupPPM > 10_000_000 || s.EURPerUSDPPM < 1 || s.EURPerUSDPPM > 10_000_000 {
 		return nil, Invalid("settings", "Choose positive credit values, a non-negative overdraft limit, and a pack and initial grant within the cap.")
 	}
-	_, err := c.App.DB().Update("drop_credit_settings", dbx.Params{
-		"pack":                   s.Pack,
-		"cap":                    s.Cap,
-		"starting":               s.Starting,
-		"overdraft_limit":        s.OverdraftLimit,
-		"markup_ppm":             s.MarkupPPM,
-		"eur_per_usd_ppm":        s.EURPerUSDPPM,
-		"euro_micros_per_credit": s.EuroMicrosPerCredit,
+	if s.DefaultUnfundedAppLimit < 0 || s.DefaultUnfundedAppLimit > 10_000 {
+		return nil, Invalid("default_unfunded_app_limit", "Choose a default unfunded app limit between 0 and 10,000.")
+	}
+	if s.DefaultFundedAppLimit < 1 || s.DefaultFundedAppLimit > 10_000 {
+		return nil, Invalid("default_funded_app_limit", "Choose a default funded app limit between 1 and 10,000.")
+	}
+	if s.DefaultUnfundedAppLimit > s.DefaultFundedAppLimit {
+		return nil, Invalid("default_unfunded_app_limit", "The default unfunded app limit cannot exceed the default funded app limit.")
+	}
+	_, err = c.App.DB().Update("drop_credit_settings", dbx.Params{
+		"pack":                       s.Pack,
+		"cap":                        s.Cap,
+		"starting":                   s.Starting,
+		"overdraft_limit":            s.OverdraftLimit,
+		"markup_ppm":                 s.MarkupPPM,
+		"eur_per_usd_ppm":            s.EURPerUSDPPM,
+		"euro_micros_per_credit":     s.EuroMicrosPerCredit,
+		"default_unfunded_app_limit": s.DefaultUnfundedAppLimit,
+		"default_funded_app_limit":   s.DefaultFundedAppLimit,
 	}, dbx.HashExp{"id": 1}).Execute()
 	if err != nil {
 		return nil, err
@@ -332,6 +443,7 @@ func creditsConfigure(c *Ctx, s *dropapi.CreditSettings) (any, error) {
 			return nil, err
 		}
 	}
+	c.Event(Event{Detail: map[string]any{"before": before, "after": s}})
 	return s, nil
 }
 
@@ -432,14 +544,17 @@ func creditsAccounts(c *Ctx, in *dropapi.CreditAccountListInput) (any, error) {
 		return nil, err
 	}
 	type summary struct {
-		ID        string `db:"id" json:"id"`
-		Email     string `db:"email" json:"email"`
-		Balance   int64  `db:"balance" json:"balance"`
-		Blocked   bool   `db:"blocked" json:"blocked,omitempty"`
-		Overdraft bool   `db:"overdraft" json:"overdraft,omitempty"`
-		Disputed  int    `db:"disputed" json:"disputed,omitempty"`
-		Purchases int64  `db:"purchases" json:"purchases"`
-		S3Spend30 int64  `db:"s3_30d" json:"s3_30d,omitempty"`
+		ID               string `db:"id" json:"id"`
+		Email            string `db:"email" json:"email"`
+		Balance          int64  `db:"balance" json:"balance"`
+		Blocked          bool   `db:"blocked" json:"blocked,omitempty"`
+		Overdraft        bool   `db:"overdraft" json:"overdraft,omitempty"`
+		Disputed         int    `db:"disputed" json:"disputed,omitempty"`
+		Purchases        int64  `db:"purchases" json:"purchases"`
+		S3Spend30        int64  `db:"s3_30d" json:"s3_30d,omitempty"`
+		AppsCount        int    `db:"apps_count" json:"apps_count"`
+		UnfundedAppLimit int    `db:"unfunded_app_limit" json:"unfunded_app_limit"`
+		FundedAppLimit   int    `db:"funded_app_limit" json:"funded_app_limit"`
 	}
 	type fleetSummary struct {
 		TotalAccounts     int `db:"total_accounts" json:"total_accounts"`
@@ -516,7 +631,9 @@ func creditsAccounts(c *Ctx, in *dropapi.CreditAccountListInput) (any, error) {
 	 CASE WHEN c.balance<0 THEN 1 ELSE 0 END AS overdraft,
 	 (SELECT COUNT(*) FROM credit_transactions ct WHERE ct.owner=u.id AND ct.disputed=1) AS disputed,
 	 COALESCE((SELECT sum(l.delta) FROM drop_credit_ledger l WHERE l.owner=u.id AND l.kind='purchase'),0) AS purchases,
-	 COALESCE((SELECT -sum(l.delta) FROM drop_credit_ledger l WHERE l.owner=u.id AND l.kind='s3' AND l.delta<0 AND l.created>={:since}),0) AS s3_30d
+	 COALESCE((SELECT -sum(l.delta) FROM drop_credit_ledger l WHERE l.owner=u.id AND l.kind='s3' AND l.delta<0 AND l.created>={:since}),0) AS s3_30d,
+	 (SELECT COUNT(*) FROM apps a WHERE a.owner=u.id AND a.deleting=0) AS apps_count,
+	 c.unfunded_app_limit, c.funded_app_limit
 	 FROM users u JOIN drop_credit_accounts c ON c.owner=u.id
 	 WHERE ` + whereClause + `
 	 ORDER BY `+orderBy+` LIMIT {:l} OFFSET {:o}`).

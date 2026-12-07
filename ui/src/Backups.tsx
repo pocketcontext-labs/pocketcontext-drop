@@ -582,7 +582,6 @@ function ImportBackupDialog({
   const [targetAppId, setTargetAppId] = useState(
     initialAppId || apps[0]?.id || "",
   );
-  const [slugConfirm, setSlugConfirm] = useState("");
   const [product, setProduct] = useState(products[0]?.product || "");
   const [newName, setNewName] = useState("");
   const [multiplier, setMultiplier] = useState(
@@ -627,7 +626,7 @@ function ImportBackupDialog({
         ? {
             backup: backupId,
             target_app: selectedApp.id,
-            same_app: slugConfirm.trim(),
+            same_app: selectedApp.slug,
           }
         : {
             backup: backupId,
@@ -797,12 +796,8 @@ function ImportBackupDialog({
     }
   }
 
-  const canSubmit =
-    !!file &&
-    !busy &&
-    (mode === "existing"
-      ? !!selectedApp && slugConfirm.trim() === selectedApp.slug
-      : !!product && newName.trim().length > 0);
+  const canSubmitNew =
+    !!file && !busy && mode === "new" && !!product && newName.trim().length > 0;
 
   return (
     <dialog
@@ -835,7 +830,7 @@ function ImportBackupDialog({
         className="backup-restore-form"
         onSubmit={(event) => {
           event.preventDefault();
-          void submit();
+          if (mode === "new" && canSubmitNew) void submit();
         }}
       >
         <label>
@@ -884,7 +879,7 @@ function ImportBackupDialog({
                 disabled={busy}
                 onChange={(e) => {
                   setTargetAppId(e.target.value);
-                  setSlugConfirm("");
+                  setError("");
                 }}
               >
                 {apps.map((a) => (
@@ -895,19 +890,15 @@ function ImportBackupDialog({
               </select>
             </label>
             <p>
-              This replaces the current contents of {selectedApp.name} with the
-              uploaded backup.
+              This replaces the current contents of {selectedApp.name} (
+              <code>{selectedApp.slug}</code>) with the uploaded backup.
             </p>
-            <label>
-              Enter the app slug to confirm <code>{selectedApp.slug}</code>
-              <input
-                autoComplete="off"
-                value={slugConfirm}
-                disabled={busy}
-                onChange={(e) => setSlugConfirm(e.target.value)}
-                required
-              />
-            </label>
+            <DeleteSlider
+              disabled={busy || !file}
+              ariaLabel="Slide to replace app with backup"
+              label={busy ? "Importing…" : "Slide to replace app"}
+              onConfirm={() => void submit()}
+            />
           </>
         ) : (
           <>
@@ -968,9 +959,11 @@ function ImportBackupDialog({
           >
             Cancel
           </button>
-          <button type="submit" className="primary" disabled={!canSubmit}>
-            {busy ? "Importing…" : "Upload & import"}
-          </button>
+          {mode === "new" && (
+            <button type="submit" className="primary" disabled={!canSubmitNew}>
+              {busy ? "Importing…" : "Upload & import"}
+            </button>
+          )}
         </div>
       </form>
         </>
@@ -997,7 +990,6 @@ function RestoreDialog({
   const dialog = useRef<HTMLDialogElement>(null);
   const [target, setTarget] = useState("new");
   const [name, setName] = useState(backup.name + " restored");
-  const [slug, setSlug] = useState("");
   const minMultiplier =
     products.find((p) => p.product === (backup.product || source?.product))
       ?.minimum_multiplier || 2;
@@ -1014,15 +1006,18 @@ function RestoreDialog({
   }, []);
   const same = target === "same";
   async function restore() {
+    if (busy) return;
+    if (same && !source) return;
     setBusy(true);
     setError("");
-    const input = same
-      ? { backup: backup.id, same_app: slug }
-      : {
-          backup: backup.id,
-          new_name: name.trim(),
-          ...(developer ? { multiplier } : {}),
-        };
+    const input =
+      same && source
+        ? { backup: backup.id, same_app: source.slug }
+        : {
+            backup: backup.id,
+            new_name: name.trim(),
+            ...(developer ? { multiplier } : {}),
+          };
     const serialized = JSON.stringify(input);
     if (attempt.current.input !== serialized)
       attempt.current = { input: serialized, key: crypto.randomUUID() };
@@ -1077,7 +1072,7 @@ function RestoreDialog({
         className="backup-restore-form"
         onSubmit={(event) => {
           event.preventDefault();
-          void restore();
+          if (!same) void restore();
         }}
       >
         <label>
@@ -1094,19 +1089,15 @@ function RestoreDialog({
         {same && source ? (
           <>
             <p>
-              This replaces the current contents of {source.name} with this
-              backup.
+              This replaces the current contents of {source.name} (
+              <code>{source.slug}</code>) with this backup.
             </p>
-            <label>
-              Enter the app slug to confirm <code>{source.slug}</code>
-              <input
-                autoComplete="off"
-                value={slug}
-                onChange={(e) => setSlug(e.target.value)}
-                required
-                disabled={busy}
-              />
-            </label>
+            <DeleteSlider
+              disabled={busy}
+              ariaLabel="Slide to replace original app"
+              label={busy ? "Restoring…" : "Slide to replace original app"}
+              onConfirm={() => void restore()}
+            />
           </>
         ) : (
           <>
@@ -1138,13 +1129,15 @@ function RestoreDialog({
           >
             Cancel
           </button>
-          <button
-            type="submit"
-            className="primary"
-            disabled={busy || (same ? slug !== source?.slug : !name.trim())}
-          >
-            {same ? "Replace original app" : "Restore into new app"}
-          </button>
+          {!same && (
+            <button
+              type="submit"
+              className="primary"
+              disabled={busy || !name.trim()}
+            >
+              Restore into new app
+            </button>
+          )}
         </div>
       </form>
         </>

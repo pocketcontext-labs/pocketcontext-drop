@@ -131,6 +131,14 @@ func registerWaitlist(e *core.ServeEvent) {
 	}
 }
 
+// waitlistEnabled reports whether Drop requires an invitation for new accounts
+// (default true). When disabled, anyone with a valid email can sign in directly.
+func waitlistEnabled(app core.App) (bool, error) {
+	var enabled bool
+	err := app.DB().NewQuery("SELECT enabled FROM drop_waitlist_settings WHERE id=1").Row(&enabled)
+	return enabled, err
+}
+
 // Eligible sign-ins receive Core's ordinary OTP. Both public request routes
 // keep their normal response even when they have no mail to send.
 func waitlistSignInAddress(app core.App, email string) (bool, error) {
@@ -139,7 +147,11 @@ func waitlistSignInAddress(app core.App, email string) (bool, error) {
 		return account, err
 	}
 	invite, err := openInvite(app, email)
-	return invite != nil, err
+	if err != nil || invite != nil {
+		return invite != nil, err
+	}
+	enabled, err := waitlistEnabled(app)
+	return !enabled, err
 }
 
 // loginAccess performs the same reads for each valid address. It exposes only
@@ -160,11 +172,15 @@ func loginAccess(app core.App, email string) (map[string]bool, error) {
 	if err != nil {
 		return nil, err
 	}
+	waitlistOn, err := waitlistEnabled(app)
+	if err != nil {
+		return nil, err
+	}
 	enabled, err := legalEnrollmentEnabled(app)
 	if err != nil {
 		return nil, err
 	}
-	admitted := account.Exists || invite != nil
+	admitted := account.Exists || invite != nil || !waitlistOn
 	return map[string]bool{"admitted": admitted, "needs_consent": account.Pending || (admitted && enabled && !account.Activated && !adminAddress(app, email))}, nil
 }
 

@@ -100,16 +100,26 @@ func openInvite(app core.App, email string) (*core.Record, error) {
 }
 
 // AllowSignIn decides whether a hosted sign-in for an address without an
-// account creates one: only an address with an open, unexpired invite. Core
-// passes the canonical address (trimmed, lower-cased ASCII), asks for every
-// address that passes its limits (existing accounts too, ignoring the answer)
-// and answers every request the same way, so a refusal shows nothing.
+// account creates one: when the waitlist is enabled (default), only an address
+// with an open, unexpired invite; when disabled, any valid non-reserved email
+// address may sign in directly. Core passes the canonical address (trimmed,
+// lower-cased ASCII), asks for every address that passes its limits (existing
+// accounts too, ignoring the answer) and answers every request the same way,
+// so a refusal shows nothing.
 func AllowSignIn(app core.App, email string) (bool, error) {
-	invite, err := openInvite(app, lowerASCII(email))
+	addr, err := canonicalEmail(email)
+	if err != nil {
+		return false, nil
+	}
+	invite, err := openInvite(app, addr)
+	if err != nil || invite != nil {
+		return invite != nil, err
+	}
+	enabled, err := waitlistEnabled(app)
 	if err != nil {
 		return false, err
 	}
-	return invite != nil, nil
+	return !enabled, nil
 }
 
 // bindAccounts sets the role, quota and inviter of every new account and
@@ -124,21 +134,37 @@ func bindAccounts(app core.App) {
 			e.Record.Set("role", string(dropapi.RoleAdmin))
 			e.Record.Set("app_quota", 0)
 		} else {
-			// Defence in depth: AllowSignIn already required the invite.
+			// Defence in depth: AllowSignIn already checked invite or open sign-in.
 			found, err := openInvite(e.App, email)
 			if err != nil {
 				return err
 			}
-			if found == nil {
-				return errors.New("an account needs an open invite")
+			if found != nil {
+				invite = found
+				if err := markBetaEnrollment(e.App, e.Record); err != nil {
+					return err
+				}
+				e.Record.Set("role", invite.GetString("role"))
+				e.Record.Set("app_quota", 0)
+				e.Record.Set("invited_by", invite.GetString("invited_by"))
+			} else {
+				enabled, err := waitlistEnabled(e.App)
+				if err != nil {
+					return err
+				}
+				if enabled {
+					return errors.New("an account needs an open invite")
+				}
+				if _, err := canonicalEmail(email); err != nil {
+					return err
+				}
+				if err := markBetaEnrollment(e.App, e.Record); err != nil {
+					return err
+				}
+				e.Record.Set("role", string(dropapi.RoleUser))
+				e.Record.Set("app_quota", 0)
+				e.Record.Set("invited_by", "")
 			}
-			invite = found
-			if err := markBetaEnrollment(e.App, e.Record); err != nil {
-				return err
-			}
-			e.Record.Set("role", invite.GetString("role"))
-			e.Record.Set("app_quota", 0)
-			e.Record.Set("invited_by", invite.GetString("invited_by"))
 		}
 		e.Record.Set("suspended", false)
 		e.Record.SetEmailVisibility(true)

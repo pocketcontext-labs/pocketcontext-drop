@@ -42,6 +42,13 @@ func registerLegalHeaders(e *core.ServeEvent) {
 				h.Set("X-Drop-Privacy-URL", legal.PrivacyURL)
 				h.Set("X-Drop-Terms-Version", legal.TermsVersion)
 			}
+			if enabled, err := waitlistEnabled(re.App); err == nil {
+				if enabled {
+					h.Set("X-Drop-Waitlist-Enabled", "true")
+				} else {
+					h.Set("X-Drop-Waitlist-Enabled", "false")
+				}
+			}
 		}
 		return re.Next()
 	})

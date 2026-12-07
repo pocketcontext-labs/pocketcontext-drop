@@ -78,3 +78,67 @@ func TestGatewayConfiguration(t *testing.T) {
 		}
 	}
 }
+
+func TestUnknownHostNotFoundPage(t *testing.T) {
+	const domain = "apps.example.test"
+	const control = "https://drop.example.test"
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+		w.Header().Set("Cache-Control", "no-store")
+		w.WriteHeader(http.StatusNotFound)
+		if r.Host == "real-app."+domain {
+			_, _ = io.WriteString(w, "custom app 404 body\n")
+			return
+		}
+		_, _ = io.WriteString(w, runnerNotFoundBody)
+	}))
+	defer upstream.Close()
+	addr, _ := url.Parse(upstream.URL)
+	g, err := New(addr.Host, domain, control)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Browser navigation to an unassigned hostname gets the interactive Drop HTML 404 page.
+	req := httptest.NewRequest(http.MethodGet, "https://missing."+domain+"/", nil)
+	req.Header.Set("Accept", "text/html,application/xhtml+xml")
+	w := httptest.NewRecorder()
+	g.ServeHTTP(w, req)
+	if w.Code != http.StatusNotFound {
+		t.Fatalf("status = %d, want 404", w.Code)
+	}
+	if ct := w.Header().Get("Content-Type"); !strings.HasPrefix(ct, "text/html") {
+		t.Fatalf("content-type = %q, want text/html", ct)
+	}
+	body := w.Body.String()
+	if !strings.Contains(body, "PocketContext Drop") || !strings.Contains(body, control) || !strings.Contains(body, "missing."+domain) {
+		t.Fatalf("expected branded 404 page with control link and hostname, got: %s", body[:min(len(body), 300)])
+	}
+
+	// Non-HTML clients (e.g. curl/API) keep the plain-text 404.
+	apiReq := httptest.NewRequest(http.MethodGet, "https://missing."+domain+"/", nil)
+	apiReq.Header.Set("Accept", "*/*")
+	apiW := httptest.NewRecorder()
+	g.ServeHTTP(apiW, apiReq)
+	if apiW.Code != http.StatusNotFound || apiW.Body.String() != runnerNotFoundBody {
+		t.Fatalf("plain-text client got %d %q, want 404 %q", apiW.Code, apiW.Body.String(), runnerNotFoundBody)
+	}
+
+	// A real app's own plain-text 404 is never overwritten.
+	appReq := httptest.NewRequest(http.MethodGet, "https://real-app."+domain+"/nope", nil)
+	appReq.Header.Set("Accept", "text/html")
+	appW := httptest.NewRecorder()
+	g.ServeHTTP(appW, appReq)
+	if appW.Code != http.StatusNotFound || appW.Body.String() != "custom app 404 body\n" {
+		t.Fatalf("real app 404 altered: %d %q", appW.Code, appW.Body.String())
+	}
+
+	// Nested or non-matching hosts under the gateway also serve the HTML 404 page for browsers.
+	nestedReq := httptest.NewRequest(http.MethodGet, "https://a.b."+domain+"/", nil)
+	nestedReq.Header.Set("Accept", "text/html")
+	nestedW := httptest.NewRecorder()
+	g.ServeHTTP(nestedW, nestedReq)
+	if nestedW.Code != http.StatusNotFound || !strings.HasPrefix(nestedW.Header().Get("Content-Type"), "text/html") {
+		t.Fatalf("nested host browser 404 got %d %q", nestedW.Code, nestedW.Header().Get("Content-Type"))
+	}
+}

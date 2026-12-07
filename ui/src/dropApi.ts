@@ -50,6 +50,8 @@ export const OPS = [
   "event.list",
   "user.list",
   "user.set",
+  "waitlist.settings",
+  "waitlist.configure",
   "waitlist.list",
   "waitlist.invite",
   "waitlist.resend",
@@ -100,6 +102,10 @@ export interface MeCredits {
   awake_rate: number;
   active_rate: number;
   blocked?: boolean;
+  apps_count?: number;
+  app_limit?: number;
+  unfunded_app_limit?: number;
+  funded_app_limit?: number;
 }
 export interface Me {
   app_domain?: string;
@@ -120,6 +126,8 @@ export interface User {
   signed_in: boolean;
   invited_by: string;
   created: string;
+  unfunded_app_limit?: number;
+  funded_app_limit?: number;
 }
 export type InviteState = "open" | "used" | "revoked" | "expired";
 export interface Invite {
@@ -438,7 +446,12 @@ async function me(): Promise<Me> {
 }
 async function setUser(
   user: string,
-  change: { role?: Role; suspended?: boolean },
+  change: {
+    role?: Role;
+    suspended?: boolean;
+    unfunded_app_limit?: number;
+    funded_app_limit?: number;
+  },
 ): Promise<User> {
   return (await op<{ user: User }>("user.set", { user, ...change })).user;
 }
@@ -702,6 +715,9 @@ export interface WaitlistEntry {
 }
 
 export const dropApi = {
+  getWaitlistSettings: () => op<{ enabled: boolean }>("waitlist.settings"),
+  setWaitlistEnabled: (enabled: boolean) =>
+    op<{ enabled: boolean }>("waitlist.configure", { enabled }),
   changeWaitlist: (action: "invite" | "resend" | "revoke", id: string, role?: Role) =>
     op<{ok: boolean}>(`waitlist.${action}`, { id, role }),
   me,

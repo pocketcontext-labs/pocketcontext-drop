@@ -23,6 +23,9 @@ interface Account {
   disputed?: number;
   purchases: number;
   s3_30d?: number;
+  apps_count?: number;
+  unfunded_app_limit?: number;
+  funded_app_limit?: number;
 }
 interface FleetSummary {
   total_accounts: number;
@@ -38,6 +41,8 @@ interface AdminCreditSettings {
   euro_micros_per_credit: number;
   markup_ppm: number;
   eur_per_usd_ppm: number;
+  default_unfunded_app_limit?: number;
+  default_funded_app_limit?: number;
 }
 interface AccountsPage {
   accounts: Account[];
@@ -89,6 +94,10 @@ interface Ledger {
     next_expiry_microcredits?: number;
     blocked?: boolean;
     paid?: boolean;
+    apps_count?: number;
+    app_limit?: number;
+    unfunded_app_limit?: number;
+    funded_app_limit?: number;
   };
   settings: { pack: number; euro_micros_per_credit: number; overdraft_limit?: number };
   billing?: { provider: string; environment: string; packs: BillingPack[] };
@@ -175,6 +184,16 @@ export default function Credits({ admin, onPurchase, legal }: { admin: boolean; 
   const [overdraftBusy, setOverdraftBusy] = useState(false);
   const [overdraftNotice, setOverdraftNotice] = useState("");
   const overdraftLoaded = useRef(false);
+  const [defaultUnfundedInput, setDefaultUnfundedInput] = useState("");
+  const [defaultFundedInput, setDefaultFundedInput] = useState("");
+  const [defaultsBusy, setDefaultsBusy] = useState(false);
+  const [defaultsNotice, setDefaultsNotice] = useState("");
+  const defaultsLoaded = useRef(false);
+  const [accountUnfundedInput, setAccountUnfundedInput] = useState("");
+  const [accountFundedInput, setAccountFundedInput] = useState("");
+  const [accountLimitsBusy, setAccountLimitsBusy] = useState(false);
+  const [accountLimitsNotice, setAccountLimitsNotice] = useState("");
+  const accountLimitsLoadedFor = useRef("");
   const [data, setData] = useState<Ledger | null>(null);
   const [cursors, setCursors] = useState<number[]>([0]);
   const [ordersOffset, setOrdersOffset] = useState(0);
@@ -228,6 +247,16 @@ export default function Credits({ admin, onPurchase, legal }: { admin: boolean; 
               overdraftLoaded.current = true;
               setOverdraftInput(String(result.settings.overdraft_limit));
             }
+            if (
+              result.settings &&
+              !defaultsLoaded.current &&
+              result.settings.default_unfunded_app_limit !== undefined &&
+              result.settings.default_funded_app_limit !== undefined
+            ) {
+              defaultsLoaded.current = true;
+              setDefaultUnfundedInput(String(result.settings.default_unfunded_app_limit));
+              setDefaultFundedInput(String(result.settings.default_funded_app_limit));
+            }
             setSelected(prev => {
               if (!prev) return null;
               const match = result.accounts.find(a => a.id === prev.id);
@@ -250,7 +279,23 @@ export default function Credits({ admin, onPurchase, legal }: { admin: boolean; 
     async function load() {
       const ordersReq = ordersOffset > 0 ? { orders_limit: ordersPageSize, orders_offset: ordersOffset } : {};
       const result = await op<Ledger>("billing.get", { account, before, limit: pageSize, search: historyQuery, kind, ...ordersReq });
-      if (active) { setData(result); setHistoryLoading(false); setError(""); }
+      if (active) {
+        setData(result);
+        setHistoryLoading(false);
+        setError("");
+        if (
+          admin &&
+          result.account &&
+          accountLimitsLoadedFor.current !== result.account &&
+          result.state.unfunded_app_limit !== undefined &&
+          result.state.funded_app_limit !== undefined
+        ) {
+          accountLimitsLoadedFor.current = result.account;
+          setAccountUnfundedInput(String(result.state.unfunded_app_limit));
+          setAccountFundedInput(String(result.state.funded_app_limit));
+          setAccountLimitsNotice("");
+        }
+      }
     }
     const loadTimer = window.setTimeout(() => void load().catch(e => { if (active) { setHistoryLoading(false); setError(message(e)); } }), 150);
     const timer = window.setInterval(() => { if (!document.hidden) refresh(); }, 30_000);
@@ -345,6 +390,8 @@ export default function Credits({ admin, onPurchase, legal }: { admin: boolean; 
 
   function inspectAccount(a: Account) {
     setData(null);
+    accountLimitsLoadedFor.current = "";
+    setAccountLimitsNotice("");
     setCursors([0]);
     setOrdersOffset(0);
     setHistoryQuery("");
@@ -390,6 +437,87 @@ export default function Credits({ admin, onPurchase, legal }: { admin: boolean; 
       setError(message(err));
     } finally {
       setOverdraftBusy(false);
+    }
+  }
+
+  async function saveDefaultAppLimits(e: React.FormEvent) {
+    e.preventDefault();
+    if (!adminSettings || defaultsBusy) return;
+    const unfundedRaw = defaultUnfundedInput.trim();
+    const fundedRaw = defaultFundedInput.trim();
+    if (!/^\d+$/.test(unfundedRaw) || !/^\d+$/.test(fundedRaw)) {
+      setError("Enter whole numbers for default app limits.");
+      return;
+    }
+    const nextUnfunded = Number(unfundedRaw);
+    const nextFunded = Number(fundedRaw);
+    if (nextUnfunded < 0 || nextUnfunded > 10_000 || nextFunded < 1 || nextFunded > 10_000) {
+      setError("Choose limits between 0–10,000 (without credits) and 1–10,000 (with credits).");
+      return;
+    }
+    if (nextUnfunded > nextFunded) {
+      setError("The default limit without credits cannot exceed the default limit with credits.");
+      return;
+    }
+    setDefaultsBusy(true);
+    setError("");
+    setDefaultsNotice("");
+    try {
+      const updated = await op<AdminCreditSettings>("billing.configure", {
+        default_unfunded_app_limit: nextUnfunded,
+        default_funded_app_limit: nextFunded,
+      });
+      setDefaultUnfundedInput(String(updated.default_unfunded_app_limit ?? nextUnfunded));
+      setDefaultFundedInput(String(updated.default_funded_app_limit ?? nextFunded));
+      setDefaultsNotice(
+        `Saved: new accounts will start with up to ${updated.default_unfunded_app_limit ?? nextUnfunded} apps without credits and up to ${updated.default_funded_app_limit ?? nextFunded} apps with credits.`,
+      );
+      refresh();
+    } catch (err) {
+      setError(message(err));
+    } finally {
+      setDefaultsBusy(false);
+    }
+  }
+
+  async function saveAccountAppLimits(e: React.FormEvent) {
+    e.preventDefault();
+    if (!data || accountLimitsBusy) return;
+    const unfundedRaw = accountUnfundedInput.trim();
+    const fundedRaw = accountFundedInput.trim();
+    if (!/^\d+$/.test(unfundedRaw) || !/^\d+$/.test(fundedRaw)) {
+      setError("Enter whole numbers for personal app limits.");
+      return;
+    }
+    const nextUnfunded = Number(unfundedRaw);
+    const nextFunded = Number(fundedRaw);
+    if (nextUnfunded < 0 || nextUnfunded > 10_000 || nextFunded < 1 || nextFunded > 10_000) {
+      setError("Choose limits between 0–10,000 (without credits) and 1–10,000 (with credits).");
+      return;
+    }
+    if (nextUnfunded > nextFunded) {
+      setError("The limit without credits cannot exceed the limit with credits.");
+      return;
+    }
+    setAccountLimitsBusy(true);
+    setError("");
+    setAccountLimitsNotice("");
+    try {
+      await op("user.set", {
+        user: data.account,
+        unfunded_app_limit: nextUnfunded,
+        funded_app_limit: nextFunded,
+      });
+      setAccountUnfundedInput(String(nextUnfunded));
+      setAccountFundedInput(String(nextFunded));
+      setAccountLimitsNotice(
+        `Saved personal app limits: up to ${nextUnfunded} without credits, up to ${nextFunded} with credits.`,
+      );
+      refresh();
+    } catch (err) {
+      setError(message(err));
+    } finally {
+      setAccountLimitsBusy(false);
     }
   }
 
@@ -464,44 +592,105 @@ export default function Credits({ admin, onPurchase, legal }: { admin: boolean; 
           </button>
         </div>
       )}
-      {adminSettings && (() => {
-        const parsed = /^\d+$/.test(overdraftInput.trim()) ? Number(overdraftInput.trim()) : NaN;
-        const valid = Number.isInteger(parsed) && parsed >= 0 && parsed <= 1_000_000;
-        const unchanged = valid && parsed === adminSettings.overdraft_limit;
-        const currentEuro = formatEuro(adminSettings.overdraft_limit * 1_000_000, adminSettings.euro_micros_per_credit);
-        const previewEuro = valid ? formatEuro(parsed * 1_000_000, adminSettings.euro_micros_per_credit) : "";
-        return (
-          <form className="overdraft-config" onSubmit={e => void saveOverdraftAllowance(e)}>
-            <div className="overdraft-config-copy">
-              <strong>Negative credit allowance</strong>
-              <span className="quiet">
-                Applies to all new and existing customer accounts (currently −{adminSettings.overdraft_limit.toLocaleString()} credits / −{currentEuro}).
-              </span>
-            </div>
-            <div className="overdraft-config-controls">
-              <label>
-                Overdraft limit (credits)
-                <input
-                  type="number"
-                  min={0}
-                  max={1000000}
-                  step={1}
-                  value={overdraftInput}
-                  disabled={overdraftBusy}
-                  onChange={e => { setOverdraftInput(e.target.value); setOverdraftNotice(""); }}
-                />
-              </label>
-              <span className="overdraft-preview" aria-live="polite">
-                {valid ? `−${previewEuro}` : "Invalid value"}
-              </span>
-              <button className="primary" type="submit" disabled={overdraftBusy || !valid || unchanged}>
-                {overdraftBusy ? "Saving…" : "Save allowance"}
-              </button>
-            </div>
-            {overdraftNotice && <p className="quiet overdraft-notice" role="status">{overdraftNotice}</p>}
-          </form>
-        );
-      })()}
+      {adminSettings && (
+        <div className="credit-admin-grid">
+          {(() => {
+            const parsed = /^\d+$/.test(overdraftInput.trim()) ? Number(overdraftInput.trim()) : NaN;
+            const valid = Number.isInteger(parsed) && parsed >= 0 && parsed <= 1_000_000;
+            const unchanged = valid && parsed === adminSettings.overdraft_limit;
+            const currentEuro = formatEuro(adminSettings.overdraft_limit * 1_000_000, adminSettings.euro_micros_per_credit);
+            const previewEuro = valid ? formatEuro(parsed * 1_000_000, adminSettings.euro_micros_per_credit) : "";
+            return (
+              <form className="overdraft-config" onSubmit={e => void saveOverdraftAllowance(e)}>
+                <div className="overdraft-config-copy">
+                  <strong>Negative credit allowance</strong>
+                  <span className="quiet">
+                    Applies to all new and existing customer accounts (currently −{adminSettings.overdraft_limit.toLocaleString()} credits / −{currentEuro}).
+                  </span>
+                </div>
+                <div className="overdraft-config-controls">
+                  <label>
+                    Overdraft limit (credits)
+                    <input
+                      type="number"
+                      min={0}
+                      max={1000000}
+                      step={1}
+                      value={overdraftInput}
+                      disabled={overdraftBusy}
+                      onChange={e => { setOverdraftInput(e.target.value); setOverdraftNotice(""); }}
+                    />
+                  </label>
+                  <span className="overdraft-preview" aria-live="polite">
+                    {valid ? `−${previewEuro}` : "Invalid value"}
+                  </span>
+                  <button className="primary" type="submit" disabled={overdraftBusy || !valid || unchanged}>
+                    {overdraftBusy ? "Saving…" : "Save allowance"}
+                  </button>
+                </div>
+                {overdraftNotice && <p className="quiet overdraft-notice" role="status">{overdraftNotice}</p>}
+              </form>
+            );
+          })()}
+          {adminSettings.default_unfunded_app_limit !== undefined &&
+            adminSettings.default_funded_app_limit !== undefined && (() => {
+              const parsedUnfunded = /^\d+$/.test(defaultUnfundedInput.trim()) ? Number(defaultUnfundedInput.trim()) : NaN;
+              const parsedFunded = /^\d+$/.test(defaultFundedInput.trim()) ? Number(defaultFundedInput.trim()) : NaN;
+              const valid =
+                Number.isInteger(parsedUnfunded) &&
+                Number.isInteger(parsedFunded) &&
+                parsedUnfunded >= 0 &&
+                parsedUnfunded <= 10_000 &&
+                parsedFunded >= 1 &&
+                parsedFunded <= 10_000 &&
+                parsedUnfunded <= parsedFunded;
+              const unchanged =
+                valid &&
+                parsedUnfunded === adminSettings.default_unfunded_app_limit &&
+                parsedFunded === adminSettings.default_funded_app_limit;
+              return (
+                <form className="overdraft-config" onSubmit={e => void saveDefaultAppLimits(e)}>
+                  <div className="overdraft-config-copy">
+                    <strong>Default app limits for new accounts</strong>
+                    <span className="quiet">
+                      Seeded on newly created accounts ({adminSettings.default_unfunded_app_limit} without credits, {adminSettings.default_funded_app_limit} with credits). Existing accounts keep their personal limits.
+                    </span>
+                  </div>
+                  <div className="overdraft-config-controls">
+                    <label>
+                      Default max apps (no credits)
+                      <input
+                        type="number"
+                        min={0}
+                        max={10000}
+                        step={1}
+                        value={defaultUnfundedInput}
+                        disabled={defaultsBusy}
+                        onChange={e => { setDefaultUnfundedInput(e.target.value); setDefaultsNotice(""); }}
+                      />
+                    </label>
+                    <label>
+                      Default max apps (with credits)
+                      <input
+                        type="number"
+                        min={1}
+                        max={10000}
+                        step={1}
+                        value={defaultFundedInput}
+                        disabled={defaultsBusy}
+                        onChange={e => { setDefaultFundedInput(e.target.value); setDefaultsNotice(""); }}
+                      />
+                    </label>
+                    <button className="primary" type="submit" disabled={defaultsBusy || !valid || unchanged}>
+                      {defaultsBusy ? "Saving…" : "Save defaults"}
+                    </button>
+                  </div>
+                  {defaultsNotice && <p className="quiet overdraft-notice" role="status">{defaultsNotice}</p>}
+                </form>
+              );
+            })()}
+        </div>
+      )}
       <div className="directory-filters">
         <label>
           Find an account
@@ -648,6 +837,17 @@ export default function Credits({ admin, onPurchase, legal }: { admin: boolean; 
             <dd title={`${formatCreditsExact(runway.availableMicrocredits)} credits`}>
               <strong>{formatCredits(runway.availableMicrocredits)} credits</strong> ({euro(runway.availableMicrocredits)})
             </dd>
+            {data.state.app_limit !== undefined && data.state.apps_count !== undefined && (
+              <>
+                <dt>App limit</dt>
+                <dd>
+                  <strong>{data.state.apps_count} of {data.state.app_limit}</strong>
+                  {data.state.balance <= 0 &&
+                    (data.state.funded_app_limit ?? 0) > (data.state.unfunded_app_limit ?? 0) &&
+                    ` (up to ${data.state.funded_app_limit} with credits)`}
+                </dd>
+              </>
+            )}
           </dl>
           {!admin && data.state.balance <= 0 && !data.state.blocked && overdraftLimit > 0 && (
             <span className="quiet">
@@ -688,9 +888,87 @@ export default function Credits({ admin, onPurchase, legal }: { admin: boolean; 
       )}
 
       {admin ? (
-        <div className="credit-buy-bar">
-          <label className="credit-adjustment">Adjustment in credits <input type="number" step="0.000001" value={delta} onChange={e => setDelta(e.target.value)} /></label>
-          <button className="primary" disabled={busy || !Number(delta)} onClick={() => void submit()}>Apply adjustment</button>
+        <div className="credit-admin-grid">
+          <form className="overdraft-config" onSubmit={e => { e.preventDefault(); void submit(); }}>
+            <div className="overdraft-config-copy">
+              <strong>Credit adjustment</strong>
+              <span className="quiet">
+                Add or subtract credits from this account’s balance.
+              </span>
+            </div>
+            <div className="overdraft-config-controls">
+              <label className="credit-adjustment">
+                Adjustment in credits
+                <input
+                  type="number"
+                  step="0.000001"
+                  placeholder="e.g. 500 or -10"
+                  value={delta}
+                  disabled={busy}
+                  onChange={e => setDelta(e.target.value)}
+                />
+              </label>
+              <button className="primary" type="submit" disabled={busy || !Number(delta)}>
+                Apply adjustment
+              </button>
+            </div>
+          </form>
+          {data.state.unfunded_app_limit !== undefined && data.state.funded_app_limit !== undefined && (() => {
+            const parsedUnfunded = /^\d+$/.test(accountUnfundedInput.trim()) ? Number(accountUnfundedInput.trim()) : NaN;
+            const parsedFunded = /^\d+$/.test(accountFundedInput.trim()) ? Number(accountFundedInput.trim()) : NaN;
+            const valid =
+              Number.isInteger(parsedUnfunded) &&
+              Number.isInteger(parsedFunded) &&
+              parsedUnfunded >= 0 &&
+              parsedUnfunded <= 10_000 &&
+              parsedFunded >= 1 &&
+              parsedFunded <= 10_000 &&
+              parsedUnfunded <= parsedFunded;
+            const unchanged =
+              valid &&
+              parsedUnfunded === data.state.unfunded_app_limit &&
+              parsedFunded === data.state.funded_app_limit;
+            return (
+              <form className="overdraft-config" onSubmit={e => void saveAccountAppLimits(e)}>
+                <div className="overdraft-config-copy">
+                  <strong>Personal app limits</strong>
+                  <span className="quiet">
+                    Using {data.state.apps_count ?? 0} of {data.state.app_limit ?? data.state.unfunded_app_limit} allowed apps. Existing apps stay running if balance drops below €0.
+                  </span>
+                </div>
+                <div className="overdraft-config-controls">
+                  <label>
+                    Max apps without credits
+                    <input
+                      type="number"
+                      min={0}
+                      max={10000}
+                      step={1}
+                      value={accountUnfundedInput}
+                      disabled={accountLimitsBusy}
+                      onChange={e => { setAccountUnfundedInput(e.target.value); setAccountLimitsNotice(""); }}
+                    />
+                  </label>
+                  <label>
+                    Max apps with credits
+                    <input
+                      type="number"
+                      min={1}
+                      max={10000}
+                      step={1}
+                      value={accountFundedInput}
+                      disabled={accountLimitsBusy}
+                      onChange={e => { setAccountFundedInput(e.target.value); setAccountLimitsNotice(""); }}
+                    />
+                  </label>
+                  <button className="primary" type="submit" disabled={accountLimitsBusy || !valid || unchanged}>
+                    {accountLimitsBusy ? "Saving…" : "Save limits"}
+                  </button>
+                </div>
+                {accountLimitsNotice && <p className="quiet overdraft-notice" role="status">{accountLimitsNotice}</p>}
+              </form>
+            );
+          })()}
         </div>
       ) : data.billing?.provider === "polar" && data.billing.packs.length > 0 ? (
         <div className="credit-buy-section">
@@ -753,6 +1031,11 @@ export default function Credits({ admin, onPurchase, legal }: { admin: boolean; 
                   <strong>When −{euro(overdraftLimit * 1_000_000)} is reached:</strong> Running apps are paused and new deploys or backups are blocked until you top up strictly above {euro(0)}. Your app data, volumes, and backups stay saved while paused (daily storage continues to accrue).
                 </li>
               </>
+            )}
+            {data.state.unfunded_app_limit !== undefined && data.state.funded_app_limit !== undefined && (
+              <li>
+                <strong>App creation limits:</strong> You can create up to {data.state.unfunded_app_limit} {data.state.unfunded_app_limit === 1 ? "app" : "apps"} without credits and up to {data.state.funded_app_limit} {data.state.funded_app_limit === 1 ? "app" : "apps"} with a positive credit balance. Existing apps stay running if your balance later dips below {euro(0)}.
+              </li>
             )}
           </ul>
         </div>

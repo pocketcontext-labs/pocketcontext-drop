@@ -12,7 +12,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { api } from "./api";
 import { appOpenURL, appURL } from "./AppAddress";
 import CopyButton from "./CopyButton";
-import { op, dropApi, type App } from "./dropApi";
+import { op, dropApi, type App, type MeCredits } from "./dropApi";
 import { message } from "./errors";
 import { appHash, viewHashes } from "./routes";
 
@@ -149,7 +149,13 @@ function AppRow({ app, developer }: { app: App; developer: boolean }) {
   );
 }
 
-export default function Apps({ developer = false }: { developer?: boolean }) {
+export default function Apps({
+  developer = false,
+  credits,
+}: {
+  developer?: boolean;
+  credits?: MeCredits;
+}) {
   const [apps, setApps] = useState<App[] | null>(null);
   const [error, setError] = useState("");
   const [commitURL, setCommitURL] = useState("");
@@ -185,12 +191,50 @@ export default function Apps({ developer = false }: { developer?: boolean }) {
       stop?.();
     };
   }, [load]);
+  const appsCount = apps !== null ? apps.length : (credits?.apps_count ?? 0);
+  const appLimit = credits?.app_limit;
+  const atAppLimit = appLimit !== undefined && appsCount >= appLimit;
+  const canUnlockMoreWithCredits =
+    atAppLimit &&
+    credits !== undefined &&
+    credits.balance <= 0 &&
+    (credits.funded_app_limit ?? 0) > (credits.unfunded_app_limit ?? 0);
   return (
     <section className="app-dashboard" aria-labelledby="apps-title">
       <div className="dashboard-heading">
         <h2 id="apps-title">Your apps</h2>
         <CreateAppAction developer={developer} />
       </div>
+      {atAppLimit && (
+        <div className="panel credit-banner credit-banner-warn" role="status">
+          <div className="credit-banner-body">
+            {canUnlockMoreWithCredits ? (
+              <>
+                <strong>
+                  App limit reached ({appsCount} of {appLimit} without credits)
+                </strong>
+                <span>
+                  {" "}Add credits (from €5.00) to create up to {credits.funded_app_limit} apps, or delete an unused app.
+                </span>
+              </>
+            ) : (
+              <>
+                <strong>
+                  App limit reached ({appsCount} of {appLimit})
+                </strong>
+                <span>
+                  {" "}Delete an unused app or contact support to request a higher limit.
+                </span>
+              </>
+            )}
+          </div>
+          {canUnlockMoreWithCredits && (
+            <a className="credit-banner-action" href={viewHashes.credits}>
+              Add credits
+            </a>
+          )}
+        </div>
+      )}
       {developer && (
         <form
           onSubmit={async (e) => {

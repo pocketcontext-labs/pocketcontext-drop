@@ -11,18 +11,20 @@ import (
 func init() { register("user.directory", userDirectory) }
 
 type directoryRow struct {
-	Developer bool   `db:"developer" json:"developer"`
-	Owner     bool   `db:"owner" json:"owner"`
-	Email     string `db:"email" json:"email"`
-	Account   string `db:"account" json:"account"`
-	Entry     string `db:"entry" json:"entry"`
-	Invite    string `db:"invite" json:"invite"`
-	Status    string `db:"status" json:"status"`
-	Role      string `db:"role" json:"role"`
-	Spaces    int    `db:"spaces" json:"apps"`
-	Credits   int64  `db:"credits" json:"microcredits"`
-	Joined    string `db:"joined" json:"joined"`
-	Total     int    `db:"total" json:"-"`
+	Developer        bool   `db:"developer" json:"developer"`
+	Owner            bool   `db:"owner" json:"owner"`
+	Email            string `db:"email" json:"email"`
+	Account          string `db:"account" json:"account"`
+	Entry            string `db:"entry" json:"entry"`
+	Invite           string `db:"invite" json:"invite"`
+	Status           string `db:"status" json:"status"`
+	Role             string `db:"role" json:"role"`
+	Spaces           int    `db:"spaces" json:"apps"`
+	Credits          int64  `db:"credits" json:"microcredits"`
+	UnfundedAppLimit *int   `db:"unfunded_app_limit" json:"unfunded_app_limit,omitempty"`
+	FundedAppLimit   *int   `db:"funded_app_limit" json:"funded_app_limit,omitempty"`
+	Joined           string `db:"joined" json:"joined"`
+	Total            int    `db:"total" json:"-"`
 }
 
 type directorySummary struct {
@@ -76,6 +78,7 @@ func userDirectory(c *Ctx, in *dropapi.DirectoryInput) (any, error) {
 	CASE WHEN u.suspended=1 THEN 'suspended' WHEN u.id IS NOT NULL THEN 'active' WHEN i.revoked_at!='' THEN 'revoked'
 	WHEN i.expires_at<=strftime('%Y-%m-%d %H:%M:%fZ','now') THEN 'expired' WHEN i.id IS NOT NULL THEN 'invited' ELSE 'waiting' END status,
 	COALESCE(u.role,i.role,'user') role,COALESCE(u.role,i.role,'user')='developer' developer,COALESCE(s.spaces,0) spaces,COALESCE(wallet.balance,0) credits,
+	wallet.unfunded_app_limit,wallet.funded_app_limit,
 	COALESCE(w.verified_at,u.created,i.created) joined FROM emails e
 	LEFT JOIN users u ON u.email=e.email COLLATE NOCASE AND u.verified=1
 	LEFT JOIN drop_waitlist w ON w.email=e.email AND w.verified_at!=''
@@ -131,10 +134,15 @@ func userDirectory(c *Ctx, in *dropapi.DirectoryInput) (any, error) {
 			return nil, err
 		}
 	}
+	waitlistOn, err := waitlistEnabled(c.App)
+	if err != nil {
+		return nil, err
+	}
 	return map[string]any{
 		"users":             rows,
 		"total":             total,
 		"summary":           summary,
 		"activation_paused": activationPaused,
+		"waitlist_enabled":  waitlistOn,
 	}, nil
 }

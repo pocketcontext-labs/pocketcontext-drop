@@ -241,6 +241,7 @@ func TestCatalogWorkspaceLifecycle(t *testing.T) {
 	ref["prefix"] = "renamed"
 	wantError(t, h.Op(admin, "catalog.publish", ref), 409, "prefix_assigned")
 	h.MustOp(admin, "catalog.publish", map[string]any{"sha256": thirdDigest})
+	h.MustOp(admin, "user.set", map[string]any{"user": "bob@example.test", "unfunded_app_limit": 5})
 	thirdApp := appOf(t, h.MustOp(bob, "catalog.install", map[string]any{"product": thirdProduct, "name": "New app type", "multiplier": 4}))
 	if !strings.HasPrefix(thirdApp["slug"].(string), "notes-") || thirdApp["product"] != thirdProduct {
 		t.Fatal(thirdApp)
@@ -592,6 +593,7 @@ func TestCatalogAdminForceUpgrade(t *testing.T) {
 	}
 
 	// Credit-blocked owner's stopped app can still be force-upgraded by admin without starting it.
+	h.MustOp(admin, "user.set", map[string]any{"user": aliceRec.Id, "unfunded_app_limit": 3})
 	app3 := appOf(t, h.MustOp(alice, "catalog.install", map[string]any{"product": "crew", "name": "Alice Held"}))
 	if _, err := h.App.DB().NewQuery("UPDATE apps SET desired_state='stopped', official_target={:old}, official_installed={:old} WHERE id={:id}").
 		Bind(dbx.Params{"old": vOld, "id": app3["id"]}).Execute(); err != nil {

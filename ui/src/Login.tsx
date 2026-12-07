@@ -48,6 +48,7 @@ export default function Login({
   initialEmail = "",
   betaEnrollment = false,
   deployAccess = false,
+  waitlistEnabled = true,
   documents,
 }: {
   emailLink?: EmailLoginLink;
@@ -56,6 +57,7 @@ export default function Login({
   initialEmail?: string;
   betaEnrollment?: boolean;
   deployAccess?: boolean;
+  waitlistEnabled?: boolean;
   documents?: PublishedLegal;
 }) {
   const [access, setAccess] = useState<"unknown" | "admitted" | "uninvited" | "join">("unknown");
@@ -455,7 +457,7 @@ export default function Login({
               : "Email me a sign-in code"}
           </button>
         </form>
-        {deployAccess && <p className="hint">
+        {deployAccess && waitlistEnabled && <p className="hint">
           Drop is invite-only. <a href="#/waitlist">Join waitlist</a>
         </p>}
       </>

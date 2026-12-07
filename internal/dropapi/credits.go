@@ -27,17 +27,34 @@ type CreditAdjustment struct {
 }
 
 type CreditSettings struct {
-	EuroMicrosPerCredit int64 `db:"euro_micros_per_credit" json:"euro_micros_per_credit"`
-	Pack                int64 `db:"pack" json:"pack"`
-	Cap                 int64 `db:"cap" json:"cap"`
-	Starting            int64 `db:"starting" json:"starting"`
-	OverdraftLimit      int64 `db:"overdraft_limit" json:"overdraft_limit"`
-	MarkupPPM           int64 `db:"markup_ppm" json:"markup_ppm"`
-	EURPerUSDPPM        int64 `db:"eur_per_usd_ppm" json:"eur_per_usd_ppm"`
+	EuroMicrosPerCredit     int64 `db:"euro_micros_per_credit" json:"euro_micros_per_credit"`
+	Pack                    int64 `db:"pack" json:"pack"`
+	Cap                     int64 `db:"cap" json:"cap"`
+	Starting                int64 `db:"starting" json:"starting"`
+	OverdraftLimit          int64 `db:"overdraft_limit" json:"overdraft_limit"`
+	MarkupPPM               int64 `db:"markup_ppm" json:"markup_ppm"`
+	EURPerUSDPPM            int64 `db:"eur_per_usd_ppm" json:"eur_per_usd_ppm"`
+	DefaultUnfundedAppLimit int   `db:"default_unfunded_app_limit" json:"default_unfunded_app_limit"`
+	DefaultFundedAppLimit   int   `db:"default_funded_app_limit" json:"default_funded_app_limit"`
 }
 
-// MeCredits summarizes a customer account's balance, overdraft allowance and
-// current running-cost rate for the UI header and banners.
+// CreditConfigureInput updates one or more credit settings. Omitted fields keep
+// their current values so admins can adjust overdraft_limit or default app
+// limits alone via API or MCP.
+type CreditConfigureInput struct {
+	EuroMicrosPerCredit     *int64 `json:"euro_micros_per_credit,omitempty"`
+	Pack                    *int64 `json:"pack,omitempty"`
+	Cap                     *int64 `json:"cap,omitempty"`
+	Starting                *int64 `json:"starting,omitempty"`
+	OverdraftLimit          *int64 `json:"overdraft_limit,omitempty"`
+	MarkupPPM               *int64 `json:"markup_ppm,omitempty"`
+	EURPerUSDPPM            *int64 `json:"eur_per_usd_ppm,omitempty"`
+	DefaultUnfundedAppLimit *int   `json:"default_unfunded_app_limit,omitempty"`
+	DefaultFundedAppLimit   *int   `json:"default_funded_app_limit,omitempty"`
+}
+
+// MeCredits summarizes a customer account's balance, overdraft allowance,
+// personal app limits and current running-cost rate for the UI header and banners.
 type MeCredits struct {
 	Balance             int64 `json:"balance"`
 	Available           int64 `json:"available"`
@@ -47,6 +64,10 @@ type MeCredits struct {
 	AwakeRate           int64 `json:"awake_rate"`
 	ActiveRate          int64 `json:"active_rate"`
 	Blocked             bool  `json:"blocked,omitempty"`
+	AppsCount           int   `json:"apps_count"`
+	AppLimit            int   `json:"app_limit"`
+	UnfundedAppLimit    int   `json:"unfunded_app_limit"`
+	FundedAppLimit      int   `json:"funded_app_limit"`
 }
 
 type CreditAccountListInput struct {

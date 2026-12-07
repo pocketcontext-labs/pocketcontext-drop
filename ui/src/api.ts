@@ -262,6 +262,7 @@ export interface PublishedLegal {
 export interface SignInOptions {
   mode: "email";
   legal?: PublishedLegal;
+  waitlistEnabled?: boolean;
 }
 
 function publishedLegal(headers: Headers): PublishedLegal | undefined {
@@ -287,7 +288,12 @@ export async function loginMode(): Promise<SignInOptions> {
   if (!response.ok) throw new Error("Unable to load sign-in options. Please try again.");
   const { mode } = await response.json();
   if (mode !== "email") throw new Error("Unable to load sign-in options. Please try again.");
-  return { mode, legal: publishedLegal(response.headers) };
+  const out: SignInOptions = { mode, legal: publishedLegal(response.headers) };
+  const waitlistHeader = response.headers.get("X-Drop-Waitlist-Enabled");
+  if (waitlistHeader === "true" || waitlistHeader === "false") {
+    out.waitlistEnabled = waitlistHeader === "true";
+  }
+  return out;
 }
 /** Returns the login request id that the emailed code is bound to. */
 export async function requestEmailLogin(email: string): Promise<string> {

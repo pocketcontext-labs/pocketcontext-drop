@@ -336,3 +336,99 @@ func TestDirectAdminInvitationAndCustomerCredits(t *testing.T) {
 		t.Fatalf("credit accounts: %d, %v", n, err)
 	}
 }
+
+func TestWaitlistToggleAndOpenSignIn(t *testing.T) {
+	h := droptest.NewHosted(t, droptest.Options{})
+	owner := h.Token(h.Owner())
+	_, user := h.User("member@example.test", "user")
+
+	// Default state: waitlist enabled (invite-only).
+	if got := h.MustOp(owner, "waitlist.settings", nil)["enabled"]; got != true {
+		t.Fatalf("default waitlist.settings = %v, want true", got)
+	}
+	if got := h.MustOp(owner, "user.directory", nil)["waitlist_enabled"]; got != true {
+		t.Fatalf("default user.directory waitlist_enabled = %v, want true", got)
+	}
+	if w := h.Request("GET", "/api/bundle/auth-mode", "", ""); w.Code != 200 || w.Header().Get("X-Drop-Waitlist-Enabled") != "true" {
+		t.Fatalf("default auth-mode header = %q (status %d)", w.Header().Get("X-Drop-Waitlist-Enabled"), w.Code)
+	}
+
+	// Non-admins cannot read or toggle waitlist settings, and missing enabled is 400.
+	wantError(t, h.Op(user, "waitlist.settings", nil), 403, "forbidden")
+	wantError(t, h.Op(user, "waitlist.configure", map[string]any{"enabled": false}), 403, "forbidden")
+	wantError(t, h.Op(owner, "waitlist.configure", map[string]any{}), 400, "invalid_input")
+
+	// Disable the waitlist: open email sign-in.
+	if got := h.MustOp(owner, "waitlist.configure", map[string]any{"enabled": false})["enabled"]; got != false {
+		t.Fatalf("waitlist.configure(false) = %v", got)
+	}
+	if got := h.MustOp(owner, "waitlist.settings", nil)["enabled"]; got != false {
+		t.Fatalf("waitlist.settings after disable = %v", got)
+	}
+	if got := h.MustOp(owner, "user.directory", nil)["waitlist_enabled"]; got != false {
+		t.Fatalf("user.directory waitlist_enabled after disable = %v", got)
+	}
+	if w := h.Request("GET", "/api/bundle/auth-mode", "", ""); w.Code != 200 || w.Header().Get("X-Drop-Waitlist-Enabled") != "false" {
+		t.Fatalf("disabled auth-mode header = %q (status %d)", w.Header().Get("X-Drop-Waitlist-Enabled"), w.Code)
+	}
+
+	// Uninvited email is admitted through check_access and AllowSignIn.
+	w := h.Request("POST", "/api/drop/waitlist/request", "", `{"email":"open-user@example.test","check_access":true,"login_flow":true}`)
+	var access map[string]bool
+	if err := json.Unmarshal(w.Body.Bytes(), &access); err != nil || w.Code != 200 || !access["admitted"] {
+		t.Fatalf("open check_access: %d %s", w.Code, w.Body.String())
+	}
+	if allowed, err := dropserver.AllowSignIn(h.App, "open-user@example.test"); err != nil || !allowed {
+		t.Fatalf("AllowSignIn(open-user) = %v, %v", allowed, err)
+	}
+	// Reserved local address stays refused even when the waitlist is disabled.
+	if allowed, err := dropserver.AllowSignIn(h.App, "account@drop.invalid"); err != nil || allowed {
+		t.Fatalf("AllowSignIn(local) = %v, %v", allowed, err)
+	}
+
+	// Anyone with a valid email can sign in with a 6-digit code and gets role=user + credit wallet.
+	auth := h.SignIn("open-user@example.test")
+	me := h.MustOp(auth.Token, "me", nil)
+	if me["role"] != "user" || me["admin"] != false || me["owner"] != false {
+		t.Fatalf("open sign-in me = %v", me)
+	}
+	if credits, _ := me["credits"].(map[string]any); credits == nil || num(credits["overdraft_limit"]) != 50 {
+		t.Fatalf("open sign-in credits = %v", me["credits"])
+	}
+
+	// Defence in depth: direct record creation cannot escalate role above user without an invite.
+	users, _ := h.App.FindCollectionByNameOrId("users")
+	rec := core.NewRecord(users)
+	rec.SetEmail("forced-user@example.test")
+	rec.SetRandomPassword()
+	rec.Set("role", "admin")
+	if err := h.App.Save(rec); err != nil {
+		t.Fatalf("direct save while open: %v", err)
+	}
+	if rec.GetString("role") != "user" {
+		t.Fatalf("open sign-up elevated role to %q, want user", rec.GetString("role"))
+	}
+
+	// Explicit developer invitations still grant the developer role while waitlist is disabled.
+	h.Invite("invited-dev@example.test", "developer")
+	devAuth := h.SignIn("invited-dev@example.test")
+	if got := h.MustOp(devAuth.Token, "me", nil)["role"]; got != "developer" {
+		t.Fatalf("invited developer role = %v, want developer", got)
+	}
+
+	// Re-enabling the waitlist restores invite-only admission while keeping existing accounts working.
+	if got := h.MustOp(owner, "waitlist.configure", map[string]any{"enabled": true})["enabled"]; got != true {
+		t.Fatalf("waitlist.configure(true) = %v", got)
+	}
+	if allowed, err := dropserver.AllowSignIn(h.App, "blocked-again@example.test"); err != nil || allowed {
+		t.Fatalf("AllowSignIn(blocked-again) = %v, %v", allowed, err)
+	}
+	w = h.Request("POST", "/api/drop/waitlist/request", "", `{"email":"blocked-again@example.test","check_access":true,"login_flow":true}`)
+	if err := json.Unmarshal(w.Body.Bytes(), &access); err != nil || w.Code != 200 || access["admitted"] {
+		t.Fatalf("re-enabled check_access: %d %s", w.Code, w.Body.String())
+	}
+	// Existing open-signup user can still sign in after waitlist is re-enabled.
+	if r := h.Op(auth.Token, "me", nil); r.Status != 200 {
+		t.Fatalf("existing user after re-enable: %d %s", r.Status, r.Raw)
+	}
+}

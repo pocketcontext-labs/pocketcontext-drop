@@ -34,7 +34,7 @@ import (
 //	             record POST/PATCH/DELETE refused for every token              TestUserAndInviteIsolation, TestIsolationMatrix
 //	Operations   B's app by id or slug is 404 for A on every app, secret,     TestAppAndSecretIsolation, TestIsolationMatrix
 //	             release, status and upload-link op; admins read, never write
-//	             user, invite, node and placement ops: 403 for users          TestUserAndInviteIsolation, TestIsolationMatrix, TestNodeDelete
+//	             user, invite, waitlist, billing.configure, node and placement ops: 403 for users  TestUserAndInviteIsolation, TestIsolationMatrix, TestNodeDelete, TestWaitlistToggleAndOpenSignIn, TestBillingConfigurePartialOverdraftUpdate
 //	             node tokens on /api/drop/op and /api/drop/me: 403            TestNodeIsolation
 //	             deletion receipts scoped by account and immutable app ID     TestDeletionReceiptAfterNodeConfirmationAndRetry
 //	Beta         admission and probe completion require admin, uploads and   TestBetaProbeLeasesAndDeployment
@@ -180,6 +180,13 @@ func TestUserAndInviteIsolation(t *testing.T) {
 	wantError(t, h.Op(aToken, "invite.list", nil), 403, "forbidden")
 	wantError(t, h.Op(aToken, "invite.create", map[string]any{"email": "friend@example.test"}), 403, "forbidden")
 	wantError(t, h.Op(aToken, "invite.revoke", map[string]any{"invite": invite}), 403, "forbidden")
+	wantError(t, h.Op(aToken, "waitlist.settings", nil), 403, "forbidden")
+	wantError(t, h.Op(aToken, "waitlist.configure", map[string]any{"enabled": false}), 403, "forbidden")
+	wantError(t, h.Op(aToken, "billing.accounts", nil), 403, "forbidden")
+	wantError(t, h.Op(aToken, "billing.configure", map[string]any{"overdraft_limit": 100}), 403, "forbidden")
+	if w := h.Request("GET", "/api/collections/drop_waitlist_settings/records", owner, ""); w.Code != 404 {
+		t.Errorf("drop_waitlist_settings public route: %d, want 404", w.Code)
+	}
 
 	// Events: an account sees those of its own apps, admins all of them.
 	if n := listCount(t, h, "/api/collections/events/records", aToken); n != 1 {

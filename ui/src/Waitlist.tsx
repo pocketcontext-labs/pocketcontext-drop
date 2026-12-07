@@ -34,7 +34,17 @@ export function isWaitlistLeave(hash: string) {
   return /^#\/waitlist\/leave(?:\?|$)/.test(hash);
 }
 
-export default function Waitlist({ hash, initialEmail = "", onReturn }: { hash: string; initialEmail?: string; onReturn?: () => void }) {
+export default function Waitlist({
+  hash,
+  initialEmail = "",
+  onReturn,
+  waitlistEnabled = true,
+}: {
+  hash: string;
+  initialEmail?: string;
+  onReturn?: () => void;
+  waitlistEnabled?: boolean;
+}) {
   const leave = isWaitlistLeave(hash);
   const [token] = useState(() => {
     const values = new URLSearchParams(hash.split("?")[1]).getAll("token");
@@ -139,6 +149,16 @@ export default function Waitlist({ hash, initialEmail = "", onReturn }: { hash: 
             ) : (
               <p role="alert">Open the leave link from your waitlist email.</p>
             )}
+          </>
+        ) : !leave && !waitlistEnabled ? (
+          <>
+            <h1>No waitlist right now</h1>
+            <p>
+              PocketContext Drop is open for sign-in. Enter your email to receive a 6-digit sign-in code and get started right away.
+            </p>
+            <a className="button primary" href="#/login">
+              Sign in with email
+            </a>
           </>
         ) : step === "code" ? (
           <>

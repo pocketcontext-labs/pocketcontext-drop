@@ -12,6 +12,8 @@ import (
 )
 
 func init() {
+	register("waitlist.settings", waitSettings)
+	register("waitlist.configure", waitConfigure)
 	register("waitlist.list", waitList)
 	register("waitlist.invite", func(c *Ctx, in *dropapi.WaitlistInvite) (any, error) {
 		return waitAction(c, in.ID, "invite", in.Role)
@@ -19,6 +21,33 @@ func init() {
 	for _, action := range []string{"resend", "revoke"} {
 		register("waitlist."+action, func(c *Ctx, in *dropapi.WaitlistID) (any, error) { return waitAction(c, in.ID, action, "") })
 	}
+}
+
+func waitSettings(c *Ctx, _ *dropapi.MeInput) (any, error) {
+	enabled, err := waitlistEnabled(c.App)
+	if err != nil {
+		return nil, err
+	}
+	return dropapi.WaitlistSettings{Enabled: enabled}, nil
+}
+
+func waitConfigure(c *Ctx, in *dropapi.WaitlistConfigureInput) (any, error) {
+	if in.Enabled == nil {
+		return nil, Invalid("enabled", "Specify whether the waitlist is enabled.")
+	}
+	prev, err := waitlistEnabled(c.App)
+	if err != nil {
+		return nil, err
+	}
+	val := 0
+	if *in.Enabled {
+		val = 1
+	}
+	if _, err := c.App.DB().Update("drop_waitlist_settings", dbx.Params{"enabled": val}, dbx.HashExp{"id": 1}).Execute(); err != nil {
+		return nil, err
+	}
+	c.Event(Event{Detail: map[string]any{"enabled": *in.Enabled, "previous_enabled": prev}})
+	return dropapi.WaitlistSettings{Enabled: *in.Enabled}, nil
 }
 
 type waitListRow struct {
@@ -45,8 +74,12 @@ func waitList(c *Ctx, in *dropapi.WaitlistListInput) (any, error) {
  CASE WHEN u.verified=1 THEN 'used' WHEN i.revoked_at!='' THEN 'revoked' WHEN i.expires_at!='' AND i.expires_at<=strftime('%Y-%m-%d %H:%M:%fZ','now') THEN 'expired' WHEN i.id IS NOT NULL THEN 'open' ELSE 'waiting' END AS state,
  COALESCE(u.id,'') AS account_id,COALESCE(u.suspended,0) AS suspended,
  COALESCE((SELECT state FROM drop_waitlist_mail WHERE entry=w.id AND kind='welcome' ORDER BY generation DESC,id DESC LIMIT 1),'') AS mail_state
- FROM drop_waitlist w LEFT JOIN invites i ON i.id=w.invite_id LEFT JOIN users u ON u.id=i.used_by
+ FROM drop_waitlist w LEFT JOIN invites i ON i.id=w.invite_id LEFT JOIN users u ON (i.used_by!='' AND u.id=i.used_by) OR (i.used_by='' AND u.email=w.email COLLATE NOCASE)
  WHERE w.verified_at!='' AND instr(w.email,{:search})>0 ORDER BY w.verified_at,w.id LIMIT {:limit} OFFSET {:offset}`).Bind(dbx.Params{"search": search, "limit": limit + 1, "offset": offset}).All(&rows)
+	if err != nil {
+		return nil, err
+	}
+	enabled, err := waitlistEnabled(c.App)
 	if err != nil {
 		return nil, err
 	}
@@ -54,7 +87,7 @@ func waitList(c *Ctx, in *dropapi.WaitlistListInput) (any, error) {
 	if more {
 		rows = rows[:limit]
 	}
-	return map[string]any{"entries": rows, "has_more": more}, nil
+	return map[string]any{"entries": rows, "has_more": more, "enabled": enabled}, nil
 }
 func waitAction(c *Ctx, id, action string, role dropapi.Role) (any, error) {
 	var w waitEntry

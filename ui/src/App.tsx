@@ -81,6 +81,7 @@ function SignInGate({
   return (
     <Login
       documents={options.legal}
+      waitlistEnabled={options.waitlistEnabled ?? true}
       initialEmail={inviteEmailFromHash(hash)}
       betaEnrollment={!!inviteEmailFromHash(hash)}
     />
@@ -170,7 +171,7 @@ function Workspace({
   } else if (app) {
     page = <AppPage key={app.id} id={app.id} tab={app.tab} canDeployBinary={developer} />;
   } else {
-    page = <Apps developer={developer} />;
+    page = <Apps developer={developer} credits={me.credits} />;
   }
   return (
     <div className="app">
@@ -425,7 +426,7 @@ export default function App() {
     );
   }
   if (hash === waitlistHash || isWaitlistLeave(hash))
-    return <Waitlist key={hash} hash={hash} />;
+    return <Waitlist key={hash} hash={hash} waitlistEnabled={options.waitlistEnabled ?? true} />;
   if (returning)
     return (
       <Status>

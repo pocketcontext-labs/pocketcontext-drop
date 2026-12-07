@@ -3,6 +3,7 @@
 package privateingress
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"io"
@@ -13,6 +14,7 @@ import (
 	"net/url"
 	"os/signal"
 	"regexp"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -101,13 +103,46 @@ func New(upstream, domain, controlOrigin string) (http.Handler, error) {
 				resp.Header.Add("Set-Cookie", line)
 			}
 		}
+		// Replace NibRunner's plain-text unknown-hostname 404 with Drop's interactive
+		// landing/404 page for browser navigations, leaving real app 404s untouched.
+		if resp.StatusCode == http.StatusNotFound &&
+			wantsHTML(resp.Request) &&
+			strings.HasPrefix(strings.ToLower(resp.Header.Get("Content-Type")), "text/plain") {
+			limit := int64(len(runnerNotFoundBody) + 1)
+			peeked, err := io.ReadAll(io.LimitReader(resp.Body, limit))
+			if err == nil {
+				if string(peeked) == runnerNotFoundBody {
+					_ = resp.Body.Close()
+					html := renderNotFoundHTML(resp.Request.Host, domain, controlOrigin)
+					if resp.Request.Method == http.MethodHead {
+						resp.Body = io.NopCloser(bytes.NewReader(nil))
+					} else {
+						resp.Body = io.NopCloser(bytes.NewReader(html))
+					}
+					resp.ContentLength = int64(len(html))
+					resp.Header.Set("Content-Length", strconv.Itoa(len(html)))
+					resp.Header.Set("Content-Type", "text/html; charset=utf-8")
+					resp.Header.Set("Cache-Control", "no-store")
+					resp.Header.Set("X-Content-Type-Options", "nosniff")
+					resp.Header.Set("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'")
+				} else {
+					resp.Body = struct {
+						io.Reader
+						io.Closer
+					}{
+						Reader: io.MultiReader(bytes.NewReader(peeked), resp.Body),
+						Closer: resp.Body,
+					}
+				}
+			}
+		}
 		return nil
 	}}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		host := strings.ToLower(r.Host)
 		prefix, ok := strings.CutSuffix(host, "."+domain)
 		if !ok || !hostnamePattern.MatchString(host) || strings.Contains(prefix, ".") {
-			http.NotFound(w, r)
+			writeNotFoundPage(w, r, domain, controlOrigin)
 			return
 		}
 		if r.URL.Path == sessionPath {

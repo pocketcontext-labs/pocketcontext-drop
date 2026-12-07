@@ -651,4 +651,41 @@ func init() {
 			"UPDATE drop_credit_accounts SET blocked=1 WHERE balance<=-(SELECT overdraft_limit*1000000 FROM drop_credit_settings WHERE id=1)",
 		)
 	}, noRollback("Use billing.configure to restore the previous overdraft_limit."), "1820003100_default_overdraft_50.js")
+
+	// Migration 78: Add singleton waitlist settings table so admins can toggle
+	// between invite-only waitlist mode (default enabled) and open email sign-in.
+	core.AppMigrations.Register(func(app core.App) error {
+		return execAll(app,
+			`CREATE TABLE drop_waitlist_settings (
+				id INTEGER PRIMARY KEY CHECK(id=1),
+				enabled INTEGER NOT NULL DEFAULT 1 CHECK(enabled IN (0,1))
+			)`,
+			"INSERT INTO drop_waitlist_settings(id, enabled) VALUES(1, 1)",
+		)
+	}, noRollback("Use waitlist.configure to restore the previous waitlist setting."), "1820003110_waitlist_settings.js")
+
+	// Migration 79: Add AWS-style soft per-account app-creation limits
+	// (global defaults in drop_credit_settings, seeded per user into
+	// drop_credit_accounts on account creation and individually editable).
+	core.AppMigrations.Register(func(app core.App) error {
+		return execAll(app,
+			`ALTER TABLE drop_credit_settings
+				ADD COLUMN default_unfunded_app_limit INTEGER NOT NULL DEFAULT 2 CHECK(default_unfunded_app_limit BETWEEN 0 AND 10000)`,
+			`ALTER TABLE drop_credit_settings
+				ADD COLUMN default_funded_app_limit INTEGER NOT NULL DEFAULT 10 CHECK(default_funded_app_limit BETWEEN 1 AND 10000)`,
+			`ALTER TABLE drop_credit_accounts
+				ADD COLUMN unfunded_app_limit INTEGER NOT NULL DEFAULT 2 CHECK(unfunded_app_limit BETWEEN 0 AND 10000)`,
+			`ALTER TABLE drop_credit_accounts
+				ADD COLUMN funded_app_limit INTEGER NOT NULL DEFAULT 10 CHECK(funded_app_limit BETWEEN 1 AND 10000)`,
+			"DROP TRIGGER IF EXISTS drop_credit_create",
+			`CREATE TRIGGER drop_credit_create AFTER INSERT ON users
+				WHEN NEW.role IN ('user','developer') OR NEW.email='account@drop.invalid' BEGIN
+					INSERT INTO drop_credit_accounts(owner, unfunded_app_limit, funded_app_limit)
+						SELECT NEW.id, default_unfunded_app_limit, default_funded_app_limit
+						FROM drop_credit_settings WHERE id=1;
+					INSERT INTO drop_credit_ledger(owner,kind,delta,source)
+						SELECT NEW.id,'adjustment',starting*1000000,'initial:'||NEW.id FROM drop_credit_settings WHERE starting>0;
+				END`,
+		)
+	}, noRollback("Restore the pre-upgrade backup to roll back app limits."), "1820003120_app_limits.js")
 }

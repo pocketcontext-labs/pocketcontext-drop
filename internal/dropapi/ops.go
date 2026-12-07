@@ -131,7 +131,7 @@ var specs = []Spec{
 	{Name: "billing.withdraw", Role: RoleUser, Standalone: true, Input: &BillingWithdrawInput{}, Summary: "Exercise the 14-day statutory withdrawal right for unused credits of a Polar purchase."},
 	{Name: "billing.portal", Role: RoleUser, Standalone: true, Input: &MeInput{}, Summary: "Create a short-lived Polar Customer Portal link for viewing orders and VAT invoices."},
 	{Name: "billing.adjust", Role: RoleAdmin, Input: &CreditAdjustment{}, Summary: "Record a signed adjustment to an account balance."},
-	{Name: "billing.configure", Role: RoleAdmin, Input: &CreditSettings{}, Summary: "Set the simulated pack, cap, credit value, starting grant, overdraft limit and storage pricing conversions."},
+	{Name: "billing.configure", Role: RoleAdmin, MCP: true, Input: &CreditConfigureInput{}, Summary: "Configure credit settings such as overdraft_limit (negative credit allowance in credits), default_unfunded_app_limit, default_funded_app_limit, pack, cap, starting grant, credit value and storage pricing conversions. Omitted fields keep their current values."},
 	{Name: "me", Role: RoleUser, Read: true, Input: &MeInput{},
 		Summary: "The signed-in account: id, email, role and whether it is the owner."},
 	{Name: "event.list", Role: RoleUser, Read: true, Input: &EventListInput{},
@@ -139,7 +139,9 @@ var specs = []Spec{
 	{Name: "user.list", Role: RoleAdmin, Read: true, Input: &UserListInput{},
 		Summary: "Every account, newest first, with role, suspension and whether it has signed in."},
 	{Name: "user.set", Role: RoleAdmin, MCP: true, Input: &UserSetInput{},
-		Summary: "Change an account's role or suspension. Nobody changes their own role or suspension, or the owner's."},
+		Summary: "Change an account's role, suspension, or personal app limits (unfunded_app_limit, funded_app_limit). Nobody changes their own role or suspension, or the owner's."},
+	{Name: "waitlist.settings", Role: RoleAdmin, Read: true, Input: &MeInput{}, Summary: "Read whether the waitlist is enabled (invite-only) or disabled (open email sign-in)."},
+	{Name: "waitlist.configure", Role: RoleAdmin, MCP: true, Input: &WaitlistConfigureInput{}, Summary: "Enable or disable the waitlist. When disabled, anyone with a valid email address can sign in with a 6-digit code without an invitation."},
 	{Name: "waitlist.list", Role: RoleAdmin, Read: true, Input: &WaitlistListInput{}, Summary: "List verified waitlist entries, oldest first."},
 	{Name: "waitlist.invite", Role: RoleAdmin, Input: &WaitlistInvite{}, Summary: "Invite a verified waitlist member and queue a welcome email."},
 	{Name: "waitlist.resend", Role: RoleAdmin, Input: &WaitlistID{}, Summary: "Resend an open waitlist invitation."},
@@ -309,6 +311,7 @@ const (
 	CodeInviteExists          = "invite_exists"
 	CodeInviteClosed          = "invite_closed"
 	CodeQuotaExceeded         = "quota_exceeded"
+	CodeAppLimitReached       = "app_limit_reached"
 	CodeSlugTaken             = "slug_taken"
 	CodeAppArchived           = "app_archived"
 	CodeAppNotArchived        = "app_not_archived"
@@ -319,6 +322,14 @@ const (
 	CodeInternal              = "internal"
 	CodeUsageCollectFailed    = "usage_collect_failed"
 )
+
+type WaitlistSettings struct {
+	Enabled bool `db:"enabled" json:"enabled"`
+}
+
+type WaitlistConfigureInput struct {
+	Enabled *bool `json:"enabled"`
+}
 
 type WaitlistListInput struct {
 	Search string `json:"search,omitempty"`

@@ -24,7 +24,7 @@ Content-Type: application/json
 | 401 | `unauthenticated` (no session; an invalid or expired token is refused before Drop sees it) |
 | 403 | `forbidden` (another auth collection, such as a node, or an operation outside the account role), `suspended` |
 | 404 | `not_found`: also for a record of another account, so existence never leaks |
-| 409 | `account_exists`, `invite_exists`, `invite_closed`, `quota_exceeded`, `slug_taken`, `app_archived`, `app_not_archived`, `deployment_limit`, `idempotency_conflict`, `idempotency_result_unavailable` |
+| 409 | `account_exists`, `invite_exists`, `invite_closed`, `quota_exceeded`, `app_limit_reached`, `slug_taken`, `app_archived`, `app_not_archived`, `deployment_limit`, `idempotency_conflict`, `idempotency_result_unavailable` |
 | 413 | `invalid_request` (body too large) |
 | 500 | `internal` (details only in the server log, never the input) |
 | 502 | `secret_store_failed` (the secret store refused or timed out; nothing changed) |
@@ -50,10 +50,12 @@ Each hosted account has one role. Users deploy approved catalog releases and man
 | `me` | user | `{}` | `{id, email, role, admin, owner}` |
 | `event.list` | user | `{app?, all?, limit?, offset?}` | `{events, has_more}`, newest first |
 | `user.list` | admin | `{limit?, offset?}` | `{users, has_more}`, newest first |
-| `user.set` | admin | `{user, role?, suspended?}` | `{user}` |
+| `user.set` | admin | `{user, role?, suspended?, unfunded_app_limit?, funded_app_limit?}` | `{user}` |
 | `invite.create` | admin | `{email, role?, expires_days?}` | `{invite, sign_in_url}` |
 | `invite.list` | admin | `{state?, limit?, offset?}` | `{invites, has_more}`, newest first |
 | `invite.revoke` | admin | `{invite}` | `{invite}` |
+| `waitlist.settings` | admin | `{}` | `{enabled}` (true = invite-only waitlist, false = open email sign-in) |
+| `waitlist.configure` | admin | `{enabled}` | `{enabled}` (toggles waitlist / open email sign-in) |
 | `app.list` | user | `{all?, archived?, include_archived?, limit?, offset?}` | `{apps, has_more, quota}`, newest first |
 | `app.get` | user | `{app}` | `{app, secrets}` |
 | `identity.authorize` | user | `{client_id, redirect_uri, code_challenge, nonce}` | `{code}`, for a configured official workspace owned by the caller |
@@ -87,8 +89,8 @@ Each hosted account has one role. Users deploy approved catalog releases and man
 | `platform_credential.delete` | admin | `{name}` | `{deleted, in_use}` |
 
 - **Lists**: `limit` 1-500 (default 100), `offset` 0-10000; `has_more` says more follow.
-- **An account** (`user`): `id`, `email`, `role`, `suspended`, `owner`, `signed_in` (false until its first sign-in; core prunes such accounts after 15 minutes), `invited_by`, `created`.
-- **`user.set`** names the account by id or email and needs at least one change. An admin may switch customer accounts between user and developer. Administrative identities are created separately by invitation. The allocated volume sizes determine the enforced limit. Nobody changes their own role or suspension, and the owner's role and suspension cannot change (403 `forbidden`). Suspending ends every session of the account at once (its token key changes) and restoration requires fresh email sign-in. A suspended account cannot sign in (the users auth rule is `suspended = false`).
+- **An account** (`user`): `id`, `email`, `role`, `suspended`, `owner`, `signed_in` (false until its first sign-in; core prunes such accounts after 15 minutes), `invited_by`, `created`, plus `unfunded_app_limit` and `funded_app_limit` for customer accounts.
+- **`user.set`** names the account by id or email and needs at least one change (`role`, `suspended`, `unfunded_app_limit`, or `funded_app_limit`). An admin may switch customer accounts between user and developer and customize a customer account's soft app-creation limits (`unfunded_app_limit` 0–10000, `funded_app_limit` 1–10000, with `unfunded_app_limit <= funded_app_limit`). Administrative identities are created separately by invitation. The allocated volume sizes determine the enforced disk limit. Nobody changes their own role or suspension, and the owner's role and suspension cannot change (403 `forbidden`). Suspending ends every session of the account at once (its token key changes) and restoration requires fresh email sign-in. A suspended account cannot sign in (the users auth rule is `suspended = false`).
 - **An invite**: `id`, `email`, `role`, `state` (`open`, `used`, `revoked` or `expired`), `invited_by`, `expires_at`, `used_at`, `used_by`, `revoked_at`, `created`.
 - **`invite.create`** takes one plain ASCII address (at most 254 characters, lower-cased), role `user` by default and `expires_days` 7 by default (1-30). An address with an account answers 409 `account_exists`, one with an open unexpired invite 409 `invite_exists`; an expired open invite is closed and replaced. The result's `sign_in_url` is `https://HOST/#/invite?email=…`: the reader's sign-in page with the address filled in. It carries no credential. Drop queues a direct admin invitation email. For direct customer invitations the admin shares the link; the invitee's first sign-in sends the ordinary sign-in code email, which creates the account with the invite's role and marks the invite used.
 - **`invite.list`** takes `state` `all` (default) or `open` (unused, unrevoked and unexpired).
@@ -300,9 +302,9 @@ Compute is metered centrally from NibRunner's monotonic awake counters on each n
 | `billing.withdraw` | User | `order_id` and `confirm: true` (no reason required). Exercises the 14-day statutory EU/German consumer withdrawal right (§ 355, § 356a BGB) for unused credits of a Polar order (proportional to remaining unused credits under § 357a Abs. 2 BGB), atomically reserves the withdrawal and deducts the held balance before calling Polar (`POST /v1/refunds/`), records the withdrawal in `drop_billing_withdrawals`, and sends an immediate email confirmation (§ 356a Abs. 4 BGB). Purchased credit packs expire FIFO at the end of the 3rd calendar year after the year of purchase (§ 195, § 199 Abs. 1 BGB). |
 | `billing.portal` | User | Empty input. Creates a short-lived authenticated Polar Customer Portal URL (`POST /v1/customer-sessions/`) so the customer can view orders and download VAT invoices; the session URL is never stored in the database or events. |
 | `billing.adjust` | Admin | `account` and signed `microcredits` (or `target_microcredits` between `-overdraft_limit` and `cap`), required request idempotency key. |
-| `billing.configure` | Admin | Supply integer `pack`, `cap`, `starting`, `overdraft_limit` in whole credits, `euro_micros_per_credit`, `eur_per_usd_ppm` and `markup_ppm`. The initial values are 500, 10000, 0, 500, 10000, 1000000 and 1250000 respectively. |
+| `billing.configure` | Admin | Supply any subset of integer `pack`, `cap`, `starting`, `overdraft_limit` in whole credits, `default_unfunded_app_limit` (0–10000, default 2), `default_funded_app_limit` (1–10000, default 10), `euro_micros_per_credit`, `eur_per_usd_ppm` and `markup_ppm` (omitted fields keep their current values). Default `overdraft_limit` is 50 credits (€0.50); initial values for the remaining fields are 500, 10000, 0, 10000, 1000000 and 1250000 respectively. Changing the default app limits seeds newly created accounts without overwriting existing accounts' personal limits. Also available through admin MCP (`drop_write`) and the Admin Credits UI. |
 
-Retained disk includes every app volume owned by the account, including archived volumes. The app listing's `quota.used` and `quota.limit` are MiB. When an account reaches `-overdraft_limit`, it becomes `blocked`: Drop places a billing hold on running apps (`desired_state = stopped`), retains all volumes, S3 replicas and backups, continues accruing daily S3 storage charges for remaining S3 files, and blocks new deployments or backups until the user tops up to a strictly positive balance (`> €0.00`). Bringing the balance above €0.00 clears `blocked`, removes holds and resumes held apps without changing releases or volumes; manually archived or stopped apps stay as the owner left them.
+Retained disk includes every app volume owned by the account, including archived volumes. The app listing's `quota.used` and `quota.limit` are MiB. Creating a new app (`catalog.install`, `developer.build_create`, `backup.restore` with `new_name`, `backup.import_apply` with `new_name`) also checks the account's personal soft app limit (`unfunded_app_limit` when `balance <= 0`, `funded_app_limit` when `balance > 0`, returning 409 `app_limit_reached` once reached); existing apps are never stopped or removed when a funded account's balance later drops to or below €0. When an account reaches `-overdraft_limit`, it becomes `blocked`: Drop places a billing hold on running apps (`desired_state = stopped`), retains all volumes, S3 replicas and backups, continues accruing daily S3 storage charges for remaining S3 files, and blocks new deployments or backups until the user tops up to a strictly positive balance (`> €0.00`). Bringing the balance above €0.00 clears `blocked`, removes holds and resumes held apps without changing releases or volumes; manually archived or stopped apps stay as the owner left them.
 
 ## Official Crew and Atlas apps
 
@@ -338,10 +340,7 @@ accounts, verified waitlist entries and invitations, with exact `total` and flee
 `expired`). Search accepts an email substring or account ID. Filters cover
 account status, role, presence of apps, and credit state (`positive`, `negative`
 for overdraft, or `none`). Optional `sort` orders by `newest` (default),
-`oldest`, `email`, `apps_desc`, `credits_asc`, or `credits_desc`. Waiting is a
-directory status. The response includes `activation_paused`. When enrollment
-requires terms and the legal settings are incomplete, the Users page warns
-admins that invitees cannot activate their accounts.
+`oldest`, `email`, `apps_desc`, `credits_asc`, or `credits_desc`. Waiting is a directory status. The response includes `activation_paused` and `waitlist_enabled`. Admins can toggle the waitlist between invite-only (`waitlist_enabled: true`) and open email sign-in (`waitlist_enabled: false`) via `waitlist.configure`, admin MCP (`drop_write`), or the Users page; when disabled, anyone with a valid email can sign in with a 6-digit code (accepting Beta Terms when enabled) and receives a `user` account without an invitation. When enrollment requires terms and the legal settings are incomplete, the Users page warns admins that invitees cannot activate their accounts.
 
 ## App backups and scheduled webhooks
 

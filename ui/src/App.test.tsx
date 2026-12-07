@@ -1,4 +1,4 @@
-import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { api, pb } from "./api";
 import App from "./App";
@@ -320,4 +320,143 @@ it("uses the current Drop session to authorize an app callback", async () => {
     },
   });
   expect(navigate).toHaveBeenCalledWith(redirect + "#code=synthetic-code&state=" + state);
+});
+
+it("tells #/waitlist visitors to sign in directly when the waitlist is disabled", async () => {
+  history.replaceState(null, "", "/#/waitlist");
+  vi.spyOn(api, "loginMode").mockResolvedValue({ mode: "email", waitlistEnabled: false });
+  render(<App />);
+  expect(await screen.findByRole("heading", { name: "No waitlist right now" })).toBeVisible();
+  expect(screen.getByRole("link", { name: "Sign in with email" })).toHaveAttribute("href", "#/login");
+});
+
+it("lets an admin toggle the waitlist on the Users page", async () => {
+  const apiModule = await import("./dropApi");
+  let waitlistOn = true;
+  history.replaceState(null, "", "/#/admin/users");
+  pb.authStore.save(token, { ...user, role: "admin" });
+  vi.spyOn(dropApi, "me").mockResolvedValue({ ...member, role: "admin", admin: true, owner: true });
+  vi.spyOn(api, "refreshSession").mockResolvedValue();
+  const opSpy = vi.spyOn(apiModule, "op").mockImplementation(async (name, input) => {
+    if (name === "user.directory") {
+      return {
+        users: [],
+        total: 0,
+        summary: { total: 1, active: 1, waiting: 0, invited: 0, suspended: 0, revoked: 0, expired: 0 },
+        activation_paused: false,
+        waitlist_enabled: waitlistOn,
+      };
+    }
+    if (name === "waitlist.configure") {
+      waitlistOn = Boolean((input as { enabled: boolean }).enabled);
+      return { enabled: waitlistOn };
+    }
+    throw new Error("unexpected op " + name);
+  });
+
+  render(<App />);
+  expect(await screen.findByText("Enabled · invite-only")).toBeVisible();
+  fireEvent.click(screen.getByRole("button", { name: "Disable waitlist" }));
+  await waitFor(() => expect(opSpy).toHaveBeenCalledWith("waitlist.configure", { enabled: false }));
+  expect(await screen.findByText("Disabled · open sign-in")).toBeVisible();
+  expect(screen.getByRole("button", { name: "Enable waitlist" })).toBeVisible();
+
+  fireEvent.click(screen.getByRole("button", { name: "Enable waitlist" }));
+  await waitFor(() => expect(opSpy).toHaveBeenCalledWith("waitlist.configure", { enabled: true }));
+  expect(await screen.findByText("Enabled · invite-only")).toBeVisible();
+});
+
+it("shows a top-up banner on the Apps page when an unfunded account reaches its app limit", async () => {
+  history.replaceState(null, "", "/#/apps");
+  pb.authStore.save(token, user);
+  vi.spyOn(dropApi, "me").mockResolvedValue({
+    ...member,
+    credits: {
+      balance: 0,
+      available: 50_000_000,
+      overdraft_limit: 50,
+      euro_micros_per_credit: 10_000,
+      daily_cost: 0,
+      awake_rate: 0,
+      active_rate: 0,
+      apps_count: 2,
+      app_limit: 2,
+      unfunded_app_limit: 2,
+      funded_app_limit: 10,
+    },
+  });
+  vi.spyOn(api, "refreshSession").mockResolvedValue();
+  vi.spyOn(api, "watchApps").mockResolvedValue(() => {});
+  vi.spyOn(dropApi, "listApps").mockResolvedValue({
+    apps: [
+      { id: "a1", name: "App One", slug: "app-one", owner: "u1", owner_email: "a@example.test", kind: "ordinary", nib_app_id: "d-a1", volume_id: "d-a1-vol", hostname: "", desired_state: "on-request", idle_timeout_ms: 60000, vcpu: 1, memory_mib: 256, disk_mib: 1024, http_port: 8080, hook_port: 0, executable_name: "app", args: [], env: {}, health_kind: "tcp", health_path: "", deployment_seq: 1, deployment_id: "d-a1-dep-1", current_release: "r1", disk_locked: false, archived: false, archived_at: "", created: "2026-12-07 08:00:00.000Z", updated: "2026-12-07 08:00:00.000Z", sign_in_email_enabled: true },
+      { id: "a2", name: "App Two", slug: "app-two", owner: "u1", owner_email: "a@example.test", kind: "ordinary", nib_app_id: "d-a2", volume_id: "d-a2-vol", hostname: "", desired_state: "on-request", idle_timeout_ms: 60000, vcpu: 1, memory_mib: 256, disk_mib: 1024, http_port: 8080, hook_port: 0, executable_name: "app", args: [], env: {}, health_kind: "tcp", health_path: "", deployment_seq: 1, deployment_id: "d-a2-dep-1", current_release: "r2", disk_locked: false, archived: false, archived_at: "", created: "2026-12-07 08:01:00.000Z", updated: "2026-12-07 08:01:00.000Z", sign_in_email_enabled: true },
+    ],
+    quota: { used: 2048, limit: 10240, unlimited: false },
+    has_more: false,
+  });
+
+  render(<App />);
+  expect(await screen.findByText(/App limit reached \(2 of 2 without credits\)/i)).toBeVisible();
+  expect(screen.getByText(/Add credits \(from €5\.00\) to create up to 10 apps/i)).toBeVisible();
+});
+
+it("lets an admin edit a customer's personal app limits from the Users directory", async () => {
+  const apiModule = await import("./dropApi");
+  let unfundedLimit = 2;
+  let fundedLimit = 10;
+  history.replaceState(null, "", "/#/admin/users");
+  pb.authStore.save(token, { ...user, role: "admin" });
+  vi.spyOn(dropApi, "me").mockResolvedValue({ ...member, role: "admin", admin: true, owner: true });
+  vi.spyOn(api, "refreshSession").mockResolvedValue();
+  const opSpy = vi.spyOn(apiModule, "op").mockImplementation(async (name, input) => {
+    if (name === "user.directory") {
+      return {
+        users: [{
+          owner: false,
+          account: "u-cust",
+          entry: "",
+          invite: "",
+          email: "cust@example.test",
+          role: "user",
+          status: "active",
+          apps: 2,
+          microcredits: 0,
+          unfunded_app_limit: unfundedLimit,
+          funded_app_limit: fundedLimit,
+          joined: "2026-12-07 08:00:00.000Z",
+        }],
+        total: 1,
+        summary: { total: 1, active: 1, waiting: 0, invited: 0, suspended: 0, revoked: 0, expired: 0 },
+        activation_paused: false,
+        waitlist_enabled: true,
+      };
+    }
+    if (name === "user.set") {
+      const req = input as { unfunded_app_limit: number; funded_app_limit: number };
+      unfundedLimit = req.unfunded_app_limit;
+      fundedLimit = req.funded_app_limit;
+      return { user: { id: "u-cust", unfunded_app_limit: unfundedLimit, funded_app_limit: fundedLimit } };
+    }
+    throw new Error("unexpected op " + name);
+  });
+
+  render(<App />);
+  fireEvent.click(await screen.findByRole("button", { name: "cust@example.test" }));
+  const uField = await screen.findByLabelText("Max apps without credits");
+  const fField = screen.getByLabelText("Max apps with credits");
+  expect(uField).toHaveValue(2);
+  expect(fField).toHaveValue(10);
+
+  fireEvent.change(uField, { target: { value: "4" } });
+  fireEvent.change(fField, { target: { value: "25" } });
+  fireEvent.click(screen.getByRole("button", { name: "Save limits" }));
+  await waitFor(() =>
+    expect(opSpy).toHaveBeenCalledWith("user.set", {
+      user: "u-cust",
+      unfunded_app_limit: 4,
+      funded_app_limit: 25,
+    }),
+  );
+  expect(await screen.findByText(/Saved app limits: up to 4 without credits, up to 25 with credits/i)).toBeVisible();
 });
