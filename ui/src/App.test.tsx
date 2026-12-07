@@ -399,6 +399,7 @@ it("shows a top-up banner on the Apps page when an unfunded account reaches its 
   render(<App />);
   expect(await screen.findByText(/App limit reached \(2 of 2 without credits\)/i)).toBeVisible();
   expect(screen.getByText(/Add credits \(from €5\.00\) to create up to 10 apps/i)).toBeVisible();
+  expect(screen.getByRole("button", { name: "Create app" })).toBeDisabled();
 });
 
 it("lets an admin edit a customer's personal app limits from the Users directory", async () => {

@@ -446,10 +446,21 @@ func TestSoftAppCreationLimits(t *testing.T) {
 	// Unfunded alice creates 2 apps; 3rd is refused with 409 app_limit_reached + top-up guidance.
 	h.MustOp(alice, "catalog.install", map[string]any{"product": "demo", "name": "App 1"})
 	h.MustOp(alice, "catalog.install", map[string]any{"product": "demo", "name": "App 2"})
+	meCredits = h.MustOp(alice, "me", nil)["credits"].(map[string]any)
+	if meCredits["app_limit_reached"] != true || meCredits["app_limit_next_step"] != "add_credits" || meCredits["min_top_up_label"] != "€5.00" {
+		t.Fatalf("alice at-limit me.credits = %+v", meCredits)
+	}
+	creditsState := h.MustOp(alice, "billing.get", nil)["state"].(map[string]any)
+	if creditsState["app_limit_reached"] != true || creditsState["app_limit_next_step"] != "add_credits" || creditsState["app_limit_message"] != meCredits["app_limit_message"] {
+		t.Fatalf("billing.get state drifted from me.credits: state=%+v me=%+v", creditsState, meCredits)
+	}
 	errThird := h.Op(alice, "catalog.install", map[string]any{"product": "demo", "name": "App 3"})
 	wantError(t, errThird, 409, dropapi.CodeAppLimitReached)
 	if !strings.Contains(errThird.Raw, "€5.00") {
 		t.Fatalf("expected top-up guidance (€5.00) in error body, got %s", errThird.Raw)
+	}
+	if !strings.Contains(errThird.Raw, meCredits["app_limit_message"].(string)) {
+		t.Fatalf("expected 409 error to match me.credits.app_limit_message (%q), got %s", meCredits["app_limit_message"], errThird.Raw)
 	}
 
 	// Buying credits unlocks funded_app_limit (10). Alice creates 3 more apps (total 5).
@@ -457,8 +468,8 @@ func TestSoftAppCreationLimits(t *testing.T) {
 		t.Fatalf("billing.buy failed: %d %s", res.Status, res.Raw)
 	}
 	meCredits = h.MustOp(alice, "me", nil)["credits"].(map[string]any)
-	if num(meCredits["apps_count"]) != 2 || num(meCredits["app_limit"]) != 10 {
-		t.Fatalf("alice funded me.credits = %+v, want apps_count=2 app_limit=10", meCredits)
+	if num(meCredits["apps_count"]) != 2 || num(meCredits["app_limit"]) != 10 || meCredits["app_limit_reached"] == true {
+		t.Fatalf("alice funded me.credits = %+v, want apps_count=2 app_limit=10 app_limit_reached=false", meCredits)
 	}
 	var appIDs []string
 	for _, name := range []string{"App 3", "App 4", "App 5"} {

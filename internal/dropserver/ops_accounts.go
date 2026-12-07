@@ -73,6 +73,10 @@ func me(c *Ctx) (dropapi.Me, error) {
 			AppLimit:            state.AppLimit,
 			UnfundedAppLimit:    state.UnfundedAppLimit,
 			FundedAppLimit:      state.FundedAppLimit,
+			AppLimitReached:     state.AppLimitReached,
+			AppLimitMessage:     state.AppLimitMessage,
+			AppLimitNextStep:    state.AppLimitNextStep,
+			MinTopUpLabel:       state.MinTopUpLabel,
 		}
 	}
 	return out, nil

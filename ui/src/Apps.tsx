@@ -1,3 +1,4 @@
+import { AppLimitBanner, getAppLimitState } from "./AppLimitBanner";
 import { productName } from "./Catalog";
 import { MiniCellBar } from "./DeploymentProgress";
 import {
@@ -32,10 +33,22 @@ export const stateLabels: Record<App["desired_state"], string> = {
   stopped: "Stopped",
 };
 
-function CreateAppAction({ developer }: { developer: boolean }) {
+function CreateAppAction({
+  developer,
+  disabled = false,
+  disabledReason = "",
+}: {
+  developer: boolean;
+  disabled?: boolean;
+  disabledReason?: string;
+}) {
   const [open, setOpen] = useState(false);
   const group = useRef<HTMLDivElement>(null);
   const toggle = useRef<HTMLButtonElement>(null);
+
+  useEffect(() => {
+    if (disabled && open) setOpen(false);
+  }, [disabled, open]);
 
   useEffect(() => {
     if (!open) return;
@@ -60,25 +73,40 @@ function CreateAppAction({ developer }: { developer: boolean }) {
         }
       }}
     >
-      <a className="button primary" href={viewHashes.catalog}>
-        Create app
-      </a>
+      {disabled ? (
+        <button
+          className="button primary"
+          type="button"
+          disabled
+          aria-disabled="true"
+          aria-describedby="app-limit-notice-apps"
+          title={disabledReason || "App limit reached"}
+        >
+          Create app
+        </button>
+      ) : (
+        <a className="button primary" href={viewHashes.catalog}>
+          Create app
+        </a>
+      )}
       {developer && (
         <>
           <button
             className="button primary create-toggle"
             type="button"
             ref={toggle}
+            disabled={disabled}
+            aria-disabled={disabled || undefined}
             aria-label="More app creation options"
             aria-expanded={open}
             aria-controls="create-options"
-            onClick={() => setOpen(!open)}
+            onClick={() => !disabled && setOpen(!open)}
           >
             <svg aria-hidden="true" width="16" height="16" viewBox="0 0 16 16">
               <path d="m4 6 4 4 4-4" fill="none" stroke="currentColor" strokeWidth="2" />
             </svg>
           </button>
-          <div id="create-options" hidden={!open}>
+          <div id="create-options" hidden={!open || disabled}>
             <a href={viewHashes["custom-new"]}>Create custom app</a>
           </div>
         </>
@@ -191,50 +219,19 @@ export default function Apps({
       stop?.();
     };
   }, [load]);
-  const appsCount = apps !== null ? apps.length : (credits?.apps_count ?? 0);
-  const appLimit = credits?.app_limit;
-  const atAppLimit = appLimit !== undefined && appsCount >= appLimit;
-  const canUnlockMoreWithCredits =
-    atAppLimit &&
-    credits !== undefined &&
-    credits.balance <= 0 &&
-    (credits.funded_app_limit ?? 0) > (credits.unfunded_app_limit ?? 0);
+  const appsCount = apps !== null ? apps.length : undefined;
+  const limit = getAppLimitState(credits, appsCount);
   return (
     <section className="app-dashboard" aria-labelledby="apps-title">
       <div className="dashboard-heading">
         <h2 id="apps-title">Your apps</h2>
-        <CreateAppAction developer={developer} />
+        <CreateAppAction
+          developer={developer}
+          disabled={limit.reached}
+          disabledReason={limit.detail}
+        />
       </div>
-      {atAppLimit && (
-        <div className="panel credit-banner credit-banner-warn" role="status">
-          <div className="credit-banner-body">
-            {canUnlockMoreWithCredits ? (
-              <>
-                <strong>
-                  App limit reached ({appsCount} of {appLimit} without credits)
-                </strong>
-                <span>
-                  {" "}Add credits (from €5.00) to create up to {credits.funded_app_limit} apps, or delete an unused app.
-                </span>
-              </>
-            ) : (
-              <>
-                <strong>
-                  App limit reached ({appsCount} of {appLimit})
-                </strong>
-                <span>
-                  {" "}Delete an unused app or contact support to request a higher limit.
-                </span>
-              </>
-            )}
-          </div>
-          {canUnlockMoreWithCredits && (
-            <a className="credit-banner-action" href={viewHashes.credits}>
-              Add credits
-            </a>
-          )}
-        </div>
-      )}
+      <AppLimitBanner credits={credits} appsCount={appsCount} context="apps" />
       {developer && (
         <form
           onSubmit={async (e) => {

@@ -1,8 +1,9 @@
+import { AppLimitBanner, getAppLimitState } from "./AppLimitBanner";
 import PrivateBuildSource, { type Build } from "./PrivateBuildSource";
 import "./private-create.css";
 import HelpTip from "./HelpTip";
 import { useEffect, useState } from "react";
-import { op, type App } from "./dropApi";
+import { op, type App, type MeCredits } from "./dropApi";
 import { message } from "./errors";
 import { markDeploymentStarted, RuntimeSpinner } from "./RuntimeState";
 import { appHash } from "./routes";
@@ -77,7 +78,7 @@ const officialGuides: Record<string, CatalogGuide> = {
     description:
       "Build clean one-question-at-a-time forms, publish public links or embeds, and track completion and drop-off. Your AI agents can draft, publish, and query responses directly.",
     highlights: [
-      "11 question types, 9 themes, live preview, and iframe embeds",
+      "9 screen types, 9 themes, live preview, and iframe embeds",
       "Step-by-step response saving with drop-off analytics and CSV export",
       "Draft, publish, and query responses via MCP, CLI, or read-only SQL",
     ],
@@ -189,14 +190,38 @@ export function useCatalog(allVersions = false, product = "") {
   return { catalog, error, refresh: () => refresh((v) => v + 1) };
 }
 
-export function OfficialCatalog({ releaseSelection = true }: { releaseSelection?: boolean }) {
+export function OfficialCatalog({
+  releaseSelection = true,
+  credits,
+}: {
+  releaseSelection?: boolean;
+  credits?: MeCredits;
+}) {
   const { catalog, error: loadError } = useCatalog(releaseSelection);
-  return <CreateWorkspace catalog={catalog} loadError={loadError} releaseSelection={releaseSelection} />;
+  return (
+    <CreateWorkspace
+      catalog={catalog}
+      loadError={loadError}
+      releaseSelection={releaseSelection}
+      credits={credits}
+    />
+  );
 }
 
-export function CreateWorkspace({ catalog, loadError, releaseSelection = true, privateBuild = false }: {
-  catalog?: Catalog; loadError?: string; releaseSelection?: boolean; privateBuild?: boolean;
+export function CreateWorkspace({
+  catalog,
+  loadError,
+  releaseSelection = true,
+  privateBuild = false,
+  credits,
+}: {
+  catalog?: Catalog;
+  loadError?: string;
+  releaseSelection?: boolean;
+  privateBuild?: boolean;
+  credits?: MeCredits;
 }) {
+  const limit = getAppLimitState(credits);
   const [build, setBuild] = useState<Build>();
   const [product, setProduct] = useState(""),
     [name, setName] = useState(""),
@@ -253,6 +278,7 @@ export function CreateWorkspace({ catalog, loadError, releaseSelection = true, p
           Choose an app to launch for your account. Each app runs privately on Drop and sleeps automatically when idle.
         </p>
       )}
+      <AppLimitBanner credits={credits} context={product || privateBuild ? "create" : "catalog"} />
       {!privateBuild && product && (() => {
         const current = products.find((r) => r.product === product);
         const info = current ? catalogPresentation(current) : null;
@@ -268,7 +294,7 @@ export function CreateWorkspace({ catalog, loadError, releaseSelection = true, p
           className={privateBuild ? "private-create-card app-create-form" : "stack app-create-form"}
           onSubmit={async (e) => {
             e.preventDefault();
-            if (busy || !selected) return;
+            if (busy || !selected || limit.reached) return;
             setBusy(true);
             setError("");
             try {
@@ -280,6 +306,7 @@ export function CreateWorkspace({ catalog, loadError, releaseSelection = true, p
                     ...(releaseSelection && { multiplier: size, sha256: selected.sha256 }),
                     ...(releaseSelection && release?.archived && { allow_archived: true }),
                   }, key);
+              window.dispatchEvent(new Event("drop-credits-changed"));
               markDeploymentStarted(r.app.id, {
                 deploymentId: r.app.deployment_id,
                 startedAt: Date.now(),
@@ -361,7 +388,12 @@ export function CreateWorkspace({ catalog, loadError, releaseSelection = true, p
             }}
           />}
           <div className={privateBuild ? "private-create-footer" : "row"}>
-            <button className="primary create-submit-btn" disabled={busy || !selected}>
+            <button
+              className="primary create-submit-btn"
+              disabled={busy || !selected || limit.reached}
+              aria-describedby={limit.reached ? "app-limit-notice-create" : undefined}
+              title={limit.reached ? limit.detail : undefined}
+            >
               {busy ? (
                 <>
                   <RuntimeSpinner />
@@ -443,7 +475,11 @@ export function CreateWorkspace({ catalog, loadError, releaseSelection = true, p
                     <div className="catalog-card-footer">
                       <button
                         className="primary catalog-choose-btn"
+                        disabled={limit.reached}
+                        aria-describedby={limit.reached ? "app-limit-notice-catalog" : undefined}
+                        title={limit.reached ? limit.detail : undefined}
                         onClick={() => {
+                          if (limit.reached) return;
                           setProduct(r.product);
                           setShowArchived(false);
                           setDigest(r.archived ? "" : r.sha256);

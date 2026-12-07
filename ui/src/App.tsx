@@ -157,7 +157,7 @@ function Workspace({
   } else if (view === "admin-releases" || view === "admin-waitlist" || view === "admin-users" || view === "admin-nodes") {
     page = <NotFound />;
   } else if (view === "custom-new") {
-    page = developer ? <CreateWorkspace privateBuild /> : <NotFound />;
+    page = developer ? <CreateWorkspace privateBuild credits={me.credits} /> : <NotFound />;
   } else if (view === "backups") {
     page = <Backups key={hash} initialApp={new URLSearchParams(hash.split("?")[1]).get("app") || ""} developer={developer} />;
   } else if (view === "schedules") {
@@ -167,7 +167,7 @@ function Workspace({
   } else if (view === "connect") {
     page = <Connect />;
   } else if (view === "catalog") {
-    page = <OfficialCatalog releaseSelection={developer} />;
+    page = <OfficialCatalog releaseSelection={developer} credits={me.credits} />;
   } else if (app) {
     page = <AppPage key={app.id} id={app.id} tab={app.tab} canDeployBinary={developer} />;
   } else {

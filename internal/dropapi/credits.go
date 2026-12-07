@@ -63,11 +63,15 @@ type MeCredits struct {
 	DailyCost           int64 `json:"daily_cost"`
 	AwakeRate           int64 `json:"awake_rate"`
 	ActiveRate          int64 `json:"active_rate"`
-	Blocked             bool  `json:"blocked,omitempty"`
-	AppsCount           int   `json:"apps_count"`
-	AppLimit            int   `json:"app_limit"`
-	UnfundedAppLimit    int   `json:"unfunded_app_limit"`
-	FundedAppLimit      int   `json:"funded_app_limit"`
+	Blocked             bool   `json:"blocked,omitempty"`
+	AppsCount           int    `json:"apps_count"`
+	AppLimit            int    `json:"app_limit"`
+	UnfundedAppLimit    int    `json:"unfunded_app_limit"`
+	FundedAppLimit      int    `json:"funded_app_limit"`
+	AppLimitReached     bool   `json:"app_limit_reached,omitempty"`
+	AppLimitMessage     string `json:"app_limit_message,omitempty"`
+	AppLimitNextStep    string `json:"app_limit_next_step,omitempty"`
+	MinTopUpLabel       string `json:"min_top_up_label,omitempty"`
 }
 
 type CreditAccountListInput struct {

@@ -540,6 +540,23 @@ func TestMCPAdminOpAsUserForbidden(t *testing.T) {
 	if got := dig(userUpdated, "result", "user", "funded_app_limit"); got != float64(25) {
 		t.Fatalf("user.set funded_app_limit = %v, want 25", got)
 	}
+	// Customer MCP drop_read(what="me") and drop_read(what="credits") surface aligned soft-limit guidance early.
+	mustTool(t, h, owner, "drop_write", map[string]any{
+		"op":    "user.set",
+		"input": map[string]any{"user": "user@example.test", "unfunded_app_limit": 0, "funded_app_limit": 25},
+	})
+	userMe := mustTool(t, h, bearer, "drop_read", map[string]any{"what": "me"})
+	userCredits := mustTool(t, h, bearer, "drop_read", map[string]any{"what": "credits"})
+	if dig(userMe, "credits", "app_limit_reached") != true || dig(userMe, "credits", "app_limit_next_step") != "add_credits" {
+		t.Fatalf("MCP drop_read(me) missing soft-limit guidance: %+v", userMe)
+	}
+	if dig(userCredits, "state", "app_limit_reached") != true || dig(userCredits, "state", "app_limit_message") != dig(userMe, "credits", "app_limit_message") {
+		t.Fatalf("MCP drop_read(credits) drifted from drop_read(me): credits=%+v me=%+v", userCredits, userMe)
+	}
+	mustTool(t, h, owner, "drop_write", map[string]any{
+		"op":    "user.set",
+		"input": map[string]any{"user": "user@example.test", "unfunded_app_limit": 5, "funded_app_limit": 25},
+	})
 	wsBefore := mustTool(t, h, owner, "drop_read", map[string]any{"what": "waitlist_settings"})
 	if wsBefore["enabled"] != true {
 		t.Fatalf("waitlist_settings initial = %v, want enabled=true", wsBefore)

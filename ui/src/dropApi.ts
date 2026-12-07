@@ -106,6 +106,10 @@ export interface MeCredits {
   app_limit?: number;
   unfunded_app_limit?: number;
   funded_app_limit?: number;
+  app_limit_reached?: boolean;
+  app_limit_message?: string;
+  app_limit_next_step?: "add_credits" | "delete_app";
+  min_top_up_label?: string;
 }
 export interface Me {
   app_domain?: string;
@@ -728,7 +732,13 @@ export const dropApi = {
   getApp,
   listDeletions: (app = "", offset = 0) =>
     op<{deletions: DeletionReceipt[]; has_more: boolean}>("app.deletions", { app, offset, limit: 25 }),
-  deleteApp: (app: string, slug: string) => op("app.delete", { app, confirm_slug: slug }),
+  deleteApp: async (app: string, slug: string) => {
+    const res = await op("app.delete", { app, confirm_slug: slug });
+    if (typeof window !== "undefined") {
+      window.dispatchEvent(new Event("drop-credits-changed"));
+    }
+    return res;
+  },
   setApp,
   appAction,
   setSecret,

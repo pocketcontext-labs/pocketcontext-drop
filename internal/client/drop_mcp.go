@@ -40,7 +40,7 @@ type dropRead struct {
 
 // dropReads is the one table from `what` to read operation.
 var dropReads = []dropRead{
-	{"me", "me", dropapi.RoleUser, "your account: email, role, credits summary, admin and owner"},
+	{"me", "me", dropapi.RoleUser, "your account: email, role, credits summary (including app_limit_reached, app_limit_message, app_limit_next_step), admin and owner"},
 	{"apps", "app.list", dropapi.RoleUser, "your apps, newest first, with your retained-disk allowance; archived:true lists archived apps; all:true (admins) lists everyone's"},
 	{"app", "app.get", dropapi.RoleUser, "one app (app: id or slug) with its settings and secret names"},
 	{"releases", "release.list", dropapi.RoleUser, "an app's releases (app)"},
@@ -50,7 +50,7 @@ var dropReads = []dropRead{
 	{"events", "event.list", dropapi.RoleUser, "events (who changed what), newest first, of your apps or of one app (app); all:true (admins) lists every event"},
 	{"backups", "backup.list", dropapi.RoleUser, "your app backup archives, schedules and restore jobs"},
 	{"schedules", "schedule.list", dropapi.RoleUser, "your cron webhook schedules and recent runs (optional app)"},
-	{"credits", "billing.get", dropapi.RoleUser, "your credit balance, personal app limits, recent ledger entries, orders and billing status"},
+	{"credits", "billing.get", dropapi.RoleUser, "your credit balance, personal app limits (including app_limit_reached, app_limit_message, app_limit_next_step), recent ledger entries, orders and billing status"},
 	{"catalog", "catalog.list", dropapi.RoleUser, "published product releases in the app catalog"},
 	{"users", "user.list", dropapi.RoleAdmin, "every account with role, suspension, personal app limits and sign-in status"},
 	{"invites", "invite.list", dropapi.RoleAdmin, "invites and their state (open, used, revoked, expired)"},
@@ -203,7 +203,7 @@ func dropReadDescription(role dropapi.Role) string {
 
 func dropInstructions(role dropapi.Role) string {
 	if role == dropapi.RoleUser {
-		return "Use drop_read to see your apps and catalog. Use drop_write to create an app from the catalog or permanently delete an app after explicit confirmation."
+		return "Use drop_read to see your account (what=me, including credit balance and app_limit_reached), apps and catalog. Before creating an app (catalog.install or restoring a backup as a new app), check me.credits.app_limit_reached; if true, share me.credits.app_limit_message and guide the person to the next step (add credits on the Credits page when app_limit_next_step is add_credits, or delete an unused app). Use drop_write to create an app from the catalog or permanently delete an app after explicit confirmation."
 	}
 	admin := ""
 	if role == dropapi.RoleAdmin {
@@ -211,7 +211,7 @@ func dropInstructions(role dropapi.Role) string {
 	}
 	custom := ""
 	if role == dropapi.RoleDeveloper {
-		custom = " For a custom app, obtain a one-time PUT URL with developer.build_upload or import a public HTTPS executable with developer.build_import. Keep executable bytes out of this conversation. After inspection, use developer.build_create with the returned sha256, app name and multiplier. Open the HTTPS root of the returned hostname directly."
+		custom = " Before creating an app (catalog.install, developer.build_create, or restoring a backup as a new app), check me.credits.app_limit_reached; if true, share me.credits.app_limit_message and guide the person to add credits or delete an unused app. For a custom app, obtain a one-time PUT URL with developer.build_upload or import a public HTTPS executable with developer.build_import. Keep executable bytes out of this conversation. After inspection, use developer.build_create with the returned sha256, app name and multiplier. Open the HTTPS root of the returned hostname directly."
 	}
 	return "Drop runs people's apps (one Linux executable each) on PocketContext-managed hosts. Two tools, both with the account that approved this connection: drop_read reads (start with what=me, then apps), drop_write changes things through Drop's operations. Every call is checked on the server against your role and ownership." + admin + custom +
 		" A change to what an app runs with starts a new deployment, which restarts it. " + secretWarning +

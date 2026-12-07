@@ -138,6 +138,9 @@ func backupImportBegin(c *Ctx, in *dropapi.BackupImportBeginInput) (any, error) 
 		multiplier = max(1, a.GetInt("memory_mib")/256)
 		maxBytes = appMaxBackupBytes(a)
 	} else {
+		if err := allowAppCreation(c.App, c.Auth.Id); err != nil {
+			return nil, err
+		}
 		prod := strings.TrimSpace(in.Product)
 		r, err := selectedCatalogRelease(c.App, &dropapi.CatalogInstall{Product: prod})
 		if err != nil {

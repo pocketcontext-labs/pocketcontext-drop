@@ -40,10 +40,14 @@ type creditAccount struct {
 	NextExpiryMicrocredits int64 `db:"-" json:"next_expiry_microcredits,omitempty"`
 	Blocked                bool  `db:"blocked" json:"blocked,omitempty"`
 	Paid                   bool  `db:"paid" json:"paid"`
-	AppsCount              int   `db:"-" json:"apps_count"`
-	AppLimit               int   `db:"-" json:"app_limit"`
-	UnfundedAppLimit       int   `db:"unfunded_app_limit" json:"unfunded_app_limit"`
-	FundedAppLimit         int   `db:"funded_app_limit" json:"funded_app_limit"`
+	AppsCount              int    `db:"-" json:"apps_count"`
+	AppLimit               int    `db:"-" json:"app_limit"`
+	UnfundedAppLimit       int    `db:"unfunded_app_limit" json:"unfunded_app_limit"`
+	FundedAppLimit         int    `db:"funded_app_limit" json:"funded_app_limit"`
+	AppLimitReached        bool   `db:"-" json:"app_limit_reached,omitempty"`
+	AppLimitMessage        string `db:"-" json:"app_limit_message,omitempty"`
+	AppLimitNextStep       string `db:"-" json:"app_limit_next_step,omitempty"`
+	MinTopUpLabel          string `db:"-" json:"min_top_up_label,omitempty"`
 }
 
 func balanceOf(app core.App, owner string) (creditAccount, error) {
@@ -63,6 +67,7 @@ func balanceOf(app core.App, owner string) (creditAccount, error) {
 	} else {
 		a.AppLimit = a.FundedAppLimit
 	}
+	a.AppLimitReached, a.AppLimitMessage, a.AppLimitNextStep, a.MinTopUpLabel = appLimitGuidance(app, a, s)
 	floor := -s.OverdraftLimit * microcredits
 	a.OverdraftLimit = s.OverdraftLimit
 	a.Blocked = a.Blocked || a.Balance <= floor
@@ -99,30 +104,39 @@ func minTopUpLabel(app core.App, s dropapi.CreditSettings) string {
 	return fmt.Sprintf("€%d.%02d", minCents/100, minCents%100)
 }
 
+func appLimitGuidance(app core.App, state creditAccount, s dropapi.CreditSettings) (reached bool, msg, nextStep, minTopUp string) {
+	minTopUp = minTopUpLabel(app, s)
+	if state.Balance <= 0 {
+		if state.AppsCount >= state.UnfundedAppLimit {
+			reached = true
+			if state.FundedAppLimit > state.UnfundedAppLimit {
+				nextStep = "add_credits"
+				if state.UnfundedAppLimit == 0 {
+					msg = fmt.Sprintf("Add credits (from %s) to create apps. Accounts with a positive credit balance can create up to %d %s.", minTopUp, state.FundedAppLimit, pluralApps(state.FundedAppLimit))
+				} else {
+					msg = fmt.Sprintf("You've reached the limit of %d %s without credits. Add credits (from %s) to create up to %d %s, or delete an unused app.", state.UnfundedAppLimit, pluralApps(state.UnfundedAppLimit), minTopUp, state.FundedAppLimit, pluralApps(state.FundedAppLimit))
+				}
+				return
+			}
+			nextStep = "delete_app"
+			msg = fmt.Sprintf("You've reached your account limit of %d %s. Delete an unused app or contact support to increase your limit.", state.UnfundedAppLimit, pluralApps(state.UnfundedAppLimit))
+			return
+		}
+		return false, "", "", minTopUp
+	}
+	if state.AppsCount >= state.FundedAppLimit {
+		return true, fmt.Sprintf("You've reached your account limit of %d %s. Delete an unused app or contact support to increase your limit.", state.FundedAppLimit, pluralApps(state.FundedAppLimit)), "delete_app", minTopUp
+	}
+	return false, "", "", minTopUp
+}
+
 func allowAppCreation(app core.App, owner string) error {
 	state, err := balanceOf(app, owner)
 	if err != nil {
 		return err
 	}
-	if state.Balance <= 0 {
-		if state.AppsCount >= state.UnfundedAppLimit {
-			if state.FundedAppLimit > state.UnfundedAppLimit {
-				s, err := creditSettings(app)
-				if err != nil {
-					return err
-				}
-				minTopUp := minTopUpLabel(app, s)
-				if state.UnfundedAppLimit == 0 {
-					return Conflict(dropapi.CodeAppLimitReached, fmt.Sprintf("Add credits (from %s) to create apps. Accounts with a positive credit balance can create up to %d %s.", minTopUp, state.FundedAppLimit, pluralApps(state.FundedAppLimit)))
-				}
-				return Conflict(dropapi.CodeAppLimitReached, fmt.Sprintf("You've reached the limit of %d %s without credits. Add credits (from %s) to create up to %d %s, or delete an unused app.", state.UnfundedAppLimit, pluralApps(state.UnfundedAppLimit), minTopUp, state.FundedAppLimit, pluralApps(state.FundedAppLimit)))
-			}
-			return Conflict(dropapi.CodeAppLimitReached, fmt.Sprintf("You've reached your account limit of %d %s. Delete an unused app or contact support to increase your limit.", state.UnfundedAppLimit, pluralApps(state.UnfundedAppLimit)))
-		}
-		return nil
-	}
-	if state.AppsCount >= state.FundedAppLimit {
-		return Conflict(dropapi.CodeAppLimitReached, fmt.Sprintf("You've reached your account limit of %d %s. Delete an unused app or contact support to increase your limit.", state.FundedAppLimit, pluralApps(state.FundedAppLimit)))
+	if state.AppLimitReached {
+		return Conflict(dropapi.CodeAppLimitReached, state.AppLimitMessage)
 	}
 	return nil
 }

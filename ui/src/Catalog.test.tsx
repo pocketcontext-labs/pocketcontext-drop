@@ -704,3 +704,41 @@ it("shows rich descriptions for Atlas, Crew, Forms, and generic catalog apps eve
     "https://www.pocketcontext.com/atlas/",
   ]);
 });
+
+it("gives early soft-limit feedback on Catalog and guides the user to add credits or manage apps", async () => {
+  vi.spyOn(api, "op").mockResolvedValue({
+    enabled: true,
+    releases: [
+      { product: "forms", version: "0.1.3", sha256: "sha-forms", published: 3, minimum_multiplier: 1 },
+      { product: "atlas", version: "0.27.2", sha256: "sha-atlas", published: 2, minimum_multiplier: 2 },
+    ],
+  });
+  render(
+    <OfficialCatalog
+      releaseSelection={false}
+      credits={{
+        balance: -1_080_000,
+        available: 48_920_000,
+        overdraft_limit: 50,
+        euro_micros_per_credit: 10_000,
+        daily_cost: 0,
+        awake_rate: 0,
+        active_rate: 0,
+        apps_count: 2,
+        app_limit: 2,
+        unfunded_app_limit: 2,
+        funded_app_limit: 10,
+        app_limit_reached: true,
+        app_limit_next_step: "add_credits",
+        min_top_up_label: "€5.00",
+        app_limit_message:
+          "You've reached the limit of 2 apps without credits. Add credits (from €5.00) to create up to 10 apps, or delete an unused app.",
+      }}
+    />,
+  );
+  expect(await screen.findByText(/App limit reached \(2 of 2 without credits\)/i)).toBeVisible();
+  expect(screen.getByRole("link", { name: "Add credits" })).toHaveAttribute("href", "#/credits");
+  expect(screen.getByRole("link", { name: "Manage your apps" })).toHaveAttribute("href", "#/apps");
+  expect(screen.getByRole("button", { name: "Choose Forms" })).toBeDisabled();
+  expect(screen.getByRole("button", { name: "Choose Atlas" })).toBeDisabled();
+});
