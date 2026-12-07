@@ -4,11 +4,18 @@ VERSION ?= $(shell git describe --always --dirty 2>/dev/null || echo dev)
 LDFLAGS := -s -w -X github.com/pocketcontext-labs/pocketcontext-drop/internal/buildinfo.Version=$(VERSION)
 GOBUILD := go build -trimpath -tags $(TAGS) -ldflags "$(LDFLAGS)"
 
-.PHONY: ui build test names identity e2e
+.PHONY: ui ui-install build build-fast test names identity e2e
+ui-install:
+	cd ui && pnpm install --frozen-lockfile
 ui:
-	cd ui && pnpm install --frozen-lockfile && pnpm build
+	@if [ ! -f ui/node_modules/.modules.yaml ] || [ ui/pnpm-lock.yaml -nt ui/node_modules/.modules.yaml ]; then \
+		(cd ui && pnpm install --frozen-lockfile); \
+	fi
+	cd ui && pnpm build
 build:
 	CGO_ENABLED=1 $(GOBUILD) -o bin/drop ./cmd/drop
+build-fast:
+	CGO_ENABLED=1 go build -trimpath -tags $(TAGS) -o bin/drop ./cmd/drop
 test:
 	CGO_ENABLED=1 go test -tags $(TAGS) ./...
 	python3 -B -m unittest discover -s tests -p 'test_*.py'

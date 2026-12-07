@@ -124,7 +124,7 @@ var specs = []Spec{
 	{Name: "developer.build_upload", Role: RoleDeveloper, MCP: true, OnceResult: true, Input: &MeInput{}, Summary: "Get a one-time PUT URL to inspect a custom executable."},
 	{Name: "developer.build_import", Role: RoleDeveloper, MCP: true, Standalone: true, Input: &ImportURLInput{}, Summary: "Download and inspect a custom executable from a public HTTPS URL."},
 	{Name: "developer.build_create", Role: RoleDeveloper, MCP: true, Input: &PrivateBuildCreate{}, Summary: "Create a custom app from your inspected executable and selected multiplier. Its hostname opens directly."},
-	{Name: "developer.upload_link", Role: RoleDeveloper, MCP: true, OnceResult: true, Input: &ReleaseUploadLinkInput{}, Summary: "Create a one-time PUT URL for a custom app you own. Upload your Linux executable directly, then use developer.deploy."},
+	{Name: "developer.upload_link", Role: RoleDeveloper, MCP: true, OnceResult: true, Input: &ReleaseUploadLinkInput{}, Summary: "Create a one-time PUT URL for a custom app you own. Pass activate:true to deploy immediately upon upload, or use developer.deploy afterwards."},
 	{Name: "developer.deploy", Role: RoleDeveloper, MCP: true, Input: &ReleaseDeployInput{}, Summary: "Place your custom app and deploy one of its uploaded releases by immutable release ID."},
 	{Name: "billing.buy", Role: RoleUser, Input: &MeInput{}, Summary: "Buy one simulated credit pack (development/fake-aws mode only)."},
 	{Name: "billing.checkout", Role: RoleUser, Standalone: true, Input: &BillingCheckoutInput{}, Summary: "Start a Polar hosted checkout session for a prepaid credit pack."},

@@ -317,6 +317,7 @@ func (u *uploader) serve(re *core.RequestEvent) error {
 	}
 
 	var result dropapi.UploadResult
+	placedPrivate := false
 	err = re.App.RunInTransaction(func(tx core.App) error {
 		link, err := tx.FindRecordById("upload_links", link.Id)
 		if errors.Is(err, sql.ErrNoRows) {
@@ -364,10 +365,39 @@ func (u *uploader) serve(re *core.RequestEvent) error {
 		}
 		deployed := false
 		if link.GetBool("activate") {
+			activeManifest := manifest
+			if app.GetBool("developer_private") {
+				owner := isOwner(tx, freshCreator)
+				txCtx := &Ctx{
+					App:     tx,
+					Auth:    freshCreator,
+					Admin:   owner || freshCreator.GetString("role") == string(dropapi.RoleAdmin),
+					Owner:   owner,
+					Request: re.Request,
+				}
+				if err := placeApp(txCtx, app); err != nil {
+					return err
+				}
+				placedPrivate = true
+				app, err = tx.FindRecordById("apps", app.Id)
+				if err != nil {
+					return err
+				}
+				if err := checkPrivateManifest(tx, app, release); err != nil {
+					return err
+				}
+				if activeManifest == nil {
+					if raw := release.GetString("private_manifest"); raw != "" && raw != "null" {
+						if m, err := parseAppManifest([]byte(raw)); err == nil && m.Schema != "" {
+							activeManifest = &m
+						}
+					}
+				}
+			}
 			if err := allowCreditDeployment(tx, app.GetString("owner")); err != nil {
 				return err
 			}
-			identityChanged, err := applyGuestIdentityForManifest(tx, app, manifest)
+			identityChanged, err := applyGuestIdentityForManifest(tx, app, activeManifest)
 			if err != nil {
 				return err
 			}
@@ -386,7 +416,7 @@ func (u *uploader) serve(re *core.RequestEvent) error {
 				}
 			}
 		}
-		if deployed {
+		if deployed || placedPrivate {
 			if err := syncDesiredSeqs(tx); err != nil {
 				return err
 			}
@@ -423,6 +453,9 @@ func (u *uploader) serve(re *core.RequestEvent) error {
 	// The link is spent: confirm only what a restore would keep.
 	if err := awaitReplica(re.Request.Context(), re.App, "release upload"); err != nil {
 		return writeError(re, err)
+	}
+	if placedPrivate {
+		nudgeDNS(re.App)
 	}
 	return re.JSON(http.StatusOK, result)
 }

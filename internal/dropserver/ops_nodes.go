@@ -756,6 +756,9 @@ func appStatus(c *Ctx, in *dropapi.StatusInput) (any, error) {
 	row := rows[0]
 	out.Phase, out.Message = row.GetString("phase"), row.GetString("message")
 	out.ReportedDeploymentID = row.GetString("deployment_id")
+	if app.GetBool("developer_private") && out.ReportedDeploymentID == out.DeploymentID && app.GetString("owner") == c.Auth.Id {
+		out.LogTail = row.GetString("log_tail")
+	}
 	out.RestartCount = row.GetInt("restart_count")
 	if row.GetBool("has_exit_code") {
 		code := row.GetInt("last_exit_code")

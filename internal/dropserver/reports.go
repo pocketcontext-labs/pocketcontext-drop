@@ -489,6 +489,10 @@ func ingestApps(app core.App, nodeID string, reports []dropapi.AppReport, now ti
 		if r.Fence != nil {
 			fences = append(fences, fence{appRecord, r.Fence})
 		}
+		privateOutput := appRecord.GetBool("developer_private") && r.DeploymentID == deploymentID(appRecord)
+		if !privateOutput {
+			r.LogTail = ""
+		}
 		out.accepted++
 		billed, err := meterReport(app, nodeID, appRecord, r, sampleAt, apply)
 		if err != nil {
@@ -561,6 +565,7 @@ func ingestApps(app core.App, nodeID string, reports []dropapi.AppReport, now ti
 		row.Set("deployment_id", r.DeploymentID)
 		row.Set("phase", r.Phase)
 		row.Set("message", r.Message)
+		row.Set("log_tail", r.LogTail)
 		row.Set("restart_count", r.RestartCount)
 		row.Set("has_exit_code", r.LastExitCode != nil)
 		row.Set("last_exit_code", 0)
@@ -622,6 +627,6 @@ func storedHook(row *core.Record) *dropapi.HookResult {
 func sameReport(row *core.Record, r dropapi.AppReport) bool {
 	exitSame := row.GetBool("has_exit_code") == (r.LastExitCode != nil) && (r.LastExitCode == nil || row.GetInt("last_exit_code") == *r.LastExitCode)
 	return reflect.DeepEqual(storedHook(row), r.LastHook) && exitSame && row.GetString("deployment_id") == r.DeploymentID && row.GetString("phase") == r.Phase &&
-		row.GetString("message") == r.Message && row.GetInt("restart_count") == r.RestartCount &&
+		row.GetString("log_tail") == r.LogTail && row.GetString("message") == r.Message && row.GetInt("restart_count") == r.RestartCount &&
 		row.GetString("converged_at") == r.ConvergedAt
 }

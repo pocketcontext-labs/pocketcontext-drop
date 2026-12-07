@@ -119,9 +119,6 @@ func releaseUploadLink(c *Ctx, in *dropapi.ReleaseUploadLinkInput) (any, error) 
 	if (c.Spec.Name == "developer.upload_link") != app.GetBool("developer_private") {
 		return nil, NotFound("App")
 	}
-	if app.GetBool("developer_private") && in.Activate {
-		return nil, Invalid("activate", "Upload the executable first, then use developer.deploy.")
-	}
 	if app.GetString("beta_digest") != "" && in.Activate {
 		return nil, Forbidden("Deploy this app through the catalog after upload.")
 	}

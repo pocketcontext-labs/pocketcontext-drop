@@ -175,5 +175,84 @@ func testPrivateDeveloperRelease(t *testing.T, withManifest bool) {
 	if withManifest {
 		testCatalogSourceDeletion(t, h, user, node, id, rel)
 	}
+}
 
+func TestDeveloperUploadActivateAndLogTailIsolation(t *testing.T) {
+	h := droptest.NewHosted(t, droptest.Options{ProbeSocket: droptest.StartFakeProbe(t)})
+	_, _, nodeToken := readyBetaNode(t, h, "dev-fast-node", hostA)
+	admin := h.Token(h.Owner())
+	dev, devToken := h.User("fast-dev@example.test", "developer")
+	_, otherToken := h.User("other-dev@example.test", "developer")
+
+	appID := newDevApp(t, h, devToken, "dev-fast-app")
+
+	// One-shot developer.upload_link with activate:true places and deploys on upload.
+	link := h.MustOp(devToken, "developer.upload_link", map[string]any{
+		"app":      appID,
+		"note":     "dev iteration 1",
+		"activate": true,
+	})
+	if link["activate"] != true {
+		t.Fatalf("expected activate=true, got %v", link)
+	}
+	raw := droptest.ELF(4096, 91)
+	res := upload(t, h, link["path"].(string), raw)
+	if res.Status != 200 || !res.Result.Created || !res.Result.Deployed || !res.Result.Release.Current {
+		t.Fatalf("activate upload failed: status=%d body=%s", res.Status, res.Raw)
+	}
+	dep1 := res.Result.DeploymentID
+	if dep1 == "" {
+		t.Fatalf("expected non-empty deployment_id: %+v", res.Result)
+	}
+
+	// Second one-shot upload with new bytes immediately bumps deployment without calling developer.deploy.
+	link2 := h.MustOp(devToken, "developer.upload_link", map[string]any{
+		"app":      appID,
+		"note":     "dev iteration 2",
+		"activate": true,
+	})
+	raw2 := droptest.ELF(4096, 92)
+	res2 := upload(t, h, link2["path"].(string), raw2)
+	if res2.Status != 200 || !res2.Result.Created || !res2.Result.Deployed || res2.Result.DeploymentID == dep1 {
+		t.Fatalf("second activate upload failed: status=%d body=%s", res2.Status, res2.Raw)
+	}
+	dep2 := res2.Result.DeploymentID
+
+	// Report a logTail for the matching deployment of the developer-private app.
+	rep := reportOf(hostA)
+	rep["apps"] = []map[string]any{{
+		"appId":        "d-" + appID,
+		"deploymentId": dep2,
+		"phase":        "running",
+		"message":      "",
+		"logTail":      "stdout: server ready\nstderr: warning sample\n",
+	}}
+	if code, body := report(t, h, nodeToken, rep); code != 200 {
+		t.Fatalf("report failed: %d %s", code, body)
+	}
+
+	// Owner sees log_tail in app.status; admin and other developers get 404 (private visibility).
+	devStatus := h.MustOp(devToken, "app.status", map[string]any{"app": appID})
+	if devStatus["log_tail"] != "stdout: server ready\nstderr: warning sample\n" {
+		t.Fatalf("developer owner missing log_tail: %v", devStatus)
+	}
+	wantError(t, h.Op(admin, "app.status", map[string]any{"app": appID}), 404, dropapi.CodeNotFound)
+	wantError(t, h.Op(otherToken, "app.status", map[string]any{"app": appID}), 404, dropapi.CodeNotFound)
+
+	// Stale deployment logTail is not surfaced.
+	staleRep := reportOf(hostA)
+	staleRep["apps"] = []map[string]any{{
+		"appId":        "d-" + appID,
+		"deploymentId": dep1,
+		"phase":        "deploying",
+		"logTail":      "stderr: old dep output\n",
+	}}
+	if code, body := report(t, h, nodeToken, staleRep); code != 200 {
+		t.Fatalf("stale report failed: %d %s", code, body)
+	}
+	staleStatus := h.MustOp(devToken, "app.status", map[string]any{"app": appID})
+	if staleStatus["log_tail"] != nil && staleStatus["log_tail"] != "" {
+		t.Fatalf("stale deployment leaked log_tail: %v", staleStatus)
+	}
+	_ = dev
 }

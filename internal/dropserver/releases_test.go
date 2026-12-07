@@ -249,7 +249,9 @@ func TestReleaseUploadAndDeploy(t *testing.T) {
 	if link := h.MustOp(token, "developer.upload_link", map[string]any{"app": "dev-hello"}); num(link["max_bytes"]) != dropapi.MaxReleaseBytes {
 		t.Fatalf("max_bytes %v", link["max_bytes"])
 	}
-	wantError(t, h.Op(token, "developer.upload_link", map[string]any{"app": "dev-hello", "activate": true}), 400, dropapi.CodeInvalidInput)
+	if link := h.MustOp(token, "developer.upload_link", map[string]any{"app": "dev-hello", "activate": true}); link["activate"] != true {
+		t.Fatalf("expected activate=true upload link, got %v", link)
+	}
 	path := uploadLink(t, h, token, "dev-hello", map[string]any{"note": "  first build  "})
 	first := droptest.ELF(4096, 1)
 	a := upload(t, h, path, first)
@@ -320,7 +322,7 @@ func TestReleaseUploadAndDeploy(t *testing.T) {
 	wantError(t, h.Op(token, "developer.deploy", map[string]any{"app": "dev-hello", "release": "nope"}), 404, dropapi.CodeNotFound)
 
 	// Events: links (without the token), uploads (by the link's account) and deploys.
-	if e := events(t, h, "developer.upload_link"); len(e) != 5 || e[0].GetString("actor") != user.Id || e[0].GetString("app") != app {
+	if e := events(t, h, "developer.upload_link"); len(e) != 6 || e[0].GetString("actor") != user.Id || e[0].GetString("app") != app {
 		t.Fatalf("link events %v", e)
 	}
 	uploads := events(t, h, "release.upload")

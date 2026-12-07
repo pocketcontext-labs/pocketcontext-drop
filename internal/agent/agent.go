@@ -582,8 +582,22 @@ func (a *Agent) reconcile(ctx context.Context) (wrote bool, err error) {
 		if app.DesiredState != appspec.StateStopped && ((app.HostS3 && !app.S3Blocked) || (app.SignInEmailEnabled && app.CrewOwnerEmail != "")) {
 			hostApps[id] = app
 		}
-		intents = append(intents, appIntent{AppID: id, DeploymentID: app.DeploymentID,
-			Stopped: app.DesiredState == appspec.StateStopped, Handoff: app.Handoff})
+		var secretVals []string
+		if app.Release.PrivateKey != "" {
+			for _, v := range values {
+				if len(v) >= 4 {
+					secretVals = append(secretVals, v)
+				}
+			}
+		}
+		intents = append(intents, appIntent{
+			AppID:            id,
+			DeploymentID:     app.DeploymentID,
+			DeveloperPrivate: app.Release.PrivateKey != "",
+			SecretValues:     secretVals,
+			Stopped:          app.DesiredState == appspec.StateStopped,
+			Handoff:          app.Handoff,
+		})
 		schedApps = append(schedApps, nodescheduler.SyncApp{
 			AppID:        id,
 			DeploymentID: app.DeploymentID,
@@ -748,6 +762,19 @@ func (a *Agent) report(ctx context.Context) error {
 		}
 	}
 	body.Deleted = confirmedVolumeRemovals(a.deleted, rep, a.hostID, a.writtenRevision)
+	logs := filepath.Join(filepath.Dir(a.cfg.Reported), "logs")
+	for _, intent := range a.intents {
+		if !intent.DeveloperPrivate {
+			continue
+		}
+		for i := range body.Apps {
+			app := &body.Apps[i]
+			if !app.Tombstone && app.AppID == intent.AppID && app.DeploymentID == intent.DeploymentID {
+				app.LogTail = developerLogTail(logs, app.AppID, app.DeploymentID, intent.SecretValues)
+				break
+			}
+		}
+	}
 	if usage := hostUsage(filepath.Join(a.cfg.StateDir, HostServicesUsageFile)); len(usage) > 0 {
 		for i := range body.Apps {
 			if body.Apps[i].Tombstone {

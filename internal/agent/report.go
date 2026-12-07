@@ -184,8 +184,11 @@ func hostReport(r *nibReported) *dropapi.HostReport {
 
 // appIntent is what the agent wanted for one app at the last reconcile.
 type appIntent struct {
-	AppID        string
-	DeploymentID string
+	AppID            string
+	DeploymentID     string
+	DeveloperPrivate bool
+	// SecretValues stays in memory only to redact developer log tails.
+	SecretValues []string
 	// AgentPhase is set when the agent itself failed the app
 	// (staging_failed, secret_failed, failed); Message explains it.
 	AgentPhase string
