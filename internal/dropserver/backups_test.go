@@ -51,8 +51,14 @@ func checkBackupRoundTrip(t *testing.T, h *droptest.Hosted, alice, bob, node str
 	// Exhausting the overdraft limit blocks both scheduled and manual backups;
 	// topping up (or a fresh zero-balance account within overdraft) allows them.
 	admin := h.Token(h.Owner())
+	if r := h.Op(admin, "billing.configure", map[string]any{
+		"pack": 50, "cap": 10000, "starting": 0, "overdraft_limit": 50,
+		"euro_micros_per_credit": 10000, "markup_ppm": 1250000, "eur_per_usd_ppm": 1000000,
+	}); r.Status != 200 {
+		t.Fatal(r.Raw)
+	}
 	aliceRec := appRecord(t, h, app["id"].(string))
-	if r := h.Op(admin, "billing.adjust", map[string]any{"account": aliceRec.GetString("owner"), "target_microcredits": -500_000_000}, "exhaust-backups"); r.Status != 200 {
+	if r := h.Op(admin, "billing.adjust", map[string]any{"account": aliceRec.GetString("owner"), "target_microcredits": -50_000_000}, "exhaust-backups"); r.Status != 200 {
 		t.Fatal(r.Raw)
 	}
 	wantError(t, h.Op(alice, "backup.create", args), 409, "backup_credits_required")

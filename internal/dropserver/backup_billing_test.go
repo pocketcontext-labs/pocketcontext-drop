@@ -53,16 +53,16 @@ func TestRetainedBackupBilling(t *testing.T) {
 		t.Fatal("unexpected cross-month debit", entries)
 	}
 	// A low balance within the overdraft allowance still bills into negative
-	// balance and stops at the overdraft floor (-500 credits by default).
+	// balance and stops at the overdraft floor (-50 credits by default).
 	admin := h.Token(h.Owner())
-	if r := h.Op(admin, "billing.adjust", map[string]any{"account": owner.Id, "target_microcredits": -499_999_997}, "backup-near-floor"); r.Status != 200 {
+	if r := h.Op(admin, "billing.adjust", map[string]any{"account": owner.Id, "target_microcredits": -49_999_997}, "backup-near-floor"); r.Status != 200 {
 		t.Fatal(r.Raw)
 	}
 	bill(start.Add(48 * time.Hour))
 	bill(start.Add(72 * time.Hour))
 	view = h.MustOp(token, "billing.get", map[string]any{"kind": "backup_storage"})
 	entries = view["entries"].([]any)
-	if len(entries) != 2 || num(entries[0].(map[string]any)["delta"]) != -3 || num(view["state"].(map[string]any)["balance"]) != -500_000_000 {
+	if len(entries) != 2 || num(entries[0].(map[string]any)["delta"]) != -3 || num(view["state"].(map[string]any)["balance"]) != -50_000_000 {
 		t.Fatal("overdraft floor billing", view)
 	}
 	// Topping up back above €0.00 resumes billing cleanly for subsequent days

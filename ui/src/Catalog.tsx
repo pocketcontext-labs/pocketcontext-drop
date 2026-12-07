@@ -31,6 +31,88 @@ export function productName(id: string) {
   return id.split("-").map((word) => word.charAt(0).toUpperCase() + word.slice(1)).join(" ");
 }
 
+type CatalogGuide = {
+  displayName: string;
+  category: string;
+  tagline: string;
+  description: string;
+  highlights: string[];
+  docsUrl: string;
+  icon: "atlas" | "crew";
+};
+
+const officialGuides: Record<string, CatalogGuide> = {
+  atlas: {
+    displayName: "PocketContext Atlas",
+    category: "Knowledge base",
+    tagline: "Your knowledge base, with receipts.",
+    description:
+      "Turn scattered notes and project files into cited pages you own. Your AI agents connect the dots across sources and show where every answer came from.",
+    highlights: [
+      "Cited pages linked back to your original notes and files",
+      "Full-text search and read-only SQL via MCP, CLI, or skill",
+      "Private and portable — read from desktop or mobile",
+    ],
+    docsUrl: "https://www.pocketcontext.com/atlas/",
+    icon: "atlas",
+  },
+  crew: {
+    displayName: "PocketContext Crew",
+    category: "AI agent board",
+    tagline: "One board for you and your AI agents.",
+    description:
+      "Write down what your agents should know, once. Put work on a shared board — agents pick it up, read your notes, and bring drafts back to you so nothing goes out without your approval.",
+    highlights: [
+      "Versioned notes in folders so every agent shares context",
+      "Task board with columns, comments, files, and screenshots",
+      "Human review queue where finished drafts wait for your say",
+    ],
+    docsUrl: "https://www.pocketcontext.com/crew/",
+    icon: "crew",
+  },
+};
+
+function CatalogAppIcon({ kind }: { kind?: "atlas" | "crew" }) {
+  return (
+    <span className="catalog-icon" aria-hidden="true">
+      {kind === "atlas" ? (
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+          <path d="M4 19.5v-15A2.5 2.5 0 0 1 6.5 2H19a1 1 0 0 1 1 1v18a1 1 0 0 1-1 1H6.5a1 1 0 0 1 0-5H20" />
+          <path d="M8 7h8M8 11h6" />
+        </svg>
+      ) : kind === "crew" ? (
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+          <rect x="3" y="4" width="18" height="16" rx="2" />
+          <path d="M9 4v16M15 4v16" />
+          <path d="M5.5 9h1M11.5 9h1M17.5 13h1" />
+        </svg>
+      ) : (
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+          <path d="M12 3 4 7.5v9L12 21l8-4.5v-9L12 3Z" />
+          <path d="M12 12 4 7.5M12 12l8-4.5M12 12v9" />
+        </svg>
+      )}
+    </span>
+  );
+}
+
+function catalogPresentation(r: Published) {
+  const guide = officialGuides[r.product];
+  const title = r.display_name || guide?.displayName || productName(r.product);
+  const category = guide?.category ?? "Hosted app";
+  const tagline = guide?.tagline ?? "";
+  // Prefer the richer guide copy for known PocketContext apps when a release
+  // ships only a terse manifest summary (or none); always show custom manifest
+  // summaries for other catalog apps.
+  const description = guide
+    ? guide.description
+    : r.summary || "Official hosted app ready to launch on PocketContext Drop.";
+  const highlights = guide?.highlights ?? [];
+  const docsUrl = guide?.docsUrl ?? "";
+  const icon = guide?.icon;
+  return { title, category, tagline, description, highlights, docsUrl, icon };
+}
+
 export function Size({
   value,
   recommended = 4,
@@ -117,11 +199,18 @@ export function CreateWorkspace({ catalog, loadError, releaseSelection = true, p
   ).filter((r): r is Published => !!r);
   const searchQuery = catalogSearch.trim().toLowerCase();
   const filteredProducts = searchQuery
-    ? products.filter((r) =>
-        r.product.toLowerCase().includes(searchQuery) ||
-        productName(r.product).toLowerCase().includes(searchQuery) ||
-        (r.prefix ?? "").toLowerCase().includes(searchQuery),
-      )
+    ? products.filter((r) => {
+        const info = catalogPresentation(r);
+        return (
+          r.product.toLowerCase().includes(searchQuery) ||
+          productName(r.product).toLowerCase().includes(searchQuery) ||
+          info.title.toLowerCase().includes(searchQuery) ||
+          info.tagline.toLowerCase().includes(searchQuery) ||
+          info.description.toLowerCase().includes(searchQuery) ||
+          (r.summary ?? "").toLowerCase().includes(searchQuery) ||
+          (r.prefix ?? "").toLowerCase().includes(searchQuery)
+        );
+      })
     : products;
   const catalogPageSize = 24;
   const totalCatalogPages = Math.max(1, Math.ceil(filteredProducts.length / catalogPageSize));
@@ -139,6 +228,21 @@ export function CreateWorkspace({ catalog, loadError, releaseSelection = true, p
       <h2>
         {privateBuild ? "Create custom app" : product ? (`Create ${/^[aeiou]/i.test(product) ? "an" : "a"} ${productName(product)} app`) : "Catalog"}
       </h2>
+      {!privateBuild && !product && products.length > 0 && (
+        <p className="catalog-intro">
+          Choose an app to launch for your account. Each app runs privately on Drop and sleeps automatically when idle.
+        </p>
+      )}
+      {!privateBuild && product && (() => {
+        const current = products.find((r) => r.product === product);
+        const info = current ? catalogPresentation(current) : null;
+        return info ? (
+          <p className="catalog-selected-summary">
+            {info.tagline && <strong>{info.tagline} </strong>}
+            {info.description}
+          </p>
+        ) : null;
+      })()}
       {product || privateBuild ? (
         <form
           className={privateBuild ? "private-create-card app-create-form" : "stack app-create-form"}
@@ -285,25 +389,63 @@ export function CreateWorkspace({ catalog, loadError, releaseSelection = true, p
             <>
               <ul className="catalog-grid">
                 {visibleProducts.map((r) => {
-                  const title = r.display_name || productName(r.product);
+                  const info = catalogPresentation(r);
                   return (
-                  <li key={r.product}>
-                    <h3>{title}</h3>
-                    {r.summary && <p>{r.summary}</p>}
-                    {releaseSelection && <small>{r.archived ? "Archived releases available" : "Version " + r.version}</small>}
-                    <button
-                      className="primary"
-                      onClick={() => {
-                        setProduct(r.product);
-                        setShowArchived(false);
-                        setDigest(r.archived ? "" : r.sha256);
-                        setName("My " + productName(r.product));
-                        setSize(r.minimum_multiplier || 1);
-                        resetKey();
-                      }}
-                    >
-                      Choose {productName(r.product)}
-                    </button>
+                  <li key={r.product} className="catalog-card">
+                    <div className="catalog-card-top">
+                      <div className="catalog-card-identity">
+                        <CatalogAppIcon kind={info.icon} />
+                        <div>
+                          <span className="catalog-category">{info.category}</span>
+                          <h3>{info.title}</h3>
+                        </div>
+                      </div>
+                      {releaseSelection && (
+                        <small className="catalog-version">
+                          {r.archived ? "Archived" : "v" + r.version}
+                        </small>
+                      )}
+                    </div>
+                    <div className="catalog-card-body">
+                      {info.tagline && <p className="catalog-tagline">{info.tagline}</p>}
+                      <p className="catalog-description">{info.description}</p>
+                    </div>
+                    {info.highlights.length > 0 && (
+                      <ul className="catalog-highlights">
+                        {info.highlights.map((item) => (
+                          <li key={item}>
+                            <span className="catalog-check" aria-hidden="true">✓</span>
+                            <span>{item}</span>
+                          </li>
+                        ))}
+                      </ul>
+                    )}
+                    <div className="catalog-card-footer">
+                      <button
+                        className="primary catalog-choose-btn"
+                        onClick={() => {
+                          setProduct(r.product);
+                          setShowArchived(false);
+                          setDigest(r.archived ? "" : r.sha256);
+                          setName("My " + productName(r.product));
+                          setSize(r.minimum_multiplier || 1);
+                          resetKey();
+                        }}
+                      >
+                        Choose {productName(r.product)}
+                      </button>
+                      {info.docsUrl && (
+                        <a
+                          className="catalog-learn-more"
+                          href={info.docsUrl}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                        >
+                          <span>Learn more</span>
+                          <span className="catalog-learn-arrow" aria-hidden="true">↗</span>
+                        </a>
+                      )}
+                    </div>
                   </li>
                   );
                 })}

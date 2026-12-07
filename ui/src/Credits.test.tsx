@@ -99,10 +99,12 @@ it("displays negative balance, available overdraft credits, and days left cleanl
     };
   });
   render(<Credits admin={false} />);
-  expect(await screen.findByText("400 credits")).toBeVisible();
-  expect(screen.getByText(/Balance −100/)).toBeVisible();
+  expect(await screen.findByText(/−100 credits/)).toBeVisible();
+  expect(screen.getByText("400 credits")).toBeVisible();
+  expect(screen.getByText(/Down to −500 credits \(−€5\.00\)/)).toBeVisible();
   expect(screen.getByText("~10 days left")).toBeVisible();
-  expect(screen.getByText(/Try apps, S3 files, backups, and restores/i)).toBeVisible();
+  expect(screen.getByText(/Not free credit:/i)).toBeVisible();
+  expect(screen.getByText(/deducted from your next top-up/i)).toBeVisible();
 });
 
 it("formats credits to 2 decimals and computes days left across states", () => {
@@ -257,4 +259,51 @@ it("starts Polar checkout when clicking a Buy credits pack button", async () => 
   await waitFor(() => expect(createBillingCheckout).toHaveBeenCalledWith("15eur"));
   await waitFor(() => expect(assignSpy).toHaveBeenCalledWith("https://sandbox.polar.sh/checkout/chk_ui_1"));
   assignSpy.mockRestore();
+});
+
+it("lets an admin customize the negative credit allowance for all accounts", async () => {
+  let currentOverdraft = 50;
+  vi.mocked(op).mockImplementation(async (name, input) => {
+    if (name === "billing.accounts") {
+      return {
+        accounts: [],
+        total: 0,
+        has_more: false,
+        summary: { total_accounts: 2, blocked_accounts: 0, overdraft_accounts: 0, disputed_accounts: 0 },
+        settings: {
+          pack: 500,
+          cap: 10000,
+          starting: 0,
+          overdraft_limit: currentOverdraft,
+          euro_micros_per_credit: 10000,
+          markup_ppm: 1250000,
+          eur_per_usd_ppm: 1000000,
+        },
+      };
+    }
+    if (name === "billing.configure") {
+      const cfg = input as { overdraft_limit: number };
+      currentOverdraft = cfg.overdraft_limit;
+      return cfg;
+    }
+    throw new Error("unexpected op " + name);
+  });
+
+  render(<Credits admin={true} />);
+  const field = await screen.findByLabelText("Overdraft limit (credits)");
+  expect(field).toHaveValue(50);
+  expect(screen.getByText(/currently −50 credits \/ −€0\.50/i)).toBeVisible();
+  expect(screen.getByRole("button", { name: "Save allowance" })).toBeDisabled();
+
+  fireEvent.change(field, { target: { value: "100" } });
+  expect(screen.getByText("−€1.00")).toBeVisible();
+  fireEvent.click(screen.getByRole("button", { name: "Save allowance" }));
+
+  await waitFor(() =>
+    expect(op).toHaveBeenCalledWith(
+      "billing.configure",
+      expect.objectContaining({ overdraft_limit: 100, pack: 500, cap: 10000 }),
+    ),
+  );
+  expect(await screen.findByText(/Saved: customer accounts can now use up to −100 credits \(−€1\.00\)/i)).toBeVisible();
 });

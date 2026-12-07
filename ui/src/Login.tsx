@@ -258,8 +258,20 @@ export default function Login({
   if (joined) {
     body = (
       <>
+        <div className="status-row">
+          <span className="status-pill" role="status">✓ Email verified</span>
+        </div>
         <h1 id="sign-in-title">You’re on the waitlist</h1>
-        <p>If a place opens for you, we’ll send an invitation to {sentTo}.</p>
+        <p>
+          We’ve saved <strong>{sentTo}</strong>. There’s nothing else you need to do right now.
+        </p>
+        <div className="info-box">
+          <div className="info-box-title">What happens next</div>
+          <p>
+            We admit people in batches as capacity opens. When a spot is ready for you, we’ll send an invitation email from{" "}
+            <strong>PocketContext Drop</strong> with a link to get started.
+          </p>
+        </div>
         <button
           className="link"
           onClick={() => {
@@ -278,6 +290,9 @@ export default function Login({
       link.otpId && !linkFailed ? (
         <>
           <h1 id="sign-in-title">Log in to Drop</h1>
+          <p className="hint">
+            Click below to finish signing in. We ask for one quick click so email security scanners can’t use your link automatically.
+          </p>
           {legal}
           <button
             className="primary"
@@ -310,21 +325,18 @@ export default function Login({
         <p role="status">
           {waitlist ? (
             <>
-              Check <strong>{sentTo}</strong> for your six-digit verification
-              code.
+              We sent a 6-digit verification code to <strong>{sentTo}</strong>. It expires in 10 minutes.
             </>
           ) : (
             <>
-              A sign-in code and link are on their way to <strong>{sentTo}</strong>. They work for 15 minutes.
+              We sent a 6-digit sign-in code to <strong>{sentTo}</strong>. It works for 15 minutes.
             </>
           )}
         </p>
         <p className="hint">
           {waitlist
-            ? "Copy the code from the email, then paste or enter it here to finish joining the waitlist."
-            : isStandaloneApp()
-              ? "Enter the code from the email here. The link in the email opens your browser, not this app."
-              : "Enter the code from the email here, or open the link in it. Either one signs you in."}
+            ? "Copy the code from the email from PocketContext Drop and enter it here to finish joining the waitlist."
+            : "Copy the code from the email from PocketContext Drop and enter it here to finish signing in."}
         </p>
         <form
           className="stack"

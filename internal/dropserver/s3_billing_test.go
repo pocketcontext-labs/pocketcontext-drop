@@ -188,6 +188,14 @@ func TestBlockedAccountContinuesS3BillingAndRequiresPositiveToUnblock(t *testing
 		t.Fatal(err)
 	}
 
+	// Configure a 500-credit overdraft floor for this 2-pack recovery scenario.
+	if r := h.Op(owner, "billing.configure", map[string]any{
+		"pack": 500, "cap": 10000, "starting": 0, "overdraft_limit": 500,
+		"euro_micros_per_credit": 10000, "markup_ppm": 1250000, "eur_per_usd_ppm": 1000000,
+	}); r.Status != 200 {
+		t.Fatalf("configure overdraft: %d %+v", r.Status, r)
+	}
+
 	// Exhaust account A to the -500 credit floor -> blocked and app paused.
 	if r := h.Op(owner, "billing.adjust", map[string]any{"account": userA.Id, "target_microcredits": -500_000_000}, "hit-floor"); r.Status != 200 {
 		t.Fatalf("exhaust account: %d %+v", r.Status, r)

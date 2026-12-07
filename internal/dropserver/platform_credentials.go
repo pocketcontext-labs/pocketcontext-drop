@@ -1,11 +1,13 @@
 package dropserver
 
 import (
+	"bytes"
 	"context"
 	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/mail"
 	"strconv"
@@ -20,6 +22,7 @@ import (
 	"github.com/pocketcontext-labs/pocketcontext-drop/internal/awsx"
 	"github.com/pocketcontext-labs/pocketcontext-drop/internal/dnsx"
 	"github.com/pocketcontext-labs/pocketcontext-drop/internal/dropapi"
+	"github.com/pocketcontext-labs/pocketcontext-drop/internal/droppolicy"
 )
 
 // Platform credentials (docs/hosting.md#platform-credentials): the control
@@ -405,6 +408,15 @@ func runPlatformCredentialRetry(ctx context.Context, app core.App) {
 // PocketBase's sendmail (a local tool) when no SMTP account is configured,
 // and re-applies the credentials after a settings reload.
 func bindPlatformMail(app core.App) {
+	app.OnMailerSend().Bind(&hook.Handler[*core.MailerEvent]{Id: "dropEmailLogo", Priority: -50, Func: func(e *core.MailerEvent) error {
+		if e.Message != nil && strings.Contains(e.Message.HTML, "cid:"+droppolicy.EmailLogoCID) {
+			if e.Message.InlineAttachments == nil {
+				e.Message.InlineAttachments = map[string]io.Reader{}
+			}
+			e.Message.InlineAttachments[droppolicy.EmailLogoCID] = bytes.NewReader(droppolicy.EmailLogoPNG)
+		}
+		return e.Next()
+	}})
 	if accountsOf(app).hosted {
 		app.OnMailerSend().Bind(&hook.Handler[*core.MailerEvent]{Id: "dropNoSendmail", Priority: -100, Func: func(e *core.MailerEvent) error {
 			if !e.App.Settings().SMTP.Enabled {

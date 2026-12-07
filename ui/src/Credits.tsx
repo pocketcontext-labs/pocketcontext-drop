@@ -30,11 +30,21 @@ interface FleetSummary {
   overdraft_accounts: number;
   disputed_accounts: number;
 }
+interface AdminCreditSettings {
+  pack: number;
+  cap: number;
+  starting: number;
+  overdraft_limit: number;
+  euro_micros_per_credit: number;
+  markup_ppm: number;
+  eur_per_usd_ppm: number;
+}
 interface AccountsPage {
   accounts: Account[];
   total?: number;
   has_more: boolean;
   summary?: FleetSummary;
+  settings?: AdminCreditSettings;
   offset: number;
   query: string;
   sort: string;
@@ -160,6 +170,11 @@ export default function Credits({ admin, onPurchase, legal }: { admin: boolean; 
       : null;
   const accounts = currentPage?.accounts ?? [];
   const fleet = page?.summary;
+  const adminSettings = page?.settings;
+  const [overdraftInput, setOverdraftInput] = useState("");
+  const [overdraftBusy, setOverdraftBusy] = useState(false);
+  const [overdraftNotice, setOverdraftNotice] = useState("");
+  const overdraftLoaded = useRef(false);
   const [data, setData] = useState<Ledger | null>(null);
   const [cursors, setCursors] = useState<number[]>([0]);
   const [ordersOffset, setOrdersOffset] = useState(0);
@@ -205,10 +220,14 @@ export default function Credits({ admin, onPurchase, legal }: { admin: boolean; 
       const req: Record<string, unknown> = { search: query, offset, limit: pageSize };
       if (sort !== "email") req.sort = sort;
       if (statusFilter) req.status = statusFilter;
-      void op<{ accounts: Account[]; total?: number; has_more: boolean; summary?: FleetSummary }>("billing.accounts", req)
+      void op<{ accounts: Account[]; total?: number; has_more: boolean; summary?: FleetSummary; settings?: AdminCreditSettings }>("billing.accounts", req)
         .then(result => {
           if (active) {
             setPage({ ...result, query, sort, status: statusFilter, offset });
+            if (result.settings && !overdraftLoaded.current) {
+              overdraftLoaded.current = true;
+              setOverdraftInput(String(result.settings.overdraft_limit));
+            }
             setSelected(prev => {
               if (!prev) return null;
               const match = result.accounts.find(a => a.id === prev.id);
@@ -341,6 +360,39 @@ export default function Credits({ admin, onPurchase, legal }: { admin: boolean; 
     setOffset(0);
   }
 
+  async function saveOverdraftAllowance(e: React.FormEvent) {
+    e.preventDefault();
+    if (!adminSettings || overdraftBusy) return;
+    const trimmed = overdraftInput.trim();
+    if (!/^\d+$/.test(trimmed)) {
+      setError("Enter a whole number of credits (0 to 1,000,000).");
+      return;
+    }
+    const nextLimit = Number(trimmed);
+    if (!Number.isSafeInteger(nextLimit) || nextLimit < 0 || nextLimit > 1_000_000) {
+      setError("Enter a whole number of credits (0 to 1,000,000).");
+      return;
+    }
+    setOverdraftBusy(true);
+    setError("");
+    setOverdraftNotice("");
+    try {
+      const updated = await op<AdminCreditSettings>("billing.configure", {
+        ...adminSettings,
+        overdraft_limit: nextLimit,
+      });
+      setOverdraftInput(String(updated.overdraft_limit));
+      setOverdraftNotice(
+        `Saved: customer accounts can now use up to −${updated.overdraft_limit.toLocaleString()} credits (−${formatEuro(updated.overdraft_limit * 1_000_000, updated.euro_micros_per_credit)}).`,
+      );
+      refresh();
+    } catch (err) {
+      setError(message(err));
+    } finally {
+      setOverdraftBusy(false);
+    }
+  }
+
   const totalAccounts = currentPage?.total ?? accounts.length;
   const pageCount = Math.max(1, Math.ceil(totalAccounts / pageSize));
   const currentPageNum = Math.floor(offset / pageSize) + 1;
@@ -412,6 +464,44 @@ export default function Credits({ admin, onPurchase, legal }: { admin: boolean; 
           </button>
         </div>
       )}
+      {adminSettings && (() => {
+        const parsed = /^\d+$/.test(overdraftInput.trim()) ? Number(overdraftInput.trim()) : NaN;
+        const valid = Number.isInteger(parsed) && parsed >= 0 && parsed <= 1_000_000;
+        const unchanged = valid && parsed === adminSettings.overdraft_limit;
+        const currentEuro = formatEuro(adminSettings.overdraft_limit * 1_000_000, adminSettings.euro_micros_per_credit);
+        const previewEuro = valid ? formatEuro(parsed * 1_000_000, adminSettings.euro_micros_per_credit) : "";
+        return (
+          <form className="overdraft-config" onSubmit={e => void saveOverdraftAllowance(e)}>
+            <div className="overdraft-config-copy">
+              <strong>Negative credit allowance</strong>
+              <span className="quiet">
+                Applies to all new and existing customer accounts (currently −{adminSettings.overdraft_limit.toLocaleString()} credits / −{currentEuro}).
+              </span>
+            </div>
+            <div className="overdraft-config-controls">
+              <label>
+                Overdraft limit (credits)
+                <input
+                  type="number"
+                  min={0}
+                  max={1000000}
+                  step={1}
+                  value={overdraftInput}
+                  disabled={overdraftBusy}
+                  onChange={e => { setOverdraftInput(e.target.value); setOverdraftNotice(""); }}
+                />
+              </label>
+              <span className="overdraft-preview" aria-live="polite">
+                {valid ? `−${previewEuro}` : "Invalid value"}
+              </span>
+              <button className="primary" type="submit" disabled={overdraftBusy || !valid || unchanged}>
+                {overdraftBusy ? "Saving…" : "Save allowance"}
+              </button>
+            </div>
+            {overdraftNotice && <p className="quiet overdraft-notice" role="status">{overdraftNotice}</p>}
+          </form>
+        );
+      })()}
       <div className="directory-filters">
         <label>
           Find an account
@@ -542,21 +632,28 @@ export default function Credits({ admin, onPurchase, legal }: { admin: boolean; 
     {data && runway && <>
       <div className="credit-summary-grid">
         <div className="credit-stat">
-          <span className="credit-stat-label">Credits available</span>
-          <strong title={`${formatCreditsExact(runway.availableMicrocredits)} credits`}>
-            {formatCredits(runway.availableMicrocredits)} credits
+          <span className="credit-stat-label">Current balance</span>
+          <strong className={data.state.balance < 0 ? "credit-neg" : undefined} title={`${formatCreditsExact(data.state.balance)} credits`}>
+            {formatCredits(data.state.balance)} credits{" "}
+            <span className="credit-stat-euro">({euro(data.state.balance)})</span>
           </strong>
-          <span className="quiet">
-            ≈ {euro(runway.availableMicrocredits)}
-            {" · "}
-            <span title={`${formatCreditsExact(data.state.balance)} credits`}>
-              Balance {formatCredits(data.state.balance)}
-            </span>
-            {overdraftLimit > 0 ? ` (limit −${euro(overdraftLimit * 1_000_000)})` : ""}
-          </span>
+          <dl className="credit-breakdown">
+            {overdraftLimit > 0 && (
+              <>
+                <dt>Negative balance limit</dt>
+                <dd>Down to −{overdraftLimit.toLocaleString()} credits (−{euro(overdraftLimit * 1_000_000)})</dd>
+              </>
+            )}
+            <dt>Usable before pause</dt>
+            <dd title={`${formatCreditsExact(runway.availableMicrocredits)} credits`}>
+              <strong>{formatCredits(runway.availableMicrocredits)} credits</strong> ({euro(runway.availableMicrocredits)})
+            </dd>
+          </dl>
           {!admin && data.state.balance <= 0 && !data.state.blocked && overdraftLimit > 0 && (
             <span className="quiet">
-              Try apps, S3 files, backups, and restores up to −{euro(overdraftLimit * 1_000_000)} before buying credits.
+              {data.state.balance === 0
+                ? `Usable credits come from your −${euro(overdraftLimit * 1_000_000)} negative balance allowance (not free credit).`
+                : `You are using your negative balance allowance — any amount used is deducted from your next top-up.`}
             </span>
           )}
           {(data.state.next_expiry_at ?? 0) > 0 && (data.state.next_expiry_microcredits ?? 0) > 0 && (
@@ -634,6 +731,30 @@ export default function Credits({ admin, onPurchase, legal }: { admin: boolean; 
             Buy {data.settings.pack} credits ({euro(data.settings.pack * 1_000_000)})
           </button>
           <span className="quiet">Simulated purchase · no payment collected.</span>
+        </div>
+      )}
+
+      {!admin && (
+        <div className="credit-rules" aria-label="How credits and negative balance work">
+          <p className="credit-rules-title">How credits and negative balance work</p>
+          <ul>
+            <li>
+              <strong>1 credit = {euro(1_000_000)}.</strong> Apps use compute credits only while awake — sleeping apps use zero compute credits. Object storage, requests, and backups accrue daily.
+            </li>
+            {overdraftLimit > 0 && (
+              <>
+                <li>
+                  <strong>Negative balance allowance (up to −{overdraftLimit.toLocaleString()} credits / −{euro(overdraftLimit * 1_000_000)}):</strong> You can launch apps, store files, and test backups before buying credits.
+                </li>
+                <li>
+                  <strong>Not free credit:</strong> Any negative balance is automatically settled first from your next credit purchase.
+                </li>
+                <li>
+                  <strong>When −{euro(overdraftLimit * 1_000_000)} is reached:</strong> Running apps are paused and new deploys or backups are blocked until you top up strictly above {euro(0)}. Your app data, volumes, and backups stay saved while paused (daily storage continues to accrue).
+                </li>
+              </>
+            )}
+          </ul>
         </div>
       )}
 

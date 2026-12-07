@@ -524,11 +524,16 @@ func creditsAccounts(c *Ctx, in *dropapi.CreditAccountListInput) (any, error) {
 	if err != nil {
 		return nil, err
 	}
+	s, err := creditSettings(c.App)
+	if err != nil {
+		return nil, err
+	}
 	return map[string]any{
 		"accounts": rows[:min(limit, len(rows))],
 		"total":    total,
 		"has_more": len(rows) > limit,
 		"summary":  fleet,
+		"settings": s,
 	}, nil
 }
 

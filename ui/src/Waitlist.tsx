@@ -98,17 +98,31 @@ export default function Waitlist({ hash, initialEmail = "", onReturn }: { hash: 
       <section className="card waitlist-card">
         <Brand />
         {step === "done" ? (
-          <>
-            <h1>
-              {leave ? "You left the waitlist" : "You’re on the waitlist"}
-            </h1>
-            <p>
-              {leave
-                ? "Your waitlist entry has been removed."
-                : "If a place opens for you, we’ll send an invitation to your verified email."}
-            </p>
-            {onReturn && <button className="link" onClick={onReturn}>Use a different email</button>}
-          </>
+          leave ? (
+            <>
+              <h1>You left the waitlist</h1>
+              <p>Your waitlist entry has been removed.</p>
+              {onReturn && <button className="link" onClick={onReturn}>Use a different email</button>}
+            </>
+          ) : (
+            <>
+              <div className="status-row">
+                <span className="status-pill" role="status">✓ Email verified</span>
+              </div>
+              <h1>You’re on the waitlist</h1>
+              <p>
+                We’ve saved <strong>{address.trim()}</strong>. There’s nothing else you need to do right now.
+              </p>
+              <div className="info-box">
+                <div className="info-box-title">What happens next</div>
+                <p>
+                  We admit people in batches as capacity opens. When a spot is ready for you, we’ll send an invitation email from{" "}
+                  <strong>PocketContext Drop</strong> with a link to get started.
+                </p>
+              </div>
+              {onReturn && <button className="link" onClick={onReturn}>Use a different email</button>}
+            </>
+          )
         ) : leave ? (
           <>
             <h1>Leave the waitlist</h1>
@@ -130,9 +144,11 @@ export default function Waitlist({ hash, initialEmail = "", onReturn }: { hash: 
           <>
             <h1>Check your inbox</h1>
             <p>
-              Copy the six-digit verification code sent to{" "}
-              <strong>{address.trim()}</strong>. Paste or enter it here to
-              finish joining the waitlist.
+              We sent a 6-digit verification code to{" "}
+              <strong>{address.trim()}</strong>. It expires in 10 minutes.
+            </p>
+            <p className="hint">
+              Copy the code from the email from PocketContext Drop and enter it here to finish joining the waitlist.
             </p>
             <form className="stack" onSubmit={onSubmit}>
               <label>

@@ -84,7 +84,7 @@ func TestCatalogRevocationAndPlacementHeadroom(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if r := h.Op(admin, "billing.adjust", map[string]any{"account": aliceUser.Id, "target_microcredits": -500_000_000}, "exhaust-alice"); r.Status != 200 {
+	if r := h.Op(admin, "billing.adjust", map[string]any{"account": aliceUser.Id, "target_microcredits": -50_000_000}, "exhaust-alice"); r.Status != 200 {
 		t.Fatal(r.Raw)
 	}
 	wantError(t, h.Op(alice, "catalog.install", map[string]any{"product": "crew", "name": "Unpaid", "multiplier": 1}), 409, "storage_credits_required")
@@ -92,10 +92,6 @@ func TestCatalogRevocationAndPlacementHeadroom(t *testing.T) {
 		if result := h.Op(user, "billing.buy", map[string]any{}, "storage-pack-"+string(rune('a'+i))); result.Status != 200 {
 			t.Fatal(result.Raw)
 		}
-	}
-	// Alice was blocked at -500 credits, so bringing her strictly above €0.00 requires a second pack.
-	if result := h.Op(alice, "billing.buy", map[string]any{}, "storage-pack-alice-positive"); result.Status != 200 {
-		t.Fatal(result.Raw)
 	}
 
 	installArgs := map[string]any{"product": "crew", "name": "Alice Crew", "multiplier": 5}
@@ -232,11 +228,17 @@ func TestCatalogIndependentServicesAndStorageEntitlement(t *testing.T) {
 
 			args := map[string]any{"product": "sample", "name": "Sample App"}
 			if tc.paid {
+				if r := h.Op(admin, "billing.configure", map[string]any{
+					"pack": 50, "cap": 10000, "starting": 0, "overdraft_limit": 50,
+					"euro_micros_per_credit": 10000, "markup_ppm": 1250000, "eur_per_usd_ppm": 1000000,
+				}); r.Status != 200 {
+					t.Fatal(r.Raw)
+				}
 				uRec, err := h.App.FindAuthRecordByEmail("users", "manifest@example.test")
 				if err != nil {
 					t.Fatal(err)
 				}
-				if r := h.Op(admin, "billing.adjust", map[string]any{"account": uRec.Id, "target_microcredits": -500_000_000}, "exhaust-storage"); r.Status != 200 {
+				if r := h.Op(admin, "billing.adjust", map[string]any{"account": uRec.Id, "target_microcredits": -50_000_000}, "exhaust-storage"); r.Status != 200 {
 					t.Fatal(r.Raw)
 				}
 				wantError(t, h.Op(user, "catalog.install", args), 409, "storage_credits_required")

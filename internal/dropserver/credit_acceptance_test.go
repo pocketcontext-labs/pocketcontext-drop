@@ -159,7 +159,7 @@ func TestNewUserGetsS3Immediately(t *testing.T) {
 	}
 	me := h.MustOp(token, "me", nil)
 	mc, ok := me["credits"].(map[string]any)
-	if !ok || num(mc["balance"]) != 0 || num(mc["available"]) != 500_000_000 || num(mc["overdraft_limit"]) != 500 {
+	if !ok || num(mc["balance"]) != 0 || num(mc["available"]) != 50_000_000 || num(mc["overdraft_limit"]) != 50 {
 		t.Fatalf("me.credits: %+v", me)
 	}
 }

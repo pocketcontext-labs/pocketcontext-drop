@@ -5,12 +5,15 @@ import (
 	"bytes"
 	"crypto/tls"
 	"crypto/x509"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"mime/multipart"
 	"net"
 	"net/smtp"
+	"net/textproto"
 	"os"
 	"regexp"
 	"slices"
@@ -21,6 +24,7 @@ import (
 
 	"github.com/BurntSushi/toml"
 	"github.com/pocketcontext-labs/pocketcontext-drop/internal/appspec"
+	"github.com/pocketcontext-labs/pocketcontext-drop/internal/droppolicy"
 )
 
 type smtpCredential struct {
@@ -299,9 +303,75 @@ func (s *SignInEmail) submit(app, dep, recipient, code string) string {
 	if err != nil {
 		return failure
 	}
-	_, err = fmt.Fprintf(data, "From: %s\r\nTo: %s\r\nDate: %s\r\nSubject: Your sign-in code\r\nMIME-Version: 1.0\r\nContent-Type: text/plain; charset=utf-8\r\n\r\nYour sign-in code is %s.\r\n\r\nEnter this code in the app to sign in.\r\n", cred.Sender, recipient, time.Now().Format(time.RFC1123Z), code)
+	raw, err := formatAppSignInMIME(cred.Sender, recipient, code, time.Now())
+	if err != nil {
+		return failure
+	}
+	_, err = data.Write(raw)
 	if err != nil || data.Close() != nil {
 		return failure
 	}
 	return "accepted"
+}
+
+func formatAppSignInMIME(sender, recipient, code string, now time.Time) ([]byte, error) {
+	subject, htmlBody, plainBody := droppolicy.AppSignInCodeEmail(code)
+	var body bytes.Buffer
+	alt := multipart.NewWriter(&body)
+	partText, err := alt.CreatePart(textproto.MIMEHeader{
+		"Content-Type": []string{"text/plain; charset=utf-8"},
+	})
+	if err != nil {
+		return nil, err
+	}
+	if _, err := io.WriteString(partText, strings.ReplaceAll(plainBody, "\n", "\r\n")); err != nil {
+		return nil, err
+	}
+	var relatedBuf bytes.Buffer
+	rel := multipart.NewWriter(&relatedBuf)
+	partHTML, err := rel.CreatePart(textproto.MIMEHeader{
+		"Content-Type": []string{"text/html; charset=utf-8"},
+	})
+	if err != nil {
+		return nil, err
+	}
+	if _, err := io.WriteString(partHTML, htmlBody); err != nil {
+		return nil, err
+	}
+	partLogo, err := rel.CreatePart(textproto.MIMEHeader{
+		"Content-Type":              []string{fmt.Sprintf("image/png; name=%q", droppolicy.EmailLogoCID)},
+		"Content-Disposition":       []string{fmt.Sprintf("inline; filename=%q", droppolicy.EmailLogoCID)},
+		"Content-ID":                []string{"<" + droppolicy.EmailLogoCID + ">"},
+		"Content-Transfer-Encoding": []string{"base64"},
+	})
+	if err != nil {
+		return nil, err
+	}
+	encoded := base64.StdEncoding.EncodeToString(droppolicy.EmailLogoPNG)
+	for i := 0; i < len(encoded); i += 76 {
+		end := min(i+76, len(encoded))
+		if _, err := io.WriteString(partLogo, encoded[i:end]+"\r\n"); err != nil {
+			return nil, err
+		}
+	}
+	if err := rel.Close(); err != nil {
+		return nil, err
+	}
+	partRel, err := alt.CreatePart(textproto.MIMEHeader{
+		"Content-Type": []string{fmt.Sprintf("multipart/related; boundary=%q", rel.Boundary())},
+	})
+	if err != nil {
+		return nil, err
+	}
+	if _, err := partRel.Write(relatedBuf.Bytes()); err != nil {
+		return nil, err
+	}
+	if err := alt.Close(); err != nil {
+		return nil, err
+	}
+	var msg bytes.Buffer
+	fmt.Fprintf(&msg, "From: %s\r\nTo: %s\r\nDate: %s\r\nSubject: %s\r\nMIME-Version: 1.0\r\nContent-Type: multipart/alternative; boundary=%q\r\n\r\n",
+		sender, recipient, now.Format(time.RFC1123Z), subject, alt.Boundary())
+	msg.Write(body.Bytes())
+	return msg.Bytes(), nil
 }

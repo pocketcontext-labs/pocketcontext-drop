@@ -283,7 +283,7 @@ it("shows the email login form directly at root on hosted origins", async () => 
   expect(screen.queryByText("Deploy your PocketContext app")).toBeNull();
 });
 
-it("uses the current Drop session to authorize a workspace callback", async () => {
+it("uses the current Drop session to authorize an app callback", async () => {
   const challenge = "a".repeat(43);
   const nonce = "b".repeat(43);
   const state = "c".repeat(43);
@@ -296,10 +296,21 @@ it("uses the current Drop session to authorize a workspace callback", async () =
   history.replaceState(null, "", "/?" + query);
   pb.authStore.save(token, user);
   vi.spyOn(api, "refreshSession").mockResolvedValue();
-  const send = vi.spyOn(pb, "send").mockResolvedValue({ result: { code: "synthetic-code" } });
+  const send = vi.spyOn(pb, "send").mockImplementation(async (_path, options) => {
+    const body = options?.body as { op?: string } | undefined;
+    if (body?.op === "app.get") {
+      return { result: { app: { id: "app000000000001", name: "My Crew", hostname: "guest.example.test" } } };
+    }
+    return { result: { code: "synthetic-code" } };
+  });
   const navigate = vi.spyOn(browserNavigation, "replace").mockImplementation(() => {});
   render(<App />);
-  const submit = await screen.findByRole("button", { name: "Continue with Drop" });
+  expect(await screen.findByRole("heading", { name: "Confirm app sign-in" })).toBeVisible();
+  expect(await screen.findByText("My Crew")).toBeVisible();
+  expect(screen.getByText("guest.example.test")).toBeVisible();
+  expect(screen.getByText(user.email)).toBeVisible();
+  expect(screen.getByText(/each app runs separately from Drop/i)).toBeVisible();
+  const submit = screen.getByRole("button", { name: "Continue to app" });
   await act(async () => fireEvent.click(submit));
   expect(send).toHaveBeenCalledWith("/api/drop/op", {
     method: "POST",

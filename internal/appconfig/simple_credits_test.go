@@ -91,9 +91,9 @@ func TestSimpleCreditsMigration(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// Default overdraft_limit is 500 credits (€5.00).
+	// Default overdraft_limit is 50 credits (€0.50).
 	var overdraft int64
-	if err := app.DB().NewQuery("SELECT overdraft_limit FROM drop_credit_settings WHERE id=1").Row(&overdraft); err != nil || overdraft != 500 {
+	if err := app.DB().NewQuery("SELECT overdraft_limit FROM drop_credit_settings WHERE id=1").Row(&overdraft); err != nil || overdraft != 50 {
 		t.Fatalf("overdraft_limit = %d, %v", overdraft, err)
 	}
 
@@ -115,32 +115,32 @@ func TestSimpleCreditsMigration(t *testing.T) {
 	// Negative balances now commit cleanly through the ledger trigger and stay
 	// unblocked above -overdraft_limit, latch blocked at <= -overdraft_limit,
 	// and unblock only when balance > 0.
-	if _, err := app.DB().NewQuery("INSERT INTO drop_credit_ledger(owner,app,kind,delta,source) VALUES('" + trial.Id + "','" + aTrial.Id + "','compute',-100000000,'c1')").Execute(); err != nil {
+	if _, err := app.DB().NewQuery("INSERT INTO drop_credit_ledger(owner,app,kind,delta,source) VALUES('" + trial.Id + "','" + aTrial.Id + "','compute',-20000000,'c1')").Execute(); err != nil {
 		t.Fatalf("negative ledger debit failed: %v", err)
 	}
 	var bal int64
 	var blocked int
-	if err := app.DB().NewQuery("SELECT balance, blocked FROM drop_credit_accounts WHERE owner='" + trial.Id + "'").Row(&bal, &blocked); err != nil || bal != -100000000 || blocked != 0 {
+	if err := app.DB().NewQuery("SELECT balance, blocked FROM drop_credit_accounts WHERE owner='" + trial.Id + "'").Row(&bal, &blocked); err != nil || bal != -20000000 || blocked != 0 {
 		t.Fatalf("negative balance = %d blocked = %d, %v", bal, blocked, err)
 	}
-	if _, err := app.DB().NewQuery("INSERT INTO drop_credit_ledger(owner,app,kind,delta,source) VALUES('" + trial.Id + "','" + aTrial.Id + "','s3',-450000000,'s1')").Execute(); err != nil {
+	if _, err := app.DB().NewQuery("INSERT INTO drop_credit_ledger(owner,app,kind,delta,source) VALUES('" + trial.Id + "','" + aTrial.Id + "','s3',-40000000,'s1')").Execute(); err != nil {
 		t.Fatalf("overdraft debit failed: %v", err)
 	}
-	if err := app.DB().NewQuery("SELECT balance, blocked FROM drop_credit_accounts WHERE owner='" + trial.Id + "'").Row(&bal, &blocked); err != nil || bal != -550000000 || blocked != 1 {
+	if err := app.DB().NewQuery("SELECT balance, blocked FROM drop_credit_accounts WHERE owner='" + trial.Id + "'").Row(&bal, &blocked); err != nil || bal != -60000000 || blocked != 1 {
 		t.Fatalf("blocked balance = %d blocked = %d, %v", bal, blocked, err)
 	}
 	// Partial top-up leaving balance <= 0 keeps blocked = 1.
-	if _, err := app.DB().NewQuery("INSERT INTO drop_credit_ledger(owner,app,kind,delta,source) VALUES('" + trial.Id + "','','purchase',500000000,'p2')").Execute(); err != nil {
+	if _, err := app.DB().NewQuery("INSERT INTO drop_credit_ledger(owner,app,kind,delta,source) VALUES('" + trial.Id + "','','purchase',30000000,'p2')").Execute(); err != nil {
 		t.Fatalf("partial top-up failed: %v", err)
 	}
-	if err := app.DB().NewQuery("SELECT balance, blocked FROM drop_credit_accounts WHERE owner='" + trial.Id + "'").Row(&bal, &blocked); err != nil || bal != -50000000 || blocked != 1 {
+	if err := app.DB().NewQuery("SELECT balance, blocked FROM drop_credit_accounts WHERE owner='" + trial.Id + "'").Row(&bal, &blocked); err != nil || bal != -30000000 || blocked != 1 {
 		t.Fatalf("partial top-up balance = %d blocked = %d, %v", bal, blocked, err)
 	}
 	// Top-up bringing balance > 0 clears blocked.
-	if _, err := app.DB().NewQuery("INSERT INTO drop_credit_ledger(owner,app,kind,delta,source) VALUES('" + trial.Id + "','','purchase',100000000,'p3')").Execute(); err != nil {
+	if _, err := app.DB().NewQuery("INSERT INTO drop_credit_ledger(owner,app,kind,delta,source) VALUES('" + trial.Id + "','','purchase',50000000,'p3')").Execute(); err != nil {
 		t.Fatalf("positive top-up failed: %v", err)
 	}
-	if err := app.DB().NewQuery("SELECT balance, blocked FROM drop_credit_accounts WHERE owner='" + trial.Id + "'").Row(&bal, &blocked); err != nil || bal != 50000000 || blocked != 0 {
+	if err := app.DB().NewQuery("SELECT balance, blocked FROM drop_credit_accounts WHERE owner='" + trial.Id + "'").Row(&bal, &blocked); err != nil || bal != 20000000 || blocked != 0 {
 		t.Fatalf("positive top-up balance = %d blocked = %d, %v", bal, blocked, err)
 	}
 	// S3 billing state & cutover baseline exist.

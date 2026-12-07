@@ -12,6 +12,8 @@ import (
 	"ganigeorgiev.com/pocketbase/dbx"
 	"ganigeorgiev.com/pocketbase/pocketbase/core"
 	"ganigeorgiev.com/pocketbase/pocketbase/tools/mailer"
+
+	"github.com/pocketcontext-labs/pocketcontext-drop/internal/droppolicy"
 )
 
 type waitJob struct {
@@ -24,7 +26,7 @@ type waitJob struct {
 
 func waitMessage(app core.App, j waitJob) (*mailer.Message, error) {
 	base := strings.TrimRight(app.Settings().Meta.AppURL, "/")
-	var email, subject, body string
+	var email, subject, htmlBody, textBody string
 	if j.Kind == "admin_invite" {
 		r, err := app.FindRecordById("invites", j.Entry)
 		if errors.Is(err, sql.ErrNoRows) {
@@ -38,8 +40,7 @@ func waitMessage(app core.App, j waitJob) (*mailer.Message, error) {
 			return nil, err
 		}
 		email = r.GetString("email")
-		subject = "Your Drop administrator invitation"
-		body = "You have been invited to administer Drop. Sign in with this email address at " + SignInURL(base, email) + ". Your invitation expires " + inviteOut(r).ExpiresAt + "."
+		subject, htmlBody, textBody = droppolicy.AdminInviteEmail(base, email, SignInURL(base, email), inviteOut(r).ExpiresAt)
 	} else if j.Kind == "restore" {
 		u, err := app.FindRecordById("users", j.Entry)
 		if errors.Is(err, sql.ErrNoRows) {
@@ -52,8 +53,7 @@ func waitMessage(app core.App, j waitJob) (*mailer.Message, error) {
 			return nil, nil
 		}
 		email = u.Email()
-		subject = "Your Drop Beta access is restored"
-		body = "You can sign in to your Drop account again at " + base + "/."
+		subject, htmlBody, textBody = droppolicy.AccessRestoredEmail(base)
 	} else {
 		var w waitEntry
 		err := app.DB().NewQuery("SELECT * FROM drop_waitlist WHERE id={:id}").Bind(dbx.Params{"id": j.Entry}).One(&w)
@@ -76,8 +76,7 @@ func waitMessage(app core.App, j waitJob) (*mailer.Message, error) {
 			if err != nil {
 				return nil, err
 			}
-			subject = "Verify your Drop Beta waitlist request"
-			body = "Your verification code is " + proof + ". It expires in 10 minutes. Enter it on the waitlist form to confirm your address."
+			subject, htmlBody, textBody = droppolicy.WaitlistCodeEmail(base, proof)
 		case "welcome":
 			r, err := app.FindRecordById("invites", w.Invite)
 			if err != nil {
@@ -90,18 +89,23 @@ func waitMessage(app core.App, j waitJob) (*mailer.Message, error) {
 			if !open {
 				return nil, nil
 			}
-			subject = "Welcome to Drop Beta"
-			body = "You are invited to Drop Beta. Sign in with this email address at " + SignInURL(base, email) + ". Your invitation expires " + inviteOut(r).ExpiresAt + "."
+			leave, err := waitProof(app, "leave", w.ID, 0)
+			if err != nil {
+				return nil, err
+			}
+			leaveURL := base + "/#/waitlist/leave?token=" + leave
+			subject, htmlBody, textBody = droppolicy.WaitlistInviteEmail(base, email, SignInURL(base, email), inviteOut(r).ExpiresAt, leaveURL)
 		default:
 			return nil, fmt.Errorf("unknown waitlist message kind")
 		}
-		leave, err := waitProof(app, "leave", w.ID, 0)
-		if err != nil {
-			return nil, err
-		}
-		body += "\n\nLeave the waitlist: " + base + "/#/waitlist/leave?token=" + leave
 	}
-	return &mailer.Message{From: mail.Address{Name: app.Settings().Meta.SenderName, Address: app.Settings().Meta.SenderAddress}, To: []mail.Address{{Address: email}}, Subject: subject, Text: body}, nil
+	return &mailer.Message{
+		From:    mail.Address{Name: app.Settings().Meta.SenderName, Address: app.Settings().Meta.SenderAddress},
+		To:      []mail.Address{{Address: email}},
+		Subject: subject,
+		HTML:    htmlBody,
+		Text:    textBody,
+	}, nil
 }
 func deliverWaitMail(app core.App) (bool, error) {
 	var job waitJob

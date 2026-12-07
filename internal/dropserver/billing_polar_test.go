@@ -503,6 +503,13 @@ func TestCreditExpiryPreservesAdjustmentsOverdraftPayoffAndRefunds(t *testing.T)
 	user, userTok := h.User("expiry-edge@example.test", "user")
 	adminTok := h.Token(h.Owner())
 
+	// Allow a €5 overdraft for this -€1.00 payoff scenario.
+	if res := h.Op(adminTok, "billing.configure", map[string]any{
+		"pack": 500, "cap": 10000, "starting": 0, "overdraft_limit": 500,
+		"euro_micros_per_credit": 10000, "markup_ppm": 1250000, "eur_per_usd_ppm": 1000000,
+	}); res.Status != 200 {
+		t.Fatalf("configure overdraft: %+v", res)
+	}
 	// Start in -€1.00 overdraft.
 	if res := h.Op(adminTok, "billing.adjust", map[string]any{"account": user.Id, "microcredits": -100_000_000}, "od-100"); res.Status != 200 {
 		t.Fatalf("od-100: %+v", res)
@@ -829,11 +836,11 @@ func TestAdminCreditsDirectoryScaleFiltersOrderSearchAndExpirySum(t *testing.T) 
 		t.Fatalf("orders pagination page 1: total=%v has_more=%v len=%d", aliceView["orders_total"], aliceView["orders_has_more"], len(aliceView["orders"].([]any)))
 	}
 
-	// Bob goes into overdraft and gets blocked.
-	if res := h.Op(adminTok, "billing.adjust", map[string]any{"account": bob.Id, "microcredits": -500_000_000}, "bob-block"); res.Status != 200 {
+	// Bob goes into overdraft and gets blocked at the default -50 credit (-€0.50) floor.
+	if res := h.Op(adminTok, "billing.adjust", map[string]any{"account": bob.Id, "microcredits": -50_000_000}, "bob-block"); res.Status != 200 {
 		t.Fatalf("bob-block: %+v", res)
 	}
-	// Carol buys €5, spends €4, then gets refunded -> disputed=1.
+	// Carol buys €5, spends €0.40, then gets refunded -> balance -€0.40 (disputed=1, in overdraft, above -€0.50 block floor).
 	w := sendPolarWebhook(t, h, cfg.WebhookSecret, "msg_scale_c1", now, map[string]any{
 		"type": "order.paid",
 		"data": map[string]any{
@@ -846,7 +853,7 @@ func TestAdminCreditsDirectoryScaleFiltersOrderSearchAndExpirySum(t *testing.T) 
 	if w.Code != http.StatusOK {
 		t.Fatalf("carol paid: %d", w.Code)
 	}
-	if res := h.Op(adminTok, "billing.adjust", map[string]any{"account": carol.Id, "microcredits": -400_000_000}, "carol-spend"); res.Status != 200 {
+	if res := h.Op(adminTok, "billing.adjust", map[string]any{"account": carol.Id, "microcredits": -40_000_000}, "carol-spend"); res.Status != 200 {
 		t.Fatalf("carol-spend: %+v", res)
 	}
 	w = sendPolarWebhook(t, h, cfg.WebhookSecret, "msg_scale_c1_ref", now, map[string]any{

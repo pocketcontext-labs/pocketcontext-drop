@@ -257,24 +257,57 @@ function Workspace({
         {view !== "credits" && !me.admin && me.credits && (() => {
           const c = me.credits;
           const runway = computeRunway(c);
+          const balEuro = formatEuro(c.balance, c.euro_micros_per_credit);
           const availEuro = formatEuro(runway.availableMicrocredits, c.euro_micros_per_credit);
           const floorEuro = formatEuro(c.overdraft_limit * 1_000_000, c.euro_micros_per_credit);
           if (c.blocked) {
-            return <p className="panel credit-banner credit-banner-alert" role="alert">
-              <strong>0 days left</strong> · Credit limit reached (−{floorEuro}). Running apps are paused while S3 storage continues to accrue daily. Add credits to bring your balance above {formatEuro(0, c.euro_micros_per_credit)} to resume. <a href={viewHashes.credits}>Add credits</a>
-            </p>;
+            return <div className="panel credit-banner credit-banner-alert" role="alert">
+              <div className="credit-banner-body">
+                <strong>Apps paused · −{floorEuro} limit reached</strong>
+                <span>
+                  {" "}Balance is {formatCredits(c.balance)} credits ({balEuro}). Running apps are paused while S3 storage continues to accrue daily. Add credits to bring your balance above {formatEuro(0, c.euro_micros_per_credit)} to resume.
+                </span>
+              </div>
+              <a className="credit-banner-action" href={viewHashes.credits}>Add credits</a>
+            </div>;
           }
-          if (c.balance <= 0) {
-            return <p className="panel credit-banner" role="status">
-              <strong>{formatCredits(runway.availableMicrocredits)} credits available</strong> ({availEuro} before −{floorEuro} limit)
-              {runway.label ? <> · <strong>{runway.label}</strong></> : null}
-              {" · "}Apps, S3 files, backups, and restores are ready to use. <a href={viewHashes.credits}>Manage credits</a>
-            </p>;
+          if (c.balance < 0) {
+            return <div className="panel credit-banner credit-banner-warn" role="status">
+              <div className="credit-banner-body">
+                <strong>Negative balance: {formatCredits(c.balance)} credits ({balEuro})</strong>
+                <span>
+                  {" "}{formatCredits(runway.availableMicrocredits)} credits ({availEuro}) left before apps pause at −{floorEuro}
+                  {runway.label ? <> · <strong>{runway.label}</strong></> : null}
+                  . Any negative balance is deducted from your next top-up.
+                </span>
+              </div>
+              <a className="credit-banner-action" href={viewHashes.credits}>Add credits</a>
+            </div>;
+          }
+          if (c.balance === 0 && c.overdraft_limit > 0) {
+            return <div className="panel credit-banner" role="status">
+              <div className="credit-banner-body">
+                <strong>Balance: 0 credits ({formatEuro(0, c.euro_micros_per_credit)})</strong>
+                <span>
+                  {" "}You can try Drop with up to {c.overdraft_limit.toLocaleString()} credits ({floorEuro}) of negative balance before buying credits
+                  {runway.label ? <> · <strong>{runway.label}</strong></> : null}
+                  . Any amount used is deducted from your first top-up.
+                </span>
+              </div>
+              <a className="credit-banner-action" href={viewHashes.credits}>Buy or manage credits</a>
+            </div>;
           }
           if (runway.label) {
-            return <p className="panel credit-banner" role="status">
-              <strong>{runway.label}</strong> · {formatCredits(runway.availableMicrocredits)} credits available ({availEuro}). <a href={viewHashes.credits}>Manage credits</a>
-            </p>;
+            return <div className="panel credit-banner" role="status">
+              <div className="credit-banner-body">
+                <strong>{runway.label}</strong>
+                <span>
+                  {" "}Balance: {formatCredits(c.balance)} credits ({balEuro})
+                  {c.overdraft_limit > 0 ? ` + ${floorEuro} negative balance allowance` : ""}.
+                </span>
+              </div>
+              <a className="credit-banner-action" href={viewHashes.credits}>Manage credits</a>
+            </div>;
           }
           return null;
         })()}
@@ -424,7 +457,7 @@ export default function App() {
     return <SignInGate options={options} hash={hash} />;
   const workspaceRequest = workspaceSignInRequest(new URLSearchParams(location.search));
   if (workspaceRequest && !oauthTarget)
-    return <Status><WorkspaceSignIn key={signedIn} request={workspaceRequest} account={signedIn} /></Status>;
+    return <Status><WorkspaceSignIn key={signedIn} request={workspaceRequest} account={signedIn} email={accountEmail()} /></Status>;
   if (oauthTarget)
     return (
       <Status>

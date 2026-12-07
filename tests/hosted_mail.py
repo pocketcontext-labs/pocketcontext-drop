@@ -20,17 +20,14 @@ class Mailbox:
             return '550 Unrecognized test recipient'
         subject = str(msg['Subject'])
         signin = re.fullmatch(r'(\d{6}) is your Drop sign-in code', subject)
+        waitlist_code = re.fullmatch(r'(\d{6}) is your Drop waitlist verification code', subject)
         mailbox = self.directory / envelope.rcpt_tos[0]
         if signin:
             value = signin[1]
-        elif subject == 'Verify your Drop Beta waitlist request':
-            body = msg.get_body(preferencelist=('plain', 'html'))
-            code = re.search(r'\b(\d{6})\b', body.get_content())
-            if not code:
-                return '550 Missing waitlist verification code'
-            value = code[1]
+        elif waitlist_code:
+            value = waitlist_code[1]
             mailbox = mailbox.with_name(mailbox.name + '.waitlist')
-        elif subject == 'Welcome to Drop Beta':
+        elif subject == 'You’re invited to PocketContext Drop Beta':
             value = 'received'
             mailbox = mailbox.with_name(mailbox.name + '.welcome')
         else:

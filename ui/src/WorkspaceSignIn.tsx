@@ -1,6 +1,6 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { pb } from "./api";
-import { op } from "./dropApi";
+import { dropApi, op } from "./dropApi";
 import { browserNavigation } from "./routes";
 
 export function workspaceSignInRequest(query: URLSearchParams) {
@@ -29,16 +29,43 @@ export function workspaceSignInRequest(query: URLSearchParams) {
 
 type Request = NonNullable<ReturnType<typeof workspaceSignInRequest>>;
 
-export default function WorkspaceSignIn({ request, account }: { request: Request; account: string }) {
+export default function WorkspaceSignIn({
+  request,
+  account,
+  email = "",
+}: {
+  request: Request;
+  account: string;
+  email?: string;
+}) {
   const [pending, setPending] = useState(false);
   const [failed, setFailed] = useState(false);
+  const [appName, setAppName] = useState("");
+  const hostname = new URL(request.redirect_uri).hostname;
+
+  useEffect(() => {
+    let active = true;
+    setAppName("");
+    dropApi.getApp(request.client_id).then(
+      (detail) => {
+        const candidate = detail?.app;
+        if (active && candidate?.name && (!candidate.hostname || candidate.hostname === hostname)) {
+          setAppName(candidate.name);
+        }
+      },
+      () => {},
+    );
+    return () => {
+      active = false;
+    };
+  }, [request.client_id, hostname]);
 
   async function authorize() {
     setPending(true);
     setFailed(false);
     const { state, ...parameters } = request;
     try {
-      // The server checks the exact callback and current workspace owner.
+      // The server checks the exact callback and current app owner.
       const { code } = await op<{ code: string }>("identity.authorize", parameters);
       if (pb.authStore.record?.id !== account) return;
       const callback = new URL(parameters.redirect_uri);
@@ -53,12 +80,47 @@ export default function WorkspaceSignIn({ request, account }: { request: Request
 
   return (
     <>
-      <h1>Sign in to your workspace</h1>
-      <p>{new URL(request.redirect_uri).hostname}</p>
-      {failed && <p role="alert" className="error">Drop couldn’t authorize this workspace. Return to the app to use an email code.</p>}
-      <button className="primary" type="button" disabled={pending} onClick={() => void authorize()}>
-        {pending ? "Signing in…" : "Continue with Drop"}
+      <h1>Confirm app sign-in</h1>
+      <p>Continue to sign in to this app using your Drop account:</p>
+      <div className="signin-summary">
+        <div className="signin-summary-row">
+          <span className="signin-summary-label">App</span>
+          {appName && <span className="signin-summary-value">{appName}</span>}
+          <span className="signin-summary-mono">{hostname}</span>
+        </div>
+        {email && (
+          <div className="signin-summary-row">
+            <span className="signin-summary-label">Signed in as</span>
+            <span className="signin-summary-email">{email}</span>
+          </div>
+        )}
+      </div>
+      <p className="hint">
+        <strong>Why am I seeing this?</strong> For security, each app runs separately from Drop and asks you to confirm before signing you in. You won’t need another email code.
+      </p>
+      {failed && (
+        <p role="alert" className="error">
+          Drop couldn’t authorize this app. Return to the app to use an email code.
+        </p>
+      )}
+      <button
+        className="primary signin-submit"
+        type="button"
+        disabled={pending}
+        onClick={() => void authorize()}
+      >
+        {pending ? "Signing in…" : "Continue to app"}
       </button>
+      <div className="signin-secondary">
+        <button
+          className="link"
+          type="button"
+          disabled={pending}
+          onClick={() => browserNavigation.replace(location.pathname + "#/")}
+        >
+          Cancel and return to Drop
+        </button>
+      </div>
     </>
   );
 }

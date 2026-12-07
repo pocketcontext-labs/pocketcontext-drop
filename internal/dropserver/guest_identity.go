@@ -84,18 +84,18 @@ func init() {
 func authorizeGuestIdentity(c *Ctx, input *dropapi.IdentityAuthorizeInput) (any, error) {
 	issuer := servicesOf(c.App).GuestIdentity
 	if issuer == nil {
-		return nil, NotFound("Workspace sign-in")
+		return nil, NotFound("App sign-in")
 	}
 	code, err := issuer.Issue(guestlogin.Request{
 		ClientID: input.ClientID, RedirectURI: input.RedirectURI, Challenge: input.Challenge, Nonce: input.Nonce,
 	}, c.Auth.Id)
 	if errors.Is(err, guestlogin.ErrInvalidRequest) {
-		return nil, NotFound("Workspace sign-in")
+		return nil, NotFound("App sign-in")
 	}
 	if err != nil {
 		return nil, &dropapi.Error{
 			Status: http.StatusServiceUnavailable, Code: "identity_unavailable",
-			Message: "Workspace sign-in is temporarily unavailable.",
+			Message: "App sign-in is temporarily unavailable.",
 		}
 	}
 	c.Event(Event{App: input.ClientID})

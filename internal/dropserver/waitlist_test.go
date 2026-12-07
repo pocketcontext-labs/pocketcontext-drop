@@ -109,14 +109,15 @@ func TestWaitlistMembershipAndInvitation(t *testing.T) {
 
 func TestWaitlistWorkerRetriesCommittedMail(t *testing.T) {
 	h := droptest.NewHosted(t, droptest.Options{})
-	message := make(chan string, 4)
+	type delivered struct{ subject, html, text string }
+	message := make(chan delivered, 4)
 	first := true
 	h.App.OnMailerSend().BindFunc(func(e *core.MailerEvent) error {
 		if first {
 			first = false
 			return errors.New("synthetic SMTP outage")
 		}
-		message <- e.Message.Subject + " " + e.Message.Text
+		message <- delivered{e.Message.Subject, e.Message.HTML, e.Message.Text}
 		return nil
 	})
 	ctx, cancel := context.WithCancel(context.Background())
@@ -144,15 +145,18 @@ func TestWaitlistWorkerRetriesCommittedMail(t *testing.T) {
 	if _, err := h.App.DB().NewQuery("UPDATE drop_waitlist_mail SET due=0").Execute(); err != nil {
 		t.Fatal(err)
 	}
-	var text string
+	var msg delivered
 	select {
-	case text = <-message:
+	case msg = <-message:
 	case <-time.After(10 * time.Second):
 		t.Fatal("no verification mail after retry")
 	}
-	codes := regexp.MustCompile(`code is ([0-9]{6})`).FindStringSubmatch(text)
-	if len(codes) != 2 || !strings.Contains(text, "/#/waitlist/leave?token=") {
-		t.Fatal("missing verification or withdrawal")
+	codes := regexp.MustCompile(`^([0-9]{6}) is your Drop waitlist verification code$`).FindStringSubmatch(msg.subject)
+	if len(codes) != 2 || !strings.Contains(msg.html, codes[1]) || !strings.HasPrefix(msg.text, codes[1]+"\n") {
+		t.Fatalf("missing verification code: subject=%q", msg.subject)
+	}
+	if strings.Contains(msg.html, "/#/waitlist/leave") || strings.Contains(msg.text, "/#/waitlist/leave") {
+		t.Fatal("verification code email should not contain a leave link")
 	}
 	if r := h.Request("POST", "/api/drop/waitlist/verify", "", fmt.Sprintf(`{"email":"worker@example.test","code":%q}`, codes[1])); r.Code != 200 {
 		t.Fatal(r.Body.String())
@@ -161,12 +165,15 @@ func TestWaitlistWorkerRetriesCommittedMail(t *testing.T) {
 	row := h.MustOp(owner, "waitlist.list", nil)["entries"].([]any)[0].(map[string]any)
 	h.MustOp(owner, "waitlist.invite", map[string]any{"id": row["id"]})
 	select {
-	case text = <-message:
+	case msg = <-message:
 	case <-time.After(10 * time.Second):
 		t.Fatal("no welcome email")
 	}
-	if !strings.HasPrefix(text, "Welcome to Drop Beta") || !strings.Contains(text, "/#/invite?email=worker%40example.test") {
-		t.Fatal("incorrect welcome invitation")
+	if msg.subject != "You’re invited to PocketContext Drop Beta" ||
+		!strings.Contains(msg.html, "/#/invite?email=worker%40example.test") ||
+		!strings.Contains(msg.html, "/#/waitlist/leave?token=") ||
+		!strings.Contains(msg.text, "/#/invite?email=worker%40example.test") {
+		t.Fatalf("incorrect welcome invitation: subject=%q", msg.subject)
 	}
 }
 
@@ -284,7 +291,7 @@ func TestDirectAdminInvitationAndCustomerCredits(t *testing.T) {
 	h := droptest.NewHosted(t, droptest.Options{})
 	mail := make(chan string, 1)
 	h.App.OnMailerSend().BindFunc(func(e *core.MailerEvent) error {
-		if e.Message.Subject == "Your Drop administrator invitation" {
+		if e.Message.Subject == "You’re invited to administer PocketContext Drop" {
 			mail <- e.Message.To[0].Address + " " + e.Message.Text
 			return nil
 		}

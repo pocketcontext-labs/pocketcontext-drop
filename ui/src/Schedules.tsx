@@ -462,7 +462,7 @@ export default function Schedules({ initialApp = "" }: { initialApp?: string }) 
       {!data && !loadError && <p role="status">Loading schedules…</p>}
 
       {data && apps.length === 0 && (
-        <section className="panel backup-panel">
+        <section className="panel backup-panel schedule-empty-panel">
           <div className="schedule-empty-box">
             <div className="schedule-empty-icon" aria-hidden="true">
               <svg
@@ -471,7 +471,7 @@ export default function Schedules({ initialApp = "" }: { initialApp?: string }) 
                 viewBox="0 0 24 24"
                 fill="none"
                 stroke="currentColor"
-                strokeWidth="2"
+                strokeWidth="1.9"
                 strokeLinecap="round"
                 strokeLinejoin="round"
               >
@@ -481,16 +481,39 @@ export default function Schedules({ initialApp = "" }: { initialApp?: string }) 
             </div>
             <h2>No scheduled tasks yet</h2>
             <p className="quiet">
-              None of your apps support scheduled tasks yet. When you install an
-              app with built-in automations, you can schedule and run them here.
+              None of your current apps include scheduled automations. When you
+              install an app that supports scheduled tasks, you can configure
+              its schedule and inspect every run here.
             </p>
-            <div className="backup-actions">
-              <a className="button secondary" href={viewHashes.catalog}>
+            <div className="backup-actions schedule-empty-actions">
+              <a className="button primary" href={viewHashes.catalog}>
                 Browse catalog
               </a>
               <a className="button secondary" href={viewHashes.apps}>
                 View your apps
               </a>
+            </div>
+          </div>
+          <div className="schedule-how-grid" aria-label="How scheduled tasks work">
+            <div className="schedule-how-item">
+              <strong>Wake on time</strong>
+              <p className="quiet">
+                Drop wakes your app right when a task is due and puts it back to
+                sleep when it finishes.
+              </p>
+            </div>
+            <div className="schedule-how-item">
+              <strong>Pay only while awake</strong>
+              <p className="quiet">
+                Sleeping apps use zero compute credits between scheduled runs.
+              </p>
+            </div>
+            <div className="schedule-how-item">
+              <strong>Built into apps</strong>
+              <p className="quiet">
+                Apps that declare scheduled tasks appear here automatically once
+                installed.
+              </p>
             </div>
           </div>
         </section>

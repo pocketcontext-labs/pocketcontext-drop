@@ -145,3 +145,30 @@ func TestLoginOnlyRelayAuth(t *testing.T) {
 		t.Fatal("accepted unexpected challenge")
 	}
 }
+
+func TestFormatAppSignInMIME(t *testing.T) {
+	raw, err := formatAppSignInMIME("drop@mail.example.test", "owner@example.test", "482910", time.Date(2026, 12, 7, 7, 0, 0, 0, time.UTC))
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := string(raw)
+	for _, want := range []string{
+		"Subject: 482910 is your app sign-in code\r\n",
+		"Content-Type: multipart/alternative; boundary=",
+		"Content-Type: multipart/related; boundary=",
+		"Content-Type: text/plain; charset=utf-8\r\n",
+		"Content-Type: text/html; charset=utf-8\r\n",
+		`Content-ID: <drop-logo.png>`,
+		`src="cid:drop-logo.png"`,
+		"Your app sign-in code",
+		"482910",
+		"PocketContext Drop",
+	} {
+		if !strings.Contains(s, want) {
+			t.Errorf("MIME message misses %q", want)
+		}
+	}
+	if strings.Contains(strings.ToLower(s), "workspace") {
+		t.Fatal("MIME message should use app terminology, not workspace")
+	}
+}

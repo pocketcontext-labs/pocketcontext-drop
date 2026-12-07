@@ -93,12 +93,35 @@ func catalogList(c *Ctx, in *dropapi.CatalogListInput) (any, error) {
 		return nil, err
 	}
 	for i := range rows {
+		applyCatalogMetadataDefaults(&rows[i])
 		if !c.Admin {
 			rows[i].CommitURL = ""
 			rows[i].BuiltBy = ""
 		}
 	}
 	return map[string]any{"enabled": true, "releases": rows}, nil
+}
+
+// applyCatalogMetadataDefaults fills display_name and summary when an older
+// published release manifest predates drop/v2 metadata fields. Manifest values
+// always win when present.
+func applyCatalogMetadataDefaults(r *catalogRelease) {
+	switch r.Product {
+	case "crew":
+		if r.DisplayName == "" {
+			r.DisplayName = "PocketContext Crew"
+		}
+		if r.Summary == "" {
+			r.Summary = "One board for you and your AI agents. Share notes, track tasks, and review finished drafts before anything goes out."
+		}
+	case "atlas":
+		if r.DisplayName == "" {
+			r.DisplayName = "PocketContext Atlas"
+		}
+		if r.Summary == "" {
+			r.Summary = "Your knowledge base, with receipts. Turn scattered notes and files into cited pages your AI agents can search and query."
+		}
+	}
 }
 
 func validateCandidate(product, version string) error {

@@ -642,4 +642,13 @@ func init() {
 		_, err := app.DB().NewQuery("DROP TABLE IF EXISTS drop_catalog_submissions").Execute()
 		return err
 	}, noRollback("Restore the pre-upgrade backup to roll back placements visibility hardening."), "1820003090_placements_private_visibility.js")
+
+	// Migration 77: Lower the default negative credit allowance (overdraft_limit)
+	// from 500 credits (€5.00) to 50 credits (€0.50) for all accounts.
+	core.AppMigrations.Register(func(app core.App) error {
+		return execAll(app,
+			"UPDATE drop_credit_settings SET overdraft_limit=50 WHERE id=1",
+			"UPDATE drop_credit_accounts SET blocked=1 WHERE balance<=-(SELECT overdraft_limit*1000000 FROM drop_credit_settings WHERE id=1)",
+		)
+	}, noRollback("Use billing.configure to restore the previous overdraft_limit."), "1820003100_default_overdraft_50.js")
 }
