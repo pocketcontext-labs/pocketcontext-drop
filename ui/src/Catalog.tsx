@@ -83,7 +83,7 @@ const officialGuides: Record<string, CatalogGuide> = {
       "Step-by-step response saving with drop-off analytics and CSV export",
       "Draft, publish, and query responses via MCP, CLI, or read-only SQL",
     ],
-    docsUrl: "https://github.com/pocketcontext-labs/pocketcontext-forms",
+    docsUrl: "https://www.pocketcontext.com/forms/",
     icon: "forms",
   },
   links: {
@@ -97,7 +97,7 @@ const officialGuides: Record<string, CatalogGuide> = {
       "Real-time click analytics by country, device, OS, browser, referrer, UTM, and QR scans",
       "Manage short links and query click data via Studio UI, CLI, MCP, or read-only SQL",
     ],
-    docsUrl: "https://github.com/pocketcontext-labs/pocketcontext-links",
+    docsUrl: "https://www.pocketcontext.com/links/",
     icon: "links",
   },
 };
