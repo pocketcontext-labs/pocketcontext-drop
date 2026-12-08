@@ -23,7 +23,7 @@ func init() {
 
 func creditSettings(app core.App) (dropapi.CreditSettings, error) {
 	var s dropapi.CreditSettings
-	err := app.DB().NewQuery("SELECT euro_micros_per_credit,pack,cap,starting,overdraft_limit,markup_ppm,eur_per_usd_ppm,default_unfunded_app_limit,default_funded_app_limit FROM drop_credit_settings WHERE id=1").One(&s)
+	err := app.DB().NewQuery("SELECT euro_micros_per_credit,pack,cap,starting,overdraft_limit,markup_ppm,eur_per_usd_ppm,default_unfunded_app_limit,default_funded_app_limit,custom_domain_monthly_euro_cents,custom_domain_provider_cost_euro_cents FROM drop_credit_settings WHERE id=1").One(&s)
 	return s, err
 }
 
@@ -145,8 +145,8 @@ func accountBurnSummary(app core.App, owner string, now int64) (dailyCost, awake
 	const week int64 = 7 * 86400
 	var recentSpend, firstDebit int64
 	err = app.DB().NewQuery(`SELECT
-	 COALESCE((SELECT -SUM(delta) FROM drop_credit_ledger WHERE owner={:o} AND delta<0 AND kind IN ('compute','backup_storage','s3') AND created>={:since}), 0),
-	 COALESCE((SELECT MIN(created) FROM drop_credit_ledger WHERE owner={:o} AND delta<0 AND kind IN ('compute','backup_storage','s3')), 0)`).
+	 COALESCE((SELECT -SUM(delta) FROM drop_credit_ledger WHERE owner={:o} AND delta<0 AND kind IN ('compute','backup_storage','s3','custom_domain') AND created>={:since}), 0),
+	 COALESCE((SELECT MIN(created) FROM drop_credit_ledger WHERE owner={:o} AND delta<0 AND kind IN ('compute','backup_storage','s3','custom_domain')), 0)`).
 		Bind(dbx.Params{"o": owner, "since": now - week}).Row(&recentSpend, &firstDebit)
 	if err != nil {
 		return 0, 0, 0, err
@@ -180,15 +180,16 @@ type creditEntry struct {
 }
 
 type creditApp struct {
-	ID       string `db:"id" json:"id"`
-	Name     string `db:"name" json:"name"`
-	Awake    bool   `db:"awake" json:"awake"`
-	Rate     int64  `db:"rate" json:"rate"`
-	TierRate int64  `db:"tier_rate" json:"tier_rate"`
-	Compute  int64  `db:"compute" json:"compute"`
-	S3       int64  `db:"s3" json:"s3"`
-	LiveS3   int64  `db:"-" json:"live_s3,omitempty"`
-	Backup   int64  `db:"backup_storage" json:"backup_storage"`
+	ID           string `db:"id" json:"id"`
+	Name         string `db:"name" json:"name"`
+	Awake        bool   `db:"awake" json:"awake"`
+	Rate         int64  `db:"rate" json:"rate"`
+	TierRate     int64  `db:"tier_rate" json:"tier_rate"`
+	Compute      int64  `db:"compute" json:"compute"`
+	S3           int64  `db:"s3" json:"s3"`
+	LiveS3       int64  `db:"-" json:"live_s3,omitempty"`
+	Backup       int64  `db:"backup_storage" json:"backup_storage"`
+	CustomDomain int64  `db:"custom_domain" json:"custom_domain,omitempty"`
 }
 
 func creditsGet(c *Ctx, in *dropapi.CreditViewInput) (any, error) {
@@ -250,7 +251,7 @@ func creditsGet(c *Ctx, in *dropapi.CreditViewInput) (any, error) {
  created FROM drop_credit_ledger l WHERE owner={:o} AND ({:before}=0 OR id<{:before}) AND ({:kind}='' OR kind={:kind}))
  SELECT v.* FROM visible v LEFT JOIN apps a ON a.id=v.app
  WHERE {:q}='' OR instr(lower(v.app),{:q})>0 OR instr(lower(a.name),{:q})>0 OR instr(lower(a.slug),{:q})>0 OR instr(lower(v.kind),{:q})>0
- OR instr(CASE v.kind WHEN 's3' THEN 's3 & egress storage' WHEN 'backup_storage' THEN 'backup storage' WHEN 'compute' THEN 'app runtime' WHEN 'expiry' THEN 'expired credits' WHEN 'refund' THEN 'refund' ELSE '' END,{:q})>0
+ OR instr(CASE v.kind WHEN 's3' THEN 's3 & egress storage' WHEN 'backup_storage' THEN 'backup storage' WHEN 'custom_domain' THEN 'custom domain' WHEN 'compute' THEN 'app runtime' WHEN 'expiry' THEN 'expired credits' WHEN 'refund' THEN 'refund' ELSE '' END,{:q})>0
  ORDER BY v.id DESC LIMIT {:limit}`).Bind(params).All(&entries)
 	if err != nil {
 		return nil, err
@@ -268,7 +269,8 @@ func creditsGet(c *Ctx, in *dropapi.CreditViewInput) (any, error) {
  ELSE 0 END AS tier_rate,
  COALESCE(-SUM(CASE WHEN l.kind='compute' THEN l.delta END),0) AS compute,
  COALESCE(-SUM(CASE WHEN l.kind='s3' THEN l.delta END),0) AS s3,
- COALESCE(-SUM(CASE WHEN l.kind='backup_storage' THEN l.delta END),0) AS backup_storage
+ COALESCE(-SUM(CASE WHEN l.kind='backup_storage' THEN l.delta END),0) AS backup_storage,
+ COALESCE(-SUM(CASE WHEN l.kind='custom_domain' THEN l.delta END),0) AS custom_domain
  FROM apps a
  LEFT JOIN placements p ON p.app=a.id
  LEFT JOIN drop_credit_executions e ON e.app=a.id AND e.deployment=a.nib_app_id||'-dep-'||CAST(a.deployment_seq AS INTEGER)
@@ -387,8 +389,17 @@ func creditsConfigure(c *Ctx, in *dropapi.CreditConfigureInput) (any, error) {
 	if in.DefaultFundedAppLimit != nil {
 		s.DefaultFundedAppLimit = *in.DefaultFundedAppLimit
 	}
+	if in.CustomDomainMonthlyEuroCents != nil {
+		s.CustomDomainMonthlyEuroCents = *in.CustomDomainMonthlyEuroCents
+	}
+	if in.CustomDomainProviderCostEuroCents != nil {
+		s.CustomDomainProviderCostEuroCents = *in.CustomDomainProviderCostEuroCents
+	}
 	if s.Pack < 1 || s.Pack > s.Cap || s.Cap > 1_000_000 || s.Starting < 0 || s.Starting > s.Cap || s.OverdraftLimit < 0 || s.OverdraftLimit > 1_000_000 || s.EuroMicrosPerCredit < 1 || s.EuroMicrosPerCredit > 1_000_000 || s.MarkupPPM < 1 || s.MarkupPPM > 10_000_000 || s.EURPerUSDPPM < 1 || s.EURPerUSDPPM > 10_000_000 {
 		return nil, Invalid("settings", "Choose positive credit values, a non-negative overdraft limit, and a pack and initial grant within the cap.")
+	}
+	if s.CustomDomainMonthlyEuroCents < 0 || s.CustomDomainMonthlyEuroCents > 1_000_000 || s.CustomDomainProviderCostEuroCents < 0 || s.CustomDomainProviderCostEuroCents > 1_000_000 {
+		return nil, Invalid("custom_domain_monthly_euro_cents", "Choose a custom domain monthly price and provider cost between 0 and 1,000,000 euro cents.")
 	}
 	if s.DefaultUnfundedAppLimit < 0 || s.DefaultUnfundedAppLimit > 10_000 {
 		return nil, Invalid("default_unfunded_app_limit", "Choose a default unfunded app limit between 0 and 10,000.")
@@ -407,8 +418,10 @@ func creditsConfigure(c *Ctx, in *dropapi.CreditConfigureInput) (any, error) {
 		"markup_ppm":                 s.MarkupPPM,
 		"eur_per_usd_ppm":            s.EURPerUSDPPM,
 		"euro_micros_per_credit":     s.EuroMicrosPerCredit,
-		"default_unfunded_app_limit": s.DefaultUnfundedAppLimit,
-		"default_funded_app_limit":   s.DefaultFundedAppLimit,
+		"default_unfunded_app_limit":             s.DefaultUnfundedAppLimit,
+		"default_funded_app_limit":               s.DefaultFundedAppLimit,
+		"custom_domain_monthly_euro_cents":       s.CustomDomainMonthlyEuroCents,
+		"custom_domain_provider_cost_euro_cents": s.CustomDomainProviderCostEuroCents,
 	}, dbx.HashExp{"id": 1}).Execute()
 	if err != nil {
 		return nil, err

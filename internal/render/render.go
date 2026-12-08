@@ -102,7 +102,9 @@ type App struct {
 	Args           []string    `json:"args"`
 	Resources      Resources   `json:"resources"`
 	HealthCheck    HealthCheck `json:"healthCheck"`
-	Hostnames      []Hostname  `json:"hostnames"`
+	Hostnames    []Hostname `json:"hostnames"`
+	CustomDomain string     `json:"customDomain,omitempty"`
+	AppManageURL string     `json:"appManageUrl,omitempty"`
 	// Env holds the app's non-secret environment.
 	Env map[string]string `json:"env"`
 	// Secrets carry resolved values. Values end up in desired.json only.
@@ -398,10 +400,16 @@ func (app App) platformHostname() string {
 	if app.PrivateRoute != nil {
 		return app.PrivateRoute.Hostname
 	}
-	if len(app.Hostnames) == 1 && app.Hostnames[0].Kind == "platform" {
-		return app.Hostnames[0].Hostname
+	var found string
+	for _, h := range app.Hostnames {
+		if h.Kind == "platform" {
+			if found != "" {
+				return ""
+			}
+			found = h.Hostname
+		}
 	}
-	return ""
+	return found
 }
 
 func renderEnvironment(app App) map[string]string {
@@ -445,6 +453,12 @@ func renderEnvironment(app App) map[string]string {
 		if !app.DropEnvOnly {
 			env["POCKETCONTEXT_IDENTITY_LOGIN"] = app.IdentityLogin
 		}
+	}
+	if app.CustomDomain != "" {
+		env["DROP_CUSTOM_DOMAIN"] = app.CustomDomain
+	}
+	if app.AppManageURL != "" {
+		env["DROP_APP_MANAGE_URL"] = app.AppManageURL
 	}
 	env[envHost] = envHostRef
 	env["NIBRUN_DATA_DIR"] = dataDir

@@ -33,9 +33,9 @@ import (
 // expected once they are: TestMCPWriteOpsFollowTicket then asks for MCP: true
 // on their specs.
 var (
-	ticketUserWrites  = []string{"backup.configure", "backup.create", "backup.restore", "backup.import_begin", "backup.import_apply", "schedule.create", "schedule.update", "schedule.delete", "schedule.run", "app.delete", "catalog.install", "app.upgrade", "app.set", "app.start", "app.stop", "secret.set", "secret.delete"}
+	ticketUserWrites  = []string{"backup.configure", "backup.create", "backup.restore", "backup.import_begin", "backup.import_apply", "schedule.create", "schedule.update", "schedule.delete", "schedule.run", "app.delete", "catalog.install", "app.upgrade", "app.set", "app.start", "app.stop", "secret.set", "secret.delete", "custom_domain.set", "custom_domain.check", "custom_domain.delete"}
 	ticketAdminWrites = []string{"app.delete", "billing.configure", "invite.create", "invite.revoke", "user.set", "waitlist.configure", "node.create", "node.rotate_secret", "node.set_state", "placement.set", "placement.clear"}
-	ticketUserReads   = []string{"me", "apps", "app", "releases", "secrets", "status", "usage", "events", "backups", "schedules", "credits", "catalog"} // usage: owner decision 6 of S3 metering (Phase 1)
+	ticketUserReads   = []string{"me", "apps", "app", "releases", "secrets", "status", "usage", "events", "backups", "custom_domain", "schedules", "credits", "catalog"} // usage: owner decision 6 of S3 metering (Phase 1)
 	ticketAdminReads  = []string{"users", "invites", "nodes", "billing_accounts", "waitlist_settings"}
 )
 
@@ -237,7 +237,7 @@ func TestMCPToolsByRole(t *testing.T) {
 		}
 		wantWriteDesc := dropWriteDescription(wantOps, role != dropapi.RoleAdmin)
 		if role == dropapi.RoleUser {
-			wantWriteDesc = userWriteDescription + "\nBackup operations:\n" + userWriteTable(userBackupWrites) + "\nSchedule operations:\n" + userWriteTable(userScheduleWrites)
+			wantWriteDesc = userWriteDescription + "\nBackup operations:\n" + userWriteTable(userBackupWrites) + "\nSchedule operations:\n" + userWriteTable(userScheduleWrites) + "\nCustom domain operations:\n" + userWriteTable(userCustomDomainWrites)
 		} else if role != dropapi.RoleAdmin {
 			wantWriteDesc = "Official apps suspend automatically and wake on HTTP requests. Read the catalog before creating or upgrading one. " + wantWriteDesc
 		}
@@ -349,7 +349,7 @@ func TestMCPWriteOpsFollowTicket(t *testing.T) {
 	for _, r := range dropReadsFor(dropapi.RoleAdmin) {
 		admin2 = append(admin2, r.What)
 	}
-	if !slices.Equal(user2, []string{"me", "apps", "app", "status", "backups", "schedules", "credits", "catalog"}) || !slices.Equal(admin2, append(append([]string(nil), ticketUserReads...), ticketAdminReads...)) {
+	if !slices.Equal(user2, []string{"me", "apps", "app", "status", "backups", "custom_domain", "schedules", "credits", "catalog"}) || !slices.Equal(admin2, append(append([]string(nil), ticketUserReads...), ticketAdminReads...)) {
 		t.Errorf("what values %v / %v", user2, admin2)
 	}
 }
@@ -975,7 +975,7 @@ func TestOfficialUserAppControls(t *testing.T) {
 	h := hostedMCP(t)
 	_, session := h.User("catalog-user@example.test", "user")
 	bearer := h.OAuthToken(session)
-	if names := mcpWriteNames(dropapi.RoleUser); !slices.Equal(names, []string{"catalog.install", "app.upgrade", "app.delete", "backup.configure", "backup.create", "backup.restore", "backup.import_begin", "backup.import_apply", "schedule.create", "schedule.update", "schedule.delete", "schedule.run"}) {
+	if names := mcpWriteNames(dropapi.RoleUser); !slices.Equal(names, []string{"catalog.install", "app.upgrade", "app.delete", "backup.configure", "backup.create", "backup.restore", "backup.import_begin", "backup.import_apply", "schedule.create", "schedule.update", "schedule.delete", "schedule.run", "custom_domain.set", "custom_domain.check", "custom_domain.delete"}) {
 		t.Fatalf("official user writes: %v", names)
 	}
 	wantToolError(t, callTool(t, h, bearer, "drop_write", map[string]any{"op": "app.resize"}), 403, "forbidden")

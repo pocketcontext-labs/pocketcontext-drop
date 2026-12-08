@@ -2,6 +2,7 @@ import { AppLimitBanner, getAppLimitState } from "./AppLimitBanner";
 import PrivateBuildSource, { type Build } from "./PrivateBuildSource";
 import "./private-create.css";
 import HelpTip from "./HelpTip";
+import OpenArrow from "./OpenArrow";
 import { useEffect, useState } from "react";
 import { op, type App, type MeCredits } from "./dropApi";
 import { message } from "./errors";
@@ -39,7 +40,7 @@ type CatalogGuide = {
   description: string;
   highlights: string[];
   docsUrl: string;
-  icon: "atlas" | "crew" | "forms";
+  icon: "atlas" | "crew" | "forms" | "links";
 };
 
 const officialGuides: Record<string, CatalogGuide> = {
@@ -85,9 +86,23 @@ const officialGuides: Record<string, CatalogGuide> = {
     docsUrl: "https://github.com/pocketcontext-labs/pocketcontext-forms",
     icon: "forms",
   },
+  links: {
+    displayName: "PocketContext Links",
+    category: "Short links & analytics",
+    tagline: "Branded short links with real-time click analytics.",
+    description:
+      "Create short links on your custom domain with QR codes, UTM templates, password protection, expiration, geo/device targeting, custom OG cards, and privacy-first click analytics.",
+    highlights: [
+      "Dedicated custom short-link domain with configurable root, 404, and expiry redirects",
+      "Real-time click analytics by country, device, OS, browser, referrer, UTM, and QR scans",
+      "Manage short links and query click data via Studio UI, CLI, MCP, or read-only SQL",
+    ],
+    docsUrl: "https://github.com/pocketcontext-labs/pocketcontext-links",
+    icon: "links",
+  },
 };
 
-function CatalogAppIcon({ kind }: { kind?: "atlas" | "crew" | "forms" }) {
+function CatalogAppIcon({ kind }: { kind?: "atlas" | "crew" | "forms" | "links" }) {
   return (
     <span className="catalog-icon" aria-hidden="true">
       {kind === "atlas" ? (
@@ -106,6 +121,13 @@ function CatalogAppIcon({ kind }: { kind?: "atlas" | "crew" | "forms" }) {
           <rect x="4" y="3" width="16" height="18" rx="2" />
           <path d="M8 8h8M8 12h6M8 16h4" />
           <circle cx="16" cy="16" r="1" fill="currentColor" stroke="none" />
+        </svg>
+      ) : kind === "links" ? (
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+          <rect x="3" y="3" width="7" height="7" rx="1.5" />
+          <rect x="14" y="3" width="7" height="10" rx="1.5" />
+          <rect x="3" y="14" width="7" height="7" rx="1.5" />
+          <rect x="14" y="17" width="7" height="4" rx="1.2" />
         </svg>
       ) : (
         <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
@@ -498,7 +520,7 @@ export function CreateWorkspace({
                           rel="noopener noreferrer"
                         >
                           <span>Learn more</span>
-                          <span className="catalog-learn-arrow" aria-hidden="true">↗</span>
+                          <span className="catalog-learn-arrow" aria-hidden="true"><OpenArrow /></span>
                         </a>
                       )}
                     </div>

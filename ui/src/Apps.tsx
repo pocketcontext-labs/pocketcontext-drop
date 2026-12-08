@@ -118,6 +118,10 @@ function CreateAppAction({
 function AppRow({ app, developer }: { app: App; developer: boolean }) {
   const status = useRuntimeStatus(app.archived ? "" : app.id, app.deployment_id);
   const url = appURL(app.hostname);
+  const customURL =
+    !app.archived && app.custom_domain?.state === "active"
+      ? appURL(app.custom_domain.hostname)
+      : "";
   const product = app.product || (app.developer_private && app.executable_name);
   const deploying = !app.archived && Boolean(status && deploymentInProgress(status));
   const openUnavailable = app.archived
@@ -132,6 +136,17 @@ function AppRow({ app, developer }: { app: App; developer: boolean }) {
             {app.name}
           </a>
           <code className="slug">{app.slug}</code>
+          {customURL && !openUnavailable && (
+            <a
+              className="dashboard-custom-domain"
+              href={customURL}
+              target="_blank"
+              rel="noreferrer"
+              title={`Open ${customURL}`}
+            >
+              {app.custom_domain!.hostname} <OpenArrow />
+            </a>
+          )}
         </div>
         <div className="dashboard-meta">
           {app.archived ? (

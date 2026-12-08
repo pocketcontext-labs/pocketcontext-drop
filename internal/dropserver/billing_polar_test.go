@@ -964,3 +964,102 @@ func TestBillingHardeningFailClosedOverflowAndUnpaidWebhook(t *testing.T) {
 		}
 	}
 }
+
+func TestPolarReconcileMissedWebhooks(t *testing.T) {
+	cfg := testPolarConfig()
+	fake := polarx.NewFakeClient()
+	h := droptest.NewHosted(t, droptest.Options{Polar: cfg, PolarClient: fake})
+	now := time.Date(2026, time.December, 8, 12, 0, 0, 0, time.UTC)
+	dropserver.SetAgentClock(h.App, func() time.Time { return now })
+
+	adminTok := h.Token(h.Owner())
+	alice, aliceTok := h.User("reconcile-alice@example.test", "user")
+
+	// Non-admin cannot call billing.reconcile_polar.
+	wantError(t, h.Op(aliceTok, "billing.reconcile_polar", nil), http.StatusForbidden, "forbidden")
+
+	fake.Orders = []polarx.OrderData{
+		{
+			ID:          "ord_missed_1",
+			Status:      "paid",
+			Paid:        true,
+			Currency:    "eur",
+			NetAmount:   420,
+			TaxAmount:   80,
+			TotalAmount: 500,
+			ProductID:   cfg.ProductID5EUR,
+			Customer:    &polarx.OrderCustomer{ID: "cust_1", ExternalID: alice.Id},
+			Metadata:    map[string]any{"user_id": alice.Id},
+		},
+		{
+			ID:             "ord_missed_partial_refund",
+			Status:         "partially_refunded",
+			Paid:           true,
+			Currency:       "eur",
+			NetAmount:      420,
+			TaxAmount:      80,
+			TotalAmount:    500,
+			RefundedAmount: 210, // 50% of net -> 250 cents refunded -> +250 cents net
+			ProductID:      cfg.ProductID5EUR,
+			Customer:       &polarx.OrderCustomer{ID: "cust_1", ExternalID: alice.Id},
+			Metadata:       map[string]any{"user_id": alice.Id},
+		},
+		{
+			ID:          "ord_unpaid_skip",
+			Status:      "pending",
+			Paid:        false,
+			Currency:    "eur",
+			TotalAmount: 500,
+			ProductID:   cfg.ProductID5EUR,
+			Metadata:    map[string]any{"user_id": alice.Id},
+		},
+		{
+			ID:          "ord_other_product_skip",
+			Status:      "paid",
+			Paid:        true,
+			Currency:    "eur",
+			TotalAmount: 500,
+			ProductID:   "prod_unrecognized",
+			Metadata:    map[string]any{"user_id": alice.Id},
+		},
+	}
+
+	// First pass credits both paid orders and applies the missed 50% refund cleanly.
+	res := h.MustOp(adminTok, "billing.reconcile_polar", map[string]any{"limit": 50})
+	if num(res["scanned"]) != 4 || num(res["credited"]) != 2 || num(res["refunded"]) != 1 || num(res["skipped"]) != 2 || num(res["errors"]) != 0 {
+		t.Fatalf("unexpected first reconcile result: %+v", res)
+	}
+	// Balance should be 500 credits + 250 credits = 750 credits (750_000_000 microcredits).
+	if bal := num(h.MustOp(aliceTok, "billing.get", nil)["state"].(map[string]any)["balance"]); bal != 750_000_000 {
+		t.Fatalf("balance after reconcile=%d, want 750000000", bal)
+	}
+
+	// Second pass is 100% idempotent (0 credited, 0 refunded, 2 duplicates).
+	res2 := h.MustOp(adminTok, "billing.reconcile_polar", map[string]any{"limit": 50})
+	if num(res2["credited"]) != 0 || num(res2["refunded"]) != 0 || num(res2["duplicates"]) != 2 || num(res2["skipped"]) != 2 {
+		t.Fatalf("expected idempotent second reconcile, got %+v", res2)
+	}
+	if bal := num(h.MustOp(aliceTok, "billing.get", nil)["state"].(map[string]any)["balance"]); bal != 750_000_000 {
+		t.Fatalf("balance after second reconcile=%d, want 750000000", bal)
+	}
+
+	// Single-order reconcile by order_id works for a newly missed order.
+	fake.Orders = append(fake.Orders, polarx.OrderData{
+		ID:          "ord_single_1",
+		Status:      "paid",
+		Paid:        true,
+		Currency:    "eur",
+		NetAmount:   420,
+		TaxAmount:   80,
+		TotalAmount: 500,
+		ProductID:   cfg.ProductID5EUR,
+		Metadata:    map[string]any{"user_id": alice.Id},
+	})
+	res3 := h.MustOp(adminTok, "billing.reconcile_polar", map[string]any{"order_id": "ord_single_1"})
+	if num(res3["scanned"]) != 1 || num(res3["credited"]) != 1 {
+		t.Fatalf("unexpected single-order reconcile: %+v", res3)
+	}
+	if bal := num(h.MustOp(aliceTok, "billing.get", nil)["state"].(map[string]any)["balance"]); bal != 1_250_000_000 {
+		t.Fatalf("balance after single reconcile=%d, want 1250000000", bal)
+	}
+}

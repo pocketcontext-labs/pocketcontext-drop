@@ -192,3 +192,8 @@ func (i *Issuer) Redeem(clientID, redirectURI, code, verifier string) (string, e
 func invalidVerifierRune(r rune) bool {
 	return !(r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || strings.ContainsRune("-._~", r))
 }
+
+// Origin returns the HTTPS origin of the Drop control plane (no trailing slash).
+func (i *Issuer) Origin() string {
+	return i.origin
+}

@@ -26,12 +26,16 @@ import (
 const (
 	maxPolarWebhookBytes       = 1 << 20
 	statutoryWithdrawalSeconds = 14 * 86400
+	polarReconcileStartupDelay = 15 * time.Second
+	polarReconcileEvery        = 10 * time.Minute
+	polarReconcileBatchLimit   = 25
 )
 
 func init() {
 	register("billing.checkout", billingCheckout)
 	register("billing.withdraw", billingWithdraw)
 	register("billing.portal", billingPortal)
+	register("billing.reconcile_polar", billingReconcilePolar)
 }
 
 func registerBillingRoutes(e *core.ServeEvent) {
@@ -227,31 +231,39 @@ func handlePolarWebhook(re *core.RequestEvent, limiter *clientLimiter) error {
 	}
 }
 
-func handlePolarOrderPaid(re *core.RequestEvent, cfg *polarx.Config, webhookID string, ev polarx.WebhookEvent) error {
-	order, err := polarx.ParseOrderData(ev)
-	if err != nil {
-		return writeError(re, Invalid("data", "Invalid Polar order payload."))
+type polarOrderPaidOutcome struct {
+	Owner        string
+	Duplicate    bool
+	AmountCents  int64
+	Microcredits int64
+	ExpiresAt    int64
+}
+
+func applyPolarOrderPaid(app core.App, cfg *polarx.Config, webhookID string, order polarx.OrderData, allowRefundedStatus bool) (polarOrderPaidOutcome, error) {
+	isPaid := order.Paid || strings.EqualFold(order.Status, "paid")
+	if !isPaid && allowRefundedStatus {
+		isPaid = strings.EqualFold(order.Status, "refunded") || strings.EqualFold(order.Status, "partially_refunded")
 	}
-	if !order.Paid && !strings.EqualFold(order.Status, "paid") {
-		return writeError(re, Invalid("status", "Order is not marked as paid."))
+	if !isPaid {
+		return polarOrderPaidOutcome{}, Invalid("status", "Order is not marked as paid.")
 	}
 	if order.Currency != "" && !strings.EqualFold(order.Currency, "eur") {
-		return writeError(re, Invalid("currency", "Only EUR orders are supported."))
+		return polarOrderPaidOutcome{}, Invalid("currency", "Only EUR orders are supported.")
 	}
 	owner, err := order.ResolvedUserID()
 	if err != nil {
-		return writeError(re, Invalid("metadata", "Order is missing a valid customer user_id."))
+		return polarOrderPaidOutcome{}, Invalid("metadata", "Order is missing a valid customer user_id.")
 	}
-	account, err := re.App.FindRecordById("users", owner)
+	account, err := app.FindRecordById("users", owner)
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
-		return writeError(re, err)
+		return polarOrderPaidOutcome{}, err
 	}
-	if account == nil || hostedAdmin(re.App, account) {
-		return writeError(re, NotFound("Account"))
+	if account == nil || hostedAdmin(app, account) {
+		return polarOrderPaidOutcome{}, NotFound("Account")
 	}
 	pack, ok := cfg.PackByProductID(order.ProductID)
 	if !ok {
-		return writeError(re, Invalid("product_id", "Unrecognized Polar product ID."))
+		return polarOrderPaidOutcome{}, Invalid("product_id", "Unrecognized Polar product ID.")
 	}
 	creditedCents := pack.AmountCents
 	if order.TotalAmount > 0 && order.TotalAmount < creditedCents {
@@ -259,19 +271,19 @@ func handlePolarOrderPaid(re *core.RequestEvent, cfg *polarx.Config, webhookID s
 	} else if order.TotalAmount == 0 && order.NetAmount > 0 && order.NetAmount < creditedCents {
 		creditedCents = order.NetAmount
 	} else if order.TotalAmount <= 0 && order.NetAmount <= 0 {
-		return writeError(re, Invalid("amount", "Order has no paid amount."))
+		return polarOrderPaidOutcome{}, Invalid("amount", "Order has no paid amount.")
 	}
 	if creditedCents <= 0 {
-		return writeError(re, Invalid("amount", "Order has no paid amount."))
+		return polarOrderPaidOutcome{}, Invalid("amount", "Order has no paid amount.")
 	}
 
 	externalEventID := "polar:order.paid:" + order.ID
 	duplicate := false
 	var appliedMicros int64
-	nowUnix := agentStateOf(re.App).clock().Unix()
+	nowUnix := agentStateOf(app).clock().Unix()
 	expiresAt := creditExpiryAt(nowUnix)
 
-	err = re.App.RunInTransaction(func(tx core.App) error {
+	err = app.RunInTransaction(func(tx core.App) error {
 		if order.CheckoutID != "" {
 			var chk struct {
 				Owner     string `db:"owner"`
@@ -365,37 +377,54 @@ func handlePolarOrderPaid(re *core.RequestEvent, cfg *polarx.Config, webhookID s
 				"microcredits": deltaMicros,
 				"expires_at":   expiresAt,
 				"environment":  cfg.Environment,
+				"reconciled":   strings.HasPrefix(webhookID, "reconcile:"),
 			},
 		})
 	})
 	if err != nil {
-		return writeError(re, err)
+		return polarOrderPaidOutcome{}, err
 	}
-
-	return re.JSON(http.StatusOK, map[string]any{
-		"received":     true,
-		"event":        polarx.EventOrderPaid,
-		"order_id":     order.ID,
-		"duplicate":    duplicate,
-		"amount_cents": creditedCents,
-		"microcredits": appliedMicros,
-		"expires_at":   expiresAt,
-	})
+	return polarOrderPaidOutcome{
+		Owner:        owner,
+		Duplicate:    duplicate,
+		AmountCents:  creditedCents,
+		Microcredits: appliedMicros,
+		ExpiresAt:    expiresAt,
+	}, nil
 }
 
-func handlePolarOrderRefunded(re *core.RequestEvent, cfg *polarx.Config, webhookID string, ev polarx.WebhookEvent) error {
+func handlePolarOrderPaid(re *core.RequestEvent, cfg *polarx.Config, webhookID string, ev polarx.WebhookEvent) error {
 	order, err := polarx.ParseOrderData(ev)
 	if err != nil {
 		return writeError(re, Invalid("data", "Invalid Polar order payload."))
 	}
+	out, err := applyPolarOrderPaid(re.App, cfg, webhookID, order, false)
+	if err != nil {
+		return writeError(re, err)
+	}
+	return re.JSON(http.StatusOK, map[string]any{
+		"received":     true,
+		"event":        polarx.EventOrderPaid,
+		"order_id":     order.ID,
+		"duplicate":    out.Duplicate,
+		"amount_cents": out.AmountCents,
+		"microcredits": out.Microcredits,
+		"expires_at":   out.ExpiresAt,
+	})
+}
 
-	duplicate := false
-	ignored := false
-	disputed := false
-	var deductedCents int64
-	var deductedMicros int64
+type polarOrderRefundedOutcome struct {
+	Owner         string
+	Duplicate     bool
+	Ignored       bool
+	Disputed      bool
+	RefundedCents int64
+	Microcredits  int64
+}
 
-	err = re.App.RunInTransaction(func(tx core.App) error {
+func applyPolarOrderRefunded(app core.App, cfg *polarx.Config, webhookID string, order polarx.OrderData) (polarOrderRefundedOutcome, error) {
+	out := polarOrderRefundedOutcome{}
+	err := app.RunInTransaction(func(tx core.App) error {
 		var orig struct {
 			Owner          string `db:"owner"`
 			ProductID      string `db:"product_id"`
@@ -407,12 +436,13 @@ func handlePolarOrderRefunded(re *core.RequestEvent, cfg *polarx.Config, webhook
 			WHERE order_id={:oid} AND event_type={:et}
 			LIMIT 1`).Bind(dbx.Params{"oid": order.ID, "et": polarx.EventOrderPaid}).One(&orig)
 		if errors.Is(err, sql.ErrNoRows) {
-			ignored = true
+			out.Ignored = true
 			return nil
 		}
 		if err != nil {
 			return err
 		}
+		out.Owner = orig.Owner
 
 		var targetRefundCents int64
 		switch {
@@ -428,7 +458,7 @@ func handlePolarOrderRefunded(re *core.RequestEvent, cfg *polarx.Config, webhook
 				targetRefundCents = order.RefundedAmount
 			}
 		default:
-			ignored = true
+			out.Ignored = true
 			return nil
 		}
 		if targetRefundCents > orig.AmountCents {
@@ -444,7 +474,7 @@ func handlePolarOrderRefunded(re *core.RequestEvent, cfg *polarx.Config, webhook
 		}
 		deductCents := targetRefundCents - alreadyRefunded
 		if deductCents <= 0 {
-			duplicate = true
+			out.Duplicate = true
 			return nil
 		}
 
@@ -455,7 +485,7 @@ func handlePolarOrderRefunded(re *core.RequestEvent, cfg *polarx.Config, webhook
 			return err
 		}
 		if existing > 0 {
-			duplicate = true
+			out.Duplicate = true
 			return nil
 		}
 
@@ -499,7 +529,7 @@ func handlePolarOrderRefunded(re *core.RequestEvent, cfg *polarx.Config, webhook
 		disputedFlag := 0
 		if before.Balance+ledgerDelta <= 0 {
 			disputedFlag = 1
-			disputed = true
+			out.Disputed = true
 		}
 
 		_, err = tx.DB().Insert("credit_transactions", dbx.Params{
@@ -525,7 +555,7 @@ func handlePolarOrderRefunded(re *core.RequestEvent, cfg *polarx.Config, webhook
 		}).Execute()
 		if err != nil {
 			if isUniqueConstraintError(err) {
-				duplicate = true
+				out.Duplicate = true
 				return nil
 			}
 			return err
@@ -547,8 +577,8 @@ func handlePolarOrderRefunded(re *core.RequestEvent, cfg *polarx.Config, webhook
 			return err
 		}
 
-		deductedCents = deductCents
-		deductedMicros = deltaMicros
+		out.RefundedCents = deductCents
+		out.Microcredits = deltaMicros
 		return WriteEvent(tx, EventRecord{
 			SubjectUser: orig.Owner,
 			Action:      "billing.polar_order_refunded",
@@ -556,25 +586,245 @@ func handlePolarOrderRefunded(re *core.RequestEvent, cfg *polarx.Config, webhook
 				"order_id":       order.ID,
 				"refunded_cents": deductCents,
 				"microcredits":   deltaMicros,
-				"disputed":       disputed,
+				"disputed":       out.Disputed,
 				"environment":    cfg.Environment,
+				"reconciled":     strings.HasPrefix(webhookID, "reconcile:"),
 			},
 		})
 	})
+	return out, err
+}
+
+func handlePolarOrderRefunded(re *core.RequestEvent, cfg *polarx.Config, webhookID string, ev polarx.WebhookEvent) error {
+	order, err := polarx.ParseOrderData(ev)
+	if err != nil {
+		return writeError(re, Invalid("data", "Invalid Polar order payload."))
+	}
+	out, err := applyPolarOrderRefunded(re.App, cfg, webhookID, order)
 	if err != nil {
 		return writeError(re, err)
 	}
-
 	return re.JSON(http.StatusOK, map[string]any{
 		"received":       true,
 		"event":          polarx.EventOrderRefunded,
 		"order_id":       order.ID,
-		"duplicate":      duplicate,
-		"ignored":        ignored,
-		"refunded_cents": deductedCents,
-		"microcredits":   deductedMicros,
-		"disputed":       disputed,
+		"duplicate":      out.Duplicate,
+		"ignored":        out.Ignored,
+		"refunded_cents": out.RefundedCents,
+		"microcredits":   out.Microcredits,
+		"disputed":       out.Disputed,
 	})
+}
+
+func reconcilePolarOrders(ctx context.Context, app core.App, orderID string, limit int) (dropapi.PolarReconcileResult, error) {
+	svc := servicesOf(app)
+	if svc.Polar == nil || svc.polarClient() == nil {
+		return dropapi.PolarReconcileResult{}, &dropapi.Error{
+			Status:  http.StatusServiceUnavailable,
+			Code:    "billing_unavailable",
+			Message: "Polar billing is not configured on this server.",
+		}
+	}
+	var orders []polarx.OrderData
+	if oid := strings.TrimSpace(orderID); oid != "" {
+		o, err := svc.polarClient().GetOrder(ctx, oid)
+		if err != nil {
+			var apiErr *polarx.APIError
+			if errors.As(err, &apiErr) && apiErr.StatusCode == http.StatusNotFound {
+				return dropapi.PolarReconcileResult{}, NotFound("Polar order")
+			}
+			return dropapi.PolarReconcileResult{}, &dropapi.Error{
+				Status:  http.StatusBadGateway,
+				Code:    "billing_upstream_error",
+				Message: "Could not fetch order from Polar.",
+			}
+		}
+		orders = []polarx.OrderData{o}
+	} else {
+		if limit <= 0 {
+			limit = 50
+		}
+		if limit > 200 {
+			limit = 200
+		}
+		pageSize := min(limit, 100)
+		for page := 1; len(orders) < limit; page++ {
+			resp, err := svc.polarClient().ListOrders(ctx, polarx.ListOrdersRequest{
+				Page:  page,
+				Limit: pageSize,
+			})
+			if err != nil {
+				return dropapi.PolarReconcileResult{}, &dropapi.Error{
+					Status:  http.StatusBadGateway,
+					Code:    "billing_upstream_error",
+					Message: "Could not list orders from Polar.",
+				}
+			}
+			if len(resp.Items) == 0 {
+				break
+			}
+			for _, item := range resp.Items {
+				orders = append(orders, item)
+				if len(orders) >= limit {
+					break
+				}
+			}
+			if resp.Pagination.MaxPage <= page || len(resp.Items) < pageSize {
+				break
+			}
+		}
+	}
+
+	res := dropapi.PolarReconcileResult{
+		Environment: svc.Polar.Environment,
+		Scanned:     len(orders),
+		Orders:      make([]dropapi.PolarReconcileItem, 0, len(orders)),
+	}
+	for _, order := range orders {
+		webhookID := "reconcile:" + order.ID
+		hasPayment := order.Paid || strings.EqualFold(order.Status, "paid") ||
+			strings.EqualFold(order.Status, "refunded") || strings.EqualFold(order.Status, "partially_refunded")
+		if !hasPayment {
+			res.Skipped++
+			res.Orders = append(res.Orders, dropapi.PolarReconcileItem{
+				OrderID: order.ID,
+				Status:  "skipped",
+				Reason:  "order not paid",
+			})
+			continue
+		}
+		paidOut, err := applyPolarOrderPaid(app, svc.Polar, webhookID, order, true)
+		if err != nil {
+			var dropErr *dropapi.Error
+			if errors.As(err, &dropErr) && (dropErr.Status == http.StatusBadRequest || dropErr.Status == http.StatusNotFound) {
+				res.Skipped++
+				res.Orders = append(res.Orders, dropapi.PolarReconcileItem{
+					OrderID: order.ID,
+					Status:  "skipped",
+					Reason:  dropErr.Message,
+				})
+				continue
+			}
+			res.Errors++
+			res.Orders = append(res.Orders, dropapi.PolarReconcileItem{
+				OrderID: order.ID,
+				Status:  "error",
+				Reason:  "failed to apply paid order",
+			})
+			continue
+		}
+
+		item := dropapi.PolarReconcileItem{
+			OrderID:      order.ID,
+			Owner:        paidOut.Owner,
+			Status:       "duplicate",
+			AmountCents:  paidOut.AmountCents,
+			Microcredits: paidOut.Microcredits,
+		}
+		if !paidOut.Duplicate {
+			item.Status = "credited"
+			res.Credited++
+		}
+
+		hasRefund := order.RefundedAmount > 0 ||
+			strings.EqualFold(order.Status, "refunded") || strings.EqualFold(order.Status, "partially_refunded")
+		if hasRefund {
+			refOut, rerr := applyPolarOrderRefunded(app, svc.Polar, webhookID, order)
+			if rerr != nil {
+				res.Errors++
+				item.Status = "error"
+				item.Reason = "failed to apply order refund"
+			} else if !refOut.Duplicate && !refOut.Ignored {
+				res.Refunded++
+				item.RefundedCents = refOut.RefundedCents
+				if item.Status == "duplicate" {
+					item.Status = "refunded"
+					item.Microcredits = refOut.Microcredits
+				}
+			}
+		}
+		if item.Status == "duplicate" {
+			res.Duplicates++
+		}
+		res.Orders = append(res.Orders, item)
+	}
+	return res, nil
+}
+
+func billingReconcilePolar(c *Ctx, in *dropapi.BillingReconcilePolarInput) (any, error) {
+	ctx, cancel := context.WithTimeout(c.Request.Context(), 30*time.Second)
+	defer cancel()
+
+	res, err := reconcilePolarOrders(ctx, c.App, in.OrderID, in.Limit)
+	if err != nil {
+		return nil, err
+	}
+	if res.Credited > 0 || res.Refunded > 0 {
+		c.AnswerAfterReplica()
+	}
+	c.Event(Event{
+		Detail: map[string]any{
+			"environment": res.Environment,
+			"scanned":     res.Scanned,
+			"credited":    res.Credited,
+			"refunded":    res.Refunded,
+			"duplicates":  res.Duplicates,
+			"skipped":     res.Skipped,
+			"errors":      res.Errors,
+		},
+	})
+	return res, nil
+}
+
+func runPolarReconcile(ctx context.Context, app core.App) {
+	timer := time.NewTimer(polarReconcileStartupDelay)
+	defer timer.Stop()
+	select {
+	case <-ctx.Done():
+		return
+	case <-timer.C:
+	}
+
+	ticker := time.NewTicker(polarReconcileEvery)
+	defer ticker.Stop()
+	for {
+		svc := servicesOf(app)
+		if svc.Polar != nil && svc.polarClient() != nil {
+			callCtx, cancel := context.WithTimeout(ctx, 25*time.Second)
+			res, err := reconcilePolarOrders(callCtx, app, "", polarReconcileBatchLimit)
+			cancel()
+			if err != nil {
+				if ctx.Err() == nil {
+					app.Logger().Warn("Polar background reconcile failed", "error", err)
+				}
+			} else if res.Credited > 0 || res.Refunded > 0 {
+				app.Logger().Warn(
+					"Polar background reconcile recovered missed webhook(s)",
+					"environment", res.Environment,
+					"scanned", res.Scanned,
+					"credited", res.Credited,
+					"refunded", res.Refunded,
+				)
+				_ = WriteEvent(app, EventRecord{
+					Action: "billing.polar_reconcile_auto",
+					Detail: map[string]any{
+						"environment": res.Environment,
+						"scanned":     res.Scanned,
+						"credited":    res.Credited,
+						"refunded":    res.Refunded,
+						"duplicates":  res.Duplicates,
+						"skipped":     res.Skipped,
+						"errors":      res.Errors,
+					},
+				})
+			}
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+		}
+	}
 }
 
 func centsToMicrocredits(cents int64, settings dropapi.CreditSettings) (int64, error) {

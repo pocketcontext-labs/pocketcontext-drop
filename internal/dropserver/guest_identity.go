@@ -50,7 +50,16 @@ func NewGuestIdentityIssuer(app core.App, origin, keyID string, key *rsa.Private
 			return false
 		}
 		callback := guestIdentityCallback(app, workspace)
-		return callback != "" && callback == redirectURI
+		if callback == "" {
+			return false
+		}
+		if callback == redirectURI {
+			return true
+		}
+		if customHost := activeCustomDomainForApp(app, workspace.Id); customHost != "" && redirectURI == "https://"+customHost+"/" {
+			return true
+		}
+		return false
 	})
 }
 

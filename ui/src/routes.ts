@@ -40,7 +40,7 @@ export interface AppRoute {
   id: string;
   tab: AppTab;
 }
-const appPattern = /^#\/apps\/([a-z0-9]{15})(?:\/(settings|env|releases|usage|deletion))?$/;
+const appPattern = /^#\/apps\/([a-z0-9]{15})(?:\/(settings|env|releases|usage|deletion))?(?:\?.*)?$/;
 /** The app and tab of `#/apps/<id>[/settings|/env|/releases|/usage]`, or null. */
 export function appRouteFromHash(hash: string): AppRoute | null {
   const match = appPattern.exec(hash);

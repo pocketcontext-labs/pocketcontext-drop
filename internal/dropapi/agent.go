@@ -26,6 +26,10 @@ const CustomPublicIngress = "customPublicIngress"
 // drop.report/v1, independently of control-plane availability.
 const NodeSchedulerCapability = "nodeScheduler"
 
+// AppManageURLCapability is advertised by agents that accept the non-privileged
+// appManageUrl field in drop.desired/v1 and render DROP_APP_MANAGE_URL.
+const AppManageURLCapability = "appManageUrl"
+
 // Agent routes and the node collection.
 const (
 	AgentDesiredRoute = "/api/drop/agent/desired"

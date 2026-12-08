@@ -60,6 +60,7 @@ type AppCreditSummary struct {
 	S3                  int64 `json:"s3"`
 	LiveS3Today         int64 `json:"live_s3_today,omitempty"`
 	BackupStorage       int64 `json:"backup_storage"`
+	CustomDomain        int64 `json:"custom_domain,omitempty"`
 	Total               int64 `json:"total"`
 	EuroMicrosPerCredit int64 `json:"euro_micros_per_credit"`
 }
@@ -85,9 +86,11 @@ type App struct {
 	DiskResize          *AppDiskResize  `json:"disk_resize,omitempty"`
 	AutoResize          *AppAutoResize  `json:"auto_resize,omitempty"`
 	VolumeUsage         *AppVolumeUsage `json:"volume_usage,omitempty"`
-	DiskResizeSupported bool                 `json:"disk_resize_supported,omitempty"`
-	BackupSupported     bool                 `json:"backup_supported,omitempty"`
-	IdentityLoginPath   string               `json:"identity_login_path,omitempty"`
+	DiskResizeSupported   bool                 `json:"disk_resize_supported,omitempty"`
+	BackupSupported       bool                 `json:"backup_supported,omitempty"`
+	CustomDomainSupported bool                 `json:"custom_domain_supported,omitempty"`
+	CustomDomain          *CustomDomainSummary `json:"custom_domain,omitempty"`
+	IdentityLoginPath     string               `json:"identity_login_path,omitempty"`
 	Restoring           bool                 `json:"restoring,omitempty"`
 	CronSupported       bool                 `json:"cron_supported,omitempty"`
 	PrivateTiered       bool                 `json:"private_tiered,omitempty"`

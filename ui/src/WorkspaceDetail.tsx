@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { AppBackupSetting } from "./Backups";
+import { AppCustomDomainPanel } from "./CustomDomain";
 import { AppSchedulesPanel } from "./Schedules";
 import { formatCredits, formatCreditsExact, formatEuro } from "./creditRunway";
 import { op, type App, type AppCreditSummary, type AppS3Summary } from "./dropApi";
@@ -255,7 +256,30 @@ export function WorkspaceDetail({
               </a>
             ))}
         </header>
-        <AppAddress hostname={app.hostname} statusChip={addressStatusChip} />
+        {!app.archived &&
+        app.custom_domain?.state === "active" &&
+        appURL(app.custom_domain.hostname) ? (
+          <div className="app-addresses">
+            <AppAddress
+              hostname={app.hostname}
+              prefixLabel="Drop URL"
+              statusChip={addressStatusChip}
+            />
+            <AppAddress
+              hostname={app.custom_domain.hostname}
+              prefixLabel={
+                <>
+                  <span className="app-address-dot" aria-hidden="true" />
+                  Custom domain
+                </>
+              }
+              showOpenLink
+              copyLabel="Copy custom domain URL"
+            />
+          </div>
+        ) : (
+          <AppAddress hostname={app.hostname} statusChip={addressStatusChip} />
+        )}
         {showProgress && (
           <DeploymentProgress
             app={app}
@@ -379,6 +403,15 @@ export function WorkspaceDetail({
                   </strong>
                   <span className="quiet">7-day retention</span>
                 </div>
+                {(credits.custom_domain ?? 0) > 0 && (
+                  <div className="workspace-metric">
+                    <span className="workspace-metric-label">Custom domain</span>
+                    <strong title={`${formatCreditsExact(credits.custom_domain ?? 0)} credits`}>
+                      {formatCredits(credits.custom_domain ?? 0)} <small>({formatEuro(credits.custom_domain ?? 0, euroMicros)})</small>
+                    </strong>
+                    <span className="quiet">100 credits/mo pro-rata</span>
+                  </div>
+                )}
               </div>
             )}
           </section>
@@ -388,6 +421,11 @@ export function WorkspaceDetail({
         <section className="panel">
           {upgradeBanner}
           {(error || loadError) && <p role="alert">{error || loadError}</p>}
+        </section>
+      )}
+      {!app.archived && (app.custom_domain_supported || app.custom_domain) && (
+        <section className="panel">
+          <AppCustomDomainPanel app={app} onChanged={reload} />
         </section>
       )}
       {showSettings ? (

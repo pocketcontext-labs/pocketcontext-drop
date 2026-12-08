@@ -131,6 +131,7 @@ var specs = []Spec{
 	{Name: "billing.withdraw", Role: RoleUser, Standalone: true, Input: &BillingWithdrawInput{}, Summary: "Exercise the 14-day statutory withdrawal right for unused credits of a Polar purchase."},
 	{Name: "billing.portal", Role: RoleUser, Standalone: true, Input: &MeInput{}, Summary: "Create a short-lived Polar Customer Portal link for viewing orders and VAT invoices."},
 	{Name: "billing.adjust", Role: RoleAdmin, Input: &CreditAdjustment{}, Summary: "Record a signed adjustment to an account balance."},
+	{Name: "billing.reconcile_polar", Role: RoleAdmin, Input: &BillingReconcilePolarInput{}, Summary: "Query Polar orders and apply any paid or refunded orders whose webhooks were missed."},
 	{Name: "billing.configure", Role: RoleAdmin, MCP: true, Input: &CreditConfigureInput{}, Summary: "Configure credit settings such as overdraft_limit (negative credit allowance in credits), default_unfunded_app_limit, default_funded_app_limit, pack, cap, starting grant, credit value and storage pricing conversions. Omitted fields keep their current values."},
 	{Name: "me", Role: RoleUser, Read: true, Input: &MeInput{},
 		Summary: "The signed-in account: id, email, role and whether it is the owner."},
@@ -208,6 +209,14 @@ var specs = []Spec{
 		Summary: "Remove a stored platform credential; the server falls back to its environment configuration."},
 	{Name: "catalog.approve", Role: RoleAdmin, Input: &DigestInput{}, Summary: "Admit an exact release digest for inspection."},
 	{Name: "catalog.revoke", Role: RoleAdmin, Input: &DigestInput{}, Summary: "Revoke a release digest and stop its managed apps."},
+	{Name: "custom_domain.get", Role: RoleUser, Read: true, Input: &CustomDomainGetInput{},
+		Summary: "An app's custom domain configuration, required DNS records, validation state, grace deadline and pricing."},
+	{Name: "custom_domain.set", Role: RoleUser, MCP: true, Input: &CustomDomainSetInput{},
+		Summary: "Attach one custom domain to an app (billed pro-rata from credits at €1/month once active) and return the DNS records to add."},
+	{Name: "custom_domain.check", Role: RoleUser, MCP: true, Input: &CustomDomainCheckInput{},
+		Summary: "Check DNS propagation and ask Cloudflare for SaaS to revalidate an app's pending custom domain now."},
+	{Name: "custom_domain.delete", Role: RoleUser, MCP: true, Input: &CustomDomainDeleteInput{},
+		Summary: "Detach and remove an app's custom domain, settling any accrued daily balance and stopping future charges."},
 }
 
 func init() {
@@ -248,7 +257,8 @@ func (s Spec) Allows(role Role) bool {
 // developer managing a custom workspace through the official catalog interface.
 func (s Spec) PrivateOwnerWrite() bool {
 	switch s.Name {
-	case "app.set", "app.start", "app.stop", "secret.set", "secret.delete":
+	case "app.set", "app.start", "app.stop", "secret.set", "secret.delete",
+		"custom_domain.set", "custom_domain.check", "custom_domain.delete":
 		return true
 	default:
 		return false

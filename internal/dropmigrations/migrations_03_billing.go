@@ -688,4 +688,77 @@ func init() {
 				END`,
 		)
 	}, noRollback("Restore the pre-upgrade backup to roll back app limits."), "1820003120_app_limits.js")
+
+	// Migration 80: Custom domains (Cloudflare for SaaS) with pro-rata daily
+	// billing (€1/month customer price, €0.10/month provider cost reference)
+	// and 7-day out-of-funds grace period.
+	core.AppMigrations.Register(func(app core.App) error {
+		return execAll(app,
+			`ALTER TABLE drop_credit_settings
+				ADD COLUMN custom_domain_monthly_euro_cents INTEGER NOT NULL DEFAULT 100 CHECK(custom_domain_monthly_euro_cents BETWEEN 0 AND 1000000)`,
+			`ALTER TABLE drop_credit_settings
+				ADD COLUMN custom_domain_provider_cost_euro_cents INTEGER NOT NULL DEFAULT 10 CHECK(custom_domain_provider_cost_euro_cents BETWEEN 0 AND 1000000)`,
+			`CREATE TABLE drop_custom_domains (
+				id TEXT PRIMARY KEY,
+				app TEXT NOT NULL UNIQUE REFERENCES apps(id) ON DELETE CASCADE,
+				owner TEXT NOT NULL,
+				hostname TEXT NOT NULL UNIQUE,
+				state TEXT NOT NULL CHECK(state IN ('pending','active','failed','deleting')),
+				dcv_method TEXT NOT NULL CHECK(dcv_method IN ('txt','http')),
+				dcv_target TEXT NOT NULL DEFAULT '',
+				cname_target TEXT NOT NULL DEFAULT '',
+				cloudflare_id TEXT NOT NULL DEFAULT '',
+				cf_status TEXT NOT NULL DEFAULT '',
+				ssl_status TEXT NOT NULL DEFAULT '',
+				edge_errors TEXT NOT NULL DEFAULT '[]',
+				created INTEGER NOT NULL DEFAULT(unixepoch()),
+				activated_at INTEGER NOT NULL DEFAULT 0,
+				billed_through INTEGER NOT NULL DEFAULT 0,
+				grace_until INTEGER NOT NULL DEFAULT 0,
+				price_euro_cents INTEGER NOT NULL DEFAULT 100,
+				provider_cost_euro_cents INTEGER NOT NULL DEFAULT 10,
+				updated INTEGER NOT NULL DEFAULT(unixepoch())
+			)`,
+			`CREATE INDEX drop_custom_domains_owner_idx ON drop_custom_domains(owner)`,
+			`CREATE INDEX drop_custom_domains_state_idx ON drop_custom_domains(state, updated)`,
+			`CREATE TABLE drop_custom_domain_carry (
+				owner TEXT PRIMARY KEY,
+				fraction TEXT NOT NULL DEFAULT '0'
+			)`,
+		)
+	}, noRollback("Restore the pre-upgrade backup to roll back custom domains."), "1820003130_custom_domains.js")
+
+	// Migration 81: Allow state='paused' on drop_custom_domains so custom domains
+	// pause immediately (deleting from Cloudflare to stop provider costs) whenever
+	// real credit balance drops to <= 0 and resume automatically on top-up.
+	core.AppMigrations.Register(func(app core.App) error {
+		return execAll(app,
+			`CREATE TABLE drop_custom_domains_new (
+				id TEXT PRIMARY KEY,
+				app TEXT NOT NULL UNIQUE REFERENCES apps(id) ON DELETE CASCADE,
+				owner TEXT NOT NULL,
+				hostname TEXT NOT NULL UNIQUE,
+				state TEXT NOT NULL CHECK(state IN ('pending','active','paused','failed','deleting')),
+				dcv_method TEXT NOT NULL CHECK(dcv_method IN ('txt','http')),
+				dcv_target TEXT NOT NULL DEFAULT '',
+				cname_target TEXT NOT NULL DEFAULT '',
+				cloudflare_id TEXT NOT NULL DEFAULT '',
+				cf_status TEXT NOT NULL DEFAULT '',
+				ssl_status TEXT NOT NULL DEFAULT '',
+				edge_errors TEXT NOT NULL DEFAULT '[]',
+				created INTEGER NOT NULL DEFAULT(unixepoch()),
+				activated_at INTEGER NOT NULL DEFAULT 0,
+				billed_through INTEGER NOT NULL DEFAULT 0,
+				grace_until INTEGER NOT NULL DEFAULT 0,
+				price_euro_cents INTEGER NOT NULL DEFAULT 100,
+				provider_cost_euro_cents INTEGER NOT NULL DEFAULT 10,
+				updated INTEGER NOT NULL DEFAULT(unixepoch())
+			)`,
+			`INSERT INTO drop_custom_domains_new SELECT * FROM drop_custom_domains`,
+			`DROP TABLE drop_custom_domains`,
+			`ALTER TABLE drop_custom_domains_new RENAME TO drop_custom_domains`,
+			`CREATE INDEX drop_custom_domains_owner_idx ON drop_custom_domains(owner)`,
+			`CREATE INDEX drop_custom_domains_state_idx ON drop_custom_domains(state, updated)`,
+		)
+	}, noRollback("Restore the pre-upgrade backup to roll back custom domain pause state."), "1820003140_custom_domain_paused.js")
 }

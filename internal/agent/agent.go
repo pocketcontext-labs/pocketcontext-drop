@@ -742,6 +742,7 @@ func (a *Agent) report(ctx context.Context) error {
 			body.Nibrunner.Versions = map[string]any{}
 		}
 		body.Nibrunner.Versions[dropapi.CustomPublicIngress] = true
+		body.Nibrunner.Versions[dropapi.AppManageURLCapability] = true
 		if a.schedStore != nil {
 			body.Nibrunner.Versions[dropapi.NodeSchedulerCapability] = true
 		}

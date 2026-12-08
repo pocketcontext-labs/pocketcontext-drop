@@ -222,21 +222,43 @@ func validateApp(app App, lim Limits) *AppError {
 		return fail("hostnames", "at most %d", maxHostnames)
 	}
 	hosts := map[string]bool{}
+	customHost := ""
+	platformDomain := strings.TrimPrefix(lim.AllowedHostSuffix, ".")
 	for i, h := range app.Hostnames {
 		field := fmt.Sprintf("hostnames[%d]", i)
 		if len(h.Hostname) > 253 || !reHostname.MatchString(h.Hostname) {
 			return fail(field, "not a lowercase hostname")
 		}
-		if !strings.HasSuffix(h.Hostname, lim.AllowedHostSuffix) {
-			return fail(field, "must end with %s", lim.AllowedHostSuffix)
-		}
-		if h.Kind != "platform" && h.Kind != "custom" {
+		switch h.Kind {
+		case "platform":
+			if !strings.HasSuffix(h.Hostname, lim.AllowedHostSuffix) {
+				return fail(field, "must end with %s", lim.AllowedHostSuffix)
+			}
+		case "custom":
+			if h.Hostname == platformDomain || strings.HasSuffix(h.Hostname, lim.AllowedHostSuffix) {
+				return fail(field, "custom hostname must not be under %s", platformDomain)
+			}
+			if customHost != "" {
+				return fail(field, "at most one custom hostname is allowed")
+			}
+			customHost = h.Hostname
+		default:
 			return fail(field, "kind must be platform or custom")
 		}
 		if hosts[h.Hostname] {
 			return fail(field, "duplicate hostname")
 		}
 		hosts[h.Hostname] = true
+	}
+	if app.CustomDomain != "" {
+		if app.CustomDomain != customHost {
+			return fail("customDomain", "must match the app's custom hostname")
+		}
+	}
+	if app.AppManageURL != "" {
+		if reason := appspec.CheckEnvValue("DROP_APP_MANAGE_URL", app.AppManageURL); reason != "" {
+			return fail("appManageUrl", "%s", reason)
+		}
 	}
 	if len(app.Env)+len(app.Secrets) > maxEnvEntries {
 		return fail("env", "at most %d entries with secrets", maxEnvEntries)

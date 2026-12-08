@@ -63,6 +63,7 @@ func Hooks() appserver.Hooks {
 		Background: func(ctx context.Context, app core.App) {
 			var workers sync.WaitGroup
 			workers.Go(func() { runBackupMaintenance(ctx, app) })
+			workers.Go(func() { runCustomDomainMaintenance(ctx, app) })
 			workers.Go(func() { runScheduleMaintenance(ctx, app) })
 			workers.Go(func() { runAppCleanup(ctx, app) })
 			workers.Go(func() { runSecretCleanup(ctx, app) })
@@ -73,6 +74,7 @@ func Hooks() appserver.Hooks {
 			workers.Go(func() { runPlatformCredentialRetry(ctx, app) })
 			workers.Go(func() { runMoveTimeouts(ctx, app) })
 			workers.Go(func() { runCreditExpiry(ctx, app) })
+			workers.Go(func() { runPolarReconcile(ctx, app) })
 			runOpKeyPruning(ctx, app)
 			workers.Wait()
 		},

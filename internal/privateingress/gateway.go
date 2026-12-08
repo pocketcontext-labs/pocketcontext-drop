@@ -139,9 +139,12 @@ func New(upstream, domain, controlOrigin string) (http.Handler, error) {
 		return nil
 	}}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		host := strings.ToLower(r.Host)
-		prefix, ok := strings.CutSuffix(host, "."+domain)
-		if !ok || !hostnamePattern.MatchString(host) || strings.Contains(prefix, ".") {
+		host := strings.ToLower(strings.TrimSuffix(r.Host, ":443"))
+		if !hostnamePattern.MatchString(host) || host == domain || host == origin.Host {
+			writeNotFoundPage(w, r, domain, controlOrigin)
+			return
+		}
+		if prefix, ok := strings.CutSuffix(host, "."+domain); ok && strings.Contains(prefix, ".") {
 			writeNotFoundPage(w, r, domain, controlOrigin)
 			return
 		}

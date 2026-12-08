@@ -173,7 +173,9 @@ func randomApp(r *rand.Rand, i int) App {
 		app.HealthCheck = HealthCheck{Kind: "http", Path: "/up"}
 	}
 	if r.Intn(2) == 0 {
-		app.Hostnames = append(app.Hostnames, Hostname{Hostname: "a-" + id[2:] + ".bigconfig.space", Kind: "custom"})
+		customHost := "a-" + id[2:] + ".customer.example"
+		app.Hostnames = append(app.Hostnames, Hostname{Hostname: customHost, Kind: "custom"})
+		app.CustomDomain = customHost
 	}
 	for k := 0; k < r.Intn(5); k++ {
 		app.Env[fmt.Sprintf("VAR_%d", k)] = fmt.Sprintf("value <%d> & ${NIBRUN_HTTP_PORT}", r.Intn(1000))
@@ -484,6 +486,7 @@ func TestWholeInputRefusals(t *testing.T) {
 		{"duplicate hostname", func(in *Input) {
 			other := randomApp(rand.New(rand.NewSource(9)), 1)
 			other.Hostnames = in.Apps[0].Hostnames
+			other.CustomDomain = ""
 			in.Apps = append(in.Apps, other)
 		}, CodeInvalidInput},
 		{"previous not json", func(in *Input) { in.Previous = []byte("{") }, CodeInvalidPrevious},

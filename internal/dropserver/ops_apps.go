@@ -191,12 +191,15 @@ func (c *Ctx) appOutWithRestoring(r *core.Record, emails map[string]string, rest
 	} else {
 		isRestoring = appHasPendingRestore(c.App, r.Id)
 	}
+	customSupported, _ := appSupportsCustomDomain(c.App, r)
 	return dropapi.App{
-		PrivateTiered:       r.GetBool("private_tiered"),
-		DiskResize:          resizing,
-		AutoResize:          autoResize,
-		Restoring:           isRestoring,
-		IdentityLoginPath:   identityLoginPath,
+		PrivateTiered:         r.GetBool("private_tiered"),
+		DiskResize:            resizing,
+		AutoResize:            autoResize,
+		Restoring:             isRestoring,
+		CustomDomainSupported: customSupported,
+		CustomDomain:          customDomainSummaryForApp(c.App, r.Id),
+		IdentityLoginPath:     identityLoginPath,
 		DeveloperPrivate:    r.GetBool("developer_private"),
 		MinimumMultiplier:   r.GetInt("official_minimum"), InstalledVersion: installedVersion, Product: r.GetString("official_product"),
 		TargetSHA256:        digest,
@@ -875,6 +878,9 @@ func appArchive(c *Ctx, in *dropapi.AppArchiveInput) (any, error) {
 	app.Set("archived_at", time.Now().UTC())
 	if err := c.App.Save(app); err != nil {
 		return nil, err
+	}
+	if err := pauseAppCustomDomain(c.Request.Context(), c.App, app); err != nil {
+		c.App.Logger().Warn("Could not pause custom domain on archive", "app", app.Id, "error", err)
 	}
 	c.planMetricsFilter(app)
 	c.Event(Event{App: app.Id, Detail: map[string]any{"slug": app.GetString("slug")}})

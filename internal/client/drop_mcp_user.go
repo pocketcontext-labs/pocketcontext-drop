@@ -26,9 +26,15 @@ var userScheduleWrites = []string{
 	"schedule.run",
 }
 
+var userCustomDomainWrites = []string{
+	"custom_domain.set",
+	"custom_domain.check",
+	"custom_domain.delete",
+}
+
 func userCanRead(what string) bool {
 	switch what {
-	case "me", "apps", "app", "status", "backups", "schedules", "credits", "catalog":
+	case "me", "apps", "app", "status", "backups", "custom_domain", "schedules", "credits", "catalog":
 		return true
 	default:
 		return false

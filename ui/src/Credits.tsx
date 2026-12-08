@@ -106,12 +106,13 @@ interface Ledger {
   orders_has_more?: boolean;
   has_more: boolean;
   entries: { id: number; kind: string; delta: number; app: string; created: number }[];
-  apps: { id: string; name: string; awake?: boolean; rate: number; tier_rate?: number; compute: number; s3: number; live_s3?: number; backup_storage?: number }[];
+  apps: { id: string; name: string; awake?: boolean; rate: number; tier_rate?: number; compute: number; s3: number; live_s3?: number; backup_storage?: number; custom_domain?: number }[];
 }
 const entryLabel = (kind: string) => ({
   compute: "App runtime",
   s3: "S3 & egress",
   backup_storage: "Backup storage",
+  custom_domain: "Custom domain",
   purchase: "Purchase",
   refund: "Refund",
   expiry: "Expired credits",
@@ -208,6 +209,8 @@ export default function Credits({ admin, onPurchase, legal }: { admin: boolean; 
   const [portalBusy, setPortalBusy] = useState(false);
   const [delta, setDelta] = useState("");
   const [busy, setBusy] = useState(false);
+  const [reconcileBusy, setReconcileBusy] = useState(false);
+  const [reconcileNotice, setReconcileNotice] = useState("");
   const [buyingPack, setBuyingPack] = useState("");
   const [version, setVersion] = useState(0);
   const pending = useRef<{ intent: string; key: string } | null>(null);
@@ -407,6 +410,37 @@ export default function Credits({ admin, onPurchase, legal }: { admin: boolean; 
     setOffset(0);
   }
 
+  async function syncPolarOrders() {
+    if (!admin || reconcileBusy) return;
+    setReconcileBusy(true);
+    setError("");
+    setReconcileNotice("");
+    try {
+      const res = await op<{
+        environment: string;
+        scanned: number;
+        credited: number;
+        refunded: number;
+        duplicates: number;
+        skipped: number;
+        errors: number;
+      }>("billing.reconcile_polar", { limit: 50 });
+      if (res.credited > 0 || res.refunded > 0) {
+        const parts: string[] = [];
+        if (res.credited > 0) parts.push(`${res.credited} paid ${res.credited === 1 ? "order" : "orders"}`);
+        if (res.refunded > 0) parts.push(`${res.refunded} ${res.refunded === 1 ? "refund" : "refunds"}`);
+        setReconcileNotice(`Polar sync (${res.environment}): recovered ${parts.join(" and ")} (${res.scanned} scanned).`);
+        refresh();
+      } else {
+        setReconcileNotice(`Polar sync (${res.environment}): all ${res.scanned} recent orders are already up to date.`);
+      }
+    } catch (err) {
+      setError(message(err));
+    } finally {
+      setReconcileBusy(false);
+    }
+  }
+
   async function saveOverdraftAllowance(e: React.FormEvent) {
     e.preventDefault();
     if (!adminSettings || overdraftBusy) return;
@@ -529,6 +563,16 @@ export default function Credits({ admin, onPurchase, legal }: { admin: boolean; 
   return <section className="panel wide credits-page official-page">
     <div className="row heading">
       <h2>Credits</h2>
+      {admin && !selected && (
+        <button
+          type="button"
+          className="secondary"
+          disabled={reconcileBusy}
+          onClick={() => void syncPolarOrders()}
+        >
+          {reconcileBusy ? "Syncing Polar…" : "Sync Polar orders"}
+        </button>
+      )}
       {admin && selected && (
         <button
           className="secondary"
@@ -546,6 +590,7 @@ export default function Credits({ admin, onPurchase, legal }: { admin: boolean; 
       )}
     </div>
     {error && <p role="alert">{error}</p>}
+    {reconcileNotice && <p className="credit-note" role="status">{reconcileNotice}</p>}
     {checkoutNotice && <p className="credit-note" role="status">{checkoutNotice}</p>}
     {withdrawalReceipt && (
       <div className="credit-note" role="status">
@@ -1168,7 +1213,7 @@ export default function Credits({ admin, onPurchase, legal }: { admin: boolean; 
         }} /></label>
         <label>Entry type <select value={kind} onChange={e => {
           setHistoryLoading(true); setKind(e.target.value); setCursors([0]);
-        }}><option value="">All types</option><option value="compute">App runtime</option><option value="s3">S3 &amp; egress</option><option value="backup_storage">Backup storage</option><option value="purchase">Purchase</option><option value="refund">Refund</option><option value="expiry">Expired credits</option><option value="adjustment">Adjustment</option></select></label>
+        }}><option value="">All types</option><option value="compute">App runtime</option><option value="s3">S3 &amp; egress</option><option value="backup_storage">Backup storage</option><option value="custom_domain">Custom domain</option><option value="purchase">Purchase</option><option value="refund">Refund</option><option value="expiry">Expired credits</option><option value="adjustment">Adjustment</option></select></label>
       </div>
       {historyLoading ? <p role="status">Loading transactions…</p> : data.entries.length ? <div className="credit-table credit-history-table"><table><thead><tr><th>Time</th><th>App</th><th>Entry</th><th>Credits</th></tr></thead><tbody>{data.entries.map(e => {
         const appLabel = e.app ? (appNames.get(e.app) || "Deleted app") : "Account";

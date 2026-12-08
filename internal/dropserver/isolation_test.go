@@ -107,6 +107,8 @@ import (
 //	             billing.withdraw/portal owner-scoped (404 other user, 403 admin); TestGermanB2CStatutoryWithdrawalAndPortal,
 //	             private billing tables 404 on records API; § 195/199 BGB expiry;  TestPolarCreditsExpireAfterThreeYearsEndOfYearFIFO,
 //	             Polar tokens, webhook secrets & portal tokens never leak          TestPolarSecretsNeverLeak (billing_polar_test.go)
+//	Custom       custom_domain.get/set/check/delete owner-scoped (404 other user,  TestAppAndSecretIsolation,
+//	domains      403 admin write); drop_custom_domains private table 404 on API    TestCustomDomainLifecycleBillingGraceAndProtocol (custom_domains_test.go)
 //	Browser      #/apps/<not yours> and #/admin/users as a non-admin show      TestTenantReader (tests, CI)
 //	             Not found
 
@@ -269,9 +271,15 @@ func TestAppAndSecretIsolation(t *testing.T) {
 		for op, input := range map[string]map[string]any{
 			"app.get": {}, "app.set": {"name": "Hijacked"}, "app.start": {}, "app.stop": {}, "app.archive": {}, "app.restore": {},
 			"secret.list": {}, "secret.set": {"name": "TOKEN", "value": "x"}, "secret.delete": {"name": "TOKEN"},
+			"custom_domain.get": {}, "custom_domain.set": {"hostname": "hijack.example.org"}, "custom_domain.check": {}, "custom_domain.delete": {},
 		} {
 			input["app"] = ref
 			wantError(t, h.Op(b, op, input), 404, "not_found")
+		}
+	}
+	for _, token := range []string{a, owner} {
+		if w := h.Request("GET", "/api/collections/drop_custom_domains/records", token, ""); w.Code != 404 {
+			t.Errorf("drop_custom_domains is public: %d", w.Code)
 		}
 	}
 	list := h.MustOp(b, "app.list", nil)["apps"].([]any)
@@ -300,6 +308,8 @@ func TestAppAndSecretIsolation(t *testing.T) {
 	}
 	wantError(t, h.Op(owner, "app.set", map[string]any{"app": appA, "name": "Admin was here"}), 403, "forbidden")
 	wantError(t, h.Op(owner, "secret.set", map[string]any{"app": appA, "name": "TOKEN", "value": "x"}), 403, "forbidden")
+	wantError(t, h.Op(owner, "custom_domain.set", map[string]any{"app": appA, "hostname": "admin.example.org"}), 403, "forbidden")
+	wantError(t, h.Op(owner, "custom_domain.delete", map[string]any{"app": appA}), 403, "forbidden")
 	if fresh, _ := h.App.FindRecordById("apps", appA); fresh.GetString("name") != "A" {
 		t.Fatal("A's app changed")
 	}

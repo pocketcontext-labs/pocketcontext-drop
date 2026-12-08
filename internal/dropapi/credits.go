@@ -27,30 +27,34 @@ type CreditAdjustment struct {
 }
 
 type CreditSettings struct {
-	EuroMicrosPerCredit     int64 `db:"euro_micros_per_credit" json:"euro_micros_per_credit"`
-	Pack                    int64 `db:"pack" json:"pack"`
-	Cap                     int64 `db:"cap" json:"cap"`
-	Starting                int64 `db:"starting" json:"starting"`
-	OverdraftLimit          int64 `db:"overdraft_limit" json:"overdraft_limit"`
-	MarkupPPM               int64 `db:"markup_ppm" json:"markup_ppm"`
-	EURPerUSDPPM            int64 `db:"eur_per_usd_ppm" json:"eur_per_usd_ppm"`
-	DefaultUnfundedAppLimit int   `db:"default_unfunded_app_limit" json:"default_unfunded_app_limit"`
-	DefaultFundedAppLimit   int   `db:"default_funded_app_limit" json:"default_funded_app_limit"`
+	EuroMicrosPerCredit              int64 `db:"euro_micros_per_credit" json:"euro_micros_per_credit"`
+	Pack                             int64 `db:"pack" json:"pack"`
+	Cap                              int64 `db:"cap" json:"cap"`
+	Starting                         int64 `db:"starting" json:"starting"`
+	OverdraftLimit                   int64 `db:"overdraft_limit" json:"overdraft_limit"`
+	MarkupPPM                        int64 `db:"markup_ppm" json:"markup_ppm"`
+	EURPerUSDPPM                     int64 `db:"eur_per_usd_ppm" json:"eur_per_usd_ppm"`
+	DefaultUnfundedAppLimit          int   `db:"default_unfunded_app_limit" json:"default_unfunded_app_limit"`
+	DefaultFundedAppLimit            int   `db:"default_funded_app_limit" json:"default_funded_app_limit"`
+	CustomDomainMonthlyEuroCents     int64 `db:"custom_domain_monthly_euro_cents" json:"custom_domain_monthly_euro_cents"`
+	CustomDomainProviderCostEuroCents int64 `db:"custom_domain_provider_cost_euro_cents" json:"custom_domain_provider_cost_euro_cents"`
 }
 
 // CreditConfigureInput updates one or more credit settings. Omitted fields keep
 // their current values so admins can adjust overdraft_limit or default app
 // limits alone via API or MCP.
 type CreditConfigureInput struct {
-	EuroMicrosPerCredit     *int64 `json:"euro_micros_per_credit,omitempty"`
-	Pack                    *int64 `json:"pack,omitempty"`
-	Cap                     *int64 `json:"cap,omitempty"`
-	Starting                *int64 `json:"starting,omitempty"`
-	OverdraftLimit          *int64 `json:"overdraft_limit,omitempty"`
-	MarkupPPM               *int64 `json:"markup_ppm,omitempty"`
-	EURPerUSDPPM            *int64 `json:"eur_per_usd_ppm,omitempty"`
-	DefaultUnfundedAppLimit *int   `json:"default_unfunded_app_limit,omitempty"`
-	DefaultFundedAppLimit   *int   `json:"default_funded_app_limit,omitempty"`
+	EuroMicrosPerCredit              *int64 `json:"euro_micros_per_credit,omitempty"`
+	Pack                             *int64 `json:"pack,omitempty"`
+	Cap                              *int64 `json:"cap,omitempty"`
+	Starting                         *int64 `json:"starting,omitempty"`
+	OverdraftLimit                   *int64 `json:"overdraft_limit,omitempty"`
+	MarkupPPM                        *int64 `json:"markup_ppm,omitempty"`
+	EURPerUSDPPM                     *int64 `json:"eur_per_usd_ppm,omitempty"`
+	DefaultUnfundedAppLimit          *int   `json:"default_unfunded_app_limit,omitempty"`
+	DefaultFundedAppLimit            *int   `json:"default_funded_app_limit,omitempty"`
+	CustomDomainMonthlyEuroCents     *int64 `json:"custom_domain_monthly_euro_cents,omitempty"`
+	CustomDomainProviderCostEuroCents *int64 `json:"custom_domain_provider_cost_euro_cents,omitempty"`
 }
 
 // MeCredits summarizes a customer account's balance, overdraft allowance,
@@ -88,4 +92,35 @@ type CreditAccountListInput struct {
 type BillingWithdrawInput struct {
 	OrderID string `json:"order_id"`
 	Confirm bool   `json:"confirm"`
+}
+
+// BillingReconcilePolarInput asks Drop to query Polar's REST API and apply any
+// paid or refunded orders whose webhooks were missed.
+type BillingReconcilePolarInput struct {
+	OrderID string `json:"order_id,omitempty"`
+	Limit   int    `json:"limit,omitempty"`
+}
+
+// PolarReconcileItem describes the outcome for one Polar order inspected by
+// billing.reconcile_polar.
+type PolarReconcileItem struct {
+	OrderID       string `json:"order_id"`
+	Owner         string `json:"owner,omitempty"`
+	Status        string `json:"status"`
+	AmountCents   int64  `json:"amount_cents,omitempty"`
+	RefundedCents int64  `json:"refunded_cents,omitempty"`
+	Microcredits  int64  `json:"microcredits,omitempty"`
+	Reason        string `json:"reason,omitempty"`
+}
+
+// PolarReconcileResult summarizes one billing.reconcile_polar run.
+type PolarReconcileResult struct {
+	Environment string               `json:"environment"`
+	Scanned     int                  `json:"scanned"`
+	Credited    int                  `json:"credited"`
+	Refunded    int                  `json:"refunded"`
+	Duplicates  int                  `json:"duplicates"`
+	Skipped     int                  `json:"skipped"`
+	Errors      int                  `json:"errors"`
+	Orders      []PolarReconcileItem `json:"orders"`
 }

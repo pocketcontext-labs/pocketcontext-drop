@@ -22,8 +22,11 @@ const EnvAppDomain = "DROP_APP_DOMAIN"
 // Cloudflare zone of DROP_APP_DOMAIN and a file holding an API token with
 // Zone DNS Edit on it (a systemd credential, for example).
 const (
-	EnvDNSZoneID    = "DROP_DNS_ZONE_ID"
-	EnvDNSTokenFile = "DROP_DNS_TOKEN_FILE"
+	EnvDNSZoneID               = "DROP_DNS_ZONE_ID"
+	EnvDNSTokenFile            = "DROP_DNS_TOKEN_FILE"
+	EnvCustomDomainCNAMETarget = "DROP_CUSTOM_DOMAIN_CNAME_TARGET"
+	EnvCustomDomainTokenFile   = "DROP_CUSTOM_DOMAIN_TOKEN_FILE"
+	EnvCustomDomainDevFake     = "DROP_CUSTOM_DOMAIN_DEV_FAKE"
 )
 
 // EnvManifestProbeSocket optionally sends manifest probes to a local
@@ -97,6 +100,23 @@ func serveServices(a *args, listenAddr string, getenv func(string) string) (drop
 		}
 		s.DNS = cf
 	}
+	if cname := getenv(EnvCustomDomainCNAMETarget); cname != "" {
+		s.CustomDomainCNAMETarget = cname
+	}
+	if tokenFile := getenv(EnvCustomDomainTokenFile); tokenFile != "" {
+		zone := getenv(EnvDNSZoneID)
+		if zone == "" {
+			return s, fail(2, "%s requires %s", EnvCustomDomainTokenFile, EnvDNSZoneID)
+		}
+		cf, err := dnsx.NewCloudflare(zone, tokenFile)
+		if err != nil {
+			return s, fail(2, "%v", err)
+		}
+		s.CustomHostnames = cf
+	}
+	if getenv(EnvCustomDomainDevFake) == "1" {
+		s.CustomDomainDevFake = true
+	}
 	if socket := getenv(EnvManifestProbeSocket); socket != "" {
 		if !filepath.IsAbs(socket) {
 			return s, fail(2, "%s must be an absolute path", EnvManifestProbeSocket)
@@ -142,6 +162,9 @@ func serveServices(a *args, listenAddr string, getenv func(string) string) (drop
 		// memory instead of calling Cloudflare.
 		zone := dnsx.NewFake()
 		s.NewDNS = func(string, string) (dnsx.Provider, error) { return zone, nil }
+		if s.CustomHostnames == nil {
+			s.CustomHostnames = dnsx.NewFakeCustomHostnames(true)
+		}
 	}
 	if s.KMSKeyID != "" {
 		if err := awsx.ValidateKeyID(s.KMSKeyID); err != nil {

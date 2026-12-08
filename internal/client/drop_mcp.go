@@ -49,6 +49,7 @@ var dropReads = []dropRead{
 	{"usage", "usage.get", dropapi.RoleUser, "an app's S3 usage (app): last 24 hours by hour, month to date against its soft and hard limits, stored bytes and an estimated cost"},
 	{"events", "event.list", dropapi.RoleUser, "events (who changed what), newest first, of your apps or of one app (app); all:true (admins) lists every event"},
 	{"backups", "backup.list", dropapi.RoleUser, "your app backup archives, schedules and restore jobs"},
+	{"custom_domain", "custom_domain.get", dropapi.RoleUser, "an app's custom domain configuration, required DNS records, validation state and €1/month pricing (app)"},
 	{"schedules", "schedule.list", dropapi.RoleUser, "your cron webhook schedules and recent runs (optional app)"},
 	{"credits", "billing.get", dropapi.RoleUser, "your credit balance, personal app limits (including app_limit_reached, app_limit_message, app_limit_next_step), recent ledger entries, orders and billing status"},
 	{"catalog", "catalog.list", dropapi.RoleUser, "published product releases in the app catalog"},
@@ -277,10 +278,12 @@ func mcpWriteNames(role dropapi.Role) []string {
 	}
 	if role == dropapi.RoleUser {
 		names := append([]string{"catalog.install", "app.upgrade", "app.delete"}, userBackupWrites...)
-		return append(names, userScheduleWrites...)
+		names = append(names, userScheduleWrites...)
+		return append(names, userCustomDomainWrites...)
 	}
 	names := append([]string{"catalog.install", "app.resize", "app.upgrade", "app.delete"}, userBackupWrites...)
 	names = append(names, userScheduleWrites...)
+	names = append(names, userCustomDomainWrites...)
 	for _, spec := range dropapi.Specs() {
 		if role == dropapi.RoleDeveloper && (strings.HasPrefix(spec.Name, "developer.") || spec.PrivateOwnerWrite()) && spec.MCP && spec.Allows(role) && !slices.Contains(names, spec.Name) {
 			names = append(names, spec.Name)
@@ -306,7 +309,8 @@ func makeDropMCPServer(api http.Handler, role dropapi.Role) *mcp.Server {
 	if role == dropapi.RoleUser {
 		description = userWriteDescription +
 			"\nBackup operations:\n" + userWriteTable(userBackupWrites) +
-			"\nSchedule operations:\n" + userWriteTable(userScheduleWrites)
+			"\nSchedule operations:\n" + userWriteTable(userScheduleWrites) +
+			"\nCustom domain operations:\n" + userWriteTable(userCustomDomainWrites)
 	} else if role != dropapi.RoleAdmin {
 		description = "Official apps suspend automatically and wake on HTTP requests. Read the catalog before creating or upgrading one. " + description
 	}

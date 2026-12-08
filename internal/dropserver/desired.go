@@ -54,6 +54,7 @@ func buildDesired(app core.App, node *core.Record) (*dropapi.Desired, error) {
 	deferSupported := versions["deferUntilRequest"] == true
 	cpuWeightSupported := versions["cpuWeight"] == true
 	nodeScheduler := versions[dropapi.NodeSchedulerCapability] == true
+	appManageURLSupported := versions[dropapi.AppManageURLCapability] == true
 	apps := []dropapi.DesiredApp{}
 	for _, p := range placements {
 		record, err := app.FindRecordById("apps", p.GetString("app"))
@@ -63,7 +64,7 @@ func buildDesired(app core.App, node *core.Record) (*dropapi.Desired, error) {
 		if record.GetBool("archived") {
 			continue
 		}
-		desired, ok, err := desiredApp(app, record, services, versions[dropapi.CustomPublicIngress] == true, cpuWeightSupported)
+		desired, ok, err := desiredApp(app, record, services, versions[dropapi.CustomPublicIngress] == true, cpuWeightSupported, appManageURLSupported)
 		if err != nil {
 			return nil, err
 		}
@@ -143,7 +144,7 @@ func buildDesired(app core.App, node *core.Record) (*dropapi.Desired, error) {
 }
 
 // desiredApp maps one placed app; ok is false when it has no current release.
-func desiredApp(app core.App, record *core.Record, services Services, publicCustom, cpuWeightSupported bool) (dropapi.DesiredApp, bool, error) {
+func desiredApp(app core.App, record *core.Record, services Services, publicCustom, cpuWeightSupported, appManageURLSupported bool) (dropapi.DesiredApp, bool, error) {
 	releaseID := record.GetString("current_release")
 	if releaseID == "" {
 		return dropapi.DesiredApp{}, false, nil
@@ -238,6 +239,15 @@ func desiredApp(app core.App, record *core.Record, services Services, publicCust
 		a.PrivateRoute = &render.PrivateRoute{Hostname: host, PublicKey: key.Public().(ed25519.PublicKey)}
 	} else if host != "" {
 		a.Hostnames = append(a.Hostnames, render.Hostname{Hostname: host, Kind: "platform"})
+	}
+	if customHost := activeCustomDomainForApp(app, record.Id); customHost != "" && a.PrivateRoute == nil {
+		a.Hostnames = append(a.Hostnames, render.Hostname{Hostname: customHost, Kind: "custom"})
+		a.CustomDomain = customHost
+	}
+	if appManageURLSupported && a.PrivateRoute == nil && services.GuestIdentity != nil {
+		if supported, _ := appSupportsCustomDomain(app, record); supported {
+			a.AppManageURL = services.GuestIdentity.Origin() + "/#/apps/" + record.Id + "?section=custom-domain"
+		}
 	}
 	secrets, err := secretRecords(app, record)
 	if err != nil {

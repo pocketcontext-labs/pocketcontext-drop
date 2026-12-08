@@ -45,6 +45,7 @@ export const OPS = [
   "billing.withdraw",
   "billing.portal",
   "billing.adjust",
+  "billing.reconcile_polar",
   "billing.configure",
   "me",
   "event.list",
@@ -89,6 +90,10 @@ export const OPS = [
   "platform_credential.delete",
   "catalog.approve",
   "catalog.revoke",
+  "custom_domain.get",
+  "custom_domain.set",
+  "custom_domain.check",
+  "custom_domain.delete",
 ] as const;
 export type Op = (typeof OPS)[number];
 
@@ -177,6 +182,8 @@ export interface App {
   disk_mib: number;
   disk_resize_supported?: boolean;
   backup_supported?: boolean;
+  custom_domain_supported?: boolean;
+  custom_domain?: CustomDomainSummary;
   restoring?: boolean;
   cron_supported?: boolean;
   disk_resize?: {
@@ -473,11 +480,69 @@ async function revokeInvite(invite: string): Promise<Invite> {
 async function listApps(): Promise<{ apps: App[]; quota: Quota; has_more: boolean }> {
   return op("app.list", { include_archived: true, limit: 500 });
 }
+export interface CustomDomainSummary {
+  hostname: string;
+  state: "pending" | "active" | "paused" | "failed" | "deleting";
+  grace_until?: number;
+}
+export interface CustomDomainDNSRecord {
+  type: string;
+  name: string;
+  relative_name?: string;
+  target: string;
+  purpose: string;
+  verified?: boolean;
+  observed?: string;
+}
+export interface DNSProviderInfo {
+  id: string;
+  name: string;
+  supports_apex_cname: boolean;
+  proxy_note?: string;
+  apex_note?: string;
+  nameservers?: string[];
+}
+export interface CustomDomainDetail {
+  id: string;
+  app: string;
+  hostname: string;
+  apex_domain?: string;
+  is_apex?: boolean;
+  state: "pending" | "active" | "paused" | "failed" | "deleting";
+  dcv_method: "txt" | "http";
+  cname_target: string;
+  dcv_target?: string;
+  cf_status?: string;
+  ssl_status?: string;
+  edge_errors?: string[];
+  required_records: CustomDomainDNSRecord[];
+  dns_provider?: DNSProviderInfo;
+  dns_setup_prompt?: string;
+  created: number;
+  activated_at?: number;
+  billed_through?: number;
+  grace_until?: number;
+  price_euro_cents: number;
+  provider_cost_euro_cents: number;
+}
+export interface CustomDomainView {
+  domain: CustomDomainDetail | null;
+  supported: boolean;
+  unsupported_reason?: string;
+  provider_available: boolean;
+  provider_mode: "cloudflare" | "dev_fake" | "unavailable";
+  cname_target?: string;
+  monthly_price_euro_cents: number;
+  provider_cost_euro_cents: number;
+  monthly_microcredits: number;
+  grace_days: number;
+}
 export interface AppCreditSummary {
   compute: number;
   s3: number;
   live_s3_today?: number;
   backup_storage: number;
+  custom_domain?: number;
   total: number;
   euro_micros_per_credit: number;
 }
@@ -758,4 +823,12 @@ export const dropApi = {
   clearPlacement,
   getUsage,
   setUsageLimits,
+  getCustomDomain: (app: string) =>
+    op<CustomDomainView>("custom_domain.get", { app }),
+  setCustomDomain: (app: string, hostname: string) =>
+    op<CustomDomainView>("custom_domain.set", { app, hostname }),
+  checkCustomDomain: (app: string) =>
+    op<CustomDomainView>("custom_domain.check", { app }),
+  deleteCustomDomain: (app: string) =>
+    op<{ deleted: boolean; hostname: string }>("custom_domain.delete", { app }),
 };

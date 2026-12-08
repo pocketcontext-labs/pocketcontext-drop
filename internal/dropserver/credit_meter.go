@@ -53,6 +53,9 @@ func enforceCredits(tx core.App, owner string, state creditAccount) error {
 			return err
 		}
 	}
+	if err := enforceCustomDomainGrace(tx, owner, agentStateOf(tx).clock().Unix()); err != nil {
+		return err
+	}
 	return syncDesiredSeqs(tx)
 }
 
@@ -82,6 +85,9 @@ func resumeCreditHolds(tx core.App, owner string) error {
 		if _, err := tx.DB().Delete("drop_credit_holds", dbx.HashExp{"app": app.Id}).Execute(); err != nil {
 			return err
 		}
+	}
+	if err := clearCustomDomainGrace(tx, owner, agentStateOf(tx).clock().Unix()); err != nil {
+		return err
 	}
 	return nil
 }

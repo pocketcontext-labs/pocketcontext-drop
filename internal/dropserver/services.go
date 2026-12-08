@@ -59,6 +59,15 @@ type Services struct {
 	// nil leaves app DNS to the operator (dns.go). A stored dns platform
 	// credential takes precedence (platform_credentials.go).
 	DNS dnsx.Provider
+	// CustomHostnames manages Cloudflare for SaaS Custom Hostnames (or a fake
+	// in tests / dev mode). When nil, falls back to DNS if it implements
+	// dnsx.CustomHostnameProvider.
+	CustomHostnames         dnsx.CustomHostnameProvider
+	CustomDomainCNAMETarget string
+	CustomDomainDevFake     bool
+	LookupCNAME             func(ctx context.Context, host string) (string, error)
+	LookupIP                func(ctx context.Context, host string) ([]string, error)
+	LookupNS                func(ctx context.Context, domain string) ([]string, error)
 	// Replica is the durability barrier (DROP_REPLICA_SOCKET, replica_barrier.go);
 	// nil means no barrier: effects and answers follow the commit at once.
 	Replica replica.Barrier
