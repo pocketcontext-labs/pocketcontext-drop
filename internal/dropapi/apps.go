@@ -102,7 +102,7 @@ type App struct {
 	Kind               string `json:"kind"`
 	CrewOwnerEmail     string `json:"crew_owner_email,omitempty"`
 	SignInEmailEnabled bool   `json:"sign_in_email_enabled"`
-	// ReplicaSyncInterval is a Crew app's Litestream sync interval ("10s");
+	// ReplicaSyncInterval is a Crew app's Litestream sync interval ("1s");
 	// empty on ordinary apps and on Crew apps that keep the guest's default.
 	ReplicaSyncInterval string `json:"replica_sync_interval,omitempty"`
 
@@ -257,7 +257,7 @@ type AppSetInput struct {
 
 	SignInEmailEnabled *bool `json:"sign_in_email_enabled,omitempty"`
 	// ReplicaSyncInterval is a Crew app's Litestream sync interval, a Go
-	// duration of whole seconds from "1s" to "300s" (default "10s"), handed
+	// duration of whole seconds from "1s" to "300s" (default "1s"), handed
 	// to the guest as DROP_REPLICA_SYNC_INTERVAL.
 	ReplicaSyncInterval *string `json:"replica_sync_interval,omitempty"`
 }

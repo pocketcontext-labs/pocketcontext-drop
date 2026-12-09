@@ -221,7 +221,7 @@ export interface App {
   archived_at: string;
   created: string;
   updated: string;
-  /** A Crew app's Litestream sync interval, such as "10s". */
+  /** A Crew app's Litestream sync interval, such as "1s". */
   replica_sync_interval?: string;
 }
 export interface Quota {

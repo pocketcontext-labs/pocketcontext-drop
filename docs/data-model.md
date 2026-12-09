@@ -82,7 +82,7 @@ A partial unique index allows one open invite per address (`email_lower` where `
 | `archived`, `archived_at` | bool, date | set by `app.archive`, cleared by `app.restore` |
 | `first_placed_at` | date | set by the first `placement.set` (added by `1820001100_placements.js`): from then on the disk cannot change |
 | `usage_limits` | json, at most 1 KiB | an admin's overrides of the app's monthly soft limits, `{requests_a, requests_b, bytes_out, stored_bytes}` (zero or absent keeps the default); written by `usage.set_limits` (added by `1820001700_usage.js`) |
-| `replica_sync_seconds` | number 0-300 | a Crew app's Litestream sync interval, handed to the guest as `DROP_REPLICA_SYNC_INTERVAL`; new Crew apps get 10, 0 leaves the guest's default; written by `app.set` (`replica_sync_interval`) |
+| `replica_sync_seconds` | number 0-300 | a Crew app's Litestream sync interval, handed to the guest as `DROP_REPLICA_SYNC_INTERVAL`; new Crew apps get 1, 0 leaves the guest's default; written by `app.set` (`replica_sync_interval`) |
 | `created`, `updated` | autodate | |
 
 Unique indexes on `slug` and `nib_app_id`, and an index on `(owner, created)`. List and view rules: `deleting = false && @request.auth.collectionName = 'users' && @request.auth.suspended = false && (@request.auth.role = 'admin' || owner = @request.auth.id)`; create, update and delete are closed (superusers only). The value rules are `internal/appspec`, shared with the node's renderer; the migration repeats the ranges and patterns as a second check. The retained volumes of all apps together must fit the account’s 10 GiB allowance. Hosted admins cannot create or restore apps.

@@ -275,9 +275,9 @@ func CheckHealth(kind, path string) (field, reason string) {
 
 // The Litestream sync interval of a managed Crew app, in whole seconds,
 // handed to the guest as DROP_REPLICA_SYNC_INTERVAL (a Go duration such as
-// "10s"). Zero means unset: the guest keeps its own default.
+// "1s"). Zero means unset: the guest keeps its own default.
 const (
-	MinReplicaSyncSeconds, MaxReplicaSyncSeconds, DefaultReplicaSyncSeconds = 1, 300, 10
+	MinReplicaSyncSeconds, MaxReplicaSyncSeconds, DefaultReplicaSyncSeconds = 1, 300, 1
 	// EnvReplicaSyncInterval is the guest variable that carries it.
 	EnvReplicaSyncInterval = "DROP_REPLICA_SYNC_INTERVAL"
 )

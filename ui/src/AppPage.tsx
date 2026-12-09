@@ -461,7 +461,7 @@ function Settings({
             <input
               name="replica_sync_interval"
               value={syncInterval}
-              placeholder="10s"
+              placeholder="1s"
               maxLength={8}
               autoCapitalize="none"
               spellCheck={false}

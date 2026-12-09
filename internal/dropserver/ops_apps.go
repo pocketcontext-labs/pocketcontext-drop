@@ -692,7 +692,7 @@ func appSet(c *Ctx, in *dropapi.AppSetInput) (any, error) {
 		d, err := time.ParseDuration(strings.TrimSpace(*in.ReplicaSyncInterval))
 		seconds := int(d / time.Second)
 		if err != nil || d%time.Second != 0 || seconds < appspec.MinReplicaSyncSeconds || seconds > appspec.MaxReplicaSyncSeconds {
-			return nil, Invalid("replica_sync_interval", fmt.Sprintf("The replica sync interval is whole seconds from %ds to %ds, such as \"10s\".", appspec.MinReplicaSyncSeconds, appspec.MaxReplicaSyncSeconds))
+			return nil, Invalid("replica_sync_interval", fmt.Sprintf("The replica sync interval is whole seconds from %ds to %ds, such as \"1s\".", appspec.MinReplicaSyncSeconds, appspec.MaxReplicaSyncSeconds))
 		}
 		app.Set("replica_sync_seconds", seconds)
 		changed = append(changed, "replica_sync_interval")

@@ -319,7 +319,7 @@ func TestUsageMetricsFilters(t *testing.T) {
 	}
 }
 
-// TestReplicaSyncIntervalSetting: Crew apps default to 10s, the owner changes
+// TestReplicaSyncIntervalSetting: Crew apps default to 1s, the owner changes
 // it (a new deployment), the desired document carries it.
 func TestReplicaSyncIntervalSetting(t *testing.T) {
 	h := droptest.NewHosted(t, droptest.Options{ProbeSocket: droptest.StartFakeProbe(t)})
@@ -331,7 +331,7 @@ func TestReplicaSyncIntervalSetting(t *testing.T) {
 	plainID := newApp(t, h, a, "plain-app")
 	crew := appOf(t, h.MustOp(a, "app.get", map[string]any{"app": crewID}))
 	plain := appOf(t, h.MustOp(a, "app.get", map[string]any{"app": plainID}))
-	if crew["replica_sync_interval"] != "10s" || plain["replica_sync_interval"] != nil {
+	if crew["replica_sync_interval"] != "1s" || plain["replica_sync_interval"] != nil {
 		t.Fatalf("defaults %v / %v", crew["replica_sync_interval"], plain["replica_sync_interval"])
 	}
 	id := crew["id"].(string)
