@@ -1,5 +1,8 @@
 import { useEffect, useState, type FormEvent } from "react";
+import { Moon, Sun } from "lucide-react";
 import Brand from "./Brand";
+import { useColorScheme } from "./theme";
+import { Button } from "./components/ui/primitives";
 
 export const waitlistVersion = "2026-11-26-waitlist";
 export const legalBase = "#/legal/" + waitlistVersion;
@@ -45,6 +48,7 @@ export default function Waitlist({
   onReturn?: () => void;
   waitlistEnabled?: boolean;
 }) {
+  const [scheme, setScheme] = useColorScheme();
   const leave = isWaitlistLeave(hash);
   const [token] = useState(() => {
     const values = new URLSearchParams(hash.split("?")[1]).getAll("token");
@@ -105,6 +109,17 @@ export default function Waitlist({
   }
   return (
     <main className="sign-in">
+      <div className="fixed top-4 right-4 z-10">
+        <Button
+          variant="ghost"
+          size="icon"
+          aria-label={scheme === "dark" ? "Switch to light theme" : "Switch to dark theme"}
+          title={scheme === "dark" ? "Switch to light theme" : "Switch to dark theme"}
+          onClick={() => setScheme(scheme === "dark" ? "light" : "dark")}
+        >
+          {scheme === "dark" ? <Sun size={16} aria-hidden="true" /> : <Moon size={16} aria-hidden="true" />}
+        </Button>
+      </div>
       <section className="card waitlist-card">
         <Brand />
         {step === "done" ? (
@@ -174,6 +189,7 @@ export default function Waitlist({
               <label>
                 Verification code
                 <input
+                  className="login-code"
                   autoFocus
                   autoComplete="one-time-code"
                   inputMode="numeric"

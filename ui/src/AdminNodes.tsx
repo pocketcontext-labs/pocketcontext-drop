@@ -244,8 +244,8 @@ function formatGiB(bytes: number): string {
 }
 
 function capacityText(node: DropNode): string {
-  const a = node.allocatable;
-  const c = node.capacity;
+  const a = node.allocatable ?? {};
+  const c = node.capacity ?? {};
   const freeMem = typeof a.memoryMib === "number" ? a.memoryMib : null;
   const totalMem = typeof c.memoryMib === "number" ? c.memoryMib : null;
   const freeDisk = typeof a.cacheBytes === "number" && a.cacheBytes > 0 ? a.cacheBytes : null;

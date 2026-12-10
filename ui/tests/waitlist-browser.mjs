@@ -233,14 +233,14 @@ export async function checkWaitlist(browser, origin, viewport) {
     page.once("dialog", (dialog) => dialog.accept());
     await page.getByRole("button", { name: "Revoke invitation" }).click();
     await firstRow.getByText("revoked", { exact: true }).waitFor();
-    await activeRow.getByRole("button", { name: "joined@example.test" }).click();
+    await activeRow.getByRole("button", { name: "joined@example.test", exact: true }).click();
     page.once("dialog", (dialog) => dialog.dismiss());
     await page.getByRole("button", { name: "Suspend access" }).click();
     assert.ok(!writes.includes("user.set"));
     page.once("dialog", (dialog) => dialog.accept());
     await page.getByRole("button", { name: "Suspend access" }).click();
     await activeRow.getByText("suspended", { exact: true }).waitFor();
-    await activeRow.getByRole("button", { name: "joined@example.test" }).click();
+    await activeRow.getByRole("button", { name: "joined@example.test", exact: true }).click();
     page.once("dialog", (dialog) => dialog.accept());
     await page.getByRole("button", { name: "Restore access" }).click();
     await activeRow.getByText("active", { exact: true }).waitFor();

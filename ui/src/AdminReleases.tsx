@@ -1396,6 +1396,7 @@ export function OfficialReleases() {
       {stageOpen && (
         <div
           className="release-modal-backdrop"
+          data-pc-scroll-lock="true"
           role="dialog"
           aria-modal="true"
           aria-labelledby="stage-dialog-title"
@@ -1558,6 +1559,7 @@ export function OfficialReleases() {
       {publishTarget && (
         <div
           className="release-modal-backdrop"
+          data-pc-scroll-lock="true"
           role="dialog"
           aria-modal="true"
           aria-labelledby="publish-dialog-title"
@@ -1698,6 +1700,7 @@ export function OfficialReleases() {
       {upgradeModal && (
         <div
           className="release-modal-backdrop"
+          data-pc-scroll-lock="true"
           onClick={(e) => {
             if (e.target === e.currentTarget && !busy) setUpgradeModal(null);
           }}

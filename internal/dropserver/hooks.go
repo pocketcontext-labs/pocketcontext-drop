@@ -32,6 +32,9 @@ func Hooks() appserver.Hooks {
 			bindBetaTerms(app)
 			bindPlatformMail(app)
 			app.OnServe().BindFunc(func(e *core.ServeEvent) error {
+				if err := registerReaderIcons(e); err != nil {
+					return err
+				}
 				registerLegalHeaders(e)
 				registerWaitlist(e)
 				registerOpRoutes(e)

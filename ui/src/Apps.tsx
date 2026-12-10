@@ -1,3 +1,4 @@
+import { ChevronDown, Plus } from "lucide-react";
 import { AppLimitBanner, getAppLimitState } from "./AppLimitBanner";
 import { productName } from "./Catalog";
 import { MiniCellBar } from "./DeploymentProgress";
@@ -86,6 +87,7 @@ function CreateAppAction({
         </button>
       ) : (
         <a className="button primary" href={viewHashes.catalog}>
+          <Plus size={15} aria-hidden="true" />
           Create app
         </a>
       )}
@@ -102,9 +104,7 @@ function CreateAppAction({
             aria-controls="create-options"
             onClick={() => !disabled && setOpen(!open)}
           >
-            <svg aria-hidden="true" width="16" height="16" viewBox="0 0 16 16">
-              <path d="m4 6 4 4 4-4" fill="none" stroke="currentColor" strokeWidth="2" />
-            </svg>
+            <ChevronDown size={15} aria-hidden="true" />
           </button>
           <div id="create-options" hidden={!open || disabled}>
             <a href={viewHashes["custom-new"]}>Create custom app</a>
@@ -249,6 +249,7 @@ export default function Apps({
       <AppLimitBanner credits={credits} appsCount={appsCount} context="apps" />
       {developer && (
         <form
+          className="panel mb-4 space-y-3"
           onSubmit={async (e) => {
             e.preventDefault();
             try {
@@ -261,17 +262,20 @@ export default function Apps({
             }
           }}
         >
-          <label>
-            GitHub commit URL{" "}
-            <input
-              type="url"
-              required
-              value={commitURL}
-              onChange={(e) => setCommitURL(e.target.value)}
-            />
-          </label>
-          <button>Submit for catalog review</button>
-          <span role="status">{submission}</span>
+          <div className="flex flex-wrap items-end gap-2.5">
+            <label className="flex-1 min-w-[220px]">
+              GitHub commit URL{" "}
+              <input
+                type="url"
+                required
+                placeholder="https://github.com/org/repo/commit/…"
+                value={commitURL}
+                onChange={(e) => setCommitURL(e.target.value)}
+              />
+            </label>
+            <button className="secondary">Submit for catalog review</button>
+          </div>
+          {submission && <span role="status" className="block text-sm text-[var(--pc-accent)]">{submission}</span>}
         </form>
       )}
       {error && (

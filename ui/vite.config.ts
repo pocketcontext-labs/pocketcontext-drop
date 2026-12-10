@@ -1,8 +1,12 @@
 import { defineConfig } from "vitest/config";
 import react from "@vitejs/plugin-react";
+import tailwindcss from "@tailwindcss/vite";
 import { fileURLToPath } from "node:url";
 import { readFileSync } from "node:fs";
 import { Marked } from "marked";
+
+const safeName = (name: string) =>
+  name.replace(/\.[cm]?js$/, "").replace(/[^A-Za-z0-9_-]+/g, "-") || "chunk";
 
 // Compile only the reviewed, versioned documents from the release source.
 // Strip any raw HTML blocks/inlines as defense in depth before dangerouslySetInnerHTML.
@@ -25,6 +29,7 @@ export default defineConfig({
   define: { __DROP_LEGAL_DOCUMENTS__: JSON.stringify(legalDocuments) },
   plugins: [
     react(),
+    tailwindcss(),
     {
       name: "drop-mobile-safari-hmr",
       apply: "serve",
@@ -44,6 +49,14 @@ export default defineConfig({
       },
     },
   ],
+  build: {
+    rolldownOptions: {
+      output: {
+        chunkFileNames: (chunk) => `assets/${safeName(chunk.name)}-[hash].js`,
+        assetFileNames: "assets/[name]-[hash][extname]",
+      },
+    },
+  },
   server: {
     host: "127.0.0.1",
     port: 5173,

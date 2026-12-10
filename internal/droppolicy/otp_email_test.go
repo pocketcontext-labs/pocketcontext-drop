@@ -32,8 +32,9 @@ func TestSignInCodeEmail(t *testing.T) {
 		"15 minutes",
 		`anywhere other than <a href="https://drop.example.test"`,
 		"safely ignore this email",
-		"#0d1712",
-		"#c8f169",
+		"#11181c",
+		"#275d45",
+		"#e6f1eb",
 		"PocketContext Drop",
 	} {
 		if !strings.Contains(body, want) {
@@ -135,5 +136,19 @@ func TestWaitlistAndAccountEmails(t *testing.T) {
 	}
 	if strings.Contains(strings.ToLower(subj+htmlBody+plain), "workspace") {
 		t.Fatal("app sign-in email must use app terminology, not workspace")
+	}
+
+	// Statutory withdrawal confirmation (§ 356a BGB).
+	subj, htmlBody, plain = WithdrawalConfirmationEmail(base, "alex@example.test", "ord_123", "ref_456", 500, 1733788800)
+	if subj != "Confirmation of your PocketContext Drop withdrawal" {
+		t.Fatalf("withdrawal subject %q", subj)
+	}
+	for _, want := range []string{`src="cid:drop-logo.png"`, "Contract withdrawal confirmed", "ord_123", "ref_456", "€5.00", "#275d45"} {
+		if !strings.Contains(htmlBody, want) {
+			t.Errorf("withdrawal HTML misses %q", want)
+		}
+	}
+	if !strings.Contains(plain, "§ 356a BGB") || !strings.Contains(plain, "ord_123") || !strings.Contains(plain, "€5.00") {
+		t.Fatalf("withdrawal plain invalid:\n%s", plain)
 	}
 }

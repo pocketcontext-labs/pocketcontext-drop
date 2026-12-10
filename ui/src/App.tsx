@@ -1,10 +1,25 @@
-import { closeOnBackdropClick } from "./dialog";
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
+import {
+  Clock,
+  CreditCard,
+  HardDriveDownload,
+  LayoutGrid,
+  LogOut,
+  Menu,
+  Moon,
+  Package,
+  Plug,
+  Server,
+  Store,
+  Sun,
+  Users,
+  X,
+} from "lucide-react";
 import { api, pb, type PublishedLegal, type SignInOptions } from "./api";
 import UserDirectory from "./UserDirectory";
-import {CreateWorkspace,OfficialCatalog,OfficialReleases} from "./Catalog";
+import { CreateWorkspace, OfficialCatalog, OfficialReleases } from "./Catalog";
 import AdminNodes from "./AdminNodes";
-import Waitlist, {isWaitlistLeave, waitlistHash} from "./Waitlist";
+import Waitlist, { isWaitlistLeave, waitlistHash } from "./Waitlist";
 import AppPage from "./AppPage";
 import Apps from "./Apps";
 import AccountMenu from "./AccountMenu";
@@ -18,6 +33,9 @@ import { dropApi, type Me } from "./dropApi";
 import Login from "./Login";
 import WorkspaceSignIn, { workspaceSignInRequest } from "./WorkspaceSignIn";
 import { LegalDocument, publishedLegalDocument } from "./LegalDocument";
+import { useColorScheme } from "./theme";
+import { Button } from "./components/ui/primitives";
+import { AppToastRegion } from "./components/ui/toast";
 import {
   appRouteFromHash,
   browserNavigation,
@@ -30,19 +48,6 @@ import {
   viewHashes,
   type View,
 } from "./routes";
-
-function NavIcon({ path }: { path: string }) {
-  return <svg className="nav-icon" aria-hidden="true" viewBox="0 0 24 24"
-    fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
-    <path d={path} />
-  </svg>;
-}
-
-const mobileNav = window.matchMedia?.("(max-width: 640px)");
-function subscribeMobileNav(notify: () => void) {
-  mobileNav?.addEventListener("change", notify);
-  return () => mobileNav?.removeEventListener("change", notify);
-}
 
 function subscribe(change: () => void) {
   return pb.authStore.onChange(change);
@@ -59,12 +64,49 @@ function accountEmail() {
 const currentSigninHash = () =>
   isSigninHash(location.hash) ? location.hash : "";
 
+function ThemeButton({
+  scheme,
+  onToggle,
+  compact = false,
+}: {
+  scheme: "light" | "dark";
+  onToggle: () => void;
+  compact?: boolean;
+}) {
+  const label = scheme === "dark" ? "Switch to light theme" : "Switch to dark theme";
+  return (
+    <Button
+      variant="ghost"
+      size={compact ? "icon" : "sm"}
+      onClick={onToggle}
+      aria-label={label}
+      title={label}
+      className={compact ? "" : "w-full justify-start"}
+    >
+      {scheme === "dark" ? (
+        <Sun size={15} aria-hidden="true" />
+      ) : (
+        <Moon size={15} aria-hidden="true" />
+      )}
+      {!compact && <span>{scheme === "dark" ? "Light theme" : "Dark theme"}</span>}
+    </Button>
+  );
+}
+
 function Status({ children }: { children: React.ReactNode }) {
+  const [scheme, setScheme] = useColorScheme();
   return (
     <main className="sign-in">
+      <div className="fixed top-4 right-4 z-10">
+        <ThemeButton
+          scheme={scheme}
+          onToggle={() => setScheme(scheme === "dark" ? "light" : "dark")}
+          compact
+        />
+      </div>
       <section className="card">
         <Brand />
-        {children}
+        <div className="mt-4">{children}</div>
       </section>
     </main>
   );
@@ -88,12 +130,16 @@ function SignInGate({
   );
 }
 
-function NotFound({admin = false}: {admin?: boolean}) {
+function NotFound({ admin = false }: { admin?: boolean }) {
   return (
-    <section className="panel" aria-labelledby="not-found-title">
+    <section className="panel space-y-2" aria-labelledby="not-found-title">
       <h2 id="not-found-title">Not found</h2>
-      <p>
-        This page does not exist. <a href={admin ? viewHashes["admin-users"] : viewHashes.apps}>{admin ? "Go to Users" : "Go to your apps"}</a>.
+      <p className="text-sm text-[var(--pc-text-muted)] m-0">
+        This page does not exist.{" "}
+        <a href={admin ? viewHashes["admin-users"] : viewHashes.apps}>
+          {admin ? "Go to Users" : "Go to your apps"}
+        </a>
+        .
       </p>
     </section>
   );
@@ -104,19 +150,36 @@ function Workspace({
   view,
   hash,
   legal,
+  scheme,
+  onToggleScheme,
 }: {
   fromSignIn: boolean;
   view: View;
   hash: string;
   legal?: PublishedLegal;
+  scheme: "light" | "dark";
+  onToggleScheme: () => void;
 }) {
   const email = accountEmail();
-  // The account's role decides which pages it has; the server checks it on
-  // every operation regardless.
-  const moreSheet = useRef<HTMLDialogElement>(null);
-  const mobile = useSyncExternalStore(subscribeMobileNav, () => mobileNav?.matches ?? false);
+  const [drawerOpen, setDrawerOpen] = useState(false);
   const [me, setMe] = useState<Me | null>(null);
   const [meFailed, setMeFailed] = useState(false);
+  const drawerCloseRef = useRef<HTMLButtonElement>(null);
+
+  useEffect(() => {
+    setDrawerOpen(false);
+  }, [hash]);
+
+  useEffect(() => {
+    if (!drawerOpen) return;
+    drawerCloseRef.current?.focus();
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") setDrawerOpen(false);
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [drawerOpen]);
+
   useEffect(() => {
     let active = true;
     dropApi.me().then(
@@ -133,16 +196,48 @@ function Workspace({
       active = false;
     };
   }, [fromSignIn]);
+
   useEffect(() => {
     if (!me) return;
     let active = true;
-    const update = () => { void dropApi.me().then(next => { if (active) setMe(next); }).catch(() => {}); };
-    const timer = window.setInterval(() => { if (!document.hidden) update(); }, 30_000);
+    const update = () => {
+      void dropApi
+        .me()
+        .then((next) => {
+          if (active) setMe(next);
+        })
+        .catch(() => {});
+    };
+    const timer = window.setInterval(() => {
+      if (!document.hidden) update();
+    }, 30_000);
     window.addEventListener("drop-credits-changed", update);
-    return () => { active = false; window.clearInterval(timer); window.removeEventListener("drop-credits-changed", update); };
+    return () => {
+      active = false;
+      window.clearInterval(timer);
+      window.removeEventListener("drop-credits-changed", update);
+    };
   }, [me?.id, me?.admin]);
-  if (!me) return <Status>{meFailed ? <p role="alert">Could not load your account. Reload the page to retry.</p> : <p role="status">Loading account…</p>}</Status>;
-  const defaultPage = ["", "#/", "#/login", "#/account"].includes(hash) || hash.startsWith("#/invite?");
+
+  if (!me) {
+    return (
+      <Status>
+        {meFailed ? (
+          <p role="alert" className="error m-0">
+            Could not load your account. Reload the page to retry.
+          </p>
+        ) : (
+          <p role="status" className="text-sm text-[var(--pc-text-muted)] m-0">
+            Loading account…
+          </p>
+        )}
+      </Status>
+    );
+  }
+
+  const defaultPage =
+    ["", "#/", "#/login", "#/account"].includes(hash) ||
+    hash.startsWith("#/invite?");
   let page;
   const developer = me.role === "developer";
   const app = view === "app" ? appRouteFromHash(hash) : null;
@@ -154,171 +249,369 @@ function Workspace({
     else if (view === "credits") page = <Credits admin legal={legal} />;
     else if (view === "connect") page = <Connect />;
     else page = <NotFound admin />;
-  } else if (view === "admin-releases" || view === "admin-waitlist" || view === "admin-users" || view === "admin-nodes") {
+  } else if (
+    view === "admin-releases" ||
+    view === "admin-waitlist" ||
+    view === "admin-users" ||
+    view === "admin-nodes"
+  ) {
     page = <NotFound />;
   } else if (view === "custom-new") {
-    page = developer ? <CreateWorkspace privateBuild credits={me.credits} /> : <NotFound />;
+    page = developer ? (
+      <CreateWorkspace privateBuild credits={me.credits} />
+    ) : (
+      <NotFound />
+    );
   } else if (view === "backups") {
-    page = <Backups key={hash} initialApp={new URLSearchParams(hash.split("?")[1]).get("app") || ""} developer={developer} />;
+    page = (
+      <Backups
+        key={hash}
+        initialApp={new URLSearchParams(hash.split("?")[1]).get("app") || ""}
+        developer={developer}
+      />
+    );
   } else if (view === "schedules") {
-    page = <Schedules key={hash} initialApp={new URLSearchParams(hash.split("?")[1]).get("app") || ""} />;
+    page = (
+      <Schedules
+        key={hash}
+        initialApp={new URLSearchParams(hash.split("?")[1]).get("app") || ""}
+      />
+    );
   } else if (view === "credits") {
     page = <Credits admin={false} legal={legal} />;
   } else if (view === "connect") {
     page = <Connect />;
   } else if (view === "catalog") {
-    page = <OfficialCatalog releaseSelection={developer} credits={me.credits} />;
+    page = (
+      <OfficialCatalog releaseSelection={developer} credits={me.credits} />
+    );
   } else if (app) {
-    page = <AppPage key={app.id} id={app.id} tab={app.tab} canDeployBinary={developer} />;
+    page = (
+      <AppPage
+        key={app.id}
+        id={app.id}
+        tab={app.tab}
+        canDeployBinary={developer}
+      />
+    );
   } else {
     page = <Apps developer={developer} credits={me.credits} />;
   }
+
+  const navItems: {
+    href: string;
+    label: string;
+    active: boolean;
+    icon: React.ReactNode;
+  }[] = me.admin
+    ? [
+        {
+          href: viewHashes["admin-users"],
+          label: "Users",
+          active:
+            view === "admin-users" || defaultPage || view === "admin-waitlist",
+          icon: <Users size={16} aria-hidden="true" />,
+        },
+        {
+          href: viewHashes["admin-releases"],
+          label: "Releases",
+          active: view === "admin-releases",
+          icon: <Package size={16} aria-hidden="true" />,
+        },
+        {
+          href: viewHashes["admin-nodes"],
+          label: "Nodes",
+          active: view === "admin-nodes",
+          icon: <Server size={16} aria-hidden="true" />,
+        },
+        {
+          href: viewHashes.credits,
+          label: "Credits",
+          active: view === "credits",
+          icon: <CreditCard size={16} aria-hidden="true" />,
+        },
+        {
+          href: viewHashes.connect,
+          label: "Connect",
+          active: view === "connect",
+          icon: <Plug size={16} aria-hidden="true" />,
+        },
+      ]
+    : [
+        {
+          href: viewHashes.apps,
+          label: "Apps",
+          active: view === "apps" || view === "app" || view === "custom-new",
+          icon: <LayoutGrid size={16} aria-hidden="true" />,
+        },
+        {
+          href: viewHashes.catalog,
+          label: "Catalog",
+          active: view === "catalog",
+          icon: <Store size={16} aria-hidden="true" />,
+        },
+        {
+          href: viewHashes.credits,
+          label: "Credits",
+          active: view === "credits",
+          icon: <CreditCard size={16} aria-hidden="true" />,
+        },
+        {
+          href: viewHashes.backups,
+          label: "Backups",
+          active: view === "backups",
+          icon: <HardDriveDownload size={16} aria-hidden="true" />,
+        },
+        {
+          href: viewHashes.schedules,
+          label: "Schedules",
+          active: view === "schedules",
+          icon: <Clock size={16} aria-hidden="true" />,
+        },
+        {
+          href: viewHashes.connect,
+          label: "Connect",
+          active: view === "connect",
+          icon: <Plug size={16} aria-hidden="true" />,
+        },
+      ];
+
+  const resolvedEmail = email || me.email || "";
+
+  const renderNav = (onSelect?: () => void) => (
+    <nav className="flex flex-col gap-1" aria-label="Pages">
+      {navItems.map((item) => (
+        <a
+          key={item.href}
+          href={item.href}
+          className="drop-nav-item"
+          aria-current={item.active ? "page" : undefined}
+          onClick={onSelect}
+        >
+          {item.icon}
+          <span>{item.label}</span>
+        </a>
+      ))}
+    </nav>
+  );
+
   return (
     <div className="app">
-      <header className="navbar-surface"><div className="topbar">
-        <Brand />
-        <nav className="nav" aria-label="Pages">
-          {!me.admin && <a
-            href={viewHashes.apps}
-            aria-current={
-              view === "apps" || view === "app" || view === "custom-new"
-                ? "page"
-                : undefined
-            }
-          >
-            <NavIcon path="M3 10l9-7 9 7v10h-6v-7H9v7H3z" />Apps
-          </a>}
-          {!me.admin && (
-            <a href={viewHashes.catalog} aria-current={view === "catalog" ? "page" : undefined}><NavIcon path="M3 3h7v7H3z M14 3h7v7h-7z M3 14h7v7H3z M14 14h7v7h-7z" />Catalog</a>
-          )}
-          {me.admin && (
-            <a
-              href={viewHashes["admin-users"]}
-              aria-current={view === "admin-users" || defaultPage || view === "admin-waitlist" ? "page" : undefined}
-            >
-              <NavIcon path="M16 21v-2a6 6 0 0 0-12 0v2 M14 7a4 4 0 1 1-8 0 4 4 0 0 1 8 0 M18 5a4 4 0 0 1 0 7 M18 15a5 5 0 0 1 3 5" />Users
-            </a>
-          )}
-          {me.admin && <a href={viewHashes["admin-releases"]} aria-current={view === "admin-releases" ? "page" : undefined}><NavIcon path="M3 7l9-4 9 4-9 4z M3 7v10l9 4 9-4V7 M12 11v10" />Releases</a>}
-          {me.admin && (
-            <a
-              href={viewHashes["admin-nodes"]}
-              aria-current={view === "admin-nodes" ? "page" : undefined}
-            >
-              <NavIcon path="M3 3h18v7H3z M3 14h18v7H3z M6 7h2 M6 18h2" />Nodes
-            </a>
-          )}
-          <a href={viewHashes.credits} aria-current={view === "credits" ? "page" : undefined}><NavIcon path="M3 5h18v14H3z M3 10h18 M6 15h4" />Credits</a>
-          {!me.admin && (
-            <a href={viewHashes.backups} aria-current={view === "backups" ? "page" : undefined}><NavIcon path="M3 4h18v4H3z M5 8v12h14V8 M10 12h4" />Backups</a>
-          )}
-          {!mobile && !me.admin && (
-            <a href={viewHashes.schedules} aria-current={view === "schedules" ? "page" : undefined}><NavIcon path="M12 6v6l4 2 M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0z" />Schedules</a>
-          )}
-          {!mobile && <a
-            href={viewHashes.connect}
-            aria-current={view === "connect" ? "page" : undefined}
-          >
-            <NavIcon path="M8 8H5v4a7 7 0 0 0 14 0V8h-3 M9 4v5 M15 4v5 M12 19v3" />Connect
-          </a>}
-          <button
-            className="mobile-more"
-            type="button"
-            aria-haspopup="dialog"
-            aria-controls="mobile-account"
-            aria-current={mobile && (view === "schedules" || view === "connect") ? "page" : undefined}
-            onClick={() => {
-              moreSheet.current?.showModal();
-              moreSheet.current?.querySelector<HTMLElement>("#more-title")?.focus();
-            }}
-          >
-            <svg aria-hidden="true" viewBox="0 0 24 24" width="20" height="20" fill="currentColor">
-              <circle cx="4" cy="12" r="2" /><circle cx="12" cy="12" r="2" /><circle cx="20" cy="12" r="2" />
-            </svg>
-            More
-          </button>
-        </nav>
-        {mobile ? (
-          <dialog id="mobile-account" ref={moreSheet} aria-labelledby="more-title"
-            onClick={closeOnBackdropClick}>
-            <div className="sheet-heading">
-              <h2 id="more-title" tabIndex={-1}>More</h2>
-              <button type="button" className="primary" onClick={() => moreSheet.current?.close()}>Done</button>
+      {/* Desktop Sticky Sidebar (hidden immediately via CSS on narrow viewports) */}
+      <aside className="drop-sidebar hidden md:flex md:flex-col">
+        <div className="p-4 border-b border-[var(--pc-border)] flex items-center justify-between">
+          <Brand />
+        </div>
+        <div className="flex-1 overflow-y-auto p-3">{renderNav()}</div>
+        <div className="p-3 border-t border-[var(--pc-border)] space-y-1.5">
+          <ThemeButton scheme={scheme} onToggle={onToggleScheme} />
+          <AccountMenu email={resolvedEmail} role={me.role} />
+        </div>
+      </aside>
+
+      {/* Mobile Slide-Over Navigation Drawer */}
+      {drawerOpen && (
+        <div
+          className="md:hidden fixed inset-0 z-50 flex"
+          data-pc-scroll-lock="true"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Navigation menu"
+        >
+          <div
+            className="fixed inset-0 bg-black/50 backdrop-blur-[2px]"
+            onClick={() => setDrawerOpen(false)}
+          />
+          <aside className="relative z-10 w-72 max-w-[85vw] h-full bg-[var(--pc-surface)] border-r border-[var(--pc-border)] flex flex-col shadow-2xl">
+            <div className="p-4 border-b border-[var(--pc-border)] flex items-center justify-between gap-2">
+              <Brand />
+              <button
+                ref={drawerCloseRef}
+                type="button"
+                className="pc-btn pc-btn--ghost pc-btn--icon"
+                aria-label="Close navigation"
+                onClick={() => setDrawerOpen(false)}
+              >
+                <X size={16} aria-hidden="true" />
+              </button>
             </div>
-            {!me.admin && <a href={viewHashes.schedules} aria-current={view === "schedules" ? "page" : undefined} onClick={() => moreSheet.current?.close()}>Schedules</a>}
-            <a href={viewHashes.connect} aria-current={view === "connect" ? "page" : undefined} onClick={() => moreSheet.current?.close()}>Connect an assistant</a>
-            <button className="secondary" type="button" onClick={() => api.logout()}>Sign out</button>
-            {email && <p>{email}</p>}
-          </dialog>
-        ) : (
-          <AccountMenu email={email || me.email || ""} />
-        )}
-      </div></header>
-      <main className="content">
-        {view !== "credits" && !me.admin && me.credits && (() => {
-          const c = me.credits;
-          const runway = computeRunway(c);
-          const balEuro = formatEuro(c.balance, c.euro_micros_per_credit);
-          const availEuro = formatEuro(runway.availableMicrocredits, c.euro_micros_per_credit);
-          const floorEuro = formatEuro(c.overdraft_limit * 1_000_000, c.euro_micros_per_credit);
-          if (c.blocked) {
-            return <div className="panel credit-banner credit-banner-alert" role="alert">
-              <div className="credit-banner-body">
-                <strong>Apps paused · −{floorEuro} limit reached</strong>
-                <span>
-                  {" "}Balance is {formatCredits(c.balance)} credits ({balEuro}). Running apps are paused while S3 storage continues to accrue daily. Add credits to bring your balance above {formatEuro(0, c.euro_micros_per_credit)} to resume.
-                </span>
-              </div>
-              <a className="credit-banner-action" href={viewHashes.credits}>Add credits</a>
-            </div>;
-          }
-          if (c.balance < 0) {
-            return <div className="panel credit-banner credit-banner-warn" role="status">
-              <div className="credit-banner-body">
-                <strong>Negative balance: {formatCredits(c.balance)} credits ({balEuro})</strong>
-                <span>
-                  {" "}{formatCredits(runway.availableMicrocredits)} credits ({availEuro}) left before apps pause at −{floorEuro}
-                  {runway.label ? <> · <strong>{runway.label}</strong></> : null}
-                  . Any negative balance is deducted from your next top-up.
-                </span>
-              </div>
-              <a className="credit-banner-action" href={viewHashes.credits}>Add credits</a>
-            </div>;
-          }
-          if (c.balance === 0 && c.overdraft_limit > 0) {
-            return <div className="panel credit-banner" role="status">
-              <div className="credit-banner-body">
-                <strong>Balance: 0 credits ({formatEuro(0, c.euro_micros_per_credit)})</strong>
-                <span>
-                  {" "}You can try Drop with up to {c.overdraft_limit.toLocaleString()} credits ({floorEuro}) of negative balance before buying credits
-                  {runway.label ? <> · <strong>{runway.label}</strong></> : null}
-                  . Any amount used is deducted from your first top-up.
-                </span>
-              </div>
-              <a className="credit-banner-action" href={viewHashes.credits}>Buy or manage credits</a>
-            </div>;
-          }
-          if (runway.label) {
-            return <div className="panel credit-banner" role="status">
-              <div className="credit-banner-body">
-                <strong>{runway.label}</strong>
-                <span>
-                  {" "}Balance: {formatCredits(c.balance)} credits ({balEuro})
-                  {c.overdraft_limit > 0 ? ` + ${floorEuro} negative balance allowance` : ""}.
-                </span>
-              </div>
-              <a className="credit-banner-action" href={viewHashes.credits}>Manage credits</a>
-            </div>;
-          }
-          return null;
-        })()}
-        {page}
-      </main>
+            <div className="flex-1 overflow-y-auto p-3">
+              {renderNav(() => setDrawerOpen(false))}
+            </div>
+            <div className="p-3 border-t border-[var(--pc-border)] space-y-2">
+              <ThemeButton scheme={scheme} onToggle={onToggleScheme} />
+              {resolvedEmail && (
+                <div className="px-2.5 pt-1 text-xs text-[var(--pc-text-muted)] break-all">
+                  {resolvedEmail}
+                </div>
+              )}
+              <Button
+                variant="secondary"
+                size="sm"
+                className="w-full"
+                onClick={() => {
+                  setDrawerOpen(false);
+                  api.logout();
+                }}
+              >
+                <LogOut size={14} aria-hidden="true" />
+                Sign out
+              </Button>
+            </div>
+          </aside>
+        </div>
+      )}
+
+      {/* Main Column */}
+      <div className="drop-main-column">
+        {/* Mobile Sticky Top Bar */}
+        <header className="drop-mobile-topbar md:hidden">
+          <div className="flex items-center gap-2 min-w-0">
+            <Button
+              variant="ghost"
+              size="icon"
+              aria-label="Open navigation"
+              aria-expanded={drawerOpen}
+              onClick={() => setDrawerOpen(true)}
+            >
+              <Menu size={18} aria-hidden="true" />
+            </Button>
+            <Brand />
+          </div>
+          <div className="flex items-center gap-1 shrink-0">
+            <ThemeButton scheme={scheme} onToggle={onToggleScheme} compact />
+          </div>
+        </header>
+
+        <main className="content">
+          {view !== "credits" &&
+            !me.admin &&
+            me.credits &&
+            (() => {
+              const c = me.credits;
+              const runway = computeRunway(c);
+              const balEuro = formatEuro(c.balance, c.euro_micros_per_credit);
+              const availEuro = formatEuro(
+                runway.availableMicrocredits,
+                c.euro_micros_per_credit,
+              );
+              const floorEuro = formatEuro(
+                c.overdraft_limit * 1_000_000,
+                c.euro_micros_per_credit,
+              );
+              if (c.blocked) {
+                return (
+                  <div
+                    className="panel credit-banner credit-banner-alert"
+                    role="alert"
+                  >
+                    <div className="credit-banner-body">
+                      <strong>Apps paused · −{floorEuro} limit reached</strong>
+                      <span>
+                        {" "}
+                        Balance is {formatCredits(c.balance)} credits ({balEuro}
+                        ). Running apps are paused while S3 storage continues to
+                        accrue daily. Add credits to bring your balance above{" "}
+                        {formatEuro(0, c.euro_micros_per_credit)} to resume.
+                      </span>
+                    </div>
+                    <a className="credit-banner-action" href={viewHashes.credits}>
+                      Add credits
+                    </a>
+                  </div>
+                );
+              }
+              if (c.balance < 0) {
+                return (
+                  <div
+                    className="panel credit-banner credit-banner-warn"
+                    role="status"
+                  >
+                    <div className="credit-banner-body">
+                      <strong>
+                        Negative balance: {formatCredits(c.balance)} credits (
+                        {balEuro})
+                      </strong>
+                      <span>
+                        {" "}
+                        {formatCredits(runway.availableMicrocredits)} credits (
+                        {availEuro}) left before apps pause at −{floorEuro}
+                        {runway.label ? (
+                          <>
+                            {" "}
+                            · <strong>{runway.label}</strong>
+                          </>
+                        ) : null}
+                        . Any negative balance is deducted from your next top-up.
+                      </span>
+                    </div>
+                    <a className="credit-banner-action" href={viewHashes.credits}>
+                      Add credits
+                    </a>
+                  </div>
+                );
+              }
+              if (c.balance === 0 && c.overdraft_limit > 0) {
+                return (
+                  <div className="panel credit-banner" role="status">
+                    <div className="credit-banner-body">
+                      <strong>
+                        Balance: 0 credits (
+                        {formatEuro(0, c.euro_micros_per_credit)})
+                      </strong>
+                      <span>
+                        {" "}
+                        You can try Drop with up to{" "}
+                        {c.overdraft_limit.toLocaleString()} credits (
+                        {floorEuro}) of negative balance before buying credits
+                        {runway.label ? (
+                          <>
+                            {" "}
+                            · <strong>{runway.label}</strong>
+                          </>
+                        ) : null}
+                        . Any amount used is deducted from your first top-up.
+                      </span>
+                    </div>
+                    <a className="credit-banner-action" href={viewHashes.credits}>
+                      Buy or manage credits
+                    </a>
+                  </div>
+                );
+              }
+              if (runway.label) {
+                return (
+                  <div className="panel credit-banner" role="status">
+                    <div className="credit-banner-body">
+                      <strong>{runway.label}</strong>
+                      <span>
+                        {" "}
+                        Balance: {formatCredits(c.balance)} credits ({balEuro})
+                        {c.overdraft_limit > 0
+                          ? ` + ${floorEuro} negative balance allowance`
+                          : ""}
+                        .
+                      </span>
+                    </div>
+                    <a className="credit-banner-action" href={viewHashes.credits}>
+                      Manage credits
+                    </a>
+                  </div>
+                );
+              }
+              return null;
+            })()}
+          {page}
+        </main>
+      </div>
     </div>
   );
 }
 
 export default function App() {
+  const [scheme, setScheme] = useColorScheme();
+  const toggleScheme = () => setScheme(scheme === "dark" ? "light" : "dark");
+
   const [options, setOptions] = useState<SignInOptions | null>(null);
   const [failed, setFailed] = useState(false);
   const [attempt, setAttempt] = useState(0);
@@ -340,7 +633,9 @@ export default function App() {
 
   const signedIn = useSyncExternalStore(subscribe, identity, () => "");
   const initialIdentity = useRef(signedIn);
-  useEffect(() => { if (!signedIn) initialIdentity.current = ""; }, [signedIn]);
+  useEffect(() => {
+    if (!signedIn) initialIdentity.current = "";
+  }, [signedIn]);
   const [emailLink, setEmailLink] = useState(() => readEmailLoginLink());
   const [view, setView] = useState(() => viewFromHash(location.hash));
   const [hash, setHash] = useState(() => location.hash);
@@ -402,39 +697,51 @@ export default function App() {
       active = false;
     };
   }, [oauthTarget, signedIn, emailLink, checkAttempt]);
+
   const legalDocument = publishedLegalDocument(hash);
-  if (legalDocument) return <LegalDocument html={legalDocument} />;
-  if (!options) {
-    return (
+  let body: React.ReactNode;
+  if (legalDocument) {
+    body = <LegalDocument html={legalDocument} />;
+  } else if (!options) {
+    body = (
       <Status>
         {failed ? (
-          <>
-            <p role="alert" className="error">
+          <div className="space-y-3">
+            <p role="alert" className="error m-0">
               Unable to load sign-in options. Please try again.
             </p>
-            <button
-              className="primary"
+            <Button
+              variant="primary"
               onClick={() => setAttempt((value) => value + 1)}
             >
               Try again
-            </button>
-          </>
+            </Button>
+          </div>
         ) : (
-          <p role="status">Loading sign-in options…</p>
+          <p role="status" className="text-sm text-[var(--pc-text-muted)] m-0">
+            Loading sign-in options…
+          </p>
         )}
       </Status>
     );
-  }
-  if (hash === waitlistHash || isWaitlistLeave(hash))
-    return <Waitlist key={hash} hash={hash} waitlistEnabled={options.waitlistEnabled ?? true} />;
-  if (returning)
-    return (
+  } else if (hash === waitlistHash || isWaitlistLeave(hash)) {
+    body = (
+      <Waitlist
+        key={hash}
+        hash={hash}
+        waitlistEnabled={options.waitlistEnabled ?? true}
+      />
+    );
+  } else if (returning) {
+    body = (
       <Status>
-        <p role="status">Returning to the connection request…</p>
+        <p role="status" className="text-sm text-[var(--pc-text-muted)] m-0">
+          Returning to the connection request…
+        </p>
       </Status>
     );
-  if (emailLink)
-    return (
+  } else if (emailLink) {
+    body = (
       <Login
         key={emailLink.otpId}
         emailLink={emailLink}
@@ -454,31 +761,65 @@ export default function App() {
         }}
       />
     );
-  if (!signedIn)
-    return <SignInGate options={options} hash={hash} />;
-  const workspaceRequest = workspaceSignInRequest(new URLSearchParams(location.search));
-  if (workspaceRequest && !oauthTarget)
-    return <Status><WorkspaceSignIn key={signedIn} request={workspaceRequest} account={signedIn} email={accountEmail()} /></Status>;
-  if (oauthTarget)
-    return (
-      <Status>
-        {checkFailed ? (
-          <>
-            <p role="alert" className="error">
-              Unable to check your sign-in. Please try again.
-            </p>
-            <button
-              className="primary"
-              onClick={() => setCheckAttempt((value) => value + 1)}
-            >
-              Try again
-            </button>
-          </>
-        ) : (
-          <p role="status">Returning to the connection request…</p>
-        )}
-      </Status>
+  } else if (!signedIn) {
+    body = <SignInGate options={options} hash={hash} />;
+  } else {
+    const workspaceRequest = workspaceSignInRequest(
+      new URLSearchParams(location.search),
     );
-  // Remount per session so no state survives a change of identity.
-  return <Workspace key={signedIn} fromSignIn={signedIn !== initialIdentity.current} view={view} hash={hash} legal={options.legal} />;
+    if (workspaceRequest && !oauthTarget) {
+      body = (
+        <Status>
+          <WorkspaceSignIn
+            key={signedIn}
+            request={workspaceRequest}
+            account={signedIn}
+            email={accountEmail()}
+          />
+        </Status>
+      );
+    } else if (oauthTarget) {
+      body = (
+        <Status>
+          {checkFailed ? (
+            <div className="space-y-3">
+              <p role="alert" className="error m-0">
+                Unable to check your sign-in. Please try again.
+              </p>
+              <Button
+                variant="primary"
+                onClick={() => setCheckAttempt((value) => value + 1)}
+              >
+                Try again
+              </Button>
+            </div>
+          ) : (
+            <p role="status" className="text-sm text-[var(--pc-text-muted)] m-0">
+              Returning to the connection request…
+            </p>
+          )}
+        </Status>
+      );
+    } else {
+      // Remount per session so no state survives a change of identity.
+      body = (
+        <Workspace
+          key={signedIn}
+          fromSignIn={signedIn !== initialIdentity.current}
+          view={view}
+          hash={hash}
+          legal={options.legal}
+          scheme={scheme}
+          onToggleScheme={toggleScheme}
+        />
+      );
+    }
+  }
+
+  return (
+    <>
+      {body}
+      <AppToastRegion />
+    </>
+  );
 }

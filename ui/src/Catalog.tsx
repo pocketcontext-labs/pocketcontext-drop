@@ -106,28 +106,36 @@ function CatalogAppIcon({ kind }: { kind?: "atlas" | "crew" | "forms" | "links" 
   return (
     <span className="catalog-icon" aria-hidden="true">
       {kind === "atlas" ? (
-        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
-          <path d="M4 19.5v-15A2.5 2.5 0 0 1 6.5 2H19a1 1 0 0 1 1 1v18a1 1 0 0 1-1 1H6.5a1 1 0 0 1 0-5H20" />
-          <path d="M8 7h8M8 11h6" />
+        <svg width="34" height="34" viewBox="0 0 32 32">
+          <rect x="2" y="2" width="28" height="28" rx="8" fill="var(--pc-accent)" />
+          <rect x="7" y="8" width="8" height="16" rx="2.2" fill="var(--pc-accent-text)" />
+          <rect x="17" y="8" width="8" height="10" rx="2.2" fill="var(--pc-accent-text)" opacity="0.86" />
+          <rect x="17" y="20" width="3.5" height="4" rx="1.4" fill="var(--pc-accent-text)" opacity="0.72" />
+          <circle cx="23" cy="22" r="2.2" fill="var(--pc-accent-text)" />
         </svg>
       ) : kind === "crew" ? (
-        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
-          <rect x="3" y="4" width="18" height="16" rx="2" />
-          <path d="M9 4v16M15 4v16" />
-          <path d="M5.5 9h1M11.5 9h1M17.5 13h1" />
+        <svg width="34" height="34" viewBox="0 0 32 32">
+          <rect x="2" y="2" width="28" height="28" rx="8" fill="var(--pc-accent)" />
+          <rect x="7" y="8" width="5" height="16" rx="2" fill="var(--pc-accent-text)" />
+          <rect x="13.5" y="8" width="5" height="11" rx="2" fill="var(--pc-accent-text)" opacity="0.86" />
+          <rect x="20" y="8" width="5" height="7" rx="2" fill="var(--pc-accent-text)" opacity="0.72" />
+          <circle cx="22.5" cy="21" r="2.3" fill="var(--pc-accent-text)" />
         </svg>
       ) : kind === "forms" ? (
-        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
-          <rect x="4" y="3" width="16" height="18" rx="2" />
-          <path d="M8 8h8M8 12h6M8 16h4" />
-          <circle cx="16" cy="16" r="1" fill="currentColor" stroke="none" />
+        <svg width="34" height="34" viewBox="0 0 32 32">
+          <rect x="2" y="2" width="28" height="28" rx="8" fill="var(--pc-accent)" />
+          <rect x="8" y="9" width="16" height="2.8" rx="1.4" fill="var(--pc-accent-text)" />
+          <rect x="8" y="14.6" width="11" height="2.8" rx="1.4" fill="var(--pc-accent-text)" opacity="0.85" />
+          <rect x="8" y="20.2" width="7" height="2.8" rx="1.4" fill="var(--pc-accent-text)" opacity="0.7" />
+          <circle cx="22" cy="21.6" r="2.2" fill="var(--pc-accent-text)" />
         </svg>
       ) : kind === "links" ? (
-        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
-          <rect x="3" y="3" width="7" height="7" rx="1.5" />
-          <rect x="14" y="3" width="7" height="10" rx="1.5" />
-          <rect x="3" y="14" width="7" height="7" rx="1.5" />
-          <rect x="14" y="17" width="7" height="4" rx="1.2" />
+        <svg width="34" height="34" viewBox="0 0 32 32">
+          <rect x="2" y="2" width="28" height="28" rx="8" fill="var(--pc-accent)" />
+          <rect x="7" y="7" width="8" height="8" rx="2.2" fill="var(--pc-accent-text)" />
+          <rect x="17" y="7" width="8" height="12" rx="2.2" fill="var(--pc-accent-text)" opacity="0.88" />
+          <rect x="7" y="17" width="8" height="8" rx="2.2" fill="var(--pc-accent-text)" opacity="0.72" />
+          <rect x="17" y="21" width="8" height="4" rx="1.8" fill="var(--pc-accent-text)" opacity="0.95" />
         </svg>
       ) : (
         <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">

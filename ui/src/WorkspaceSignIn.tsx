@@ -79,9 +79,13 @@ export default function WorkspaceSignIn({
   }
 
   return (
-    <>
-      <h1>Confirm app sign-in</h1>
-      <p>Continue to sign in to this app using your Drop account:</p>
+    <div className="space-y-3">
+      <div className="space-y-1.5">
+        <h1 className="!mt-2 !mb-0">Confirm app sign-in</h1>
+        <p className="text-sm text-[var(--pc-text-muted)] m-0">
+          Continue to sign in to this app using your Drop account:
+        </p>
+      </div>
       <div className="signin-summary">
         <div className="signin-summary-row">
           <span className="signin-summary-label">App</span>
@@ -95,23 +99,23 @@ export default function WorkspaceSignIn({
           </div>
         )}
       </div>
-      <p className="hint">
-        <strong>Why am I seeing this?</strong> For security, each app runs separately from Drop and asks you to confirm before signing you in. You won’t need another email code.
+      <p className="hint leading-relaxed m-0">
+        <strong className="text-[var(--pc-text)]">Why am I seeing this?</strong> For security, each app runs separately from Drop and asks you to confirm before signing you in. You won’t need another email code.
       </p>
       {failed && (
-        <p role="alert" className="error">
+        <p role="alert" className="error m-0">
           Drop couldn’t authorize this app. Return to the app to use an email code.
         </p>
       )}
       <button
-        className="primary signin-submit"
+        className="primary signin-submit !mt-4"
         type="button"
         disabled={pending}
         onClick={() => void authorize()}
       >
         {pending ? "Signing in…" : "Continue to app"}
       </button>
-      <div className="signin-secondary">
+      <div className="signin-secondary !mt-2">
         <button
           className="link"
           type="button"
@@ -121,6 +125,6 @@ export default function WorkspaceSignIn({
           Cancel and return to Drop
         </button>
       </div>
-    </>
+    </div>
   );
 }

@@ -5,11 +5,12 @@ import Brand from "./Brand";
 afterEach(cleanup);
 it("shows the decorative mark and the product name", () => {
   const { container } = render(<Brand />);
-  const home = screen.getByRole("link", {name: "PocketContext Drop home"});
+  const home = screen.getByRole("link", { name: "PocketContext Drop home" });
   expect(home).toHaveAttribute("href", "#/");
   expect(home).toContainElement(screen.getByText("Beta"));
+  expect(screen.getByText("PocketContext")).toBeInTheDocument();
   expect(screen.getByText("Drop")).toBeInTheDocument();
-  const image = container.querySelector("img")!;
-  expect(image).toHaveAttribute("alt", "");
-  expect(image.getAttribute("src")).toMatch(/logo\.svg/);
+  const mark = container.querySelector("svg")!;
+  expect(mark).toHaveAttribute("aria-hidden", "true");
+  expect(mark).toHaveAttribute("viewBox", "0 0 32 32");
 });

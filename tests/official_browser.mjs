@@ -125,23 +125,36 @@ try {
     await page
       .getByRole("heading", { name: "Retained workspace", exact: true })
       .waitFor();
-    await page.getByRole("link", { name: "Backups", exact: true }).click();
+    if (mobile) {
+      await page.getByRole("button", { name: "Open navigation" }).click();
+      await page.getByRole("link", { name: "Backups", exact: true }).click();
+    } else {
+      await page.getByRole("link", { name: "Backups", exact: true }).click();
+    }
     await page.getByRole("heading", { name: "Saved backups", exact: true }).waitFor();
-    assert.equal(
-      await page.getByRole("link", { name: "Backups", exact: true }).getAttribute("aria-current"),
-      "page",
-    );
+    if (!mobile) {
+      assert.equal(
+        await page.getByRole("link", { name: "Backups", exact: true }).getAttribute("aria-current"),
+        "page",
+      );
+    }
     assert.equal(await page.locator("dialog[open]").count(), 0);
     if (mobile) {
-      const navFits = await page.evaluate(() => {
-        const nav = document.querySelector(".topbar > .nav");
-        return nav && nav.scrollWidth <= nav.clientWidth && nav.getBoundingClientRect().right <= innerWidth;
+      const topbarFits = await page.evaluate(() => {
+        const bar = document.querySelector(".drop-mobile-topbar");
+        return Boolean(bar && bar.scrollWidth <= bar.clientWidth && bar.getBoundingClientRect().right <= innerWidth + 0.5);
       });
-      assert.equal(navFits, true, "Mobile floating bar with Backups must fit without overflow");
-      await page.getByRole("button", { name: "More" }).click();
-      await page.getByRole("link", { name: "Connect an assistant", exact: true }).waitFor();
-      assert.equal(await page.locator("#mobile-account a[href='#/backups']").count(), 0);
-      await page.getByRole("button", { name: "Done", exact: true }).click();
+      assert.equal(topbarFits, true, "Mobile top bar must fit without overflow");
+      await page.getByRole("button", { name: "Open navigation" }).click();
+      const drawer = page.getByRole("dialog", { name: "Navigation menu" });
+      await drawer.waitFor();
+      assert.equal(
+        await drawer.getByRole("link", { name: "Backups", exact: true }).getAttribute("aria-current"),
+        "page",
+      );
+      await drawer.getByRole("link", { name: "Connect", exact: true }).waitFor();
+      await drawer.getByRole("button", { name: "Close navigation" }).click();
+      await drawer.waitFor({ state: "hidden" });
       assert.equal(await page.locator("dialog[open]").count(), 0);
       const longBackups = await session("customer", true);
       await longBackups.route("**/api/drop/op", async (route) => {

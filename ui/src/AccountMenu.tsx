@@ -1,12 +1,35 @@
 import { useEffect, useRef, useState } from "react";
+import { ChevronUp, LogOut } from "lucide-react";
 import { api } from "./api";
+import { Button } from "./components/ui/primitives";
 
-export default function AccountMenu({ email }: { email: string }) {
+export default function AccountMenu({
+  email,
+  role,
+}: {
+  email: string;
+  role?: string;
+}) {
   const [open, setOpen] = useState(false);
   const container = useRef<HTMLDivElement>(null);
   const trigger = useRef<HTMLButtonElement>(null);
-  const words = email.split("@")[0].split("+")[0].match(/[\p{L}\p{N}]+/gu) || [];
-  const initials = (words.length > 1 ? words.slice(0, 1).concat(words.slice(-1)).map(word => word.charAt(0)).join("") : words[0]?.slice(0, 2) || "ME").toLocaleUpperCase();
+  const words =
+    email
+      .split("@")[0]
+      .split("+")[0]
+      .match(/[\p{L}\p{N}]+/gu) || [];
+  const initials = (
+    words.length > 1
+      ? words
+          .slice(0, 1)
+          .concat(words.slice(-1))
+          .map((word) => word.charAt(0))
+          .join("")
+      : words[0]?.slice(0, 2) || "ME"
+  ).toLocaleUpperCase();
+
+  const handle = email.split("@")[0] || "Account";
+
   useEffect(() => {
     if (!open) return;
     function dismiss(event: PointerEvent) {
@@ -15,14 +38,64 @@ export default function AccountMenu({ email }: { email: string }) {
     document.addEventListener("pointerdown", dismiss);
     return () => document.removeEventListener("pointerdown", dismiss);
   }, [open]);
-  return <div className="account-menu" ref={container}
-    onBlur={event => { if (!event.currentTarget.contains(event.relatedTarget)) setOpen(false); }}
-    onKeyDown={event => { if (event.key === "Escape") { setOpen(false); trigger.current?.focus(); } }}>
-    <button type="button" className="account-avatar" aria-label="Account menu" aria-expanded={open}
-      ref={trigger} onClick={() => setOpen(!open)}>{initials}</button>
-    {open && <div className="account-dropdown">
-      <span>{email}</span>
-      <button type="button" className="secondary" onClick={() => api.logout()}>Sign out</button>
-    </div>}
-  </div>;
+
+  return (
+    <div
+      className="account-menu relative"
+      ref={container}
+      onBlur={(event) => {
+        if (!event.currentTarget.contains(event.relatedTarget)) setOpen(false);
+      }}
+      onKeyDown={(event) => {
+        if (event.key === "Escape") {
+          setOpen(false);
+          trigger.current?.focus();
+        }
+      }}
+    >
+      <button
+        type="button"
+        className="account-trigger w-full flex items-center gap-2.5 px-2.5 py-2 rounded-lg border border-transparent bg-transparent text-left cursor-pointer hover:bg-[var(--pc-surface-subtle)] transition-colors"
+        aria-label="Account menu"
+        aria-expanded={open}
+        ref={trigger}
+        onClick={() => setOpen(!open)}
+      >
+        <span className="account-avatar w-8 h-8 rounded-full bg-[var(--pc-accent-soft)] text-[var(--pc-accent)] text-xs font-semibold inline-flex items-center justify-center shrink-0">
+          {initials}
+        </span>
+        <span className="min-w-0 flex-1 leading-tight">
+          <span className="block text-xs font-medium text-[var(--pc-text)] truncate">
+            {handle}
+          </span>
+          {role && (
+            <span className="block text-[11px] text-[var(--pc-text-muted)] capitalize">
+              {role}
+            </span>
+          )}
+        </span>
+        <ChevronUp
+          size={14}
+          aria-hidden="true"
+          className={`shrink-0 text-[var(--pc-text-muted)] transition-transform ${open ? "rotate-180" : ""}`}
+        />
+      </button>
+      {open && (
+        <div className="account-dropdown absolute left-0 right-0 bottom-full mb-1.5 z-40 rounded-xl border border-[var(--pc-border)] bg-[var(--pc-surface)] p-3 shadow-lg space-y-2.5">
+          <div className="text-xs text-[var(--pc-text-muted)] break-all">
+            {email}
+          </div>
+          <Button
+            variant="secondary"
+            size="sm"
+            className="w-full"
+            onClick={() => api.logout()}
+          >
+            <LogOut size={14} aria-hidden="true" />
+            Sign out
+          </Button>
+        </div>
+      )}
+    </div>
+  );
 }

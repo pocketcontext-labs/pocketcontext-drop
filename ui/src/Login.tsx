@@ -1,4 +1,5 @@
 import { useRef, useState, type ClipboardEvent, type FormEvent } from "react";
+import { Moon, Sun } from "lucide-react";
 import { api, type PublishedLegal } from "./api";
 import Waitlist, {
   legalBase,
@@ -8,6 +9,8 @@ import Waitlist, {
 import Brand from "./Brand";
 import { LegalLinks } from "./LegalLinks";
 import { message } from "./errors";
+import { useColorScheme } from "./theme";
+import { Button } from "./components/ui/primitives";
 import {
   clearLoginReturn,
   loginReturnHash,
@@ -60,6 +63,7 @@ export default function Login({
   waitlistEnabled?: boolean;
   documents?: PublishedLegal;
 }) {
+  const [scheme, setScheme] = useColorScheme();
   const [access, setAccess] = useState<"unknown" | "admitted" | "uninvited" | "join">("unknown");
   const [accepted, setAccepted] = useState(false);
   const waitlist = !deployAccess && access === "uninvited";
@@ -465,6 +469,17 @@ export default function Login({
   }
   return (
     <main className="sign-in">
+      <div className="fixed top-4 right-4 z-10">
+        <Button
+          variant="ghost"
+          size="icon"
+          aria-label={scheme === "dark" ? "Switch to light theme" : "Switch to dark theme"}
+          title={scheme === "dark" ? "Switch to light theme" : "Switch to dark theme"}
+          onClick={() => setScheme(scheme === "dark" ? "light" : "dark")}
+        >
+          {scheme === "dark" ? <Sun size={16} aria-hidden="true" /> : <Moon size={16} aria-hidden="true" />}
+        </Button>
+      </div>
       <section className="card" aria-labelledby="sign-in-title">
         <Brand />
         {body}

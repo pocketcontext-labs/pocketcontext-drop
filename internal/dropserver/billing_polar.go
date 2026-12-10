@@ -20,6 +20,7 @@ import (
 	"golang.org/x/time/rate"
 
 	"github.com/pocketcontext-labs/pocketcontext-drop/internal/dropapi"
+	"github.com/pocketcontext-labs/pocketcontext-drop/internal/droppolicy"
 	"github.com/pocketcontext-labs/pocketcontext-drop/internal/polarx"
 )
 
@@ -1205,24 +1206,20 @@ func sendWithdrawalConfirmationEmail(app core.App, recipient, orderID, refundID 
 	if recipient == "" || app.Settings().Meta.SenderAddress == "" {
 		return errors.New("mailer sender or recipient missing")
 	}
-	ts := time.Unix(at, 0).UTC().Format(time.RFC3339)
-	eur := fmt.Sprintf("€%.2f", float64(refundedCents)/100.0)
-	body := fmt.Sprintf(
-		"We confirm receipt of your statutory contract withdrawal (§ 356a BGB).\n\n"+
-			"Received at (UTC): %s\n"+
-			"Account: %s\n"+
-			"Order ID: %s\n"+
-			"Refund reference: %s\n"+
-			"Refund amount (unused credits): %s\n\n"+
-			"The refund has been submitted to Polar (Merchant of Record) and will be returned to your original payment method. "+
-			"Your PocketContext Drop credit balance will update automatically once Polar confirms the refund.",
-		ts, recipient, orderID, refundID, eur,
+	subject, htmlBody, textBody := droppolicy.WithdrawalConfirmationEmail(
+		app.Settings().Meta.AppURL,
+		recipient,
+		orderID,
+		refundID,
+		refundedCents,
+		at,
 	)
 	msg := &mailer.Message{
 		From:    mail.Address{Name: app.Settings().Meta.SenderName, Address: app.Settings().Meta.SenderAddress},
 		To:      []mail.Address{{Address: recipient}},
-		Subject: "Confirmation of your PocketContext Drop withdrawal",
-		Text:    body,
+		Subject: subject,
+		HTML:    htmlBody,
+		Text:    textBody,
 	}
 	return app.NewMailClient().Send(msg)
 }

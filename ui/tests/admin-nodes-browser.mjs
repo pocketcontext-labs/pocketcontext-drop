@@ -74,9 +74,12 @@ export async function checkAdminNodeLayout(browser, origin) {
       });
 
       async function checkPanel() {
+        const mainBox = await page.locator("main.content").boundingBox();
         const panel = page.locator("main.content > :is(.panel, .nodes-page)");
-        const box=await panel.boundingBox();
-        assert.ok(Math.abs(box.x - ((await page.locator("html").boundingBox()).width - box.x - box.width)) < 2, "admin panel gutters are balanced");
+        const box = await panel.boundingBox();
+        const leftGutter = box.x - mainBox.x;
+        const rightGutter = mainBox.x + mainBox.width - (box.x + box.width);
+        assert.ok(Math.abs(leftGutter - rightGutter) < 2, "admin panel gutters are balanced inside main.content");
         assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), "no page overflow");
       }
       for (const [route, title] of [["waitlist","Users"],["users","Users"],["nodes","Nodes"]]) {

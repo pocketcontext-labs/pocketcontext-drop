@@ -445,12 +445,12 @@ export function AppCustomDomainPanel({
                   </button>
                 )}
                 {domain.dns_setup_prompt && domain.state !== "active" && !isPaused && (
-                  <CopyButton text={domain.dns_setup_prompt} label="Copy AI DNS setup guide" />
+                  <CopyButton text={domain.dns_setup_prompt} label="Copy AI DNS setup guide" size="md" />
                 )}
                 {!confirmRemove ? (
                   <button
                     type="button"
-                    className="secondary"
+                    className="danger-outline"
                     disabled={busy}
                     onClick={() => setConfirmRemove(true)}
                   >
@@ -458,7 +458,7 @@ export function AppCustomDomainPanel({
                   </button>
                 ) : (
                   <>
-                    <button type="button" disabled={busy} onClick={() => void onRemove()}>
+                    <button type="button" className="danger" disabled={busy} onClick={() => void onRemove()}>
                       Confirm remove {domain.hostname}
                     </button>
                     <button
@@ -488,7 +488,7 @@ export function AppCustomDomainPanel({
                     aria-label="Custom domain hostname"
                     style={{ minWidth: "240px", flex: "1 1 240px" }}
                   />
-                  <button type="submit" disabled={busy || !hostname.trim()}>
+                  <button type="submit" className="primary" disabled={busy || !hostname.trim()}>
                     {busy ? "Connecting…" : "Connect domain"}
                   </button>
                 </div>

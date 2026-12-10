@@ -54,7 +54,7 @@ export function DeleteApp({ app, status, slider = !!(app.product || app.develope
   }
   const inventory = detail?.deletion_inventory;
   return <>
-    <button type="button" disabled={!!unavailable} onClick={() => {
+    <button type="button" className="danger-outline" disabled={!!unavailable} onClick={() => {
       setSlug(""); setError(""); setDetail(undefined); setOpen(true);
     }}>Delete app permanently</button>
     {unavailable && !open && <p className="quiet" role="status">{unavailable}</p>}
@@ -81,7 +81,7 @@ export function DeleteApp({ app, status, slider = !!(app.product || app.develope
         {unavailable && <p className="quiet" role="status">{unavailable}</p>}
         {error && <p role="alert">{error}</p>}
         <div className="row">
-          <button autoFocus type="button" disabled={busy} onClick={cancel}>Keep the app</button>
+          <button autoFocus type="button" className="secondary" disabled={busy} onClick={cancel}>Keep the app</button>
           {!slider&&<button type="submit" className="delete-confirm" disabled={busy || !inventory || !!unavailable || slug !== app.slug}>Delete {app.name}</button>}
         </div>
       </form>

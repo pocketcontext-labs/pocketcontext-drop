@@ -26,38 +26,40 @@ var notFoundTemplate = template.Must(template.New("notfound").Parse(`<!doctype h
 <style>
   :root {
     color-scheme: light dark;
-    --bg: #f5f3ed;
-    --panel: #fffefa;
-    --ink: #0d1712;
-    --text: #263b32;
-    --muted: #56655c;
-    --border: #c7d0c5;
-    --accent: #2e493e;
-    --accent-hover: #21372e;
+    --bg: #f6f8f7;
+    --panel: #ffffff;
+    --ink: #11181c;
+    --text: #2c3631;
+    --muted: #5c6862;
+    --border: #e3e8e5;
+    --accent: #275d45;
+    --accent-hover: #1f4c38;
     --accent-text: #ffffff;
-    --lime: #c8f169;
-    --lime-ink: #0d1712;
-    --console-bg: #0d1712;
-    --console-panel: #15241c;
-    --console-border: #283f32;
-    --console-text: #edf3ea;
-    --console-muted: #98b0a1;
-    --shadow: 0 24px 60px -24px rgba(13, 23, 18, 0.22);
+    --lime: #e6f1eb;
+    --lime-ink: #275d45;
+    --console-bg: #11181c;
+    --console-panel: #182125;
+    --console-border: #263337;
+    --console-text: #edf2f0;
+    --console-muted: #93a39b;
+    --shadow: 0 24px 60px -24px rgba(17, 24, 28, 0.16);
   }
   @media (prefers-color-scheme: dark) {
     :root {
-      --bg: #0b130f;
-      --panel: #132019;
-      --ink: #f5f3ed;
-      --text: #e2ebe1;
-      --muted: #9cb2a3;
-      --border: #2a3e33;
-      --accent: #c8f169;
-      --accent-hover: #d7f789;
-      --accent-text: #0d1712;
-      --console-bg: #080f0b;
-      --console-panel: #101b15;
-      --console-border: #24382d;
+      --bg: #0f1412;
+      --panel: #161d1a;
+      --ink: #edf2f0;
+      --text: #d7e1dc;
+      --muted: #95a49d;
+      --border: #26322d;
+      --accent: #43a67b;
+      --accent-hover: #52b88b;
+      --accent-text: #0a1410;
+      --lime: rgba(67, 166, 123, 0.18);
+      --lime-ink: #64c49a;
+      --console-bg: #0b0f0d;
+      --console-panel: #121815;
+      --console-border: #232e29;
       --shadow: 0 28px 70px -24px rgba(0, 0, 0, 0.65);
     }
   }
@@ -66,7 +68,7 @@ var notFoundTemplate = template.Must(template.New("notfound").Parse(`<!doctype h
   body {
     min-height: 100vh;
     background:
-      radial-gradient(900px 460px at 85% -5%, rgba(200, 241, 105, 0.16), transparent 62%),
+      radial-gradient(900px 460px at 85% -5%, rgba(39, 93, 69, 0.08), transparent 62%),
       radial-gradient(700px 420px at 10% 105%, rgba(46, 73, 62, 0.12), transparent 60%),
       var(--bg);
     color: var(--text);
@@ -156,7 +158,7 @@ var notFoundTemplate = template.Must(template.New("notfound").Parse(`<!doctype h
     box-shadow: 0 0 0 0 rgba(217, 119, 6, 0.5);
     animation: pulse 2.2s ease-out infinite;
   }
-  .dot.live { background: var(--lime); box-shadow: 0 0 0 0 rgba(200, 241, 105, 0.55); }
+  .dot.live { background: #43a67b; box-shadow: 0 0 0 0 rgba(67, 166, 123, 0.55); }
   .dot.sleep { background: #64748b; animation: none; }
   @keyframes pulse {
     0% { box-shadow: 0 0 0 0 rgba(217, 119, 6, 0.45); }
@@ -288,7 +290,7 @@ var notFoundTemplate = template.Must(template.New("notfound").Parse(`<!doctype h
     position: absolute;
     inset: 0;
     pointer-events: none;
-    background: radial-gradient(360px circle at var(--mx, 75%) var(--my, 20%), rgba(200, 241, 105, 0.12), transparent 65%);
+    background: radial-gradient(360px circle at var(--mx, 75%) var(--my, 20%), rgba(67, 166, 123, 0.14), transparent 65%);
     opacity: 0.9;
   }
   .sandbox > * { position: relative; z-index: 1; }
@@ -339,10 +341,10 @@ var notFoundTemplate = template.Must(template.New("notfound").Parse(`<!doctype h
     font: inherit;
     transition: border-color 0.15s ease, background-color 0.15s ease;
   }
-  .app-choice:hover { border-color: rgba(200, 241, 105, 0.55); }
+  .app-choice:hover { border-color: rgba(67, 166, 123, 0.55); }
   .app-choice[aria-pressed="true"] {
     border-color: var(--lime);
-    background: rgba(200, 241, 105, 0.1);
+    background: rgba(67, 166, 123, 0.14);
   }
   .app-choice strong { display: block; font-size: 13px; color: #fff; }
   .app-choice small { display: block; font-size: 11px; color: var(--console-muted); margin-top: 2px; }
@@ -503,9 +505,11 @@ var notFoundTemplate = template.Must(template.New("notfound").Parse(`<!doctype h
 <div class="shell">
   <header class="topbar">
     <a class="brand" href="{{.ControlOrigin}}">
-      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="30" height="30" aria-hidden="true">
-        <path d="M15 10h226v149l-113 87L15 159z" fill="#0d1712" stroke="#c8f169" stroke-width="10" stroke-linejoin="round"/>
-        <path d="m86 124 30 30 64-70" fill="none" stroke="#c8f169" stroke-width="16" stroke-linecap="round" stroke-linejoin="round"/>
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32" width="30" height="30" aria-hidden="true">
+        <rect x="2" y="2" width="28" height="28" rx="8" fill="#275d45"/>
+        <path d="M16 6.2C16 6.2 10.6 12.7 10.6 16.6a5.4 5.4 0 0 0 10.8 0C21.4 12.7 16 6.2 16 6.2Z" fill="#ffffff"/>
+        <rect x="8.8" y="23.4" width="10.4" height="2.4" rx="1.2" fill="#ffffff" opacity="0.8"/>
+        <circle cx="22.1" cy="24.6" r="1.5" fill="#ffffff"/>
       </svg>
       <span>PocketContext Drop</span>
       <span class="beta">Beta</span>
