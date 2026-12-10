@@ -40,7 +40,7 @@ type CatalogGuide = {
   description: string;
   highlights: string[];
   docsUrl: string;
-  icon: "atlas" | "crew" | "forms" | "links";
+  icon: "atlas" | "crew" | "forms" | "links" | "sites";
 };
 
 const officialGuides: Record<string, CatalogGuide> = {
@@ -100,9 +100,23 @@ const officialGuides: Record<string, CatalogGuide> = {
     docsUrl: "https://www.pocketcontext.com/links/",
     icon: "links",
   },
+  sites: {
+    displayName: "PocketContext Sites",
+    category: "Static sites & analytics",
+    tagline: "Static websites with first-party analytics and forms.",
+    description:
+      "Host static websites on your custom domain with immutable releases, 1-click rollbacks, cookie-free SQLite analytics, built-in contact form endpoints, and a drag-and-drop media library.",
+    highlights: [
+      "Custom-domain static hosting with clean URLs, 301 redirects, 404.html, and instant rollbacks",
+      "First-party cookie-free analytics with live visitors, pages, country, and referrers",
+      "Built-in contact form inbox and MCP OAuth 2.1 for AI-native publishing",
+    ],
+    docsUrl: "https://www.pocketcontext.com/sites/",
+    icon: "sites",
+  },
 };
 
-function CatalogAppIcon({ kind }: { kind?: "atlas" | "crew" | "forms" | "links" }) {
+function CatalogAppIcon({ kind }: { kind?: "atlas" | "crew" | "forms" | "links" | "sites" }) {
   return (
     <span className="catalog-icon" aria-hidden="true">
       {kind === "atlas" ? (
@@ -136,6 +150,13 @@ function CatalogAppIcon({ kind }: { kind?: "atlas" | "crew" | "forms" | "links" 
           <rect x="17" y="7" width="8" height="12" rx="2.2" fill="var(--pc-accent-text)" opacity="0.88" />
           <rect x="7" y="17" width="8" height="8" rx="2.2" fill="var(--pc-accent-text)" opacity="0.72" />
           <rect x="17" y="21" width="8" height="4" rx="1.8" fill="var(--pc-accent-text)" opacity="0.95" />
+        </svg>
+      ) : kind === "sites" ? (
+        <svg width="34" height="34" viewBox="0 0 32 32">
+          <rect x="2" y="2" width="28" height="28" rx="8" fill="var(--pc-accent)" />
+          <rect x="6" y="7" width="20" height="4.5" rx="1.5" fill="var(--pc-accent-text)" opacity="0.95" />
+          <rect x="6" y="14" width="12" height="11" rx="2" fill="var(--pc-accent-text)" />
+          <rect x="20" y="14" width="6" height="11" rx="2" fill="var(--pc-accent-text)" opacity="0.65" />
         </svg>
       ) : (
         <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
