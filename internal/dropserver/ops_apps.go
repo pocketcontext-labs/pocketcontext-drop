@@ -51,15 +51,26 @@ func init() {
 
 var slugPattern = regexp.MustCompile(dropapi.SlugPattern)
 
-// findApp loads an app by record id or slug. Readers see their own apps and,
-// for reads, admins any app; anything else is a 404.
+// normalizeAppRecordID strips an optional NibRunner "d-" prefix when the
+// remainder is a valid PocketBase record ID so callers passing either "<id>"
+// or "d-<id>" resolve to the same canonical app record.
+func normalizeAppRecordID(ref string) string {
+	trimmed := strings.TrimSpace(ref)
+	if rest, ok := strings.CutPrefix(trimmed, "d-"); ok && recordID.MatchString(rest) {
+		return rest
+	}
+	return trimmed
+}
+
+// findApp loads an app by record id (with optional "d-" prefix) or slug.
+// Readers see their own apps and, for reads, admins any app; anything else is a 404.
 func (c *Ctx) findApp(ref string, write bool) (*core.Record, error) {
 	ref = strings.TrimSpace(ref)
 	visible := func(r *core.Record) bool {
 		return !r.GetBool("deleting") && (r.GetString("owner") == c.Auth.Id || (!write && c.Admin && !r.GetBool("developer_private")))
 	}
-	if recordID.MatchString(ref) {
-		if r, err := c.App.FindRecordById("apps", ref); err == nil && visible(r) {
+	if id := normalizeAppRecordID(ref); recordID.MatchString(id) {
+		if r, err := c.App.FindRecordById("apps", id); err == nil && visible(r) {
 			return r, nil
 		}
 	}

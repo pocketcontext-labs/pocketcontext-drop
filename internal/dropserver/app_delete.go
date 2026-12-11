@@ -23,10 +23,11 @@ func appDeletions(c *Ctx, in *dropapi.AppDeletionsInput) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	if in.App != "" && !recordID.MatchString(in.App) {
+	appID := normalizeAppRecordID(in.App)
+	if appID != "" && !recordID.MatchString(appID) {
 		return nil, Invalid("app", "Use the immutable app ID.")
 	}
-	params := dbx.Params{"owner": c.Auth.Id, "app": in.App, "admin": c.Admin, "limit": limit + 1, "offset": offset}
+	params := dbx.Params{"owner": c.Auth.Id, "app": appID, "admin": c.Admin, "limit": limit + 1, "offset": offset}
 	receipts := []dropapi.DeletionReceipt{}
 	err = c.App.DB().NewQuery(`SELECT d.app, d.slug, d.completed,
  (SELECT COUNT(*) FROM drop_volume_deletions v WHERE v.nib=d.nib) AS waiting_nodes
@@ -50,10 +51,11 @@ func deletionPending(app core.App, id string) (bool, error) {
 
 func deleteApp(c *Ctx, in *dropapi.AppDeleteInput) (any, error) {
 	// Record IDs keep an old confirmation from ever deleting a reused slug.
-	if !recordID.MatchString(in.App) {
+	appID := normalizeAppRecordID(in.App)
+	if !recordID.MatchString(appID) {
 		return nil, Invalid("app", "Use the immutable app ID.")
 	}
-	params := dbx.Params{"app": in.App, "slug": in.ConfirmSlug, "owner": c.Auth.Id, "admin": c.Admin}
+	params := dbx.Params{"app": appID, "slug": in.ConfirmSlug, "owner": c.Auth.Id, "admin": c.Admin}
 	var replay bool
 	if err := c.App.DB().NewQuery("SELECT EXISTS(SELECT 1 FROM drop_app_deletions WHERE app={:app} AND slug={:slug} AND (owner={:owner} OR ({:admin} AND developer_private=0)))").Bind(params).Row(&replay); err != nil {
 		return nil, err
@@ -61,7 +63,7 @@ func deleteApp(c *Ctx, in *dropapi.AppDeleteInput) (any, error) {
 	if replay {
 		return map[string]bool{"accepted": true}, nil
 	}
-	a, err := c.findApp(in.App, false)
+	a, err := c.findApp(appID, false)
 	if err != nil {
 		return nil, err
 	}

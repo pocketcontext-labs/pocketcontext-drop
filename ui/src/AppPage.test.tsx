@@ -427,3 +427,22 @@ it("opens a registered official workspace through Drop sign-in and keeps the dir
   expect(screen.getByRole("link", { name: "https://" + app.hostname }))
     .toHaveAttribute("href", "https://" + app.hostname);
 });
+
+it("keeps Open app consistent for Sites and explains custom domain requirement before activation", async () => {
+  vi.spyOn(dropApi, "getApp").mockResolvedValue({
+    app: {
+      ...app,
+      product: "sites",
+      hostname: "sites-demo.drop.test",
+      env: { POCKETCONTEXT_IDENTITY_LOGIN: JSON.stringify({ issuer: location.origin }) },
+    },
+    secrets: [],
+  });
+  history.replaceState(null, "", `/#/apps/${id}`);
+  render(<App />);
+  expect(await screen.findByRole("link", { name: "Open app" }))
+    .toHaveAttribute("href", "https://sites-demo.drop.test/api/drop/sign-in");
+  expect(
+    screen.getByText(/Private PocketContext Sites app & MCP only — custom domain required to go live/i),
+  ).toBeVisible();
+});

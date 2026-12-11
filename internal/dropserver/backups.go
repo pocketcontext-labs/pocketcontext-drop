@@ -239,7 +239,9 @@ func backupConfigure(c *Ctx, in *dropapi.BackupPolicyInput) (any, error) {
 		}
 	}
 	c.Event(Event{App: a.Id, Detail: map[string]any{"enabled": in.Enabled, "cron_expr": in.CronExpr, "timezone": in.Timezone}})
-	return in, err
+	out := *in
+	out.App = a.Id
+	return &out, err
 }
 
 func backupCreate(c *Ctx, in *dropapi.BackupAppInput) (any, error) {

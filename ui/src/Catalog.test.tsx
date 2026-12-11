@@ -699,6 +699,7 @@ it("shows rich descriptions for Atlas, Crew, Forms, Links, Sites, and generic ca
   expect(screen.getByText("Branded short links with real-time click analytics.")).toBeVisible();
   expect(screen.getByRole("heading", { name: "PocketContext Sites" })).toBeVisible();
   expect(screen.getByText("Static websites with first-party analytics and forms.")).toBeVisible();
+  expect(screen.getByText(/Custom domain required to serve publicly/i)).toBeVisible();
   expect(screen.getByRole("heading", { name: "DealBook" })).toBeVisible();
   expect(screen.getByText("Track deals, contacts, and follow-ups.")).toBeVisible();
   expect(screen.getByRole("heading", { name: "Bare Tool" })).toBeVisible();

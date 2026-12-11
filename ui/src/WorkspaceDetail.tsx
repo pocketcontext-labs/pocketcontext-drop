@@ -215,6 +215,11 @@ export function WorkspaceDetail({
       </div>
     ) : null;
 
+  const isSites = app.product === "sites";
+  const sitesAwaitingCustomDomain = Boolean(
+    isSites && !app.archived && app.custom_domain?.state !== "active",
+  );
+
   return (
     <div className="workspace-detail">
       <section className="panel app-status-card">
@@ -270,15 +275,37 @@ export function WorkspaceDetail({
               prefixLabel={
                 <>
                   <span className="app-address-dot" aria-hidden="true" />
-                  Custom domain
+                  {isSites ? "Public site" : "Custom domain"}
                 </>
               }
               showOpenLink
-              copyLabel="Copy custom domain URL"
+              copyLabel={isSites ? "Copy public site URL" : "Copy custom domain URL"}
             />
           </div>
         ) : (
-          <AppAddress hostname={app.hostname} statusChip={addressStatusChip} />
+          <AppAddress
+            hostname={app.hostname}
+            statusChip={addressStatusChip}
+          />
+        )}
+        {sitesAwaitingCustomDomain && (
+          <div className="credit-note credit-banner-warn" role="note" style={{ marginTop: "0.75rem", marginBottom: 0 }}>
+            <strong>Private PocketContext Sites app &amp; MCP only — custom domain required to go live:</strong>{" "}
+            For domain security and accountability, PocketContext Sites never serves public static
+            websites or previews on this Drop URL. Build and preview locally with your agent,
+            publish via Sites MCP, then{" "}
+            <button
+              type="button"
+              className="link-button"
+              style={{ fontWeight: 600, textDecoration: "underline", background: "none", border: 0, padding: 0, cursor: "pointer", color: "inherit", font: "inherit" }}
+              onClick={() =>
+                document.getElementById("custom-domain")?.scrollIntoView({ behavior: "smooth", block: "center" })
+              }
+            >
+              connect your custom domain below
+            </button>{" "}
+            (or ask your agent via Drop MCP; requires positive Drop credits).
+          </div>
         )}
         {showProgress && (
           <DeploymentProgress

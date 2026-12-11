@@ -95,7 +95,7 @@ const officialGuides: Record<string, CatalogGuide> = {
     highlights: [
       "Dedicated custom short-link domain with configurable root, 404, and expiry redirects",
       "Real-time click analytics by country, device, OS, browser, referrer, UTM, and QR scans",
-      "Manage short links and query click data via Studio UI, CLI, MCP, or read-only SQL",
+      "Manage short links and query click data via the Links app, CLI, MCP, or read-only SQL",
     ],
     docsUrl: "https://www.pocketcontext.com/links/",
     icon: "links",
@@ -105,9 +105,9 @@ const officialGuides: Record<string, CatalogGuide> = {
     category: "Static sites & analytics",
     tagline: "Static websites with first-party analytics and forms.",
     description:
-      "Host static websites on your custom domain with immutable releases, 1-click rollbacks, cookie-free SQLite analytics, built-in contact form endpoints, and a drag-and-drop media library.",
+      "Host static websites exclusively on your own custom domain (your Drop URL stays private for the Sites app & MCP) with immutable releases, 1-click rollbacks, cookie-free SQLite analytics, built-in contact form endpoints, and a drag-and-drop media library.",
     highlights: [
-      "Custom-domain static hosting with clean URLs, 301 redirects, 404.html, and instant rollbacks",
+      "Custom domain required to serve publicly — preview locally with your agent; Drop URL is the private Sites app & MCP only",
       "First-party cookie-free analytics with live visitors, pages, country, and referrers",
       "Built-in contact form inbox and MCP OAuth 2.1 for AI-native publishing",
     ],
@@ -390,6 +390,15 @@ export function CreateWorkspace({
               }}
             />
           </label>
+          {!privateBuild && product === "sites" && (
+            <div className="credit-note credit-banner-warn" role="note">
+              <strong>Custom domain required to publish publicly:</strong> For domain security and
+              accountability, PocketContext Sites never serves public websites or previews on
+              Drop&apos;s shared app domain—your Drop URL opens only your private PocketContext Sites
+              app and MCP. Preview locally with your agent, publish via Sites MCP, then attach your
+              custom domain here on Drop (requires positive Drop credits; overdraft cannot be used).
+            </div>
+          )}
           {privateBuild ? (build && <p role="status">{productName(build.product)} · {build.version}</p>) : releaseSelection && <label>
             Release
             <select required value={selected?.sha256 ?? ""} onChange={(e) => {

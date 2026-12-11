@@ -21,6 +21,7 @@ import (
 	"ganigeorgiev.com/pocketbase/dbx"
 	"ganigeorgiev.com/pocketbase/pocketbase/tools/logger"
 
+	"github.com/pocketcontext-labs/pocketcontext-drop/internal/dnsx"
 	"github.com/pocketcontext-labs/pocketcontext-drop/internal/dropapi"
 	"github.com/pocketcontext-labs/pocketcontext-drop/internal/droppolicy"
 	"github.com/pocketcontext-labs/pocketcontext-drop/internal/dropserver"
@@ -1036,5 +1037,132 @@ func TestOfficialUserAppControls(t *testing.T) {
 	app := h.MustOp(session, "app.get", map[string]any{"app": id})["app"]
 	if dig(app, "memory_mib") != float64(256) || dig(app, "disk_mib") != float64(2048) {
 		t.Fatalf("MCP installation did not use the release manifest: %v", app)
+	}
+}
+
+func TestMCPAppIDWithOptionalDPrefixAndIsolation(t *testing.T) {
+	h := hostedMCP(t)
+
+	admin := h.Token(h.Owner())
+	userA, sessionA := h.User("sites-a@example.test", "user")
+	bearerA := h.OAuthToken(sessionA)
+	_, sessionB := h.User("sites-b@example.test", "user")
+	bearerB := h.OAuthToken(sessionB)
+
+	// Fund user A with positive credits so custom_domain.set succeeds.
+	if r := h.Op(admin, "billing.adjust", map[string]any{
+		"account": userA.Id, "microcredits": int64(500_000_000),
+	}, "topup-a-dprefix"); r.Status != http.StatusOK {
+		t.Fatalf("billing.adjust = %d %s", r.Status, r.Raw)
+	}
+
+	// Publish a catalog release supporting custom_domain_v1 and install as user A.
+	link := h.MustOp(admin, "catalog.upload", map[string]any{
+		"product": "demo", "version": "1.0.0",
+		"commit_url": "https://github.com/example/demo/commit/" + strings.Repeat("b", 40),
+	})
+	upload := h.Upload(link["path"].(string), droptest.ELF(4096, 77))
+	if upload.Code != http.StatusOK {
+		t.Fatalf("catalog upload: %d %s", upload.Code, upload.Body)
+	}
+	var candidate struct {
+		SHA256 string `json:"sha256"`
+	}
+	if err := json.Unmarshal(upload.Body.Bytes(), &candidate); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.App.DB().NewQuery(`UPDATE drop_beta_probes SET manifest={:m} WHERE digest={:d}`).
+		Bind(dbx.Params{
+			"d": candidate.SHA256,
+			"m": `{"schema":"drop.manifest/v1","app":"demo","version":"1.0.0","http_port":8080,"hook_port":0,"health":"tcp","hooks":[],"optional":["custom_domain_v1"],"minimum":{"cpu_quarters":1,"memory_mib":256,"disk_mib":1024}}`,
+		}).Execute(); err != nil {
+		t.Fatal(err)
+	}
+	h.MustOp(admin, "catalog.publish", map[string]any{"sha256": candidate.SHA256, "prefix": "demo"})
+
+	installed := mustTool(t, h, bearerA, "drop_write", map[string]any{
+		"op": "catalog.install", "input": map[string]any{"product": "demo", "name": "My Site"},
+	})
+	id := dig(installed, "result", "app", "id").(string)
+	prefixedID := "d-" + id
+
+	dropserver.SetServices(h.App, dropserver.Services{
+		Secrets:         h.Secrets,
+		Releases:        h.Releases,
+		AppDomain:       droptest.AppDomain,
+		CustomHostnames: dnsx.NewFakeCustomHostnames(true),
+	})
+
+	// drop_read accepts both canonical <id> and NibRunner d-<id>.
+	for _, ref := range []string{id, prefixedID} {
+		gotApp := mustTool(t, h, bearerA, "drop_read", map[string]any{"what": "app", "app": ref})
+		if dig(gotApp, "app", "id") != id {
+			t.Fatalf("what=app ref=%q: got %v", ref, gotApp)
+		}
+		gotStatus := mustTool(t, h, bearerA, "drop_read", map[string]any{"what": "status", "app": ref})
+		if dig(gotStatus, "app") != id {
+			t.Fatalf("what=status ref=%q: got %v", ref, gotStatus)
+		}
+		gotCD := mustTool(t, h, bearerA, "drop_read", map[string]any{"what": "custom_domain", "app": ref})
+		if supported, _ := gotCD["supported"].(bool); !supported {
+			t.Fatalf("what=custom_domain ref=%q: expected supported=true, got %v", ref, gotCD)
+		}
+		gotSched := mustTool(t, h, bearerA, "drop_read", map[string]any{"what": "schedules", "app": ref})
+		if _, ok := gotSched["schedules"].([]any); !ok {
+			t.Fatalf("what=schedules ref=%q: got %v", ref, gotSched)
+		}
+	}
+	// what=backups works cleanly for user A alongside custom_domain operations.
+	gotBackups := mustTool(t, h, bearerA, "drop_read", map[string]any{"what": "backups"})
+	if _, ok := gotBackups["backups"].([]any); !ok {
+		t.Fatalf("what=backups: got %v", gotBackups)
+	}
+
+	// drop_write custom_domain.set / check / delete accept d-<id> and <id> interchangeably.
+	setRes := mustTool(t, h, bearerA, "drop_write", map[string]any{
+		"op":    "custom_domain.set",
+		"input": map[string]any{"app": prefixedID, "hostname": "www.user-a.example"},
+	})
+	if dig(setRes, "result", "domain", "hostname") != "www.user-a.example" {
+		t.Fatalf("custom_domain.set with d-<id>: %v", setRes)
+	}
+	checkPrefixed := mustTool(t, h, bearerA, "drop_write", map[string]any{
+		"op":    "custom_domain.check",
+		"input": map[string]any{"app": prefixedID},
+	})
+	if dig(checkPrefixed, "result", "domain", "hostname") != "www.user-a.example" {
+		t.Fatalf("custom_domain.check with d-<id>: %v", checkPrefixed)
+	}
+	checkCanonical := mustTool(t, h, bearerA, "drop_write", map[string]any{
+		"op":    "custom_domain.check",
+		"input": map[string]any{"app": id},
+	})
+	if dig(checkCanonical, "result", "domain", "hostname") != "www.user-a.example" {
+		t.Fatalf("custom_domain.check with <id>: %v", checkCanonical)
+	}
+
+	// Tenant isolation: user B cannot access user A's app using d-<id> or <id>.
+	for _, ref := range []string{id, prefixedID} {
+		for _, what := range []string{"app", "status", "custom_domain", "schedules"} {
+			wantToolError(t, callTool(t, h, bearerB, "drop_read", map[string]any{"what": what, "app": ref}), 404, "not_found")
+		}
+		wantToolError(t, callTool(t, h, bearerB, "drop_write", map[string]any{
+			"op": "custom_domain.set", "input": map[string]any{"app": ref, "hostname": "steal.example"},
+		}), 404, "not_found")
+		wantToolError(t, callTool(t, h, bearerB, "drop_write", map[string]any{
+			"op": "custom_domain.check", "input": map[string]any{"app": ref},
+		}), 404, "not_found")
+		wantToolError(t, callTool(t, h, bearerB, "drop_write", map[string]any{
+			"op": "custom_domain.delete", "input": map[string]any{"app": ref},
+		}), 404, "not_found")
+	}
+
+	// User A can remove the custom domain using d-<id>.
+	delRes := mustTool(t, h, bearerA, "drop_write", map[string]any{
+		"op":    "custom_domain.delete",
+		"input": map[string]any{"app": prefixedID},
+	})
+	if dig(delRes, "result", "deleted") != true {
+		t.Fatalf("custom_domain.delete with d-<id>: %v", delRes)
 	}
 }

@@ -120,7 +120,7 @@ func userFields(value any, fields ...string) map[string]any {
 }
 
 func userReadResult(what string, result any) any {
-	appFields := []string{"id", "name", "slug", "product", "hostname"}
+	appFields := []string{"id", "name", "slug", "product", "hostname", "custom_domain"}
 	switch what {
 	case "app":
 		return map[string]any{"app": userFields(dig(result, "app"), appFields...)}

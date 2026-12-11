@@ -440,6 +440,9 @@ func (c *Ctx) LoadVisible(collection, id, ownerField, what string) (*core.Record
 }
 
 func (c *Ctx) load(collection, id, ownerField, what string, admins bool) (*core.Record, error) {
+	if collection == "apps" {
+		id = normalizeAppRecordID(id)
+	}
 	if !recordID.MatchString(id) {
 		return nil, NotFound(what)
 	}

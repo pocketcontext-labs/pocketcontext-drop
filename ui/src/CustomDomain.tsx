@@ -476,11 +476,19 @@ export function AppCustomDomainPanel({
             view?.supported &&
             view.provider_available && (
               <form onSubmit={onAttach} style={{ display: "grid", gap: "8px" }}>
+                {app.product === "sites" && (
+                  <p className="cd-tip">
+                    <strong>Required to publish your site publicly:</strong> Your Drop URL stays
+                    strictly private for the PocketContext Sites app and MCP. Connect your own
+                    domain here (or via Drop MCP) to serve your published releases over HTTPS.
+                    Requires positive Drop credits (overdraft cannot be used).
+                  </p>
+                )}
                 <div style={{ display: "flex", gap: "8px", flexWrap: "wrap" }}>
                   <input
                     ref={inputRef}
                     type="text"
-                    placeholder="go.yourdomain.com"
+                    placeholder={app.product === "sites" ? "www.yourdomain.com" : "go.yourdomain.com"}
                     value={hostname}
                     onChange={(e) => setHostname(e.target.value)}
                     disabled={busy}
@@ -492,7 +500,9 @@ export function AppCustomDomainPanel({
                   </button>
                 </div>
                 <p className="quiet" style={{ margin: 0, fontSize: "13px" }}>
-                  Tip: A subdomain like <code>go.yourdomain.com</code> works with every DNS provider in ~2 minutes.
+                  Tip: A subdomain like{" "}
+                  <code>{app.product === "sites" ? "www.yourdomain.com" : "go.yourdomain.com"}</code>{" "}
+                  works with every DNS provider in ~2 minutes.
                   {looksLikeApex(hostname)
                     ? " Root domains (@) require a DNS provider with ALIAS/ANAME or CNAME flattening (such as Cloudflare, Namecheap, or Porkbun)."
                     : ""}
