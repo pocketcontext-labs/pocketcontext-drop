@@ -57,12 +57,11 @@ type UsageLiveEstimate struct {
 
 // UsageCreditCost breaks down S3 billing at Drop's configured credit rates.
 type UsageCreditCost struct {
-	ClassA              int64 `json:"class_a"`
-	ClassB              int64 `json:"class_b"`
-	Egress              int64 `json:"egress"`
-	Storage             int64 `json:"storage"`
-	Total               int64 `json:"total"`
-	EuroMicrosPerCredit int64 `json:"euro_micros_per_credit"`
+	ClassA  int64 `json:"class_a"`
+	ClassB  int64 `json:"class_b"`
+	Egress  int64 `json:"egress"`
+	Storage int64 `json:"storage"`
+	Total   int64 `json:"total"`
 }
 
 // Usage is the answer of usage.get: the last 24 hours by hour (oldest
@@ -78,7 +77,6 @@ type Usage struct {
 	Stored         *UsageStored       `json:"stored"`
 	Limits         []UsageLimit       `json:"limits"`
 	LimitsOverride usage.Override     `json:"limits_override"`
-	Estimate       usage.Estimate     `json:"estimate"`
 	CreditEstimate *UsageCreditCost   `json:"credit_estimate,omitempty"`
 	LiveToday      *UsageLiveEstimate `json:"live_today,omitempty"`
 	EstimateNote   string             `json:"estimate_note"`

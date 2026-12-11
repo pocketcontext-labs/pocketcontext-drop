@@ -53,7 +53,7 @@ func checkBackupRoundTrip(t *testing.T, h *droptest.Hosted, alice, bob, node str
 	admin := h.Token(h.Owner())
 	if r := h.Op(admin, "billing.configure", map[string]any{
 		"pack": 50, "cap": 10000, "starting": 0, "overdraft_limit": 50,
-		"euro_micros_per_credit": 10000, "markup_ppm": 1250000, "eur_per_usd_ppm": 1000000,
+		"euro_micros_per_credit": 10000,
 	}); r.Status != 200 {
 		t.Fatal(r.Raw)
 	}

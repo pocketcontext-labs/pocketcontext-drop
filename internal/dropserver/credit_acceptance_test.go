@@ -24,7 +24,7 @@ func TestCreditPurchases(t *testing.T) {
 	owner := h.Token(h.Owner())
 	wantError(t, h.Op(other, "billing.get", map[string]any{"account": first.Id}), 404, "not_found")
 	wantError(t, h.Op(other, "billing.accounts", nil), 403, "forbidden")
-	cfg := map[string]any{"pack": 500, "cap": 500, "starting": 0, "overdraft_limit": 500, "euro_micros_per_credit": 10000, "markup_ppm": 1250000, "eur_per_usd_ppm": 1000000}
+	cfg := map[string]any{"pack": 500, "cap": 500, "starting": 0, "overdraft_limit": 500, "euro_micros_per_credit": 10000}
 	h.MustOp(owner, "billing.configure", cfg)
 	var wg sync.WaitGroup
 	results := make([]droptest.OpResult, 2)
@@ -61,7 +61,7 @@ func TestNegativeBalanceAndOverdraftSuspension(t *testing.T) {
 
 	// Configure a small overdraft limit (5 credits) so the test can exercise
 	// negative balances, floor enforcement, and automatic resume concisely.
-	cfg := map[string]any{"pack": 500, "cap": 10000, "starting": 0, "overdraft_limit": 5, "euro_micros_per_credit": 10000, "markup_ppm": 1250000, "eur_per_usd_ppm": 1000000}
+	cfg := map[string]any{"pack": 500, "cap": 10000, "starting": 0, "overdraft_limit": 5, "euro_micros_per_credit": 10000}
 	h.MustOp(admin, "billing.configure", cfg)
 
 	ids := []string{deployedApp(t, h, token, "od-one", 1), deployedApp(t, h, token, "od-two", 2)}
@@ -276,7 +276,7 @@ func TestHourlyComputeFlushingAndEarlyOverdraftEnforcement(t *testing.T) {
 	_, token := h.User("hourly@example.test", "developer")
 	admin := h.Token(h.Owner())
 	node, _, agent := h.Node("hourly-node", hostA)
-	cfg := map[string]any{"pack": 500, "cap": 10000, "starting": 0, "overdraft_limit": 1, "euro_micros_per_credit": 10000, "markup_ppm": 1250000, "eur_per_usd_ppm": 1000000}
+	cfg := map[string]any{"pack": 500, "cap": 10000, "starting": 0, "overdraft_limit": 1, "euro_micros_per_credit": 10000}
 	h.MustOp(admin, "billing.configure", cfg)
 
 	app := deployedApp(t, h, token, "hourly-app", 1)

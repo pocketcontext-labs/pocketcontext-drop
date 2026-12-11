@@ -100,9 +100,10 @@ type meterSample struct {
 }
 
 type creditExecution struct {
-	Start  int64 `db:"started"`
-	Units  int64 `db:"units"`
-	Legacy bool  `db:"legacy"`
+	Start                  int64 `db:"started"`
+	Units                  int64 `db:"units"`
+	MicrocreditsPerUnitHr  int64 `db:"microcredits_per_unit_hour"`
+	Legacy                 bool  `db:"legacy"`
 }
 
 // computeFlushSeconds is how often compute runtime is flushed to the ledger
@@ -120,7 +121,7 @@ func meterReport(tx core.App, node string, app *core.Record, r dropapi.AppReport
 	}
 	identity := dbx.Params{"a": app.Id, "n": node, "d": r.DeploymentID}
 	var exec creditExecution
-	err := tx.DB().NewQuery("SELECT started,units,legacy FROM drop_credit_executions WHERE app={:a} AND deployment={:d}").Bind(dbx.Params{"a": app.Id, "d": r.DeploymentID}).One(&exec)
+	err := tx.DB().NewQuery("SELECT started,units,microcredits_per_unit_hour,legacy FROM drop_credit_executions WHERE app={:a} AND deployment={:d}").Bind(dbx.Params{"a": app.Id, "d": r.DeploymentID}).One(&exec)
 	if errors.Is(err, sql.ErrNoRows) {
 		return false, nil
 	}
@@ -184,7 +185,7 @@ func meterReport(tx core.App, node string, app *core.Record, r dropapi.AppReport
 		if err != nil {
 			return false, err
 		}
-		pendingMicros := (seconds*exec.Units*microcredits + 3599) / 3600
+		pendingMicros := (seconds*exec.Units*exec.MicrocreditsPerUnitHr + 3599) / 3600
 		if state.Blocked || pendingMicros >= state.Available {
 			flush = true
 		}
@@ -206,7 +207,7 @@ func meterReport(tx core.App, node string, app *core.Record, r dropapi.AppReport
 		return true, nil
 	}
 	if seconds > 0 {
-		blocked, err := settleCompute(tx, app, node, r.DeploymentID, at, seconds, exec.Units)
+		blocked, err := settleCompute(tx, app, node, r.DeploymentID, at, seconds, exec.Units, exec.MicrocreditsPerUnitHr)
 		if err != nil {
 			return false, err
 		}
@@ -220,13 +221,13 @@ func meterReport(tx core.App, node string, app *core.Record, r dropapi.AppReport
 	return true, err
 }
 
-func settleCompute(tx core.App, app *core.Record, node, deployment string, at, seconds, units int64) (bool, error) {
+func settleCompute(tx core.App, app *core.Record, node, deployment string, at, seconds, units, microcreditsPerUnitHour int64) (bool, error) {
 	owner := app.GetString("owner")
 	var rem int64
 	if err := tx.DB().NewQuery("SELECT COALESCE((SELECT remainder FROM drop_credit_compute_carry WHERE app={:a}),0)").Bind(dbx.Params{"a": app.Id}).Row(&rem); err != nil {
 		return false, err
 	}
-	rate := units * microcredits
+	rate := units * microcreditsPerUnitHour
 	numerator := seconds*rate + rem
 	amount := numerator / 3600
 	if _, err := tx.DB().NewQuery("INSERT INTO drop_credit_compute_carry(app,remainder) VALUES({:a},{:r}) ON CONFLICT(app) DO UPDATE SET remainder=excluded.remainder").Bind(dbx.Params{"a": app.Id, "r": numerator % 3600}).Execute(); err != nil {

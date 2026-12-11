@@ -25,7 +25,7 @@ import Apps from "./Apps";
 import AccountMenu from "./AccountMenu";
 import Brand from "./Brand";
 import Credits from "./Credits";
-import { computeRunway, formatCredits, formatEuro } from "./creditRunway";
+import { computeRunway, formatCredits } from "./creditRunway";
 import Backups from "./Backups";
 import Schedules from "./Schedules";
 import Connect from "./Connect";
@@ -490,15 +490,7 @@ function Workspace({
             (() => {
               const c = me.credits;
               const runway = computeRunway(c);
-              const balEuro = formatEuro(c.balance, c.euro_micros_per_credit);
-              const availEuro = formatEuro(
-                runway.availableMicrocredits,
-                c.euro_micros_per_credit,
-              );
-              const floorEuro = formatEuro(
-                c.overdraft_limit * 1_000_000,
-                c.euro_micros_per_credit,
-              );
+              const floorLabel = `${c.overdraft_limit.toLocaleString()} credits`;
               if (c.blocked) {
                 return (
                   <div
@@ -506,13 +498,13 @@ function Workspace({
                     role="alert"
                   >
                     <div className="credit-banner-body">
-                      <strong>Apps paused · −{floorEuro} limit reached</strong>
+                      <strong>Apps paused · −{floorLabel} limit reached</strong>
                       <span>
-                        {" "}
-                        Balance is {formatCredits(c.balance)} credits ({balEuro}
-                        ). Running apps are paused while S3 storage continues to
-                        accrue daily. Add credits to bring your balance above{" "}
-                        {formatEuro(0, c.euro_micros_per_credit)} to resume.
+                        {" · "}
+                        Balance is {formatCredits(c.balance)} credits. Running
+                        apps are paused while S3 storage continues to accrue
+                        daily. Add credits to bring your balance above 0 credits
+                        to resume.
                       </span>
                     </div>
                     <a className="credit-banner-action" href={viewHashes.credits}>
@@ -529,13 +521,12 @@ function Workspace({
                   >
                     <div className="credit-banner-body">
                       <strong>
-                        Negative balance: {formatCredits(c.balance)} credits (
-                        {balEuro})
+                        Negative balance: {formatCredits(c.balance)} credits
                       </strong>
                       <span>
-                        {" "}
-                        {formatCredits(runway.availableMicrocredits)} credits (
-                        {availEuro}) left before apps pause at −{floorEuro}
+                        {" · "}
+                        {formatCredits(runway.availableMicrocredits)} credits
+                        left before apps pause at −{floorLabel}
                         {runway.label ? (
                           <>
                             {" "}
@@ -555,15 +546,11 @@ function Workspace({
                 return (
                   <div className="panel credit-banner" role="status">
                     <div className="credit-banner-body">
-                      <strong>
-                        Balance: 0 credits (
-                        {formatEuro(0, c.euro_micros_per_credit)})
-                      </strong>
+                      <strong>Balance: 0 credits</strong>
                       <span>
-                        {" "}
-                        You can try Drop with up to{" "}
-                        {c.overdraft_limit.toLocaleString()} credits (
-                        {floorEuro}) of negative balance before buying credits
+                        {" · "}
+                        You can try Drop with up to {floorLabel} of negative
+                        balance before buying credits
                         {runway.label ? (
                           <>
                             {" "}
@@ -585,10 +572,10 @@ function Workspace({
                     <div className="credit-banner-body">
                       <strong>{runway.label}</strong>
                       <span>
-                        {" "}
-                        Balance: {formatCredits(c.balance)} credits ({balEuro})
+                        {" · "}
+                        Balance: {formatCredits(c.balance)} credits
                         {c.overdraft_limit > 0
-                          ? ` + ${floorEuro} negative balance allowance`
+                          ? ` + ${floorLabel} negative balance allowance`
                           : ""}
                         .
                       </span>

@@ -178,7 +178,7 @@ func TestInventoryGolden(t *testing.T) {
 	}
 }
 
-func TestLimitsAndEstimate(t *testing.T) {
+func TestLimits(t *testing.T) {
 	l := Effective(Override{BytesOut: 5 * GB})
 	if l.RequestsA != 100_000 || l.Hard(MetricRequestsA) != 1_000_000 || l.BytesOut != 5*GB || l.StoredBytes != GB {
 		t.Fatalf("limits %+v", l)
@@ -188,10 +188,6 @@ func TestLimitsAndEstimate(t *testing.T) {
 		if got := Level(p.Value(metric), l, metric); got != want {
 			t.Errorf("%s: %s, want %s", metric, got, want)
 		}
-	}
-	e := EstimateCost(p)
-	if e.ClassA != 0.3 || e.ClassB != 0.8 || e.Egress != 0.09 || e.Storage != 0.253 || e.Total != 1.443 {
-		t.Fatalf("estimate %+v", e)
 	}
 }
 

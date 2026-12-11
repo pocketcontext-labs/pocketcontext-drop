@@ -761,4 +761,173 @@ func init() {
 			`CREATE INDEX drop_custom_domains_state_idx ON drop_custom_domains(state, updated)`,
 		)
 	}, noRollback("Restore the pre-upgrade backup to roll back custom domain pause state."), "1820003140_custom_domain_paused.js")
+
+	// Migration 82: Move all metered resource pricing (compute, S3, backup
+	// storage, and prepaid daily custom domains) to native microcredit tariffs
+	// completely independent of fiat currencies or USD/EUR exchange rates.
+	// Remove legacy fiat/FX metering columns and the obsolete monthly carry table.
+	core.AppMigrations.Register(func(app core.App) error {
+		return execAll(app,
+			// Drop triggers that reference drop_credit_settings before rebuilding it.
+			`DROP TRIGGER IF EXISTS drop_credit_apply`,
+			`DROP TRIGGER IF EXISTS drop_credit_create`,
+			`DROP TRIGGER IF EXISTS drop_backup_begin_billing`,
+
+			// 1. Rebuild drop_credit_settings with native microcredit tariffs.
+			`CREATE TABLE drop_credit_settings_new (
+				id INTEGER PRIMARY KEY CHECK(id=1),
+				euro_micros_per_credit INTEGER NOT NULL CHECK(euro_micros_per_credit BETWEEN 1 AND 1000000),
+				pack INTEGER NOT NULL CHECK(pack BETWEEN 1 AND cap),
+				cap INTEGER NOT NULL CHECK(cap BETWEEN 1 AND 1000000),
+				starting INTEGER NOT NULL CHECK(starting BETWEEN 0 AND cap),
+				overdraft_limit INTEGER NOT NULL DEFAULT 50 CHECK(overdraft_limit BETWEEN 0 AND 1000000),
+				default_unfunded_app_limit INTEGER NOT NULL DEFAULT 2 CHECK(default_unfunded_app_limit BETWEEN 0 AND 10000),
+				default_funded_app_limit INTEGER NOT NULL DEFAULT 10 CHECK(default_funded_app_limit BETWEEN 1 AND 10000),
+				compute_microcredits_per_unit_hour INTEGER NOT NULL DEFAULT 1000000 CHECK(compute_microcredits_per_unit_hour BETWEEN 0 AND 1000000000),
+				s3_class_a_microcredits_per_1k INTEGER NOT NULL DEFAULT 625000 CHECK(s3_class_a_microcredits_per_1k BETWEEN 0 AND 1000000000),
+				s3_class_b_microcredits_per_1k INTEGER NOT NULL DEFAULT 50000 CHECK(s3_class_b_microcredits_per_1k BETWEEN 0 AND 1000000000),
+				s3_egress_microcredits_per_gib INTEGER NOT NULL DEFAULT 11250000 CHECK(s3_egress_microcredits_per_gib BETWEEN 0 AND 10000000000),
+				s3_storage_microcredits_per_gib_month INTEGER NOT NULL DEFAULT 2875000 CHECK(s3_storage_microcredits_per_gib_month BETWEEN 0 AND 10000000000),
+				backup_microcredits_per_gib_month INTEGER NOT NULL DEFAULT 2875000 CHECK(backup_microcredits_per_gib_month BETWEEN 0 AND 10000000000),
+				custom_domain_daily_microcredits INTEGER NOT NULL DEFAULT 4000000 CHECK(custom_domain_daily_microcredits BETWEEN 0 AND 10000000000)
+			)`,
+			`INSERT INTO drop_credit_settings_new (
+				id, euro_micros_per_credit, pack, cap, starting, overdraft_limit,
+				default_unfunded_app_limit, default_funded_app_limit,
+				compute_microcredits_per_unit_hour,
+				s3_class_a_microcredits_per_1k,
+				s3_class_b_microcredits_per_1k,
+				s3_egress_microcredits_per_gib,
+				s3_storage_microcredits_per_gib_month,
+				backup_microcredits_per_gib_month,
+				custom_domain_daily_microcredits
+			)
+			SELECT
+				id, euro_micros_per_credit, pack, cap, starting, overdraft_limit,
+				default_unfunded_app_limit, default_funded_app_limit,
+				1000000,
+				CAST(ROUND(5000.0 * markup_ppm * eur_per_usd_ppm / (euro_micros_per_credit * 1000000.0)) AS INTEGER),
+				CAST(ROUND(400.0 * markup_ppm * eur_per_usd_ppm / (euro_micros_per_credit * 1000000.0)) AS INTEGER),
+				CAST(ROUND(90000.0 * markup_ppm * eur_per_usd_ppm / (euro_micros_per_credit * 1000000.0)) AS INTEGER),
+				CAST(ROUND(23000.0 * markup_ppm * eur_per_usd_ppm / (euro_micros_per_credit * 1000000.0)) AS INTEGER),
+				CAST(ROUND(23000.0 * markup_ppm * eur_per_usd_ppm / (euro_micros_per_credit * 1000000.0)) AS INTEGER),
+				CASE
+					WHEN custom_domain_monthly_euro_cents = 0 THEN 0
+					WHEN custom_domain_monthly_euro_cents = 100 THEN 4000000
+					ELSE CAST(ROUND(custom_domain_monthly_euro_cents * 10000.0 * 1000000.0 / (euro_micros_per_credit * 30.0)) AS INTEGER)
+				END
+			FROM drop_credit_settings`,
+			`DROP TABLE drop_credit_settings`,
+			`ALTER TABLE drop_credit_settings_new RENAME TO drop_credit_settings`,
+			`CREATE TRIGGER drop_credit_apply AFTER INSERT ON drop_credit_ledger BEGIN
+				UPDATE drop_credit_accounts
+				SET balance = balance + NEW.delta,
+					paid = MAX(paid, NEW.delta > 0),
+					blocked = CASE
+						WHEN balance + NEW.delta <= -(SELECT overdraft_limit * 1000000 FROM drop_credit_settings WHERE id = 1) THEN 1
+						WHEN balance + NEW.delta > 0 THEN 0
+						ELSE blocked
+					END
+				WHERE owner = NEW.owner;
+				SELECT CASE WHEN changes()<>1 THEN RAISE(ABORT,'missing credit account') END;
+			END`,
+			`CREATE TRIGGER drop_credit_create AFTER INSERT ON users
+				WHEN NEW.role IN ('user','developer') OR NEW.email='account@drop.invalid' BEGIN
+					INSERT INTO drop_credit_accounts(owner, unfunded_app_limit, funded_app_limit)
+						SELECT NEW.id, default_unfunded_app_limit, default_funded_app_limit
+						FROM drop_credit_settings WHERE id=1;
+					INSERT INTO drop_credit_ledger(owner,kind,delta,source)
+						SELECT NEW.id,'adjustment',starting*1000000,'initial:'||NEW.id FROM drop_credit_settings WHERE starting>0;
+				END`,
+
+			// 2. Rebuild drop_custom_domains with native daily_microcredits and drop carry table.
+			`CREATE TABLE drop_custom_domains_new (
+				id TEXT PRIMARY KEY,
+				app TEXT NOT NULL UNIQUE REFERENCES apps(id) ON DELETE CASCADE,
+				owner TEXT NOT NULL,
+				hostname TEXT NOT NULL UNIQUE,
+				state TEXT NOT NULL CHECK(state IN ('pending','active','paused','failed','deleting')),
+				dcv_method TEXT NOT NULL CHECK(dcv_method IN ('txt','http')),
+				dcv_target TEXT NOT NULL DEFAULT '',
+				cname_target TEXT NOT NULL DEFAULT '',
+				cloudflare_id TEXT NOT NULL DEFAULT '',
+				cf_status TEXT NOT NULL DEFAULT '',
+				ssl_status TEXT NOT NULL DEFAULT '',
+				edge_errors TEXT NOT NULL DEFAULT '[]',
+				created INTEGER NOT NULL DEFAULT(unixepoch()),
+				activated_at INTEGER NOT NULL DEFAULT 0,
+				billed_through INTEGER NOT NULL DEFAULT 0,
+				grace_until INTEGER NOT NULL DEFAULT 0,
+				daily_microcredits INTEGER NOT NULL DEFAULT 4000000 CHECK(daily_microcredits BETWEEN 0 AND 10000000000),
+				updated INTEGER NOT NULL DEFAULT(unixepoch())
+			)`,
+			`INSERT INTO drop_custom_domains_new (
+				id, app, owner, hostname, state, dcv_method, dcv_target, cname_target,
+				cloudflare_id, cf_status, ssl_status, edge_errors, created, activated_at,
+				billed_through, grace_until, daily_microcredits, updated
+			)
+			SELECT
+				id, app, owner, hostname, state, dcv_method, dcv_target, cname_target,
+				cloudflare_id, cf_status, ssl_status, edge_errors, created, activated_at,
+				billed_through, grace_until,
+				CASE
+					WHEN price_euro_cents = 0 THEN 0
+					WHEN price_euro_cents = 100 THEN 4000000
+					ELSE CAST(ROUND(price_euro_cents * 10000.0 * 1000000.0 / ((SELECT euro_micros_per_credit FROM drop_credit_settings WHERE id=1) * 30.0)) AS INTEGER)
+				END,
+				updated
+			FROM drop_custom_domains`,
+			`DROP TABLE drop_custom_domains`,
+			`ALTER TABLE drop_custom_domains_new RENAME TO drop_custom_domains`,
+			`CREATE INDEX drop_custom_domains_owner_idx ON drop_custom_domains(owner)`,
+			`CREATE INDEX drop_custom_domains_state_idx ON drop_custom_domains(state, updated)`,
+			`DROP TABLE IF EXISTS drop_custom_domain_carry`,
+
+			// 3. Rebuild drop_backup_meter with native microcredits_per_gib_month.
+			`DROP TRIGGER IF EXISTS drop_backup_begin_billing`,
+			`CREATE TABLE drop_backup_meter_new (
+				backup TEXT PRIMARY KEY REFERENCES drop_backups(id) ON DELETE CASCADE,
+				ready_at INTEGER NOT NULL,
+				through INTEGER NOT NULL,
+				microcredits_per_gib_month INTEGER NOT NULL DEFAULT 2875000 CHECK(microcredits_per_gib_month BETWEEN 0 AND 10000000000)
+			)`,
+			`INSERT INTO drop_backup_meter_new (backup, ready_at, through, microcredits_per_gib_month)
+			SELECT
+				backup, ready_at, through,
+				CASE
+					WHEN price > 0 THEN CAST(ROUND(23000.0 * markup * exchange / (price * 1000000.0)) AS INTEGER)
+					ELSE (SELECT backup_microcredits_per_gib_month FROM drop_credit_settings WHERE id=1)
+				END
+			FROM drop_backup_meter`,
+			`DROP TABLE drop_backup_meter`,
+			`ALTER TABLE drop_backup_meter_new RENAME TO drop_backup_meter`,
+			`CREATE INDEX drop_backup_meter_due ON drop_backup_meter(through)`,
+			`CREATE TRIGGER drop_backup_begin_billing AFTER UPDATE OF state ON drop_backups
+			WHEN NEW.state='ready' AND OLD.state IN ('pending','uploading') BEGIN
+				INSERT OR IGNORE INTO drop_backup_meter(backup, ready_at, through, microcredits_per_gib_month)
+				SELECT NEW.id, unixepoch(), unixepoch(), backup_microcredits_per_gib_month
+				FROM drop_credit_settings WHERE id=1;
+			END`,
+
+			// 4. Freeze compute microcredits_per_unit_hour per deployment execution.
+			`ALTER TABLE drop_credit_executions
+				ADD COLUMN microcredits_per_unit_hour INTEGER NOT NULL DEFAULT 1000000 CHECK(microcredits_per_unit_hour BETWEEN 0 AND 1000000000)`,
+			`DROP TRIGGER IF EXISTS drop_credit_execution_create`,
+			`DROP TRIGGER IF EXISTS drop_credit_execution_update`,
+			`CREATE TRIGGER drop_credit_execution_create AFTER INSERT ON apps WHEN NEW.current_release<>'' BEGIN
+				INSERT OR IGNORE INTO drop_credit_executions(app, deployment, units, microcredits_per_unit_hour)
+				SELECT NEW.id, NEW.nib_app_id||'-dep-'||CAST(NEW.deployment_seq AS INTEGER),
+					CASE WHEN NEW.beta_digest<>'' OR NEW.private_tiered=1 THEN max(1, CAST(NEW.memory_mib/256 AS INTEGER)) ELSE NEW.vcpu END,
+					compute_microcredits_per_unit_hour
+				FROM drop_credit_settings WHERE id=1;
+			END`,
+			`CREATE TRIGGER drop_credit_execution_update AFTER UPDATE OF deployment_seq,current_release ON apps WHEN NEW.current_release<>'' BEGIN
+				INSERT OR IGNORE INTO drop_credit_executions(app, deployment, units, microcredits_per_unit_hour)
+				SELECT NEW.id, NEW.nib_app_id||'-dep-'||CAST(NEW.deployment_seq AS INTEGER),
+					CASE WHEN NEW.beta_digest<>'' OR NEW.private_tiered=1 THEN max(1, CAST(NEW.memory_mib/256 AS INTEGER)) ELSE NEW.vcpu END,
+					compute_microcredits_per_unit_hour
+				FROM drop_credit_settings WHERE id=1;
+			END`,
+		)
+	}, noRollback("Restore the pre-upgrade backup to roll back credit-native pricing."), "1820003150_credit_native_pricing.js")
 }

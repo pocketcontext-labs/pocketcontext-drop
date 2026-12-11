@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState, type FormEvent } from "react";
 import { formatDate } from "./Apps";
-import { formatCredits, formatEuro } from "./creditRunway";
+import { formatApproxCredits, formatCredits } from "./creditRunway";
 import {
   dropApi,
   type App,
@@ -25,8 +25,6 @@ function formatValue(limit: Pick<UsageLimit, "metric">, n: number): string {
     ? formatBytes(n)
     : n.toLocaleString("en-US");
 }
-
-const usd = (n: number) => `$${n.toFixed(4)}`;
 
 const levelLabels: Record<UsageLimit["level"], string> = {
   ok: "Within limits",
@@ -233,20 +231,14 @@ export default function UsagePanel({ app }: { app: App }) {
         <dd>
           {usage.credit_estimate ? (
             <>
-              <strong>
-                {formatCredits(usage.credit_estimate.total)} credits (
-                {formatEuro(usage.credit_estimate.total, usage.credit_estimate.euro_micros_per_credit)})
-              </strong>{" "}
+              <strong>{formatCredits(usage.credit_estimate.total)} credits</strong>{" "}
               (Class A {formatCredits(usage.credit_estimate.class_a)}, Class B{" "}
               {formatCredits(usage.credit_estimate.class_b)}, egress{" "}
               {formatCredits(usage.credit_estimate.egress)}, storage{" "}
               {formatCredits(usage.credit_estimate.storage)})
             </>
           ) : (
-            <>
-              <strong>{usd(usage.estimate.total_usd)}</strong> (Class A {usd(usage.estimate.class_a_usd)}, Class B{" "}
-              {usd(usage.estimate.class_b_usd)}, egress {usd(usage.estimate.egress_usd)}, storage {usd(usage.estimate.storage_usd)})
-            </>
+            <span className="quiet">0 credits</span>
           )}
         </dd>
         {usage.live_today && (
@@ -254,10 +246,7 @@ export default function UsagePanel({ app }: { app: App }) {
             <dt>Today (live estimate)</dt>
             <dd>
               <strong>
-                ~{formatCredits(usage.live_today.estimated_microcredits)} credits
-                {usage.credit_estimate
-                  ? ` (${formatEuro(usage.live_today.estimated_microcredits, usage.credit_estimate.euro_micros_per_credit)})`
-                  : ""}
+                {formatApproxCredits(usage.live_today.estimated_microcredits)} credits
               </strong>{" "}
               · {usage.live_today.class_a.toLocaleString("en-US")} Class A,{" "}
               {usage.live_today.class_b.toLocaleString("en-US")} Class B,{" "}

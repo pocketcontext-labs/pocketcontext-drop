@@ -47,7 +47,7 @@ export default function CopyButton({
         title={copied ? "Copied" : label}
         onClick={() => void copy()}
       >
-        {showAddress && <code className="truncate">{text}</code>}
+        {showAddress && <code>{text}</code>}
         {icon || showAddress ? (
           copied ? (
             <Check size={15} aria-hidden="true" className="shrink-0 text-[var(--pc-accent)]" />

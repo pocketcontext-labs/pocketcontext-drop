@@ -147,7 +147,7 @@ func TestPolarCheckoutAuthAndValidation(t *testing.T) {
 	// Balance cap enforcement.
 	h.MustOp(adminTok, "billing.configure", map[string]any{
 		"pack": 500, "cap": 1000, "starting": 0, "overdraft_limit": 500,
-		"euro_micros_per_credit": 10000, "markup_ppm": 1250000, "eur_per_usd_ppm": 1000000,
+		"euro_micros_per_credit": 10000,
 	})
 	wantError(t, h.Op(aliceTok, "billing.checkout", map[string]any{"pack": "15eur"}), http.StatusConflict, "credit_cap")
 
@@ -178,7 +178,7 @@ func TestPolarWebhookOrderPaidIdempotentAndResumesHeldApps(t *testing.T) {
 	// Set a small overdraft limit and push the account into blocked state with a held app.
 	h.MustOp(adminTok, "billing.configure", map[string]any{
 		"pack": 500, "cap": 10000, "starting": 0, "overdraft_limit": 100,
-		"euro_micros_per_credit": 10000, "markup_ppm": 1250000, "eur_per_usd_ppm": 1000000,
+		"euro_micros_per_credit": 10000,
 	})
 	appID := deployedApp(t, h, userTok, "held-by-od", 1)
 	h.MustOp(adminTok, "placement.set", map[string]any{"app": appID, "node": node})
@@ -277,7 +277,7 @@ func TestPolarWebhookOrderRefundedDeductsFlagsDisputedAndEnforcesOverdraft(t *te
 
 	h.MustOp(adminTok, "billing.configure", map[string]any{
 		"pack": 500, "cap": 10000, "starting": 0, "overdraft_limit": 100,
-		"euro_micros_per_credit": 10000, "markup_ppm": 1250000, "eur_per_usd_ppm": 1000000,
+		"euro_micros_per_credit": 10000,
 	})
 	appID := deployedApp(t, h, userTok, "refund-app", 1)
 	h.MustOp(adminTok, "placement.set", map[string]any{"app": appID, "node": node})
@@ -506,7 +506,7 @@ func TestCreditExpiryPreservesAdjustmentsOverdraftPayoffAndRefunds(t *testing.T)
 	// Allow a €5 overdraft for this -€1.00 payoff scenario.
 	if res := h.Op(adminTok, "billing.configure", map[string]any{
 		"pack": 500, "cap": 10000, "starting": 0, "overdraft_limit": 500,
-		"euro_micros_per_credit": 10000, "markup_ppm": 1250000, "eur_per_usd_ppm": 1000000,
+		"euro_micros_per_credit": 10000,
 	}); res.Status != 200 {
 		t.Fatalf("configure overdraft: %+v", res)
 	}

@@ -36,6 +36,12 @@ export function formatSignedCredits(micro: number): string {
   return formatCredits(micro);
 }
 
+// Approximate positive credit rate/estimate ("~1.5", or "< 0.01" without redundant "~").
+export function formatApproxCredits(micro: number): string {
+  const formatted = formatCredits(micro);
+  return formatted.includes("<") ? formatted : `~${formatted}`;
+}
+
 // Exact microcredit representation for tooltips/details.
 export function formatCreditsExact(micro: number): string {
   return (micro / 1_000_000).toLocaleString(undefined, { maximumFractionDigits: 6 });

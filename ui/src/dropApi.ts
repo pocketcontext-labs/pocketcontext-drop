@@ -522,8 +522,7 @@ export interface CustomDomainDetail {
   activated_at?: number;
   billed_through?: number;
   grace_until?: number;
-  price_euro_cents: number;
-  provider_cost_euro_cents: number;
+  daily_microcredits: number;
 }
 export interface CustomDomainView {
   domain: CustomDomainDetail | null;
@@ -532,9 +531,7 @@ export interface CustomDomainView {
   provider_available: boolean;
   provider_mode: "cloudflare" | "dev_fake" | "unavailable";
   cname_target?: string;
-  monthly_price_euro_cents: number;
-  provider_cost_euro_cents: number;
-  monthly_microcredits: number;
+  daily_microcredits: number;
   grace_days: number;
 }
 export interface AppCreditSummary {
@@ -728,20 +725,12 @@ export interface Usage {
   } | null;
   limits: UsageLimit[];
   limits_override: Record<string, number>;
-  estimate: {
-    class_a_usd: number;
-    class_b_usd: number;
-    egress_usd: number;
-    storage_usd: number;
-    total_usd: number;
-  };
   credit_estimate?: {
     class_a: number;
     class_b: number;
     egress: number;
     storage: number;
     total: number;
-    euro_micros_per_credit: number;
   };
   live_today?: {
     day: string;

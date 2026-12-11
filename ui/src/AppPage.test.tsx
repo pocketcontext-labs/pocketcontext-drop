@@ -239,8 +239,8 @@ const usage = {
     { metric: "stored_bytes" as const, label: "Stored bytes", value: 2 ** 20, soft: 2 ** 30, hard: 10 * 2 ** 30, level: "ok" as const },
   ],
   limits_override: {},
-  estimate: { class_a_usd: 0.006, class_b_usd: 0.012, egress_usd: 0.27, storage_usd: 0, total_usd: 0.288 },
-  estimate_note: "Estimated S3 cost. An estimate, not a bill.",
+  credit_estimate: { class_a: 750_000, class_b: 1_500_000, egress: 33_750_000, storage: 0, total: 36_000_000 },
+  estimate_note: "Estimated S3 cost in credits. An estimate, not a bill.",
   exceeded: [{ metric: "bytes_out", level: "soft", stopped: false, message: "Bytes sent reached 3.00 GB in 2026-11, past the soft limit of 2.00 GB.", created: "2026-11-25 14:30:00.000Z" }],
 };
 
@@ -253,7 +253,7 @@ it("shows an app's usage against its limits, with an estimate, and no limit form
   expect(get).toHaveBeenCalledWith(id);
   expect(screen.getByText("Past the soft limit")).toBeInTheDocument();
   expect(screen.getByText(/past the soft limit of 2.00 GB/)).toBeInTheDocument();
-  expect(screen.getByText("$0.2880")).toBeInTheDocument();
+  expect(screen.getByText("36 credits")).toBeInTheDocument();
   expect(screen.getByText("An estimate, not a bill.", { exact: false })).toBeInTheDocument();
   expect(screen.getByRole("table")).toBeInTheDocument();
   expect(screen.queryByRole("button", { name: "Save limits" })).not.toBeInTheDocument();

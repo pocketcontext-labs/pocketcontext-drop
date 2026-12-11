@@ -363,11 +363,11 @@
     width: 2rem;
     height: 2rem;
   }
-  button.pc-btn[data-slot="button"][aria-label]:not(.pc-btn--icon) {
+  button.pc-btn[data-slot="button"][aria-label]:not(.pc-btn--icon):not(.connect-address) {
     width: auto;
     padding: 0.575rem 0.9rem;
   }
-  button.pc-btn.pc-btn--sm[data-slot="button"][aria-label]:not(.pc-btn--icon) {
+  button.pc-btn.pc-btn--sm[data-slot="button"][aria-label]:not(.pc-btn--icon):not(.connect-address) {
     padding: 0.4rem 0.65rem;
   }
 
@@ -730,10 +730,13 @@
   }
   @media (max-width: 640px) {
     :root {
-      --page-gutter: 16px;
+      --page-gutter: 12px;
     }
     .content {
-      padding: 1rem var(--page-gutter) 2rem;
+      padding: 0.875rem var(--page-gutter) 2rem;
+    }
+    .panel {
+      padding: 1rem;
     }
   }
 
@@ -1341,6 +1344,15 @@
     margin: 0;
     min-width: 0;
     overflow-wrap: anywhere;
+  }
+  @media (max-width: 520px) {
+    .facts {
+      grid-template-columns: minmax(0, 1fr);
+      gap: 0.15rem 0;
+    }
+    .facts dt:not(:first-child) {
+      margin-top: 0.55rem;
+    }
   }
 
   .workspace-detail {
@@ -2506,7 +2518,7 @@
    * ========================================================================= */
   .credit-admin-grid {
     display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 300px), 1fr));
     gap: 0.875rem;
     margin: 1rem 0;
     align-items: stretch;
@@ -2570,11 +2582,12 @@
 
   .credit-summary-grid {
     display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 280px), 1fr));
     gap: 0.875rem;
     margin: 1rem 0;
   }
   .credit-stat {
+    container-type: inline-size;
     display: grid;
     gap: 6px;
     align-content: start;
@@ -2582,6 +2595,9 @@
     border: 1px solid var(--pc-border);
     border-radius: 12px;
     background: var(--pc-surface-subtle);
+  }
+  .credit-stat .help-answer:not([hidden]) {
+    background: var(--pc-surface);
   }
   .credit-stat-label {
     font-size: 0.8125rem;
@@ -2597,17 +2613,28 @@
     font-size: 0.9rem;
     font-weight: 500;
     color: var(--pc-text-muted);
+    white-space: nowrap;
   }
   .credit-breakdown {
     display: grid;
-    grid-template-columns: auto 1fr;
-    gap: 4px 12px;
+    grid-template-columns: minmax(0, 1fr);
     margin: 6px 0 4px;
-    padding: 0.65rem 0.75rem;
+    padding: 0.15rem 0.75rem;
     border-radius: 8px;
     background: var(--pc-surface);
     border: 1px solid var(--pc-border);
     font-size: 0.8125rem;
+  }
+  .credit-breakdown-row {
+    display: flex;
+    justify-content: space-between;
+    align-items: baseline;
+    flex-wrap: wrap;
+    gap: 2px 12px;
+    padding: 0.45rem 0;
+  }
+  .credit-breakdown-row + .credit-breakdown-row {
+    border-top: 1px solid var(--pc-border);
   }
   .credit-breakdown dt {
     color: var(--pc-text-muted);
@@ -2617,6 +2644,22 @@
     text-align: end;
     font-variant-numeric: tabular-nums;
     color: var(--pc-text);
+  }
+  .credit-nowrap {
+    white-space: nowrap;
+  }
+  .credit-breakdown-hint {
+    color: var(--pc-text-muted);
+  }
+  @container (max-width: 390px) {
+    .credit-breakdown-row {
+      flex-direction: column;
+      align-items: flex-start;
+      gap: 2px;
+    }
+    .credit-breakdown dd {
+      text-align: start;
+    }
   }
   .credit-rules {
     margin: 0.875rem 0 1.15rem;
@@ -2719,6 +2762,7 @@
     display: block;
     font-weight: 500;
   }
+  .credit-stat > strong.credit-neg,
   .credit-neg {
     color: var(--pc-danger);
   }
@@ -2775,16 +2819,16 @@
   }
   .credit-banner {
     margin-bottom: 0.25rem;
-    padding: 0.75rem 1rem;
+    padding: 0.7rem 0.95rem;
     font-size: 0.875rem;
     display: flex;
     align-items: center;
     justify-content: space-between;
-    gap: 0.75rem 1.15rem;
+    gap: 0.45rem 1rem;
     flex-wrap: wrap;
   }
   .credit-banner-body {
-    flex: 1 1 300px;
+    flex: 1 1 240px;
     line-height: 1.45;
     color: var(--pc-text);
   }
@@ -2894,6 +2938,20 @@
     .credits-page {
       min-width: 0;
     }
+    .credit-stat {
+      padding: 0.875rem 0.95rem;
+    }
+    .credit-breakdown-row {
+      flex-direction: column;
+      align-items: flex-start;
+      gap: 2px;
+    }
+    .credit-breakdown dd {
+      text-align: start;
+    }
+    .credit-buy-bar > button {
+      flex: 1 1 auto;
+    }
     .credits-page .row {
       flex-wrap: wrap;
     }
@@ -2902,6 +2960,7 @@
       min-width: 0;
     }
     .credit-usage thead,
+    .credit-orders-table thead,
     .credit-history-table thead {
       position: absolute;
       width: 1px;
@@ -2910,16 +2969,19 @@
       clip-path: inset(50%);
     }
     .credit-usage :is(table, tbody),
+    .credit-orders-table :is(table, tbody),
     .credit-history-table :is(table, tbody) {
       display: block;
     }
-    .credit-usage tr {
+    .credit-usage tr,
+    .credit-orders-table tr {
       display: grid;
       gap: 6px;
       padding-block: 10px;
       border-top: 1px solid var(--pc-border);
     }
-    .credit-usage td {
+    .credit-usage td,
+    .credit-orders-table td {
       padding: 0;
       border: 0;
       overflow-wrap: anywhere;
@@ -2927,13 +2989,18 @@
     .credit-usage td:first-child {
       font-weight: 600;
     }
-    .credit-usage td[data-label] {
+    .credit-usage td[data-label],
+    .credit-orders-table td[data-label] {
       display: flex;
       justify-content: space-between;
       align-items: baseline;
       gap: 12px;
     }
-    .credit-usage td[data-label]::before {
+    .credit-orders-table td[data-label] {
+      align-items: center;
+    }
+    .credit-usage td[data-label]::before,
+    .credit-orders-table td[data-label]::before {
       content: attr(data-label);
       color: var(--pc-text-muted);
       text-align: start;
@@ -3139,6 +3206,15 @@
     margin: 0;
     overflow-wrap: anywhere;
   }
+  @media (max-width: 520px) {
+    .delete-identifiers {
+      grid-template-columns: minmax(0, 1fr);
+      gap: 0.15rem 0;
+    }
+    .delete-identifiers dt:not(:first-child) {
+      margin-top: 0.5rem;
+    }
+  }
   .delete-app-dialog ul {
     list-style-type: disc;
     margin: 0;
@@ -3271,45 +3347,59 @@
     border: 1px solid var(--pc-border);
     border-radius: 12px;
     background: var(--pc-surface);
+    min-width: 0;
   }
   .connect-setup ol {
     list-style-type: decimal;
-    padding-inline-start: 1.4em;
+    padding-inline-start: 1.3em;
     margin: 0;
+    min-width: 0;
   }
   .connect-setup ol li {
-    padding-inline-start: 4px;
+    padding-inline-start: 2px;
     margin-bottom: 1.5rem;
+    min-width: 0;
   }
   .connect-setup li > strong {
-    font-size: 1rem;
+    font-size: 0.95rem;
   }
   .connect-setup ol p {
     color: var(--pc-text-muted);
     margin: 0.5rem 0;
     font-size: 0.875rem;
   }
+  button.pc-btn.connect-address,
   .connect-address {
     display: flex;
     align-items: center;
     justify-content: space-between;
     gap: 0.65rem;
     width: 100%;
+    max-width: 100%;
+    min-width: 0;
     min-height: 44px;
     padding: 0.55rem 0.85rem !important;
     border: 1px solid var(--pc-border-strong);
     background: var(--pc-surface-subtle);
     border-radius: 10px;
     text-align: start;
+    white-space: normal;
   }
   .connect-address code {
-    flex: 1 1 8rem;
+    flex: 1 1 0;
     min-width: 0;
+    font-size: 0.8125rem;
+    line-height: 1.4;
     overflow-wrap: anywhere;
+    word-break: break-word;
   }
   .connect-setup > section {
     border-top: 1px solid var(--pc-border);
     padding-top: 0.875rem;
+  }
+  .connect-setup .apps li.row {
+    flex-wrap: wrap;
+    gap: 0.5rem 0.75rem;
   }
 
   /* =========================================================================

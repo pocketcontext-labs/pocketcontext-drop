@@ -11,17 +11,15 @@ import (
 	"ganigeorgiev.com/pocketbase/dbx"
 	"ganigeorgiev.com/pocketbase/pocketbase/core"
 	"github.com/pocketcontext-labs/pocketcontext-drop/internal/dropapi"
-	"github.com/pocketcontext-labs/pocketcontext-drop/internal/usage"
 )
 
-func backupMonthlyRate(s dropapi.CreditSettings) float64 {
-	rate, _ := dropapi.StorageCost(usage.Counts{}, usage.Stored{CurrentBytes: usage.GB}, 1, s).Float64()
-	return rate
+func backupMonthlyRate(s dropapi.CreditSettings) int64 {
+	return s.BackupMicrocreditsPerGiBMo
 }
 
 type backupQuote struct {
-	MonthlyRate float64 `json:"microcredits_per_gib_month"`
-	Spendable   int64   `json:"available_microcredits"`
+	MonthlyRate int64 `json:"microcredits_per_gib_month"`
+	Spendable   int64 `json:"available_microcredits"`
 }
 
 func backupPricing(app core.App, owner string) (backupQuote, error) {
@@ -48,25 +46,23 @@ func requireBackupFunds(app core.App, owner string) error {
 }
 
 type backupMeter struct {
-	Owner    string `db:"owner"`
-	App      string `db:"app"`
-	Bytes    int64  `db:"bytes"`
-	Through  int64  `db:"through"`
-	End      int64  `db:"end"`
-	Markup   int64  `db:"markup"`
-	Exchange int64  `db:"exchange"`
-	Price    int64  `db:"price"`
+	Owner                    string `db:"owner"`
+	App                      string `db:"app"`
+	Bytes                    int64  `db:"bytes"`
+	Through                  int64  `db:"through"`
+	End                      int64  `db:"end"`
+	MicrocreditsPerGiBMonth  int64  `db:"microcredits_per_gib_month"`
 }
 
 // Split byte-seconds across UTC month boundaries, using the same GiB-month
 // conversion as S3 inventory. Keep the sub-microcredit remainder per wallet.
-func backupByteCost(bytes, from, until int64, s dropapi.CreditSettings) *big.Rat {
+func backupByteCost(bytes, from, until, rateMicrocreditsPerGiBMonth int64) *big.Rat {
 	cost := new(big.Rat)
 	for from < until {
 		t := time.Unix(from, 0).UTC()
 		boundary := time.Date(t.Year(), t.Month()+1, 1, 0, 0, 0, 0, time.UTC)
 		end := min(until, boundary.Unix())
-		daily := dropapi.StorageCost(usage.Counts{}, usage.Stored{CurrentBytes: bytes}, boundary.AddDate(0, 0, -1).Day(), s)
+		daily := dropapi.BackupStorageCost(bytes, boundary.AddDate(0, 0, -1).Day(), rateMicrocreditsPerGiBMonth)
 		cost.Add(cost, daily.Mul(daily, big.NewRat(end-from, 86400)))
 		from = end
 	}
@@ -76,7 +72,7 @@ func backupByteCost(bytes, from, until int64, s dropapi.CreditSettings) *big.Rat
 func billBackup(tx core.App, id string, at int64) error {
 	var b backupMeter
 	p := dbx.Params{"b": id, "t": at}
-	err := tx.DB().NewQuery(`SELECT b.owner,b.app,b.bytes,m.through,min(b.created+604800,{:t}) AS end,m.markup,m.exchange,m.price
+	err := tx.DB().NewQuery(`SELECT b.owner,b.app,b.bytes,m.through,min(b.created+604800,{:t}) AS end,m.microcredits_per_gib_month
  FROM drop_backups b JOIN drop_backup_meter m ON m.backup=b.id WHERE b.id={:b} AND b.state='ready'`).Bind(p).One(&b)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil
@@ -98,8 +94,7 @@ func billBackup(tx core.App, id string, at int64) error {
 	if spendable <= 0 {
 		return nil
 	}
-	s := dropapi.CreditSettings{MarkupPPM: b.Markup, EURPerUSDPPM: b.Exchange, EuroMicrosPerCredit: b.Price}
-	cost := backupByteCost(b.Bytes, b.Through, b.End, s)
+	cost := backupByteCost(b.Bytes, b.Through, b.End, b.MicrocreditsPerGiBMonth)
 	var saved string
 	err = tx.DB().NewQuery("SELECT fraction FROM drop_backup_carry WHERE owner={:o}").Bind(dbx.Params{"o": b.Owner}).Row(&saved)
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {

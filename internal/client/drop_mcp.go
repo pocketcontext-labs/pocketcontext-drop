@@ -49,7 +49,7 @@ var dropReads = []dropRead{
 	{"usage", "usage.get", dropapi.RoleUser, "an app's S3 usage (app): last 24 hours by hour, month to date against its soft and hard limits, stored bytes and an estimated cost"},
 	{"events", "event.list", dropapi.RoleUser, "events (who changed what), newest first, of your apps or of one app (app); all:true (admins) lists every event"},
 	{"backups", "backup.list", dropapi.RoleUser, "your app backup archives, schedules and restore jobs"},
-	{"custom_domain", "custom_domain.get", dropapi.RoleUser, "an app's custom domain configuration, required DNS records, validation state and €1/month pricing (app)"},
+	{"custom_domain", "custom_domain.get", dropapi.RoleUser, "an app's custom domain configuration, required DNS records, validation state and daily credit pricing (app)"},
 	{"schedules", "schedule.list", dropapi.RoleUser, "your cron webhook schedules and recent runs (optional app)"},
 	{"credits", "billing.get", dropapi.RoleUser, "your credit balance, personal app limits (including app_limit_reached, app_limit_message, app_limit_next_step), recent ledger entries, orders and billing status"},
 	{"catalog", "catalog.list", dropapi.RoleUser, "published product releases in the app catalog"},

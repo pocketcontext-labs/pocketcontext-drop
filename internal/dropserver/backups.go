@@ -28,11 +28,8 @@ type backupPurgeTarget struct {
 }
 
 type backupInfo struct {
-	ReadyAt  int64   `db:"ready_at" json:"ready_at,omitempty"`
-	Rate     float64 `db:"-" json:"microcredits_per_gib_month,omitempty"`
-	Markup   int64   `db:"markup" json:"-"`
-	Exchange int64   `db:"exchange" json:"-"`
-	Price    int64   `db:"price" json:"-"`
+	ReadyAt int64 `db:"ready_at" json:"ready_at,omitempty"`
+	Rate    int64 `db:"microcredits_per_gib_month" json:"microcredits_per_gib_month,omitempty"`
 
 	ID      string `db:"id" json:"id"`
 	App     string `db:"app" json:"app"`
@@ -88,15 +85,9 @@ func backupList(c *Ctx, _ *dropapi.MeInput) (any, error) {
 	p := dbx.Params{"o": c.Auth.Id}
 	backups := []backupInfo{}
 	if err := c.App.DB().NewQuery(`SELECT b.id,b.app,b.name,b.state,b.created,b.sha256,b.bytes,b.product,b.origin,COALESCE(m.ready_at,0) AS ready_at,
-      COALESCE(m.markup,0) AS markup, COALESCE(m.exchange,0) AS exchange, COALESCE(m.price,0) AS price
+      COALESCE(m.microcredits_per_gib_month,0) AS microcredits_per_gib_month
       FROM drop_backups b LEFT JOIN drop_backup_meter m ON m.backup=b.id WHERE b.owner={:o} AND b.state NOT IN ('expiring','uploading') ORDER BY b.created DESC,b.id DESC LIMIT 500`).Bind(p).All(&backups); err != nil {
 		return nil, err
-	}
-	for i := range backups {
-		b := &backups[i]
-		if b.Price > 0 {
-			b.Rate = backupMonthlyRate(dropapi.CreditSettings{MarkupPPM: b.Markup, EURPerUSDPPM: b.Exchange, EuroMicrosPerCredit: b.Price})
-		}
 	}
 	policies := []backupPolicy{}
 	if err := c.App.DB().NewQuery(`SELECT p.app,p.next_at,COALESCE(s.cron_expr,'') AS cron_expr,COALESCE(s.timezone,'UTC') AS timezone

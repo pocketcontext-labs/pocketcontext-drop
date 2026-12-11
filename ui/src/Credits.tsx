@@ -3,6 +3,7 @@ import HelpTip from "./HelpTip";
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
   computeRunway,
+  formatApproxCredits,
   formatCredits,
   formatCreditsExact,
   formatDaysLeft,
@@ -39,10 +40,15 @@ interface AdminCreditSettings {
   starting: number;
   overdraft_limit: number;
   euro_micros_per_credit: number;
-  markup_ppm: number;
-  eur_per_usd_ppm: number;
   default_unfunded_app_limit?: number;
   default_funded_app_limit?: number;
+  compute_microcredits_per_unit_hour?: number;
+  s3_class_a_microcredits_per_1k?: number;
+  s3_class_b_microcredits_per_1k?: number;
+  s3_egress_microcredits_per_gib?: number;
+  s3_storage_microcredits_per_gib_month?: number;
+  backup_microcredits_per_gib_month?: number;
+  custom_domain_daily_microcredits?: number;
 }
 interface AccountsPage {
   accounts: Account[];
@@ -99,7 +105,12 @@ interface Ledger {
     unfunded_app_limit?: number;
     funded_app_limit?: number;
   };
-  settings: { pack: number; euro_micros_per_credit: number; overdraft_limit?: number };
+  settings: {
+    pack: number;
+    euro_micros_per_credit: number;
+    overdraft_limit?: number;
+    custom_domain_daily_microcredits?: number;
+  };
   billing?: { provider: string; environment: string; packs: BillingPack[] };
   orders?: BillingOrder[];
   orders_total?: number;
@@ -185,6 +196,10 @@ export default function Credits({ admin, onPurchase, legal }: { admin: boolean; 
   const [overdraftBusy, setOverdraftBusy] = useState(false);
   const [overdraftNotice, setOverdraftNotice] = useState("");
   const overdraftLoaded = useRef(false);
+  const [domainDailyInput, setDomainDailyInput] = useState("");
+  const [domainDailyBusy, setDomainDailyBusy] = useState(false);
+  const [domainDailyNotice, setDomainDailyNotice] = useState("");
+  const domainDailyLoaded = useRef(false);
   const [defaultUnfundedInput, setDefaultUnfundedInput] = useState("");
   const [defaultFundedInput, setDefaultFundedInput] = useState("");
   const [defaultsBusy, setDefaultsBusy] = useState(false);
@@ -249,6 +264,14 @@ export default function Credits({ admin, onPurchase, legal }: { admin: boolean; 
             if (result.settings && !overdraftLoaded.current) {
               overdraftLoaded.current = true;
               setOverdraftInput(String(result.settings.overdraft_limit));
+            }
+            if (
+              result.settings &&
+              !domainDailyLoaded.current &&
+              result.settings.custom_domain_daily_microcredits !== undefined
+            ) {
+              domainDailyLoaded.current = true;
+              setDomainDailyInput(String(result.settings.custom_domain_daily_microcredits / 1_000_000));
             }
             if (
               result.settings &&
@@ -464,13 +487,43 @@ export default function Credits({ admin, onPurchase, legal }: { admin: boolean; 
       });
       setOverdraftInput(String(updated.overdraft_limit));
       setOverdraftNotice(
-        `Saved: customer accounts can now use up to −${updated.overdraft_limit.toLocaleString()} credits (−${formatEuro(updated.overdraft_limit * 1_000_000, updated.euro_micros_per_credit)}).`,
+        `Saved: customer accounts can now use up to −${updated.overdraft_limit.toLocaleString()} credits.`,
       );
       refresh();
     } catch (err) {
       setError(message(err));
     } finally {
       setOverdraftBusy(false);
+    }
+  }
+
+  async function saveCustomDomainDailyPrice(e: React.FormEvent) {
+    e.preventDefault();
+    if (!adminSettings || domainDailyBusy) return;
+    const raw = domainDailyInput.trim();
+    const parsed = raw !== "" ? Number(raw) : NaN;
+    if (!Number.isFinite(parsed) || parsed < 0 || parsed > 10_000) {
+      setError("Enter a daily custom domain price between 0 and 10,000 credits.");
+      return;
+    }
+    const nextMicros = Math.round(parsed * 1_000_000);
+    setDomainDailyBusy(true);
+    setError("");
+    setDomainDailyNotice("");
+    try {
+      const updated = await op<AdminCreditSettings>("billing.configure", {
+        custom_domain_daily_microcredits: nextMicros,
+      });
+      const savedMicros = updated.custom_domain_daily_microcredits ?? nextMicros;
+      setDomainDailyInput(String(savedMicros / 1_000_000));
+      setDomainDailyNotice(
+        `Saved: new custom domains will cost ${formatCredits(savedMicros)} credits/day (prepaid daily).`,
+      );
+      refresh();
+    } catch (err) {
+      setError(message(err));
+    } finally {
+      setDomainDailyBusy(false);
     }
   }
 
@@ -643,14 +696,12 @@ export default function Credits({ admin, onPurchase, legal }: { admin: boolean; 
             const parsed = /^\d+$/.test(overdraftInput.trim()) ? Number(overdraftInput.trim()) : NaN;
             const valid = Number.isInteger(parsed) && parsed >= 0 && parsed <= 1_000_000;
             const unchanged = valid && parsed === adminSettings.overdraft_limit;
-            const currentEuro = formatEuro(adminSettings.overdraft_limit * 1_000_000, adminSettings.euro_micros_per_credit);
-            const previewEuro = valid ? formatEuro(parsed * 1_000_000, adminSettings.euro_micros_per_credit) : "";
             return (
               <form className="overdraft-config" onSubmit={e => void saveOverdraftAllowance(e)}>
                 <div className="overdraft-config-copy">
                   <strong>Negative credit allowance</strong>
                   <span className="quiet">
-                    Applies to all new and existing customer accounts (currently −{adminSettings.overdraft_limit.toLocaleString()} credits / −{currentEuro}).
+                    Applies to all new and existing customer accounts (currently −{adminSettings.overdraft_limit.toLocaleString()} credits).
                   </span>
                 </div>
                 <div className="overdraft-config-controls">
@@ -666,14 +717,46 @@ export default function Credits({ admin, onPurchase, legal }: { admin: boolean; 
                       onChange={e => { setOverdraftInput(e.target.value); setOverdraftNotice(""); }}
                     />
                   </label>
-                  <span className="overdraft-preview" aria-live="polite">
-                    {valid ? `−${previewEuro}` : "Invalid value"}
-                  </span>
                   <button className="primary" type="submit" disabled={overdraftBusy || !valid || unchanged}>
                     {overdraftBusy ? "Saving…" : "Save allowance"}
                   </button>
                 </div>
                 {overdraftNotice && <p className="quiet overdraft-notice" role="status">{overdraftNotice}</p>}
+              </form>
+            );
+          })()}
+          {adminSettings.custom_domain_daily_microcredits !== undefined && (() => {
+            const raw = domainDailyInput.trim();
+            const parsed = raw !== "" ? Number(raw) : NaN;
+            const valid = Number.isFinite(parsed) && parsed >= 0 && parsed <= 10_000;
+            const nextMicros = valid ? Math.round(parsed * 1_000_000) : NaN;
+            const unchanged = valid && nextMicros === adminSettings.custom_domain_daily_microcredits;
+            return (
+              <form className="overdraft-config" onSubmit={e => void saveCustomDomainDailyPrice(e)}>
+                <div className="overdraft-config-copy">
+                  <strong>Custom domain daily price</strong>
+                  <span className="quiet">
+                    Prepaid daily from positive credits for new custom domains (currently {formatCredits(adminSettings.custom_domain_daily_microcredits)} credits/day).
+                  </span>
+                </div>
+                <div className="overdraft-config-controls">
+                  <label>
+                    Daily price (credits/day)
+                    <input
+                      type="number"
+                      min={0}
+                      max={10000}
+                      step="0.01"
+                      value={domainDailyInput}
+                      disabled={domainDailyBusy}
+                      onChange={e => { setDomainDailyInput(e.target.value); setDomainDailyNotice(""); }}
+                    />
+                  </label>
+                  <button className="primary" type="submit" disabled={domainDailyBusy || !valid || unchanged}>
+                    {domainDailyBusy ? "Saving…" : "Save domain price"}
+                  </button>
+                </div>
+                {domainDailyNotice && <p className="quiet overdraft-notice" role="status">{domainDailyNotice}</p>}
               </form>
             );
           })()}
@@ -868,36 +951,38 @@ export default function Credits({ admin, onPurchase, legal }: { admin: boolean; 
         <div className="credit-stat">
           <span className="credit-stat-label">Current balance</span>
           <strong className={data.state.balance < 0 ? "credit-neg" : undefined} title={`${formatCreditsExact(data.state.balance)} credits`}>
-            {formatCredits(data.state.balance)} credits{" "}
-            <span className="credit-stat-euro">({euro(data.state.balance)})</span>
+            {formatCredits(data.state.balance)} credits
           </strong>
           <dl className="credit-breakdown">
             {overdraftLimit > 0 && (
-              <>
+              <div className="credit-breakdown-row">
                 <dt>Negative balance limit</dt>
-                <dd>Down to −{overdraftLimit.toLocaleString()} credits (−{euro(overdraftLimit * 1_000_000)})</dd>
-              </>
+                <dd>Down to −{overdraftLimit.toLocaleString()} credits</dd>
+              </div>
             )}
-            <dt>Usable before pause</dt>
-            <dd title={`${formatCreditsExact(runway.availableMicrocredits)} credits`}>
-              <strong>{formatCredits(runway.availableMicrocredits)} credits</strong> ({euro(runway.availableMicrocredits)})
-            </dd>
+            <div className="credit-breakdown-row">
+              <dt>Usable before pause</dt>
+              <dd title={`${formatCreditsExact(runway.availableMicrocredits)} credits`}>
+                <strong>{formatCredits(runway.availableMicrocredits)} credits</strong>
+              </dd>
+            </div>
             {data.state.app_limit !== undefined && data.state.apps_count !== undefined && (
-              <>
+              <div className="credit-breakdown-row">
                 <dt>App limit</dt>
                 <dd>
                   <strong>{data.state.apps_count} of {data.state.app_limit}</strong>
                   {data.state.balance <= 0 &&
-                    (data.state.funded_app_limit ?? 0) > (data.state.unfunded_app_limit ?? 0) &&
-                    ` (up to ${data.state.funded_app_limit} with credits)`}
+                    (data.state.funded_app_limit ?? 0) > (data.state.unfunded_app_limit ?? 0) && (
+                      <>{" "}<span className="credit-breakdown-hint">(up to {data.state.funded_app_limit} with credits)</span></>
+                    )}
                 </dd>
-              </>
+              </div>
             )}
           </dl>
           {!admin && data.state.balance <= 0 && !data.state.blocked && overdraftLimit > 0 && (
             <span className="quiet">
               {data.state.balance === 0
-                ? `Usable credits come from your −${euro(overdraftLimit * 1_000_000)} negative balance allowance (not free credit).`
+                ? `Usable credits come from your −${overdraftLimit.toLocaleString()} credits negative balance allowance (not free credit).`
                 : `You are using your negative balance allowance — any amount used is deducted from your next top-up.`}
             </span>
           )}
@@ -911,8 +996,8 @@ export default function Credits({ admin, onPurchase, legal }: { admin: boolean; 
           <span className="credit-stat-label">Estimated time left <HelpTip topic="days left">Estimated from your available credits (including the negative balance allowance) divided by your recent daily running costs, or by active app rates if no costs have posted yet. Sleeping apps use zero compute credits.</HelpTip></span>
           <strong>{runway.label || "No running costs yet"}</strong>
           <span className="quiet">
-            {runway.basis === "limit" && `Credit limit reached (−${euro(overdraftLimit * 1_000_000)}). Bring balance above ${euro(0)} to resume.`}
-            {runway.basis === "observed" && `At ~${formatCredits(runway.dailyMicrocredits)} credits/day (${euro(runway.dailyMicrocredits)}/day)`}
+            {runway.basis === "limit" && `Credit limit reached (−${overdraftLimit.toLocaleString()} credits). Bring balance above 0 credits to resume.`}
+            {runway.basis === "observed" && `At ${formatApproxCredits(runway.dailyMicrocredits)} credits/day`}
             {runway.basis === "observed" && continuousAwakeDays !== null && ` · ${formatDaysLeft(continuousAwakeDays)} if awake 24/7 (${awakeRate}/h)`}
             {runway.basis === "awake" && `If awake apps run 24/7 (${awakeRate} credits/h). Lasts longer when apps sleep.`}
             {runway.basis === "active" && `If active apps run 24/7 (${activeRate} credits/h). Sleeping apps use zero compute.`}
@@ -920,7 +1005,7 @@ export default function Credits({ admin, onPurchase, legal }: { admin: boolean; 
           </span>
           {liveS3Today > 0 && (
             <span className="quiet" title={`${formatCreditsExact(liveS3Today)} credits (estimated from live proxy counters and latest S3 inventory)`}>
-              Today’s live S3 estimate: ~{formatCredits(liveS3Today)} credits ({euro(liveS3Today)}) · settled daily
+              Today’s live S3 estimate: {formatApproxCredits(liveS3Today)} credits · settled daily
             </span>
           )}
         </div>
@@ -928,7 +1013,7 @@ export default function Credits({ admin, onPurchase, legal }: { admin: boolean; 
 
       {data.state.blocked && (
         <p className="credit-note credit-note-alert" role="alert">
-          Your account is paused after reaching the −{euro(overdraftLimit * 1_000_000)} credit limit. Running apps are stopped while S3 storage continues to accrue daily. Add credits to bring your balance above {euro(0)} to resume.
+          Your account is paused after reaching the −{overdraftLimit.toLocaleString()} credits limit. Running apps are stopped while S3 storage continues to accrue daily. Add credits to bring your balance above 0 credits to resume.
         </p>
       )}
 
@@ -978,7 +1063,7 @@ export default function Credits({ admin, onPurchase, legal }: { admin: boolean; 
                 <div className="overdraft-config-copy">
                   <strong>Personal app limits</strong>
                   <span className="quiet">
-                    Using {data.state.apps_count ?? 0} of {data.state.app_limit ?? data.state.unfunded_app_limit} allowed apps. Existing apps stay running if balance drops below €0.
+                    Using {data.state.apps_count ?? 0} of {data.state.app_limit ?? data.state.unfunded_app_limit} allowed apps. Existing apps stay running if balance drops below 0 credits.
                   </span>
                 </div>
                 <div className="overdraft-config-controls">
@@ -1027,7 +1112,7 @@ export default function Credits({ admin, onPurchase, legal }: { admin: boolean; 
               >
                 {buyingPack === p.pack
                   ? "Redirecting…"
-                  : `Buy ${p.credits} credits (${euro(p.credits * 1_000_000)})`}
+                  : `Buy ${p.credits} credits (${formatCents(p.amount_cents)})`}
               </button>
             ))}
             {(data.orders?.length ?? 0) > 0 && (
@@ -1062,24 +1147,27 @@ export default function Credits({ admin, onPurchase, legal }: { admin: boolean; 
           <p className="credit-rules-title">How credits and negative balance work</p>
           <ul>
             <li>
-              <strong>1 credit = {euro(1_000_000)}.</strong> Apps use compute credits only while awake — sleeping apps use zero compute credits. Object storage, requests, and backups accrue daily.
+              <strong>All usage is priced in credits.</strong> Apps use compute credits only while awake — sleeping apps use zero compute credits. Object storage, requests, and backups accrue daily.
+              {data.settings.custom_domain_daily_microcredits !== undefined && (
+                <> Custom domains are prepaid daily ({formatCredits(data.settings.custom_domain_daily_microcredits)} credits/day, non-refundable) from positive credits.</>
+              )}
             </li>
             {overdraftLimit > 0 && (
               <>
                 <li>
-                  <strong>Negative balance allowance (up to −{overdraftLimit.toLocaleString()} credits / −{euro(overdraftLimit * 1_000_000)}):</strong> You can launch apps, store files, and test backups before buying credits.
+                  <strong>Negative balance allowance (up to −{overdraftLimit.toLocaleString()} credits):</strong> You can launch apps, store files, and test backups before buying credits.
                 </li>
                 <li>
                   <strong>Not free credit:</strong> Any negative balance is automatically settled first from your next credit purchase.
                 </li>
                 <li>
-                  <strong>When −{euro(overdraftLimit * 1_000_000)} is reached:</strong> Running apps are paused and new deploys or backups are blocked until you top up strictly above {euro(0)}. Your app data, volumes, and backups stay saved while paused (daily storage continues to accrue).
+                  <strong>When −{overdraftLimit.toLocaleString()} credits is reached:</strong> Running apps are paused and new deploys or backups are blocked until you top up strictly above 0 credits. Your app data, volumes, and backups stay saved while paused (daily storage continues to accrue).
                 </li>
               </>
             )}
             {data.state.unfunded_app_limit !== undefined && data.state.funded_app_limit !== undefined && (
               <li>
-                <strong>App creation limits:</strong> You can create up to {data.state.unfunded_app_limit} {data.state.unfunded_app_limit === 1 ? "app" : "apps"} without credits and up to {data.state.funded_app_limit} {data.state.funded_app_limit === 1 ? "app" : "apps"} with a positive credit balance. Existing apps stay running if your balance later dips below {euro(0)}.
+                <strong>App creation limits:</strong> You can create up to {data.state.unfunded_app_limit} {data.state.unfunded_app_limit === 1 ? "app" : "apps"} without credits and up to {data.state.funded_app_limit} {data.state.funded_app_limit === 1 ? "app" : "apps"} with a positive credit balance. Existing apps stay running if your balance later dips below 0 credits.
               </li>
             )}
           </ul>
@@ -1128,7 +1216,9 @@ export default function Credits({ admin, onPurchase, legal }: { admin: boolean; 
                   {formatCents(o.total_amount_cents || o.amount_cents)}
                 </td>
                 <td data-label="Unused">
-                  {formatCredits(o.remaining_microcredits)} <small>({formatCents(o.refundable_cents)})</small>
+                  <span className="credit-cell-val">
+                    {formatCredits(o.remaining_microcredits)} <small>({formatCents(o.refundable_cents)})</small>
+                  </span>
                 </td>
                 <td data-label="Valid through">{o.expires_at > 0 ? formatValidThroughDate(o.expires_at) : "—"}</td>
                 <td data-label="Status">
@@ -1164,48 +1254,59 @@ export default function Credits({ admin, onPurchase, legal }: { admin: boolean; 
         </div>
       )}
 
-      {data.apps.length > 0 && <>
-        <h3>App usage <HelpTip topic="app usage">Rate shows each app’s compute rate while awake (sleeping apps use zero compute). S3 &amp; egress charges (requests, egress, and replica storage) post once per UTC day from S3 access logs and daily inventory; today’s live figure is an estimate that reconciles daily.</HelpTip></h3>
-        <div className="credit-table credit-usage"><table><thead><tr>
-          <th>App</th>
-          <th>Rate</th>
-          <th>Running costs</th>
-          <th>S3 &amp; egress</th>
-          <th>Backups</th>
-        </tr></thead><tbody>
-          {data.apps.map(a => {
-            const hourly = a.tier_rate ?? a.rate;
-            return <tr key={a.id}>
-              <td>{a.name}</td>
-              <td data-label="Rate">
-                <span className="credit-cell-val">
-                  {a.rate > 0
-                    ? <>{a.rate}/h <small>({euro(a.rate * 1e6)}/h · awake)</small></>
-                    : hourly > 0
-                      ? <>0/h <small>({hourly}/h when awake)</small></>
-                      : <>0/h</>}
-                </span>
-              </td>
-              <td data-label="Running costs">
-                <span className="credit-cell-val" title={`${formatCreditsExact(a.compute)} credits`}>
-                  {formatCredits(a.compute)} <small>({euro(a.compute)})</small>
-                </span>
-              </td>
-              <td data-label="S3 &amp; egress">
-                <span className="credit-cell-val" title={`${formatCreditsExact(a.s3)} credits settled${(a.live_s3 ?? 0) > 0 ? ` · ~${formatCreditsExact(a.live_s3!)} estimated today` : ""}`}>
-                  {formatCredits(a.s3)} <small>({euro(a.s3)})</small>
-                  {(a.live_s3 ?? 0) > 0 && <small> · ~{formatCredits(a.live_s3!)} est. today</small>}
-                </span>
-              </td>
-              <td data-label="Backups">
-                <span className="credit-cell-val" title={`${formatCreditsExact(a.backup_storage ?? 0)} credits`}>
-                  {formatCredits(a.backup_storage ?? 0)} <small>({euro(a.backup_storage ?? 0)})</small>
-                </span>
-              </td>
-            </tr>;
-          })}
-        </tbody></table></div>
-      </>}
+      {data.apps.length > 0 && (() => {
+        const hasDomainSpend = data.apps.some(a => (a.custom_domain ?? 0) > 0);
+        return <>
+          <h3>App usage <HelpTip topic="app usage">Rate shows each app’s compute rate in credits/hour while awake (sleeping apps use zero compute). S3 &amp; egress charges (requests, egress, and replica storage) post once per UTC day from S3 access logs and daily inventory; today’s live figure is an estimate that reconciles daily.</HelpTip></h3>
+          <div className="credit-table credit-usage"><table><thead><tr>
+            <th>App</th>
+            <th>Rate</th>
+            <th>Running costs</th>
+            <th>S3 &amp; egress</th>
+            <th>Backups</th>
+            {hasDomainSpend && <th>Custom domain</th>}
+          </tr></thead><tbody>
+            {data.apps.map(a => {
+              const hourly = a.tier_rate ?? a.rate;
+              return <tr key={a.id}>
+                <td>{a.name}</td>
+                <td data-label="Rate">
+                  <span className="credit-cell-val">
+                    {a.rate > 0
+                      ? <>{a.rate} credits/h <small>· awake</small></>
+                      : hourly > 0
+                        ? <>0/h <small>({hourly} credits/h when awake)</small></>
+                        : <>0/h</>}
+                  </span>
+                </td>
+                <td data-label="Running costs">
+                  <span className="credit-cell-val" title={`${formatCreditsExact(a.compute)} credits`}>
+                    {formatCredits(a.compute)} credits
+                  </span>
+                </td>
+                <td data-label="S3 &amp; egress">
+                  <span className="credit-cell-val" title={`${formatCreditsExact(a.s3)} credits settled${(a.live_s3 ?? 0) > 0 ? ` · ~${formatCreditsExact(a.live_s3!)} estimated today` : ""}`}>
+                    {formatCredits(a.s3)} credits
+                    {(a.live_s3 ?? 0) > 0 && <small> · {formatApproxCredits(a.live_s3!)} est. today</small>}
+                  </span>
+                </td>
+                <td data-label="Backups">
+                  <span className="credit-cell-val" title={`${formatCreditsExact(a.backup_storage ?? 0)} credits`}>
+                    {formatCredits(a.backup_storage ?? 0)} credits
+                  </span>
+                </td>
+                {hasDomainSpend && (
+                  <td data-label="Custom domain">
+                    <span className="credit-cell-val" title={`${formatCreditsExact(a.custom_domain ?? 0)} credits`}>
+                      {formatCredits(a.custom_domain ?? 0)} credits
+                    </span>
+                  </td>
+                )}
+              </tr>;
+            })}
+          </tbody></table></div>
+        </>;
+      })()}
       <details className="credit-history"><summary>Transaction history</summary>
       <div className="row">
         <label>Find transactions <input type="search" placeholder="App name or entry type" value={historyQuery} onChange={e => {
@@ -1221,8 +1322,8 @@ export default function Credits({ admin, onPurchase, legal }: { admin: boolean; 
           <td className="credit-hist-time" title={new Date(e.created * 1000).toLocaleString()}>{formatEntryTime(e.created)}</td>
           <td className="credit-hist-app" title={e.app || undefined}>{appLabel}</td>
           <td className="credit-hist-kind">{entryLabel(e.kind)}</td>
-          <td className={e.delta > 0 ? "credit-hist-amount credit-hist-pos" : "credit-hist-amount"} title={`${formatCreditsExact(e.delta)} credits (${euro(e.delta)})`}>
-            {formatSignedCredits(e.delta)} <small>({euro(e.delta)})</small>
+          <td className={e.delta > 0 ? "credit-hist-amount credit-hist-pos" : "credit-hist-amount"} title={`${formatCreditsExact(e.delta)} credits`}>
+            {formatSignedCredits(e.delta)} credits
           </td>
         </tr>;
       })}</tbody></table></div> : <p>No matching transactions.</p>}

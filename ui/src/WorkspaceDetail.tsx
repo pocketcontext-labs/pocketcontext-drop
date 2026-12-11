@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { AppBackupSetting } from "./Backups";
 import { AppCustomDomainPanel } from "./CustomDomain";
 import { AppSchedulesPanel } from "./Schedules";
-import { formatCredits, formatCreditsExact, formatEuro } from "./creditRunway";
+import { formatApproxCredits, formatCredits, formatCreditsExact } from "./creditRunway";
 import { op, type App, type AppCreditSummary, type AppS3Summary } from "./dropApi";
 import { message } from "./errors";
 import { viewHashes } from "./routes";
@@ -302,7 +302,6 @@ export function WorkspaceDetail({
         const diskPct = vu && vu.total_bytes > 0 ? Math.min(100, Math.round((vu.used_bytes / vu.total_bytes) * 100)) : null;
         const diskHigh = diskPct !== null && diskPct >= 80;
         const isTiered = Boolean(app.product || app.private_tiered);
-        const euroMicros = credits?.euro_micros_per_credit ?? 10000;
         const bytesIn = s3Summary ? Math.max(s3Summary.bytes_in, s3Summary.live_bytes_in_today ?? 0) : 0;
         const bytesOut = s3Summary ? Math.max(s3Summary.bytes_out, s3Summary.live_bytes_out_today ?? 0) : 0;
         return (
@@ -381,25 +380,25 @@ export function WorkspaceDetail({
                 <div className="workspace-metric">
                   <span className="workspace-metric-label">Compute</span>
                   <strong title={`${formatCreditsExact(credits.compute)} credits`}>
-                    {formatCredits(credits.compute)} <small>({formatEuro(credits.compute, euroMicros)})</small>
+                    {formatCredits(credits.compute)} credits
                   </strong>
                   <span className="quiet">Only while awake</span>
                 </div>
                 <div className="workspace-metric">
                   <span className="workspace-metric-label">S3 &amp; egress</span>
                   <strong title={`${formatCreditsExact(credits.s3)} credits settled`}>
-                    {formatCredits(credits.s3)} <small>({formatEuro(credits.s3, euroMicros)})</small>
+                    {formatCredits(credits.s3)} credits
                   </strong>
                   <span className="quiet">
                     {(credits.live_s3_today ?? 0) > 0
-                      ? `~${formatCredits(credits.live_s3_today!)} est. today`
+                      ? `${formatApproxCredits(credits.live_s3_today!)} credits est. today`
                       : "Settled daily"}
                   </span>
                 </div>
                 <div className="workspace-metric">
                   <span className="workspace-metric-label">Backups</span>
                   <strong title={`${formatCreditsExact(credits.backup_storage)} credits`}>
-                    {formatCredits(credits.backup_storage)} <small>({formatEuro(credits.backup_storage, euroMicros)})</small>
+                    {formatCredits(credits.backup_storage)} credits
                   </strong>
                   <span className="quiet">7-day retention</span>
                 </div>
@@ -407,9 +406,9 @@ export function WorkspaceDetail({
                   <div className="workspace-metric">
                     <span className="workspace-metric-label">Custom domain</span>
                     <strong title={`${formatCreditsExact(credits.custom_domain ?? 0)} credits`}>
-                      {formatCredits(credits.custom_domain ?? 0)} <small>({formatEuro(credits.custom_domain ?? 0, euroMicros)})</small>
+                      {formatCredits(credits.custom_domain ?? 0)} credits
                     </strong>
-                    <span className="quiet">100 credits/mo pro-rata</span>
+                    <span className="quiet">Prepaid daily</span>
                   </div>
                 )}
               </div>

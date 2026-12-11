@@ -109,7 +109,12 @@ func TestS3DailyBillingWithEgressAndInventory(t *testing.T) {
 		t.Fatalf("expected 1 daily S3 billing entry, got %+v", res)
 	}
 
-	settings := dropapi.CreditSettings{EuroMicrosPerCredit: 10000, MarkupPPM: 1250000, EURPerUSDPPM: 1000000}
+	settings := dropapi.CreditSettings{
+		S3ClassAMicrocreditsPer1K:     625_000,
+		S3ClassBMicrocreditsPer1K:     50_000,
+		S3EgressMicrocreditsPerGiB:    11_250_000,
+		S3StorageMicrocreditsPerGiBMo: 2_875_000,
+	}
 	wantDay1 := floorRat(dropapi.StorageCost(
 		usage.Counts{ClassA: 1000, ClassB: 2000, BytesOut: usage.GB},
 		usage.Stored{CurrentBytes: 2 * usage.GB, NoncurrentBytes: 1 * usage.GB},
@@ -191,7 +196,7 @@ func TestBlockedAccountContinuesS3BillingAndRequiresPositiveToUnblock(t *testing
 	// Configure a 500-credit overdraft floor for this 2-pack recovery scenario.
 	if r := h.Op(owner, "billing.configure", map[string]any{
 		"pack": 500, "cap": 10000, "starting": 0, "overdraft_limit": 500,
-		"euro_micros_per_credit": 10000, "markup_ppm": 1250000, "eur_per_usd_ppm": 1000000,
+		"euro_micros_per_credit": 10000,
 	}); r.Status != 200 {
 		t.Fatalf("configure overdraft: %d %+v", r.Status, r)
 	}

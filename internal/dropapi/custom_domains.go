@@ -66,24 +66,21 @@ type CustomDomainDetail struct {
 	RequiredRecords       []CustomDomainDNSRecord `json:"required_records"`
 	DNSProvider           *DNSProviderInfo        `json:"dns_provider,omitempty"`
 	DNSSetupPrompt        string                  `json:"dns_setup_prompt,omitempty"`
-	Created               int64                   `json:"created"`
-	ActivatedAt           int64                   `json:"activated_at,omitempty"`
-	BilledThrough         int64                   `json:"billed_through,omitempty"`
-	GraceUntil            int64                   `json:"grace_until,omitempty"`
-	PriceEuroCents        int64                   `json:"price_euro_cents"`
-	ProviderCostEuroCents int64                   `json:"provider_cost_euro_cents"`
+	Created           int64 `json:"created"`
+	ActivatedAt       int64 `json:"activated_at,omitempty"`
+	BilledThrough     int64 `json:"billed_through,omitempty"`
+	GraceUntil        int64 `json:"grace_until,omitempty"`
+	DailyMicrocredits int64 `json:"daily_microcredits"`
 }
 
 // CustomDomainView is returned by custom_domain.get / set / check.
 type CustomDomainView struct {
-	Domain                *CustomDomainDetail `json:"domain"`
-	Supported             bool                `json:"supported"`
-	UnsupportedReason     string              `json:"unsupported_reason,omitempty"`
-	ProviderAvailable     bool                `json:"provider_available"`
-	ProviderMode          string              `json:"provider_mode"`
-	CNAMETarget           string              `json:"cname_target,omitempty"`
-	MonthlyPriceEuroCents int64               `json:"monthly_price_euro_cents"`
-	ProviderCostEuroCents int64               `json:"provider_cost_euro_cents"`
-	MonthlyMicrocredits   int64               `json:"monthly_microcredits"`
-	GraceDays             int                 `json:"grace_days"`
+	Domain            *CustomDomainDetail `json:"domain"`
+	Supported         bool                `json:"supported"`
+	UnsupportedReason string              `json:"unsupported_reason,omitempty"`
+	ProviderAvailable bool                `json:"provider_available"`
+	ProviderMode      string              `json:"provider_mode"`
+	CNAMETarget       string              `json:"cname_target,omitempty"`
+	DailyMicrocredits int64               `json:"daily_microcredits"`
+	GraceDays         int                 `json:"grace_days"`
 }

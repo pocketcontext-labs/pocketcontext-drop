@@ -3,6 +3,7 @@ package dropserver
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"time"
 
 	"ganigeorgiev.com/pocketbase/dbx"
@@ -34,8 +35,14 @@ func usageGet(c *Ctx, in *dropapi.UsageGetInput) (any, error) {
 	}
 	out := dropapi.Usage{App: app.Id, NibAppID: app.GetString("nib_app_id"), Month: month,
 		Hourly: []dropapi.UsageHour{}, Limits: []dropapi.UsageLimit{}, Exceeded: []dropapi.UsageExceeded{},
-		Metered:      servicesOf(c.App).metering(),
-		EstimateNote: "S3 requests, egress, and storage are billed once per UTC day from S3 access logs and daily S3 Inventory (Class A $0.005/1,000, Class B $0.0004/1,000, egress $0.09/GiB, storage $0.023/GiB-month, converted to credits with Drop's configured markup). Today's live figure is an estimate from node proxy counters and reconciles daily."}
+		Metered: servicesOf(c.App).metering(),
+		EstimateNote: fmt.Sprintf(
+			"S3 requests, egress, and storage are billed once per UTC day from S3 access logs and daily S3 Inventory (Class A %s credits/1,000, Class B %s credits/1,000, egress %s credits/GiB, storage %s credits/GiB-month). Today's live figure is an estimate from node proxy counters and reconciles daily.",
+			formatMicrocreditsPlain(settings.S3ClassAMicrocreditsPer1K),
+			formatMicrocreditsPlain(settings.S3ClassBMicrocreditsPer1K),
+			formatMicrocreditsPlain(settings.S3EgressMicrocreditsPerGiB),
+			formatMicrocreditsPlain(settings.S3StorageMicrocreditsPerGiBMo),
+		)}
 	reported, err := c.App.FindRecordsByFilter("node_reports", "app={:app}", "", 0, 0, dbx.Params{"app": app.Id})
 	if err != nil {
 		return nil, err
@@ -74,7 +81,6 @@ func usageGet(c *Ctx, in *dropapi.UsageGetInput) (any, error) {
 		out.Limits = append(out.Limits, dropapi.UsageLimit{Metric: m, Label: usage.Label(m), Value: v,
 			Soft: limits.Soft(m), Hard: limits.Hard(m), Level: usage.Level(v, limits, m)})
 	}
-	out.Estimate = usage.EstimateCost(period)
 	var latestStored usage.Stored
 	if out.Stored != nil {
 		latestStored = out.Stored.Stored
@@ -83,10 +89,6 @@ func usageGet(c *Ctx, in *dropapi.UsageGetInput) (any, error) {
 	classAMicros := floorMicrocredits(dropapi.StorageCost(usage.Counts{ClassA: period.Counts.ClassA}, usage.Stored{}, daysInMonth, settings))
 	classBMicros := floorMicrocredits(dropapi.StorageCost(usage.Counts{ClassB: period.Counts.ClassB}, usage.Stored{}, daysInMonth, settings))
 	egressMicros := floorMicrocredits(dropapi.StorageCost(usage.Counts{BytesOut: period.Counts.BytesOut}, usage.Stored{}, daysInMonth, settings))
-	// Storage component over the month to date uses the latest inventory across
-	// elapsed days of the month (consistent with EstimateCost's month projection
-	// prorated by days elapsed, or full month if viewing monthly storage rate).
-	// For transparency, sum actual app_usage_daily days in this month when present.
 	var monthStoredBytes struct {
 		Current    int64 `db:"current_bytes"`
 		Noncurrent int64 `db:"noncurrent_bytes"`
@@ -100,12 +102,11 @@ func usageGet(c *Ctx, in *dropapi.UsageGetInput) (any, error) {
 		CurrentBytes: monthStoredBytes.Current, NoncurrentBytes: monthStoredBytes.Noncurrent,
 	}, daysInMonth, settings))
 	out.CreditEstimate = &dropapi.UsageCreditCost{
-		ClassA:              classAMicros,
-		ClassB:              classBMicros,
-		Egress:              egressMicros,
-		Storage:             storageMicros,
-		Total:               classAMicros + classBMicros + egressMicros + storageMicros,
-		EuroMicrosPerCredit: settings.EuroMicrosPerCredit,
+		ClassA:  classAMicros,
+		ClassB:  classBMicros,
+		Egress:  egressMicros,
+		Storage: storageMicros,
+		Total:   classAMicros + classBMicros + egressMicros + storageMicros,
 	}
 	out.LiveToday = liveS3EstimateForApp(c.App, app.Id, latestStored, now, settings)
 	events, err := c.App.FindRecordsByFilter("events", "app = {:app} && action = 'app.usage_exceeded' && created >= {:start}", "-created", 50, 0,

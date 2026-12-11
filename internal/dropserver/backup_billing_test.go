@@ -35,7 +35,7 @@ func TestRetainedBackupBilling(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	exec("UPDATE drop_credit_settings SET markup_ppm=2500000 WHERE id=1")
+	exec("UPDATE drop_credit_settings SET backup_microcredits_per_gib_month=5750000 WHERE id=1")
 	listed := h.MustOp(token, "backup.list", nil)
 	quote := listed["pricing"].(map[string]any)["microcredits_per_gib_month"]
 	pinned := listed["backups"].([]any)[0].(map[string]any)["microcredits_per_gib_month"]

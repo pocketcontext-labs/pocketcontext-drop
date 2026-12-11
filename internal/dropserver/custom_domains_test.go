@@ -112,8 +112,8 @@ func TestCustomDomainLifecycleBillingGraceAndProtocol(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// 0. Unfunded user (overdraft OR micro-balance < 1 prepaid day) cannot attach a custom domain.
-	for _, bal := range []int64{-3_240_000, 0, 1_000_000} {
+	// 0. Unfunded user (overdraft OR micro-balance < 1 prepaid day = 4 credits) cannot attach a custom domain.
+	for _, bal := range []int64{-3_240_000, 0, 1_000_000, 3_999_999} {
 		if _, err := h.App.DB().NewQuery(`UPDATE drop_credit_accounts SET balance={:b}, blocked=0 WHERE owner={:o}`).
 			Bind(dbx.Params{"b": bal, "o": userA.Id}).Execute(); err != nil {
 			t.Fatal(err)
@@ -144,7 +144,7 @@ func TestCustomDomainLifecycleBillingGraceAndProtocol(t *testing.T) {
 	if view.Domain.BilledThrough != now.Unix()+86400 {
 		t.Fatalf("expected Day 1 prepaid billed_through=%d, got %d", now.Unix()+86400, view.Domain.BilledThrough)
 	}
-	if len(view.Domain.RequiredRecords) != 2 || view.MonthlyPriceEuroCents != 100 || view.ProviderCostEuroCents != 10 {
+	if len(view.Domain.RequiredRecords) != 2 || view.DailyMicrocredits != 4_000_000 || view.Domain.DailyMicrocredits != 4_000_000 {
 		t.Fatalf("unexpected records/pricing: %+v", view)
 	}
 	var day1Billed int64
@@ -152,8 +152,8 @@ func TestCustomDomainLifecycleBillingGraceAndProtocol(t *testing.T) {
 		Bind(dbx.Params{"o": userA.Id}).Row(&day1Billed); err != nil {
 		t.Fatal(err)
 	}
-	if day1Billed != 3_225_806 {
-		t.Fatalf("Day 1 prepaid Dec billing = %d microcredits, want 3225806", day1Billed)
+	if day1Billed != 4_000_000 {
+		t.Fatalf("Day 1 prepaid billing = %d microcredits, want 4000000", day1Billed)
 	}
 
 	// 3. Isolation: User B gets 404 on get/check/delete for User A's app.
@@ -215,7 +215,9 @@ func TestCustomDomainLifecycleBillingGraceAndProtocol(t *testing.T) {
 		t.Fatalf("expected DROP_CUSTOM_DOMAIN in rendered desired.json: %s", string(out.Document))
 	}
 
-	// 6. Advance 1 day -> Day 2 prepaid is charged (exact rational carry: 2 * 100/31 credits = 6,451,612).
+	// 6. Changing euro_micros_per_credit does NOT affect daily credit pricing.
+	//    Advance 1 day -> Day 2 prepaid is charged (exact integer: 2 * 4 credits = 8,000,000).
+	h.MustOp(ownerTok, "billing.configure", map[string]any{"euro_micros_per_credit": 20_000})
 	now = now.Add(24 * time.Hour)
 	if err := dropserver.MaintainCustomDomainsForTest(context.Background(), h.App, now); err != nil {
 		t.Fatal(err)
@@ -225,8 +227,8 @@ func TestCustomDomainLifecycleBillingGraceAndProtocol(t *testing.T) {
 		Bind(dbx.Params{"o": userA.Id}).Row(&billed); err != nil {
 		t.Fatal(err)
 	}
-	if billed != 6_451_612 {
-		t.Fatalf("2-day prepaid Dec billing = %d microcredits, want 6451612", billed)
+	if billed != 8_000_000 {
+		t.Fatalf("2-day prepaid billing = %d microcredits, want 8000000", billed)
 	}
 
 	// 7. Credits drop below 1 day during already-prepaid Day 2 -> stays active until Day 2 ends,
@@ -302,9 +304,9 @@ func TestCustomDomainLifecycleBillingGraceAndProtocol(t *testing.T) {
 		Bind(dbx.Params{"o": userA.Id}).Row(&billedAfterResume); err != nil {
 		t.Fatal(err)
 	}
-	// Total = 3 prepaid days (exact rational: 3 * 100/31 = 9,677,419).
-	if billedAfterResume != 9_677_419 {
-		t.Fatalf("expected exactly 3 prepaid days billed (no paused days), got %d, want 9677419", billedAfterResume)
+	// Total = 3 prepaid days (exact: 3 * 4 credits = 12,000,000).
+	if billedAfterResume != 12_000_000 {
+		t.Fatalf("expected exactly 3 prepaid days billed (no paused days), got %d, want 12000000", billedAfterResume)
 	}
 
 	// 9. Drop to 0 credits and advance 24h (end of prepaid window) -> pauses immediately;
@@ -641,5 +643,44 @@ func TestCustomDomainUXMetadataProviderDetectionAndApexCheck(t *testing.T) {
 	v3 := decodeView(t, chk)
 	if v3.Domain.RequiredRecords[0].Verified == nil || !*v3.Domain.RequiredRecords[0].Verified {
 		t.Fatalf("expected flattened apex IP to verify, got %+v", v3.Domain.RequiredRecords[0])
+	}
+
+	// 3. Deleting a custom domain does NOT refund its prepaid day, and re-enabling
+	//    after updating custom_domain_daily_microcredits charges the new daily credit tariff upfront.
+	var billedBeforeDelete int64
+	if err := h.App.DB().NewQuery(`SELECT COALESCE(-SUM(delta),0) FROM drop_credit_ledger WHERE owner={:o} AND kind='custom_domain'`).
+		Bind(dbx.Params{"o": userA.Id}).Row(&billedBeforeDelete); err != nil {
+		t.Fatal(err)
+	}
+	if billedBeforeDelete != 8_000_000 { // 2 domains enabled (go.brand.it + cfbrand.com) = 2 * 4 credits
+		t.Fatalf("billed before delete = %d, want 8000000", billedBeforeDelete)
+	}
+	if dr := h.Op(tokA, "custom_domain.delete", map[string]any{"app": appID}); dr.Status != http.StatusOK {
+		t.Fatalf("delete = %d %s", dr.Status, dr.Raw)
+	}
+	var billedAfterDelete int64
+	if err := h.App.DB().NewQuery(`SELECT COALESCE(-SUM(delta),0) FROM drop_credit_ledger WHERE owner={:o} AND kind='custom_domain'`).
+		Bind(dbx.Params{"o": userA.Id}).Row(&billedAfterDelete); err != nil {
+		t.Fatal(err)
+	}
+	if billedAfterDelete != billedBeforeDelete {
+		t.Fatalf("deleting custom domain must not refund prepaid day: before=%d after=%d", billedBeforeDelete, billedAfterDelete)
+	}
+	h.MustOp(ownerTok, "billing.configure", map[string]any{"custom_domain_daily_microcredits": 6_000_000})
+	r3 := h.Op(tokA, "custom_domain.set", map[string]any{"app": appID, "hostname": "https://cfbrand.com/"})
+	if r3.Status != http.StatusOK {
+		t.Fatalf("re-set after tariff change = %d %s", r3.Status, r3.Raw)
+	}
+	v4 := decodeView(t, r3)
+	if v4.DailyMicrocredits != 6_000_000 || v4.Domain.DailyMicrocredits != 6_000_000 {
+		t.Fatalf("expected updated 6-credit/day tariff, got %+v", v4)
+	}
+	var billedAfterReset int64
+	if err := h.App.DB().NewQuery(`SELECT COALESCE(-SUM(delta),0) FROM drop_credit_ledger WHERE owner={:o} AND kind='custom_domain'`).
+		Bind(dbx.Params{"o": userA.Id}).Row(&billedAfterReset); err != nil {
+		t.Fatal(err)
+	}
+	if billedAfterReset != 14_000_000 {
+		t.Fatalf("billed after re-enable at 6 credits/day = %d, want 14000000", billedAfterReset)
 	}
 }

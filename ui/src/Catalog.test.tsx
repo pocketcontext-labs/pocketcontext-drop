@@ -567,7 +567,7 @@ it("shows local disk usage, S3 ingress/egress/storage, credits breakdown, and au
   expect(screen.getByText("512.0 MB")).toBeVisible();
   expect(screen.getByText("171.0 MB")).toBeVisible();
   expect(screen.getByText("2.0 MB")).toBeVisible();
-  expect(screen.getByText(/~0\.5 est\. today/i)).toBeVisible();
+  expect(screen.getByText(/~0\.5 credits est\. today/i)).toBeVisible();
 });
 
 it("lets an admin force-upgrade behind official apps from the Releases detail card", async () => {

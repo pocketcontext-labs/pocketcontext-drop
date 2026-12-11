@@ -23,7 +23,22 @@ func init() {
 
 func creditSettings(app core.App) (dropapi.CreditSettings, error) {
 	var s dropapi.CreditSettings
-	err := app.DB().NewQuery("SELECT euro_micros_per_credit,pack,cap,starting,overdraft_limit,markup_ppm,eur_per_usd_ppm,default_unfunded_app_limit,default_funded_app_limit,custom_domain_monthly_euro_cents,custom_domain_provider_cost_euro_cents FROM drop_credit_settings WHERE id=1").One(&s)
+	err := app.DB().NewQuery(`SELECT
+		euro_micros_per_credit,
+		pack,
+		cap,
+		starting,
+		overdraft_limit,
+		default_unfunded_app_limit,
+		default_funded_app_limit,
+		compute_microcredits_per_unit_hour,
+		s3_class_a_microcredits_per_1k,
+		s3_class_b_microcredits_per_1k,
+		s3_egress_microcredits_per_gib,
+		s3_storage_microcredits_per_gib_month,
+		backup_microcredits_per_gib_month,
+		custom_domain_daily_microcredits
+		FROM drop_credit_settings WHERE id=1`).One(&s)
 	return s, err
 }
 
@@ -354,7 +369,20 @@ func creditsGet(c *Ctx, in *dropapi.CreditViewInput) (any, error) {
 }
 
 func creditsConfigure(c *Ctx, in *dropapi.CreditConfigureInput) (any, error) {
-	if in.EuroMicrosPerCredit == nil && in.Pack == nil && in.Cap == nil && in.Starting == nil && in.OverdraftLimit == nil && in.MarkupPPM == nil && in.EURPerUSDPPM == nil && in.DefaultUnfundedAppLimit == nil && in.DefaultFundedAppLimit == nil {
+	if in.EuroMicrosPerCredit == nil &&
+		in.Pack == nil &&
+		in.Cap == nil &&
+		in.Starting == nil &&
+		in.OverdraftLimit == nil &&
+		in.DefaultUnfundedAppLimit == nil &&
+		in.DefaultFundedAppLimit == nil &&
+		in.ComputeMicrocreditsPerUnitHour == nil &&
+		in.S3ClassAMicrocreditsPer1K == nil &&
+		in.S3ClassBMicrocreditsPer1K == nil &&
+		in.S3EgressMicrocreditsPerGiB == nil &&
+		in.S3StorageMicrocreditsPerGiBMo == nil &&
+		in.BackupMicrocreditsPerGiBMo == nil &&
+		in.CustomDomainDailyMicrocredits == nil {
 		return nil, Invalid("settings", "Change at least one credit setting.")
 	}
 	before, err := creditSettings(c.App)
@@ -377,29 +405,48 @@ func creditsConfigure(c *Ctx, in *dropapi.CreditConfigureInput) (any, error) {
 	if in.OverdraftLimit != nil {
 		s.OverdraftLimit = *in.OverdraftLimit
 	}
-	if in.MarkupPPM != nil {
-		s.MarkupPPM = *in.MarkupPPM
-	}
-	if in.EURPerUSDPPM != nil {
-		s.EURPerUSDPPM = *in.EURPerUSDPPM
-	}
 	if in.DefaultUnfundedAppLimit != nil {
 		s.DefaultUnfundedAppLimit = *in.DefaultUnfundedAppLimit
 	}
 	if in.DefaultFundedAppLimit != nil {
 		s.DefaultFundedAppLimit = *in.DefaultFundedAppLimit
 	}
-	if in.CustomDomainMonthlyEuroCents != nil {
-		s.CustomDomainMonthlyEuroCents = *in.CustomDomainMonthlyEuroCents
+	if in.ComputeMicrocreditsPerUnitHour != nil {
+		s.ComputeMicrocreditsPerUnitHour = *in.ComputeMicrocreditsPerUnitHour
 	}
-	if in.CustomDomainProviderCostEuroCents != nil {
-		s.CustomDomainProviderCostEuroCents = *in.CustomDomainProviderCostEuroCents
+	if in.S3ClassAMicrocreditsPer1K != nil {
+		s.S3ClassAMicrocreditsPer1K = *in.S3ClassAMicrocreditsPer1K
 	}
-	if s.Pack < 1 || s.Pack > s.Cap || s.Cap > 1_000_000 || s.Starting < 0 || s.Starting > s.Cap || s.OverdraftLimit < 0 || s.OverdraftLimit > 1_000_000 || s.EuroMicrosPerCredit < 1 || s.EuroMicrosPerCredit > 1_000_000 || s.MarkupPPM < 1 || s.MarkupPPM > 10_000_000 || s.EURPerUSDPPM < 1 || s.EURPerUSDPPM > 10_000_000 {
+	if in.S3ClassBMicrocreditsPer1K != nil {
+		s.S3ClassBMicrocreditsPer1K = *in.S3ClassBMicrocreditsPer1K
+	}
+	if in.S3EgressMicrocreditsPerGiB != nil {
+		s.S3EgressMicrocreditsPerGiB = *in.S3EgressMicrocreditsPerGiB
+	}
+	if in.S3StorageMicrocreditsPerGiBMo != nil {
+		s.S3StorageMicrocreditsPerGiBMo = *in.S3StorageMicrocreditsPerGiBMo
+	}
+	if in.BackupMicrocreditsPerGiBMo != nil {
+		s.BackupMicrocreditsPerGiBMo = *in.BackupMicrocreditsPerGiBMo
+	}
+	if in.CustomDomainDailyMicrocredits != nil {
+		s.CustomDomainDailyMicrocredits = *in.CustomDomainDailyMicrocredits
+	}
+	if s.Pack < 1 || s.Pack > s.Cap || s.Cap > 1_000_000 || s.Starting < 0 || s.Starting > s.Cap || s.OverdraftLimit < 0 || s.OverdraftLimit > 1_000_000 || s.EuroMicrosPerCredit < 1 || s.EuroMicrosPerCredit > 1_000_000 {
 		return nil, Invalid("settings", "Choose positive credit values, a non-negative overdraft limit, and a pack and initial grant within the cap.")
 	}
-	if s.CustomDomainMonthlyEuroCents < 0 || s.CustomDomainMonthlyEuroCents > 1_000_000 || s.CustomDomainProviderCostEuroCents < 0 || s.CustomDomainProviderCostEuroCents > 1_000_000 {
-		return nil, Invalid("custom_domain_monthly_euro_cents", "Choose a custom domain monthly price and provider cost between 0 and 1,000,000 euro cents.")
+	if s.ComputeMicrocreditsPerUnitHour < 0 || s.ComputeMicrocreditsPerUnitHour > 1_000_000_000 ||
+		s.S3ClassAMicrocreditsPer1K < 0 || s.S3ClassAMicrocreditsPer1K > 1_000_000_000 ||
+		s.S3ClassBMicrocreditsPer1K < 0 || s.S3ClassBMicrocreditsPer1K > 1_000_000_000 {
+		return nil, Invalid("settings", "Choose non-negative compute and S3 request tariffs up to 1,000 credits.")
+	}
+	if s.S3EgressMicrocreditsPerGiB < 0 || s.S3EgressMicrocreditsPerGiB > 10_000_000_000 ||
+		s.S3StorageMicrocreditsPerGiBMo < 0 || s.S3StorageMicrocreditsPerGiBMo > 10_000_000_000 ||
+		s.BackupMicrocreditsPerGiBMo < 0 || s.BackupMicrocreditsPerGiBMo > 10_000_000_000 {
+		return nil, Invalid("settings", "Choose non-negative egress, storage, and backup tariffs up to 10,000 credits.")
+	}
+	if s.CustomDomainDailyMicrocredits < 0 || s.CustomDomainDailyMicrocredits > 10_000_000_000 {
+		return nil, Invalid("custom_domain_daily_microcredits", "Choose a custom domain daily price between 0 and 10,000 credits (10,000,000,000 microcredits).")
 	}
 	if s.DefaultUnfundedAppLimit < 0 || s.DefaultUnfundedAppLimit > 10_000 {
 		return nil, Invalid("default_unfunded_app_limit", "Choose a default unfunded app limit between 0 and 10,000.")
@@ -411,17 +458,20 @@ func creditsConfigure(c *Ctx, in *dropapi.CreditConfigureInput) (any, error) {
 		return nil, Invalid("default_unfunded_app_limit", "The default unfunded app limit cannot exceed the default funded app limit.")
 	}
 	_, err = c.App.DB().Update("drop_credit_settings", dbx.Params{
-		"pack":                       s.Pack,
-		"cap":                        s.Cap,
-		"starting":                   s.Starting,
-		"overdraft_limit":            s.OverdraftLimit,
-		"markup_ppm":                 s.MarkupPPM,
-		"eur_per_usd_ppm":            s.EURPerUSDPPM,
-		"euro_micros_per_credit":     s.EuroMicrosPerCredit,
-		"default_unfunded_app_limit":             s.DefaultUnfundedAppLimit,
-		"default_funded_app_limit":               s.DefaultFundedAppLimit,
-		"custom_domain_monthly_euro_cents":       s.CustomDomainMonthlyEuroCents,
-		"custom_domain_provider_cost_euro_cents": s.CustomDomainProviderCostEuroCents,
+		"pack":                                  s.Pack,
+		"cap":                                   s.Cap,
+		"starting":                              s.Starting,
+		"overdraft_limit":                       s.OverdraftLimit,
+		"euro_micros_per_credit":                s.EuroMicrosPerCredit,
+		"default_unfunded_app_limit":            s.DefaultUnfundedAppLimit,
+		"default_funded_app_limit":              s.DefaultFundedAppLimit,
+		"compute_microcredits_per_unit_hour":    s.ComputeMicrocreditsPerUnitHour,
+		"s3_class_a_microcredits_per_1k":        s.S3ClassAMicrocreditsPer1K,
+		"s3_class_b_microcredits_per_1k":        s.S3ClassBMicrocreditsPer1K,
+		"s3_egress_microcredits_per_gib":        s.S3EgressMicrocreditsPerGiB,
+		"s3_storage_microcredits_per_gib_month": s.S3StorageMicrocreditsPerGiBMo,
+		"backup_microcredits_per_gib_month":     s.BackupMicrocreditsPerGiBMo,
+		"custom_domain_daily_microcredits":      s.CustomDomainDailyMicrocredits,
 	}, dbx.HashExp{"id": 1}).Execute()
 	if err != nil {
 		return nil, err

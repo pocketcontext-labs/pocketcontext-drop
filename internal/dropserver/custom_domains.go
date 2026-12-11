@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"math/big"
 	"net"
 	"net/http"
 	"net/url"
@@ -55,13 +54,12 @@ type customDomainRow struct {
 	CFStatus              string `db:"cf_status"`
 	SSLStatus             string `db:"ssl_status"`
 	EdgeErrors            string `db:"edge_errors"`
-	Created               int64  `db:"created"`
-	ActivatedAt           int64  `db:"activated_at"`
-	BilledThrough         int64  `db:"billed_through"`
-	GraceUntil            int64  `db:"grace_until"`
-	PriceEuroCents        int64  `db:"price_euro_cents"`
-	ProviderCostEuroCents int64  `db:"provider_cost_euro_cents"`
-	Updated               int64  `db:"updated"`
+	Created           int64  `db:"created"`
+	ActivatedAt       int64  `db:"activated_at"`
+	BilledThrough     int64  `db:"billed_through"`
+	GraceUntil        int64  `db:"grace_until"`
+	DailyMicrocredits int64  `db:"daily_microcredits"`
+	Updated           int64  `db:"updated"`
 }
 
 func customDomainProvider(app core.App) (dnsx.CustomHostnameProvider, string) {
@@ -204,36 +202,30 @@ func collapseCloudflareState(ch dnsx.CustomHostname) (state string, errs []strin
 	return "pending", errs
 }
 
-func customDomainMonthlyMicrocredits(priceEuroCents int64, s dropapi.CreditSettings) int64 {
-	if priceEuroCents <= 0 || s.EuroMicrosPerCredit <= 0 {
-		return 0
+func formatMicrocreditsPlain(micros int64) string {
+	whole := micros / microcredits
+	frac := micros % microcredits
+	if frac < 0 {
+		frac = -frac
 	}
-	num := new(big.Int).Mul(big.NewInt(priceEuroCents), big.NewInt(10_000*microcredits))
-	return new(big.Int).Quo(num, big.NewInt(s.EuroMicrosPerCredit)).Int64()
+	if frac == 0 {
+		return fmt.Sprintf("%d", whole)
+	}
+	s := fmt.Sprintf("%d.%06d", whole, frac)
+	return strings.TrimRight(strings.TrimRight(s, "0"), ".")
 }
 
-// customDomainPeriodCost computes the exact pro-rata microcredit cost for one
-// custom domain across UTC calendar month boundaries.
-func customDomainPeriodCost(priceEuroCents, from, until int64, s dropapi.CreditSettings) *big.Rat {
-	cost := new(big.Rat)
-	if priceEuroCents <= 0 || s.EuroMicrosPerCredit <= 0 || from >= until {
-		return cost
+func customDomainCreditsRequiredErr(dailyMicrocredits int64, action string) error {
+	if dailyMicrocredits > 0 {
+		return Conflict("custom_domain_credits_required", fmt.Sprintf(
+			"At least %s positive credits (1 prepaid day) are required to %s; overdraft cannot be used.",
+			formatMicrocreditsPlain(dailyMicrocredits), action,
+		))
 	}
-	// Monthly microcredits = (priceEuroCents * 10_000 * 1_000_000) / EuroMicrosPerCredit
-	monthly := new(big.Rat).SetFrac(
-		new(big.Int).Mul(big.NewInt(priceEuroCents), big.NewInt(10_000*microcredits)),
-		big.NewInt(s.EuroMicrosPerCredit),
-	)
-	for from < until {
-		t := time.Unix(from, 0).UTC()
-		boundary := time.Date(t.Year(), t.Month()+1, 1, 0, 0, 0, 0, time.UTC)
-		end := min(until, boundary.Unix())
-		daysInMonth := int64(boundary.AddDate(0, 0, -1).Day())
-		seg := new(big.Rat).Mul(monthly, big.NewRat(end-from, daysInMonth*86400))
-		cost.Add(cost, seg)
-		from = end
-	}
-	return cost
+	return Conflict("custom_domain_credits_required", fmt.Sprintf(
+		"A positive credit balance is required to %s; overdraft cannot be used.",
+		action,
+	))
 }
 
 type cachedNSProvider struct {
@@ -430,12 +422,11 @@ func buildCustomDomainDetail(ctx context.Context, app core.App, row *customDomai
 		RequiredRecords:       records,
 		DNSProvider:           providerInfo,
 		DNSSetupPrompt:        prompt,
-		Created:               row.Created,
-		ActivatedAt:           row.ActivatedAt,
-		BilledThrough:         row.BilledThrough,
-		GraceUntil:            row.GraceUntil,
-		PriceEuroCents:        row.PriceEuroCents,
-		ProviderCostEuroCents: row.ProviderCostEuroCents,
+		Created:           row.Created,
+		ActivatedAt:       row.ActivatedAt,
+		BilledThrough:     row.BilledThrough,
+		GraceUntil:        row.GraceUntil,
+		DailyMicrocredits: row.DailyMicrocredits,
 	}
 }
 
@@ -449,38 +440,20 @@ func buildCustomDomainView(ctx context.Context, app core.App, workspace *core.Re
 	}
 	supported, reason := appSupportsCustomDomain(app, workspace)
 	provider, mode := customDomainProvider(app)
+	dailyMicrocredits := s.CustomDomainDailyMicrocredits
+	if row != nil {
+		dailyMicrocredits = row.DailyMicrocredits
+	}
 	return dropapi.CustomDomainView{
-		Domain:                buildCustomDomainDetail(ctx, app, row, dnsChecks),
-		Supported:             supported,
-		UnsupportedReason:     reason,
-		ProviderAvailable:     provider != nil,
-		ProviderMode:          mode,
-		CNAMETarget:           customDomainCNAMETarget(app),
-		MonthlyPriceEuroCents: s.CustomDomainMonthlyEuroCents,
-		ProviderCostEuroCents: s.CustomDomainProviderCostEuroCents,
-		MonthlyMicrocredits:   customDomainMonthlyMicrocredits(s.CustomDomainMonthlyEuroCents, s),
-		GraceDays:             customDomainPausedRetentionDays,
+		Domain:            buildCustomDomainDetail(ctx, app, row, dnsChecks),
+		Supported:         supported,
+		UnsupportedReason: reason,
+		ProviderAvailable: provider != nil,
+		ProviderMode:      mode,
+		CNAMETarget:       customDomainCNAMETarget(app),
+		DailyMicrocredits: dailyMicrocredits,
+		GraceDays:         customDomainPausedRetentionDays,
 	}, nil
-}
-
-func customDomainNextDayQuote(tx core.App, owner string, priceEuroCents, periodStart int64, settings dropapi.CreditSettings) (int64, string, error) {
-	cost := customDomainPeriodCost(priceEuroCents, periodStart, periodStart+86400, settings)
-	var saved string
-	err := tx.DB().NewQuery(`SELECT fraction FROM drop_custom_domain_carry WHERE owner={:o}`).
-		Bind(dbx.Params{"o": owner}).Row(&saved)
-	if err != nil && !errors.Is(err, sql.ErrNoRows) {
-		return 0, "", err
-	}
-	if saved != "" {
-		rem, ok := new(big.Rat).SetString(saved)
-		if !ok {
-			return 0, "", errors.New("invalid custom domain credit fraction")
-		}
-		cost.Add(cost, rem)
-	}
-	whole := new(big.Int).Quo(cost.Num(), cost.Denom())
-	cost.Sub(cost, new(big.Rat).SetInt(whole))
-	return whole.Int64(), cost.RatString(), nil
 }
 
 func hasCustomDomainDayCredits(state creditAccount, needed int64) bool {
@@ -493,7 +466,7 @@ func hasCustomDomainDayCredits(state creditAccount, needed int64) bool {
 	return state.Balance >= needed
 }
 
-func requireCustomDomainDayFunds(app core.App, owner string, priceEuroCents, now int64) error {
+func requireCustomDomainDayFunds(app core.App, owner string, dailyMicrocredits, now int64, action string) error {
 	if err := reconcileAndExpireCreditsTx(app, owner, now); err != nil {
 		return err
 	}
@@ -501,26 +474,22 @@ func requireCustomDomainDayFunds(app core.App, owner string, priceEuroCents, now
 	if err != nil {
 		return err
 	}
-	settings, err := creditSettings(app)
-	if err != nil {
-		return err
+	if dailyMicrocredits < 0 {
+		settings, err := creditSettings(app)
+		if err != nil {
+			return err
+		}
+		dailyMicrocredits = settings.CustomDomainDailyMicrocredits
 	}
-	if priceEuroCents < 0 {
-		priceEuroCents = settings.CustomDomainMonthlyEuroCents
-	}
-	needed, _, err := customDomainNextDayQuote(app, owner, priceEuroCents, now, settings)
-	if err != nil {
-		return err
-	}
-	if !hasCustomDomainDayCredits(state, needed) {
-		return Conflict("custom_domain_credits_required", "At least 1 day of positive credits (~3.3 credits) is required to connect a custom domain (100 credits/month, prepaid daily; overdraft cannot be used).")
+	if !hasCustomDomainDayCredits(state, dailyMicrocredits) {
+		return customDomainCreditsRequiredErr(dailyMicrocredits, action)
 	}
 	return nil
 }
 
 // chargeCustomDomainPrepaidDayTx debits one 24-hour prepaid period [periodStart, periodStart+86400)
 // from real positive credits (never overdraft). Returns ok=false if the owner cannot afford a full day.
-func chargeCustomDomainPrepaidDayTx(tx core.App, owner, appID, domainID string, priceEuroCents, periodStart int64) (paidUntil int64, ok bool, err error) {
+func chargeCustomDomainPrepaidDayTx(tx core.App, owner, appID, domainID string, dailyMicrocredits, periodStart int64) (paidUntil int64, ok bool, err error) {
 	if err := reconcileAndExpireCreditsTx(tx, owner, periodStart); err != nil {
 		return 0, false, err
 	}
@@ -528,28 +497,19 @@ func chargeCustomDomainPrepaidDayTx(tx core.App, owner, appID, domainID string, 
 	if err != nil {
 		return 0, false, err
 	}
-	settings, err := creditSettings(tx)
-	if err != nil {
-		return 0, false, err
+	if dailyMicrocredits < 0 {
+		settings, err := creditSettings(tx)
+		if err != nil {
+			return 0, false, err
+		}
+		dailyMicrocredits = settings.CustomDomainDailyMicrocredits
 	}
-	if priceEuroCents < 0 {
-		priceEuroCents = settings.CustomDomainMonthlyEuroCents
-	}
-	whole, nextCarry, err := customDomainNextDayQuote(tx, owner, priceEuroCents, periodStart, settings)
-	if err != nil {
-		return 0, false, err
-	}
-	if !hasCustomDomainDayCredits(state, whole) {
+	if !hasCustomDomainDayCredits(state, dailyMicrocredits) {
 		return 0, false, nil
 	}
-	if err := waitExec(tx, `INSERT INTO drop_custom_domain_carry(owner,fraction) VALUES({:o},{:f})
-		ON CONFLICT(owner) DO UPDATE SET fraction=excluded.fraction`,
-		dbx.Params{"o": owner, "f": nextCarry}); err != nil {
-		return 0, false, err
-	}
-	if whole > 0 {
+	if dailyMicrocredits > 0 {
 		key := fmt.Sprintf("custom_domain:prepaid:%s:%d", domainID, periodStart)
-		if err := appendCreditAt(tx, owner, appID, "custom_domain", key, -whole, periodStart); err != nil {
+		if err := appendCreditAt(tx, owner, appID, "custom_domain", key, -dailyMicrocredits, periodStart); err != nil {
 			return 0, false, err
 		}
 		if err := settleWalletChange(tx, owner, state); err != nil {
@@ -615,7 +575,7 @@ func customDomainSet(c *Ctx, in *dropapi.CustomDomainSetInput) (any, error) {
 		}
 		if existing.State == "paused" {
 			if existing.BilledThrough <= now {
-				if err := requireCustomDomainDayFunds(c.App, workspace.GetString("owner"), existing.PriceEuroCents, now); err != nil {
+				if err := requireCustomDomainDayFunds(c.App, workspace.GetString("owner"), existing.DailyMicrocredits, now, "reactivate this custom domain"); err != nil {
 					return nil, err
 				}
 			}
@@ -653,7 +613,7 @@ func customDomainSet(c *Ctx, in *dropapi.CustomDomainSetInput) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	if err := requireCustomDomainDayFunds(c.App, workspace.GetString("owner"), settings.CustomDomainMonthlyEuroCents, now); err != nil {
+	if err := requireCustomDomainDayFunds(c.App, workspace.GetString("owner"), settings.CustomDomainDailyMicrocredits, now, "connect a custom domain"); err != nil {
 		return nil, err
 	}
 	dcvMethod := dnsx.DCVMethodFor(hostname)
@@ -682,29 +642,28 @@ func customDomainSet(c *Ctx, in *dropapi.CustomDomainSetInput) (any, error) {
 		activatedAt = now
 	}
 	row := &customDomainRow{
-		ID:                    security.RandomString(15),
-		App:                   workspace.Id,
-		Owner:                 workspace.GetString("owner"),
-		Hostname:              hostname,
-		State:                 state,
-		DCVMethod:             dcvMethod,
-		DCVTarget:             dcvTarget,
-		CNAMETarget:           cnameTarget,
-		CloudflareID:          created.ID,
-		CFStatus:              created.Status,
-		SSLStatus:             created.SSLStatus,
-		EdgeErrors:            string(edgeErrsJSON),
-		Created:               now,
-		ActivatedAt:           activatedAt,
-		BilledThrough:         0,
-		GraceUntil:            0,
-		PriceEuroCents:        settings.CustomDomainMonthlyEuroCents,
-		ProviderCostEuroCents: settings.CustomDomainProviderCostEuroCents,
-		Updated:               now,
+		ID:                security.RandomString(15),
+		App:               workspace.Id,
+		Owner:             workspace.GetString("owner"),
+		Hostname:          hostname,
+		State:             state,
+		DCVMethod:         dcvMethod,
+		DCVTarget:         dcvTarget,
+		CNAMETarget:       cnameTarget,
+		CloudflareID:      created.ID,
+		CFStatus:          created.Status,
+		SSLStatus:         created.SSLStatus,
+		EdgeErrors:        string(edgeErrsJSON),
+		Created:           now,
+		ActivatedAt:       activatedAt,
+		BilledThrough:     0,
+		GraceUntil:        0,
+		DailyMicrocredits: settings.CustomDomainDailyMicrocredits,
+		Updated:           now,
 	}
 	var insufficientFunds bool
 	txErr := c.App.RunInTransaction(func(tx core.App) error {
-		paidUntil, ok, cerr := chargeCustomDomainPrepaidDayTx(tx, row.Owner, row.App, row.ID, row.PriceEuroCents, now)
+		paidUntil, ok, cerr := chargeCustomDomainPrepaidDayTx(tx, row.Owner, row.App, row.ID, row.DailyMicrocredits, now)
 		if cerr != nil {
 			return cerr
 		}
@@ -714,25 +673,24 @@ func customDomainSet(c *Ctx, in *dropapi.CustomDomainSetInput) (any, error) {
 		}
 		row.BilledThrough = paidUntil
 		if _, err := tx.DB().Insert("drop_custom_domains", dbx.Params{
-			"id":                       row.ID,
-			"app":                      row.App,
-			"owner":                    row.Owner,
-			"hostname":                 row.Hostname,
-			"state":                    row.State,
-			"dcv_method":               row.DCVMethod,
-			"dcv_target":               row.DCVTarget,
-			"cname_target":             row.CNAMETarget,
-			"cloudflare_id":            row.CloudflareID,
-			"cf_status":                row.CFStatus,
-			"ssl_status":               row.SSLStatus,
-			"edge_errors":              row.EdgeErrors,
-			"created":                  row.Created,
-			"activated_at":             row.ActivatedAt,
-			"billed_through":           row.BilledThrough,
-			"grace_until":              row.GraceUntil,
-			"price_euro_cents":         row.PriceEuroCents,
-			"provider_cost_euro_cents": row.ProviderCostEuroCents,
-			"updated":                  row.Updated,
+			"id":                 row.ID,
+			"app":                row.App,
+			"owner":              row.Owner,
+			"hostname":           row.Hostname,
+			"state":              row.State,
+			"dcv_method":         row.DCVMethod,
+			"dcv_target":         row.DCVTarget,
+			"cname_target":       row.CNAMETarget,
+			"cloudflare_id":      row.CloudflareID,
+			"cf_status":          row.CFStatus,
+			"ssl_status":         row.SSLStatus,
+			"edge_errors":        row.EdgeErrors,
+			"created":            row.Created,
+			"activated_at":       row.ActivatedAt,
+			"billed_through":     row.BilledThrough,
+			"grace_until":        row.GraceUntil,
+			"daily_microcredits": row.DailyMicrocredits,
+			"updated":            row.Updated,
 		}).Execute(); err != nil {
 			return err
 		}
@@ -745,7 +703,7 @@ func customDomainSet(c *Ctx, in *dropapi.CustomDomainSetInput) (any, error) {
 		// Clean up Cloudflare hostname if the prepaid charge or DB insert failed.
 		_ = provider.DeleteCustomHostname(callCtx, created.ID)
 		if insufficientFunds {
-			return nil, Conflict("custom_domain_credits_required", "At least 1 day of positive credits (~3.3 credits) is required to connect a custom domain (100 credits/month, prepaid daily; overdraft cannot be used).")
+			return nil, customDomainCreditsRequiredErr(row.DailyMicrocredits, "connect a custom domain")
 		}
 		return nil, Conflict("domain_taken", "That custom domain could not be reserved.")
 	}
@@ -1048,21 +1006,13 @@ func canAffordCustomDomainRow(app core.App, row *customDomainRow, now int64) (bo
 	if row.BilledThrough > now {
 		return !state.Blocked && state.Balance > 0, nil
 	}
-	settings, err := creditSettings(app)
-	if err != nil {
-		return false, err
-	}
-	needed, _, err := customDomainNextDayQuote(app, row.Owner, row.PriceEuroCents, now, settings)
-	if err != nil {
-		return false, err
-	}
-	return hasCustomDomainDayCredits(state, needed), nil
+	return hasCustomDomainDayCredits(state, row.DailyMicrocredits), nil
 }
 
 func renewOrPauseCustomDomain(ctx context.Context, app core.App, provider dnsx.CustomHostnameProvider, workspace *core.Record, row *customDomainRow, now int64) error {
 	var renewed bool
 	err := app.RunInTransaction(func(tx core.App) error {
-		paidUntil, ok, cerr := chargeCustomDomainPrepaidDayTx(tx, row.Owner, row.App, row.ID, row.PriceEuroCents, now)
+		paidUntil, ok, cerr := chargeCustomDomainPrepaidDayTx(tx, row.Owner, row.App, row.ID, row.DailyMicrocredits, now)
 		if cerr != nil {
 			return cerr
 		}
@@ -1137,7 +1087,7 @@ func resumeCustomDomainTx(ctx context.Context, app core.App, provider dnsx.Custo
 	}
 	needsCharge := row.BilledThrough <= now
 	if needsCharge {
-		if err := requireCustomDomainDayFunds(app, row.Owner, row.PriceEuroCents, now); err != nil {
+		if err := requireCustomDomainDayFunds(app, row.Owner, row.DailyMicrocredits, now, "reactivate this custom domain"); err != nil {
 			return err
 		}
 	}
@@ -1169,7 +1119,7 @@ func resumeCustomDomainTx(ctx context.Context, app core.App, provider dnsx.Custo
 		if needsCharge {
 			var ok bool
 			var cerr error
-			paidUntil, ok, cerr = chargeCustomDomainPrepaidDayTx(tx, row.Owner, row.App, row.ID, row.PriceEuroCents, now)
+			paidUntil, ok, cerr = chargeCustomDomainPrepaidDayTx(tx, row.Owner, row.App, row.ID, row.DailyMicrocredits, now)
 			if cerr != nil {
 				return cerr
 			}
@@ -1214,7 +1164,7 @@ func resumeCustomDomainTx(ctx context.Context, app core.App, provider dnsx.Custo
 	if txErr != nil {
 		_ = provider.DeleteCustomHostname(callCtx, created.ID)
 		if insufficientFunds {
-			return Conflict("custom_domain_credits_required", "At least 1 day of positive credits (~3.3 credits) is required to reactivate this custom domain.")
+			return customDomainCreditsRequiredErr(row.DailyMicrocredits, "reactivate this custom domain")
 		}
 		return txErr
 	}

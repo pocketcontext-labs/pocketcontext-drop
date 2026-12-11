@@ -1,7 +1,7 @@
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import Credits from "./Credits";
-import { computeRunway, formatCredits, formatSignedCredits } from "./creditRunway";
+import { computeRunway, formatApproxCredits, formatCredits, formatSignedCredits } from "./creditRunway";
 import { createBillingCheckout, op } from "./dropApi";
 import { browserNavigation } from "./routes";
 
@@ -101,7 +101,7 @@ it("displays negative balance, available overdraft credits, and days left cleanl
   render(<Credits admin={false} />);
   expect(await screen.findByText(/−100 credits/)).toBeVisible();
   expect(screen.getByText("400 credits")).toBeVisible();
-  expect(screen.getByText(/Down to −500 credits \(−€5\.00\)/)).toBeVisible();
+  expect(screen.getByText(/Down to −500 credits/)).toBeVisible();
   expect(screen.getByText("~10 days left")).toBeVisible();
   expect(screen.getByText(/Not free credit:/i)).toBeVisible();
   expect(screen.getByText(/deducted from your next top-up/i)).toBeVisible();
@@ -112,10 +112,39 @@ it("formats credits to 2 decimals and computes days left across states", () => {
   expect(formatCredits(-33_334)).toBe("−0.03");
   expect(formatCredits(-556)).toBe("−< 0.01");
   expect(formatSignedCredits(500_000_000)).toBe("+500");
+  expect(formatApproxCredits(1_500_000)).toBe("~1.5");
+  expect(formatApproxCredits(500)).toBe("< 0.01");
   expect(computeRunway({ balance: 0, available: 500_000_000, overdraft_limit: 500, active_rate: 2 }).label).toBe("~10 days left");
   expect(computeRunway({ balance: 0, available: 500_000_000, overdraft_limit: 500, daily_cost: 100_000_000 }).label).toBe("~5.0 days left");
   expect(computeRunway({ balance: -500_000_000, available: 0, overdraft_limit: 500, blocked: true }).label).toBe("0 days left");
   expect(computeRunway({ balance: 0, available: 500_000_000, overdraft_limit: 500 }).label).toBe("");
+});
+
+it("avoids redundant tilde before sub-0.01 daily cost and live S3 estimates", async () => {
+  vi.mocked(op).mockImplementation(async () => ({
+    account: "self",
+    state: {
+      balance: -6_000,
+      available: 49_994_000,
+      overdraft_limit: 50,
+      daily_cost: 500,
+      awake_rate: 2,
+      active_rate: 2,
+      live_s3_today: 400,
+      apps_count: 2,
+      app_limit: 3,
+      unfunded_app_limit: 3,
+      funded_app_limit: 10,
+    },
+    apps: [{ id: "a1", name: "Crew", awake: true, rate: 2, tier_rate: 2, compute: 0, s3: 6_000, live_s3: 400, backup_storage: 0 }],
+    settings: { pack: 500, euro_micros_per_credit: 10000, overdraft_limit: 50 },
+    has_more: false,
+    entries: [],
+  }));
+  render(<Credits admin={false} />);
+  expect(await screen.findByText(/At < 0\.01 credits\/day/)).toBeVisible();
+  expect(screen.queryByText(/~</)).toBeNull();
+  expect(screen.getByText(/Today’s live S3 estimate: < 0\.01 credits/i)).toBeVisible();
 });
 
 it("displays S3 & egress charges, live estimate, and > €0.00 unblock message when blocked", async () => {
@@ -261,8 +290,9 @@ it("starts Polar checkout when clicking a Buy credits pack button", async () => 
   assignSpy.mockRestore();
 });
 
-it("lets an admin customize the negative credit allowance for all accounts", async () => {
+it("lets an admin customize the negative credit allowance and custom domain daily price for all accounts", async () => {
   let currentOverdraft = 50;
+  let currentDomainDaily = 4_000_000;
   vi.mocked(op).mockImplementation(async (name, input) => {
     if (name === "billing.accounts") {
       return {
@@ -276,15 +306,22 @@ it("lets an admin customize the negative credit allowance for all accounts", asy
           starting: 0,
           overdraft_limit: currentOverdraft,
           euro_micros_per_credit: 10000,
-          markup_ppm: 1250000,
-          eur_per_usd_ppm: 1000000,
+          custom_domain_daily_microcredits: currentDomainDaily,
         },
       };
     }
     if (name === "billing.configure") {
-      const cfg = input as { overdraft_limit: number };
-      currentOverdraft = cfg.overdraft_limit;
-      return cfg;
+      const cfg = input as { overdraft_limit?: number; custom_domain_daily_microcredits?: number };
+      if (cfg.overdraft_limit !== undefined) currentOverdraft = cfg.overdraft_limit;
+      if (cfg.custom_domain_daily_microcredits !== undefined) currentDomainDaily = cfg.custom_domain_daily_microcredits;
+      return {
+        pack: 500,
+        cap: 10000,
+        starting: 0,
+        overdraft_limit: currentOverdraft,
+        euro_micros_per_credit: 10000,
+        custom_domain_daily_microcredits: currentDomainDaily,
+      };
     }
     throw new Error("unexpected op " + name);
   });
@@ -292,11 +329,10 @@ it("lets an admin customize the negative credit allowance for all accounts", asy
   render(<Credits admin={true} />);
   const field = await screen.findByLabelText("Overdraft limit (credits)");
   expect(field).toHaveValue(50);
-  expect(screen.getByText(/currently −50 credits \/ −€0\.50/i)).toBeVisible();
+  expect(screen.getByText(/currently −50 credits\)/i)).toBeVisible();
   expect(screen.getByRole("button", { name: "Save allowance" })).toBeDisabled();
 
   fireEvent.change(field, { target: { value: "100" } });
-  expect(screen.getByText("−€1.00")).toBeVisible();
   fireEvent.click(screen.getByRole("button", { name: "Save allowance" }));
 
   await waitFor(() =>
@@ -305,7 +341,18 @@ it("lets an admin customize the negative credit allowance for all accounts", asy
       expect.objectContaining({ overdraft_limit: 100, pack: 500, cap: 10000 }),
     ),
   );
-  expect(await screen.findByText(/Saved: customer accounts can now use up to −100 credits \(−€1\.00\)/i)).toBeVisible();
+  expect(await screen.findByText(/Saved: customer accounts can now use up to −100 credits\./i)).toBeVisible();
+
+  const domainField = screen.getByLabelText("Daily price (credits/day)");
+  expect(domainField).toHaveValue(4);
+  fireEvent.change(domainField, { target: { value: "6" } });
+  fireEvent.click(screen.getByRole("button", { name: "Save domain price" }));
+  await waitFor(() =>
+    expect(op).toHaveBeenCalledWith("billing.configure", {
+      custom_domain_daily_microcredits: 6_000_000,
+    }),
+  );
+  expect(await screen.findByText(/Saved: new custom domains will cost 6 credits\/day/i)).toBeVisible();
 });
 
 it("lets an admin configure default app limits and per-account personal app limits", async () => {
@@ -334,8 +381,6 @@ it("lets an admin configure default app limits and per-account personal app limi
           starting: 0,
           overdraft_limit: 50,
           euro_micros_per_credit: 10000,
-          markup_ppm: 1250000,
-          eur_per_usd_ppm: 1000000,
           default_unfunded_app_limit: defaultUnfunded,
           default_funded_app_limit: defaultFunded,
         },
@@ -351,8 +396,6 @@ it("lets an admin configure default app limits and per-account personal app limi
         starting: 0,
         overdraft_limit: 50,
         euro_micros_per_credit: 10000,
-        markup_ppm: 1250000,
-        eur_per_usd_ppm: 1000000,
         default_unfunded_app_limit: defaultUnfunded,
         default_funded_app_limit: defaultFunded,
       };

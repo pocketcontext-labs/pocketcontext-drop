@@ -27,34 +27,40 @@ type CreditAdjustment struct {
 }
 
 type CreditSettings struct {
-	EuroMicrosPerCredit              int64 `db:"euro_micros_per_credit" json:"euro_micros_per_credit"`
-	Pack                             int64 `db:"pack" json:"pack"`
-	Cap                              int64 `db:"cap" json:"cap"`
-	Starting                         int64 `db:"starting" json:"starting"`
-	OverdraftLimit                   int64 `db:"overdraft_limit" json:"overdraft_limit"`
-	MarkupPPM                        int64 `db:"markup_ppm" json:"markup_ppm"`
-	EURPerUSDPPM                     int64 `db:"eur_per_usd_ppm" json:"eur_per_usd_ppm"`
-	DefaultUnfundedAppLimit          int   `db:"default_unfunded_app_limit" json:"default_unfunded_app_limit"`
-	DefaultFundedAppLimit            int   `db:"default_funded_app_limit" json:"default_funded_app_limit"`
-	CustomDomainMonthlyEuroCents     int64 `db:"custom_domain_monthly_euro_cents" json:"custom_domain_monthly_euro_cents"`
-	CustomDomainProviderCostEuroCents int64 `db:"custom_domain_provider_cost_euro_cents" json:"custom_domain_provider_cost_euro_cents"`
+	EuroMicrosPerCredit            int64 `db:"euro_micros_per_credit" json:"euro_micros_per_credit"`
+	Pack                           int64 `db:"pack" json:"pack"`
+	Cap                            int64 `db:"cap" json:"cap"`
+	Starting                       int64 `db:"starting" json:"starting"`
+	OverdraftLimit                 int64 `db:"overdraft_limit" json:"overdraft_limit"`
+	DefaultUnfundedAppLimit        int   `db:"default_unfunded_app_limit" json:"default_unfunded_app_limit"`
+	DefaultFundedAppLimit          int   `db:"default_funded_app_limit" json:"default_funded_app_limit"`
+	ComputeMicrocreditsPerUnitHour int64 `db:"compute_microcredits_per_unit_hour" json:"compute_microcredits_per_unit_hour"`
+	S3ClassAMicrocreditsPer1K      int64 `db:"s3_class_a_microcredits_per_1k" json:"s3_class_a_microcredits_per_1k"`
+	S3ClassBMicrocreditsPer1K      int64 `db:"s3_class_b_microcredits_per_1k" json:"s3_class_b_microcredits_per_1k"`
+	S3EgressMicrocreditsPerGiB     int64 `db:"s3_egress_microcredits_per_gib" json:"s3_egress_microcredits_per_gib"`
+	S3StorageMicrocreditsPerGiBMo  int64 `db:"s3_storage_microcredits_per_gib_month" json:"s3_storage_microcredits_per_gib_month"`
+	BackupMicrocreditsPerGiBMo     int64 `db:"backup_microcredits_per_gib_month" json:"backup_microcredits_per_gib_month"`
+	CustomDomainDailyMicrocredits  int64 `db:"custom_domain_daily_microcredits" json:"custom_domain_daily_microcredits"`
 }
 
 // CreditConfigureInput updates one or more credit settings. Omitted fields keep
-// their current values so admins can adjust overdraft_limit or default app
-// limits alone via API or MCP.
+// their current values so admins can adjust overdraft_limit, default app limits,
+// or any resource tariff independently via API or MCP.
 type CreditConfigureInput struct {
-	EuroMicrosPerCredit              *int64 `json:"euro_micros_per_credit,omitempty"`
-	Pack                             *int64 `json:"pack,omitempty"`
-	Cap                              *int64 `json:"cap,omitempty"`
-	Starting                         *int64 `json:"starting,omitempty"`
-	OverdraftLimit                   *int64 `json:"overdraft_limit,omitempty"`
-	MarkupPPM                        *int64 `json:"markup_ppm,omitempty"`
-	EURPerUSDPPM                     *int64 `json:"eur_per_usd_ppm,omitempty"`
-	DefaultUnfundedAppLimit          *int   `json:"default_unfunded_app_limit,omitempty"`
-	DefaultFundedAppLimit            *int   `json:"default_funded_app_limit,omitempty"`
-	CustomDomainMonthlyEuroCents     *int64 `json:"custom_domain_monthly_euro_cents,omitempty"`
-	CustomDomainProviderCostEuroCents *int64 `json:"custom_domain_provider_cost_euro_cents,omitempty"`
+	EuroMicrosPerCredit            *int64 `json:"euro_micros_per_credit,omitempty"`
+	Pack                           *int64 `json:"pack,omitempty"`
+	Cap                            *int64 `json:"cap,omitempty"`
+	Starting                       *int64 `json:"starting,omitempty"`
+	OverdraftLimit                 *int64 `json:"overdraft_limit,omitempty"`
+	DefaultUnfundedAppLimit        *int   `json:"default_unfunded_app_limit,omitempty"`
+	DefaultFundedAppLimit          *int   `json:"default_funded_app_limit,omitempty"`
+	ComputeMicrocreditsPerUnitHour *int64 `json:"compute_microcredits_per_unit_hour,omitempty"`
+	S3ClassAMicrocreditsPer1K      *int64 `json:"s3_class_a_microcredits_per_1k,omitempty"`
+	S3ClassBMicrocreditsPer1K      *int64 `json:"s3_class_b_microcredits_per_1k,omitempty"`
+	S3EgressMicrocreditsPerGiB     *int64 `json:"s3_egress_microcredits_per_gib,omitempty"`
+	S3StorageMicrocreditsPerGiBMo  *int64 `json:"s3_storage_microcredits_per_gib_month,omitempty"`
+	BackupMicrocreditsPerGiBMo     *int64 `json:"backup_microcredits_per_gib_month,omitempty"`
+	CustomDomainDailyMicrocredits  *int64 `json:"custom_domain_daily_microcredits,omitempty"`
 }
 
 // MeCredits summarizes a customer account's balance, overdraft allowance,

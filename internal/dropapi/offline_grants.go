@@ -39,8 +39,11 @@ func (g OfflineGrant) Validate(node, epoch, app, deployment string) error {
 	if g.Starts < 0 || g.Starts%GrantDaySeconds != 0 || g.Ends <= g.Starts || g.Ends-g.Starts != GrantDaySeconds ||
 		g.ComputeUnits < 1 || g.ComputeUnits > 16 || g.RetentionDays < 0 || g.RetentionDays > 3660 || g.Compute < 0 || g.S3 < 0 || g.Compute > MaxGrantMicrocredits || g.S3 > MaxGrantMicrocredits ||
 		g.Pricing.EuroMicrosPerCredit < 1 || g.Pricing.EuroMicrosPerCredit > 1_000_000 ||
-		g.Pricing.MarkupPPM < 1 || g.Pricing.MarkupPPM > 10_000_000 ||
-		g.Pricing.EURPerUSDPPM < 1 || g.Pricing.EURPerUSDPPM > 10_000_000 {
+		g.Pricing.ComputeMicrocreditsPerUnitHour < 0 || g.Pricing.ComputeMicrocreditsPerUnitHour > 1_000_000_000 ||
+		g.Pricing.S3ClassAMicrocreditsPer1K < 0 || g.Pricing.S3ClassAMicrocreditsPer1K > 1_000_000_000 ||
+		g.Pricing.S3ClassBMicrocreditsPer1K < 0 || g.Pricing.S3ClassBMicrocreditsPer1K > 1_000_000_000 ||
+		g.Pricing.S3EgressMicrocreditsPerGiB < 0 || g.Pricing.S3EgressMicrocreditsPerGiB > 10_000_000_000 ||
+		g.Pricing.S3StorageMicrocreditsPerGiBMo < 0 || g.Pricing.S3StorageMicrocreditsPerGiBMo > 10_000_000_000 {
 		return errors.New("invalid grant period, amount or pricing")
 	}
 	return nil

@@ -34,8 +34,14 @@
     width: auto;
     min-width: 0;
     max-width: 100%;
-    padding-right: 1.75rem;
-    font-weight: 600;
+    padding: 0.45rem 2.1rem 0.45rem 0.75rem;
+    font-weight: 500;
+    appearance: none;
+    -webkit-appearance: none;
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 24 24' fill='none' stroke='%236b7280' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
+    background-repeat: no-repeat;
+    background-position: right 0.65rem center;
+    background-size: 1rem 1rem;
     overflow: hidden;
     white-space: nowrap;
     text-overflow: ellipsis;
@@ -69,14 +75,17 @@
     gap: 1rem;
     flex-wrap: wrap;
     padding: 0.75rem 0.9rem;
-    border: 1px solid color-mix(in srgb, var(--border) 70%, transparent);
-    background: color-mix(in srgb, var(--bg) 55%, var(--panel));
-    border-radius: 8px;
+    border: 1px solid var(--pc-border);
+    background: var(--pc-surface-subtle);
+    border-radius: 10px;
   }
   .backup-switch-label {
     display: flex;
+    flex-direction: row-reverse;
     align-items: center;
-    gap: 0.75rem;
+    justify-content: space-between;
+    width: 100%;
+    gap: 1rem;
     cursor: pointer;
     min-width: 0;
     margin: 0;
@@ -91,32 +100,35 @@
   .backup-switch-track {
     position: relative;
     width: 2.5rem;
-    height: 1.4rem;
+    height: 1.375rem;
     border-radius: 999px;
-    background: color-mix(in srgb, var(--border) 90%, var(--bg));
+    border: 1px solid var(--pc-border-strong);
+    background: color-mix(in srgb, var(--pc-border-strong) 45%, var(--pc-surface-subtle));
     flex-shrink: 0;
-    transition: background 140ms ease;
+    transition: background-color 160ms ease, border-color 160ms ease;
   }
   .backup-switch-track::after {
     content: "";
     position: absolute;
-    top: 3px;
-    left: 3px;
-    width: calc(1.4rem - 6px);
-    height: calc(1.4rem - 6px);
+    top: 2px;
+    left: 2px;
+    width: 1rem;
+    height: 1rem;
     border-radius: 999px;
-    background: var(--panel);
-    transition: transform 140ms ease;
+    background: #ffffff;
+    box-shadow: 0 1px 2px rgba(0, 0, 0, 0.22);
+    transition: transform 160ms ease;
   }
   .backup-switch-input:checked + .backup-switch-track {
-    background: var(--accent);
+    background: var(--pc-accent);
+    border-color: var(--pc-accent);
   }
   .backup-switch-input:checked + .backup-switch-track::after {
-    transform: translateX(1.1rem);
-    background: var(--accent-text);
+    transform: translateX(1.125rem);
+    background: #ffffff;
   }
   .backup-switch-input:focus-visible + .backup-switch-track {
-    outline: 2px solid var(--accent);
+    outline: 2px solid var(--pc-accent);
     outline-offset: 2px;
   }
   .backup-switch-input:disabled + .backup-switch-track {
@@ -126,6 +138,15 @@
     display: grid;
     gap: 0.15rem;
     min-width: 0;
+  }
+  .backup-switch-copy strong {
+    font-size: 0.9rem;
+    font-weight: 600;
+    color: var(--pc-text);
+  }
+  .backup-switch-copy .quiet {
+    font-weight: 400;
+    line-height: 1.4;
   }
   .backup-max-size {
     font-size: 0.85rem;
@@ -280,8 +301,8 @@
     color: var(--accent);
   }
   .status-pill-muted {
-    background: var(--accent-soft);
-    color: var(--muted);
+    background: var(--pc-surface-subtle);
+    color: var(--pc-text-muted);
   }
   .status-pill-warn {
     background: var(--pc-warn-soft);
@@ -411,7 +432,7 @@
   }
   .schedule-how-grid {
     display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 200px), 1fr));
     gap: 14px;
     padding-top: 20px;
     border-top: 1px solid var(--border);
@@ -516,6 +537,15 @@
     justify-content: end;
   }
   @media (max-width: 640px) {
+    .backups-header-controls {
+      width: 100%;
+    }
+    .backups-header-controls select {
+      width: 100%;
+    }
+    .backups-header-controls > button {
+      flex: 1 1 0;
+    }
     .cron-grid,
     .cron-grid-3 {
       grid-template-columns: minmax(0, 1fr);

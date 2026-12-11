@@ -5,9 +5,8 @@ import { dropApi, type App, type CustomDomainDetail, type CustomDomainView } fro
 import { message } from "./errors";
 
 function formatDomainPrice(view: CustomDomainView | null): string {
-  const micro = view?.monthly_microcredits ?? 100_000_000;
-  const cents = view?.monthly_price_euro_cents ?? 100;
-  return `${formatCredits(micro)} credits/month (€${(cents / 100).toFixed(2)})`;
+  const micro = view?.daily_microcredits ?? 4_000_000;
+  return `${formatCredits(micro)} credits/day`;
 }
 
 function formatGraceDeadline(unixSeconds: number): string {
@@ -244,7 +243,7 @@ export function AppCustomDomainPanel({
       <div className="cd-header">
         <h2>Custom domain</h2>
         <span className="cd-price">
-          {priceLabel} · prepaid daily · auto-pauses when credits run out
+          {priceLabel} · prepaid daily (non-refundable) · auto-pauses when credits run out
         </span>
       </div>
 
@@ -300,7 +299,7 @@ export function AppCustomDomainPanel({
 
               {isPaused ? (
                 <div className="cd-tip" role="alert">
-                  <strong>Custom domain paused</strong> — your credit balance reached 0 (overdraft cannot be used for custom domains). Disabled on Cloudflare so it incurs no cost.{" "}
+                  <strong>Custom domain paused</strong> — your positive credit balance fell below 1 prepaid day ({priceLabel}; overdraft cannot be used for custom domains). Disabled on Cloudflare so it incurs no cost.{" "}
                   <a href="#/credits">Add credits</a> and it will reactivate automatically with your existing DNS records
                   {domain.grace_until && domain.grace_until > 0
                     ? ` (saved until ${formatGraceDeadline(domain.grace_until)}).`
