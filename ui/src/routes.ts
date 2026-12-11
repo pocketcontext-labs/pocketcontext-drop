@@ -1,4 +1,5 @@
 // Hash routes of the reader (as in Crew): `#/apps` (the default), `#/catalog`,
+// `#/catalog/<product>` (deep link to create an official catalog app),
 // `#/apps/<id>` with its tabs `#/apps/<id>/settings`, `#/apps/<id>/env` and
 // `#/apps/<id>/releases` and `#/apps/<id>/usage`,
 // `#/connect`, `#/admin/users` and `#/admin/nodes` (admins only; anyone else
@@ -52,6 +53,18 @@ export function appHash(id: string, tab: AppTab = "overview"): string {
   return tab === "overview" ? `#/apps/${id}` : `#/apps/${id}/${tab}`;
 }
 
+const catalogProductPattern =
+  /^#\/catalog\/([a-z][a-z0-9-]{1,30}[a-z0-9])(?:\?.*)?$/;
+/** The product slug of `#/catalog/<product>`, or "". */
+export function catalogProductFromHash(hash: string): string {
+  const match = catalogProductPattern.exec(hash);
+  return match ? match[1] : "";
+}
+/** The hash of a catalog app's creation form (`#/catalog/<product>`). */
+export function catalogProductHash(product: string): string {
+  return `#/catalog/${product}`;
+}
+
 /** The page of a hash; anything unknown is the apps page. */
 export function viewFromHash(hash: string): View {
   if(hash===viewHashes["admin-releases"])return "admin-releases";
@@ -62,7 +75,12 @@ export function viewFromHash(hash: string): View {
   if (hash === viewHashes["admin-waitlist"]) return "admin-waitlist";
   if (/^#\/admin\/users(?:\?.*)?$/.test(hash)) return "admin-users";
   if (/^#\/admin\/nodes(?:\?.*)?$/.test(hash)) return "admin-nodes";
-  if (hash === viewHashes.catalog || hash === "#/apps/new") return "catalog";
+  if (
+    hash === viewHashes.catalog ||
+    hash === "#/apps/new" ||
+    catalogProductFromHash(hash) !== ""
+  )
+    return "catalog";
   if (hash === viewHashes["custom-new"] || hash === "#/private/new") return "custom-new";
   if (appRouteFromHash(hash)) return "app";
   return "apps";
@@ -167,6 +185,10 @@ export function loginReturnHash(hash: string): string | null {
   }
   const view = viewFromHash(hash);
   if (view === "app") return appHash(appRouteFromHash(hash)!.id);
+  if (view === "catalog") {
+    const product = catalogProductFromHash(hash);
+    return product ? catalogProductHash(product) : viewHashes.catalog;
+  }
   return view === "apps" ? null : viewHashes[view];
 }
 
@@ -196,21 +218,22 @@ function isStoredReturn(hash: string): boolean {
     hash === viewHashes["admin-nodes"]
   )
     return true;
+  const catalogProduct = catalogProductFromHash(hash);
+  if (catalogProduct && hash === catalogProductHash(catalogProduct)) return true;
   const app = appRouteFromHash(hash);
   if (app && hash === appHash(app.id)) return true;
   const target = oauthTargetFromHash(hash);
   return target !== null && hash === signinHash(target);
 }
 
-/** Returns a validated return hash at most once; the stored value is always cleared. */
-export function takeLoginReturn(): string | null {
+function readStoredReturn(clear: boolean): string | null {
   let raw: string | null = null;
   try {
     raw = localStorage.getItem(returnKey);
   } catch {
     return null;
   }
-  clearLoginReturn();
+  if (clear) clearLoginReturn();
   if (!raw) return null;
   try {
     const { hash, expires } = JSON.parse(raw) as {
@@ -228,4 +251,14 @@ export function takeLoginReturn(): string | null {
   } catch {
     return null;
   }
+}
+
+/** Reads a validated pending return hash without clearing it. */
+export function peekLoginReturn(): string | null {
+  return readStoredReturn(false);
+}
+
+/** Returns a validated return hash at most once; the stored value is always cleared. */
+export function takeLoginReturn(): string | null {
+  return readStoredReturn(true);
 }

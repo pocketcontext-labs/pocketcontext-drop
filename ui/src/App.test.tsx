@@ -3,7 +3,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { api, pb } from "./api";
 import App from "./App";
 import { dropApi, type Me } from "./dropApi";
-import { browserNavigation } from "./routes";
+import { browserNavigation, rememberLoginReturn } from "./routes";
 
 const token = `synthetic.${btoa(JSON.stringify({ exp: 4102444800 }))}.signature`;
 const user = { id: "user00000000001", collectionId: "_pb_users_auth_", collectionName: "users", email: "owner@example.test" };
@@ -460,4 +460,83 @@ it("lets an admin edit a customer's personal app limits from the Users directory
     }),
   );
   expect(await screen.findByText(/Saved app limits: up to 4 without credits, up to 25 with credits/i)).toBeVisible();
+});
+
+it("keeps a catalog product deep link through email + 6-digit code sign-in", async () => {
+  history.replaceState(null, "", "/#/catalog/sites");
+  vi.spyOn(api, "loginMode").mockResolvedValue({ mode: "email" });
+  vi.spyOn(globalThis, "fetch").mockResolvedValue(Response.json({ admitted: true, needs_consent: false }));
+  const request = vi.spyOn(api, "requestEmailLogin").mockResolvedValue("otp000000000002");
+  const redeem = vi.spyOn(api, "loginEmailCode").mockImplementation(async () => pb.authStore.save(token, user));
+  vi.spyOn(api, "refreshSession").mockResolvedValue();
+  const apiModule = await import("./dropApi");
+  vi.spyOn(apiModule, "op").mockResolvedValue({
+    releases: [
+      { product: "sites", version: "0.1.3", sha256: "sha-sites", published: 5, minimum_multiplier: 1 },
+    ],
+  });
+
+  render(<App />);
+  expect(await screen.findByRole("heading", { name: "Log in to Drop" })).toBeVisible();
+  expect(screen.getByText("Continue to PocketContext Sites")).toBeVisible();
+
+  fireEvent.change(screen.getByLabelText("Email"), { target: { value: "owner@example.test" } });
+  fireEvent.click(screen.getByRole("button", { name: "Email me a sign-in code" }));
+  expect(await screen.findByRole("heading", { name: "Check your inbox" })).toBeVisible();
+  expect(request).toHaveBeenCalledWith("owner@example.test");
+  expect(screen.getByText("Continue to PocketContext Sites")).toBeVisible();
+
+  fireEvent.change(screen.getByLabelText("Code from the email"), { target: { value: "654321" } });
+  expect(await screen.findByRole("heading", { name: "Create a Sites app" })).toBeVisible();
+  expect(await screen.findByLabelText("App name")).toHaveValue("My Sites");
+  expect(redeem).toHaveBeenCalledWith("otp000000000002", "654321");
+  expect(location.hash).toBe("#/catalog/sites");
+});
+
+it("returns to a deep-linked catalog product after confirming an emailed sign-in link", async () => {
+  rememberLoginReturn("#/catalog/sites");
+  history.replaceState(null, "", "/#/login?otpId=otp000000000003&otp=12345678901234567890123456789012");
+  vi.spyOn(api, "loginMode").mockResolvedValue({ mode: "email" });
+  vi.spyOn(api, "loginEmail").mockImplementation(async () => pb.authStore.save(token, user));
+  vi.spyOn(api, "refreshSession").mockResolvedValue();
+  const apiModule = await import("./dropApi");
+  vi.spyOn(apiModule, "op").mockResolvedValue({
+    releases: [
+      { product: "sites", version: "0.1.3", sha256: "sha-sites", published: 5, minimum_multiplier: 1 },
+    ],
+  });
+
+  render(<App />);
+  expect(await screen.findByText("Continue to PocketContext Sites")).toBeVisible();
+  fireEvent.click(await screen.findByRole("button", { name: "Continue to Drop" }));
+  expect(await screen.findByRole("heading", { name: "Create a Sites app" })).toBeVisible();
+  expect(await screen.findByLabelText("App name")).toHaveValue("My Sites");
+  expect(location.hash).toBe("#/catalog/sites");
+});
+
+it("does not echo unknown catalog slugs on the unauthenticated sign-in screen", async () => {
+  history.replaceState(null, "", "/#/catalog/untrusted-slug");
+  vi.spyOn(api, "loginMode").mockResolvedValue({ mode: "email" });
+  render(<App />);
+  expect(await screen.findByRole("heading", { name: "Log in to Drop" })).toBeVisible();
+  expect(screen.queryByText(/untrusted-slug/i)).toBeNull();
+  expect(screen.queryByText(/Continue to/i)).toBeNull();
+});
+
+it("navigates between #/catalog/sites and #/catalog when signed in", async () => {
+  history.replaceState(null, "", "/#/catalog/sites");
+  pb.authStore.save(token, user);
+  vi.spyOn(api, "refreshSession").mockResolvedValue();
+  const apiModule = await import("./dropApi");
+  vi.spyOn(apiModule, "op").mockResolvedValue({
+    releases: [
+      { product: "sites", version: "0.1.3", sha256: "sha-sites", published: 5, minimum_multiplier: 1 },
+    ],
+  });
+
+  render(<App />);
+  expect(await screen.findByRole("heading", { name: "Create a Sites app" })).toBeVisible();
+  fireEvent.click(await screen.findByRole("button", { name: "Cancel" }));
+  await waitFor(() => expect(location.hash).toBe("#/catalog"));
+  expect(await screen.findByRole("heading", { name: "Catalog" })).toBeVisible();
 });

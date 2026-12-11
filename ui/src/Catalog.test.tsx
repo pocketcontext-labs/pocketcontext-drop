@@ -751,3 +751,77 @@ it("gives early soft-limit feedback on Catalog and guides the user to add credit
   expect(screen.getByRole("button", { name: "Choose Forms" })).toBeDisabled();
   expect(screen.getByRole("button", { name: "Choose Atlas" })).toBeDisabled();
 });
+
+it("opens a deep-linked official app directly in the create form and submits catalog.install", async () => {
+  const onSelectProduct = vi.fn();
+  const ops = vi
+    .spyOn(api, "op")
+    .mockResolvedValueOnce({
+      releases: [
+        { product: "sites", version: "0.1.3", sha256: "sha-sites", published: 5, minimum_multiplier: 1 },
+        { product: "crew", version: "0.47.0", sha256: "sha-crew", published: 4, minimum_multiplier: 1 },
+      ],
+    })
+    .mockResolvedValueOnce({ app: { id: "siteapp00000001" } });
+  render(
+    <OfficialCatalog
+      releaseSelection={false}
+      selectedProduct="sites"
+      onSelectProduct={onSelectProduct}
+    />,
+  );
+  expect(await screen.findByRole("heading", { name: "Create a Sites app" })).toBeVisible();
+  const nameInput = await screen.findByLabelText("App name");
+  expect(nameInput).toHaveValue("My Sites");
+  expect(screen.getByText(/Custom domain required to publish publicly/i)).toBeVisible();
+  fireEvent.click(screen.getByRole("button", { name: "Create app" }));
+  await waitFor(() =>
+    expect(ops).toHaveBeenCalledWith(
+      "catalog.install",
+      { product: "sites", name: "My Sites" },
+      expect.any(String),
+    ),
+  );
+  expect(onSelectProduct).not.toHaveBeenCalled();
+});
+
+it("falls back to the catalog grid when a deep-linked product is unavailable", async () => {
+  const onSelectProduct = vi.fn();
+  vi.spyOn(api, "op").mockResolvedValueOnce({
+    releases: [
+      { product: "sites", version: "0.1.3", sha256: "sha-sites", published: 5, minimum_multiplier: 1 },
+    ],
+  });
+  render(
+    <OfficialCatalog
+      releaseSelection={false}
+      selectedProduct="retired-app"
+      onSelectProduct={onSelectProduct}
+    />,
+  );
+  expect(await screen.findByRole("heading", { name: "Catalog" })).toBeVisible();
+  expect(await screen.findByText(/isn’t available in the catalog/i)).toBeVisible();
+  expect(screen.getByRole("button", { name: "Choose Sites" })).toBeVisible();
+  expect(onSelectProduct).toHaveBeenCalledWith("", true);
+});
+
+it("syncs selection callbacks on Choose and Cancel", async () => {
+  const onSelectProduct = vi.fn();
+  vi.spyOn(api, "op").mockResolvedValueOnce({
+    releases: [
+      { product: "sites", version: "0.1.3", sha256: "sha-sites", published: 5, minimum_multiplier: 1 },
+    ],
+  });
+  render(
+    <OfficialCatalog
+      releaseSelection={false}
+      onSelectProduct={onSelectProduct}
+    />,
+  );
+  fireEvent.click(await screen.findByRole("button", { name: "Choose Sites" }));
+  expect(onSelectProduct).toHaveBeenCalledWith("sites");
+  expect(await screen.findByRole("heading", { name: "Create a Sites app" })).toBeVisible();
+  fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+  expect(onSelectProduct).toHaveBeenCalledWith("");
+  expect(await screen.findByRole("heading", { name: "Catalog" })).toBeVisible();
+});

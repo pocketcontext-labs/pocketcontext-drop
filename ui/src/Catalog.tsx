@@ -116,7 +116,31 @@ const officialGuides: Record<string, CatalogGuide> = {
   },
 };
 
-function CatalogAppIcon({ kind }: { kind?: "atlas" | "crew" | "forms" | "links" | "sites" }) {
+export type KnownCatalogProduct = {
+  product: string;
+  displayName: string;
+  shortName: string;
+  tagline: string;
+  icon: CatalogGuide["icon"];
+};
+
+/**
+ * Returns trusted metadata only for known official PocketContext apps.
+ * Unknown URL slugs return null so unauthenticated pages never echo untrusted text.
+ */
+export function knownCatalogProduct(product: string): KnownCatalogProduct | null {
+  const guide = officialGuides[product];
+  if (!guide) return null;
+  return {
+    product,
+    displayName: guide.displayName,
+    shortName: productName(product),
+    tagline: guide.tagline,
+    icon: guide.icon,
+  };
+}
+
+export function CatalogAppIcon({ kind }: { kind?: "atlas" | "crew" | "forms" | "links" | "sites" }) {
   return (
     <span className="catalog-icon" aria-hidden="true">
       {kind === "atlas" ? (
@@ -244,9 +268,13 @@ export function useCatalog(allVersions = false, product = "") {
 export function OfficialCatalog({
   releaseSelection = true,
   credits,
+  selectedProduct = "",
+  onSelectProduct,
 }: {
   releaseSelection?: boolean;
   credits?: MeCredits;
+  selectedProduct?: string;
+  onSelectProduct?: (product: string, replace?: boolean) => void;
 }) {
   const { catalog, error: loadError } = useCatalog(releaseSelection);
   return (
@@ -255,6 +283,8 @@ export function OfficialCatalog({
       loadError={loadError}
       releaseSelection={releaseSelection}
       credits={credits}
+      selectedProduct={selectedProduct}
+      onSelectProduct={onSelectProduct}
     />
   );
 }
@@ -265,16 +295,22 @@ export function CreateWorkspace({
   releaseSelection = true,
   privateBuild = false,
   credits,
+  selectedProduct = "",
+  onSelectProduct,
 }: {
   catalog?: Catalog;
   loadError?: string;
   releaseSelection?: boolean;
   privateBuild?: boolean;
   credits?: MeCredits;
+  selectedProduct?: string;
+  onSelectProduct?: (product: string, replace?: boolean) => void;
 }) {
   const limit = getAppLimitState(credits);
   const [build, setBuild] = useState<Build>();
-  const [product, setProduct] = useState(""),
+  const [product, setProduct] = useState(() => (privateBuild ? "" : selectedProduct)),
+    [initializedProduct, setInitializedProduct] = useState(""),
+    [missingNotice, setMissingNotice] = useState(""),
     [name, setName] = useState(""),
     [size, setSize] = useState(4),
     [busy, setBusy] = useState(false),
@@ -318,29 +354,84 @@ export function CreateWorkspace({
   function resetKey() {
     setKey(crypto.randomUUID());
   }
+  useEffect(() => {
+    if (privateBuild) return;
+    setProduct(selectedProduct);
+    if (!selectedProduct) {
+      setInitializedProduct("");
+    } else {
+      setMissingNotice("");
+    }
+  }, [selectedProduct, privateBuild]);
+  useEffect(() => {
+    if (privateBuild || !product || !catalog) return;
+    const available = catalog.releases
+      .filter((r) => r.published > 0)
+      .sort((a, b) => b.published - a.published);
+    const match =
+      available.find((r) => r.product === product && !r.archived) ??
+      available.find((r) => r.product === product);
+    if (!match) {
+      setInitializedProduct("");
+      setProduct("");
+      setMissingNotice(
+        "That app isn’t available in the catalog. Choose an available app below.",
+      );
+      if (selectedProduct === product) {
+        onSelectProduct?.("", true);
+      }
+      return;
+    }
+    if (initializedProduct === product) return;
+    setInitializedProduct(product);
+    setMissingNotice("");
+    setShowArchived(false);
+    setDigest(match.archived ? "" : match.sha256);
+    setName("My " + productName(match.product));
+    setSize(match.minimum_multiplier || 1);
+    setError("");
+    resetKey();
+  }, [privateBuild, product, catalog, initializedProduct, selectedProduct, onSelectProduct]);
+  const matchedProduct =
+    !privateBuild && product && catalog
+      ? products.find((r) => r.product === product) ?? null
+      : null;
+  const showCreateForm =
+    privateBuild || (!!matchedProduct && initializedProduct === product);
+  const pendingDeepLink =
+    !privateBuild && !!product && !showCreateForm && !loadError;
+  const headingProduct = showCreateForm
+    ? product
+    : pendingDeepLink && knownCatalogProduct(product)
+      ? product
+      : "";
   return (
-    <section className={privateBuild ? "wide official-page private-create" : product ? "panel wide official-page" : "wide official-page catalog-page"}>
+    <section className={privateBuild ? "wide official-page private-create" : showCreateForm ? "panel wide official-page" : "wide official-page catalog-page"}>
       {privateBuild && <a className="private-back" href="#/apps">← Your apps</a>}
       <h2>
-        {privateBuild ? "Create custom app" : product ? (`Create ${/^[aeiou]/i.test(product) ? "an" : "a"} ${productName(product)} app`) : "Catalog"}
+        {privateBuild ? "Create custom app" : headingProduct ? (`Create ${/^[aeiou]/i.test(headingProduct) ? "an" : "a"} ${productName(headingProduct)} app`) : "Catalog"}
       </h2>
-      {!privateBuild && !product && products.length > 0 && (
+      {!privateBuild && !showCreateForm && !pendingDeepLink && products.length > 0 && (
         <p className="catalog-intro">
           Choose an app to launch for your account. Each app runs privately on Drop and sleeps automatically when idle.
         </p>
       )}
-      <AppLimitBanner credits={credits} context={product || privateBuild ? "create" : "catalog"} />
-      {!privateBuild && product && (() => {
-        const current = products.find((r) => r.product === product);
-        const info = current ? catalogPresentation(current) : null;
-        return info ? (
+      {missingNotice && !showCreateForm && !pendingDeepLink && (
+        <div className="credit-note credit-banner-warn" role="status">
+          {missingNotice}
+        </div>
+      )}
+      <AppLimitBanner credits={credits} context={showCreateForm ? "create" : "catalog"} />
+      {!privateBuild && showCreateForm && matchedProduct && (() => {
+        const info = catalogPresentation(matchedProduct);
+        return (
           <p className="catalog-selected-summary">
             {info.tagline && <strong>{info.tagline} </strong>}
             {info.description}
           </p>
-        ) : null;
+        );
       })()}
-      {product || privateBuild ? (
+      {showCreateForm ? (
         <form
           className={privateBuild ? "private-create-card app-create-form" : "stack app-create-form"}
           onSubmit={async (e) => {
@@ -467,13 +558,19 @@ export function CreateWorkspace({
               type="button"
               className="secondary"
               disabled={busy}
-              onClick={() => setProduct("")}
+              onClick={() => {
+                setProduct("");
+                setInitializedProduct("");
+                setMissingNotice("");
+                setError("");
+                onSelectProduct?.("");
+              }}
             >
               Cancel
             </button>}
           </div>
         </form>
-      ) : !catalog ? (
+      ) : !catalog || pendingDeepLink ? (
         !loadError && <p role="status">Loading catalog…</p>
       ) : products.length === 0 ? (
         <p className="empty">No official apps are published yet.</p>
@@ -540,12 +637,16 @@ export function CreateWorkspace({
                         title={limit.reached ? limit.detail : undefined}
                         onClick={() => {
                           if (limit.reached) return;
+                          setMissingNotice("");
                           setProduct(r.product);
+                          setInitializedProduct(r.product);
                           setShowArchived(false);
                           setDigest(r.archived ? "" : r.sha256);
                           setName("My " + productName(r.product));
                           setSize(r.minimum_multiplier || 1);
+                          setError("");
                           resetKey();
+                          onSelectProduct?.(r.product);
                         }}
                       >
                         Choose {productName(r.product)}

@@ -3108,6 +3108,31 @@
     padding: 0.25rem 1rem;
     margin: 1rem 0;
   }
+  .signin-intent {
+    display: flex;
+    align-items: center;
+    gap: 0.75rem;
+    border: 1px solid var(--pc-border);
+    border-radius: 10px;
+    background: var(--pc-surface-subtle);
+    padding: 0.7rem 0.85rem;
+    margin: 0 0 1rem;
+  }
+  .signin-intent-copy {
+    display: grid;
+    gap: 2px;
+    min-width: 0;
+  }
+  .signin-intent-title {
+    font-size: 0.875rem;
+    font-weight: 600;
+    color: var(--pc-text);
+  }
+  .signin-intent-detail {
+    font-size: 0.8rem;
+    line-height: 1.4;
+    color: var(--pc-text-muted);
+  }
   .signin-summary-row {
     display: grid;
     grid-template-columns: minmax(0, 1fr);

@@ -7,6 +7,7 @@ import Waitlist, {
   waitlistVersion,
 } from "./Waitlist";
 import Brand from "./Brand";
+import { CatalogAppIcon, type KnownCatalogProduct } from "./Catalog";
 import { LegalLinks } from "./LegalLinks";
 import { message } from "./errors";
 import { useColorScheme } from "./theme";
@@ -53,6 +54,7 @@ export default function Login({
   deployAccess = false,
   waitlistEnabled = true,
   documents,
+  targetProduct = null,
 }: {
   emailLink?: EmailLoginLink;
   onComplete?: () => void;
@@ -62,6 +64,8 @@ export default function Login({
   deployAccess?: boolean;
   waitlistEnabled?: boolean;
   documents?: PublishedLegal;
+  /** Known official catalog app the browser will open after sign-in. */
+  targetProduct?: KnownCatalogProduct | null;
 }) {
   const [scheme, setScheme] = useColorScheme();
   const [access, setAccess] = useState<"unknown" | "admitted" | "uninvited" | "join">("unknown");
@@ -260,6 +264,18 @@ export default function Login({
       New Beta activation is paused. Existing accounts can still sign in.
     </p>
   ) : null;
+  const intentBanner = (detail: string) =>
+    targetProduct && !waitlist && !deployAccess ? (
+      <div className="signin-intent" role="note">
+        <CatalogAppIcon kind={targetProduct.icon} />
+        <div className="signin-intent-copy">
+          <span className="signin-intent-title">
+            Continue to {targetProduct.displayName}
+          </span>
+          <span className="signin-intent-detail">{detail}</span>
+        </div>
+      </div>
+    ) : null;
   let body;
   if (joined) {
     body = (
@@ -296,6 +312,9 @@ export default function Login({
       link.otpId && !linkFailed ? (
         <>
           <h1 id="sign-in-title">Log in to Drop</h1>
+          {intentBanner(
+            `Confirm sign-in to go straight to creating your ${targetProduct?.shortName} app.`,
+          )}
           <p className="hint">
             Click below to finish signing in. We ask for one quick click so email security scanners can’t use your link automatically.
           </p>
@@ -328,6 +347,9 @@ export default function Login({
     body = (
       <>
         <h1 id="sign-in-title">Check your inbox</h1>
+        {intentBanner(
+          `Enter the 6-digit code to go straight to creating your ${targetProduct?.shortName} app.`,
+        )}
         <p role="status">
           {waitlist ? (
             <>
@@ -401,6 +423,9 @@ export default function Login({
     body = (
       <>
         <h1 id="sign-in-title">{deployAccess ? "Deploy your app" : "Log in to Drop"}</h1>
+        {intentBanner(
+          `Sign in with your email and you’ll go straight to creating your ${targetProduct?.shortName} app.`,
+        )}
         {deployAccess && access === "admitted" && <p role="status">This email has access. Verify it to continue deploying.</p>}
         {waitlist && <p role="status">This email doesn’t have access yet.</p>}
         <form className="stack" onSubmit={email}>

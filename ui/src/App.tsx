@@ -17,7 +17,12 @@ import {
 } from "lucide-react";
 import { api, pb, type PublishedLegal, type SignInOptions } from "./api";
 import UserDirectory from "./UserDirectory";
-import { CreateWorkspace, OfficialCatalog, OfficialReleases } from "./Catalog";
+import {
+  CreateWorkspace,
+  knownCatalogProduct,
+  OfficialCatalog,
+  OfficialReleases,
+} from "./Catalog";
 import AdminNodes from "./AdminNodes";
 import Waitlist, { isWaitlistLeave, waitlistHash } from "./Waitlist";
 import AppPage from "./AppPage";
@@ -39,9 +44,12 @@ import { AppToastRegion } from "./components/ui/toast";
 import {
   appRouteFromHash,
   browserNavigation,
+  catalogProductFromHash,
+  catalogProductHash,
   inviteEmailFromHash,
   isSigninHash,
   oauthTargetFromHash,
+  peekLoginReturn,
   readEmailLoginLink,
   takeLoginReturn,
   viewFromHash,
@@ -120,12 +128,14 @@ function SignInGate({
   options: SignInOptions;
   hash: string;
 }) {
+  const targetProduct = knownCatalogProduct(catalogProductFromHash(hash));
   return (
     <Login
       documents={options.legal}
       waitlistEnabled={options.waitlistEnabled ?? true}
       initialEmail={inviteEmailFromHash(hash)}
       betaEnrollment={!!inviteEmailFromHash(hash)}
+      targetProduct={targetProduct}
     />
   );
 }
@@ -282,8 +292,29 @@ function Workspace({
   } else if (view === "connect") {
     page = <Connect />;
   } else if (view === "catalog") {
+    const selectedProduct = catalogProductFromHash(hash);
     page = (
-      <OfficialCatalog releaseSelection={developer} credits={me.credits} />
+      <OfficialCatalog
+        releaseSelection={developer}
+        credits={me.credits}
+        selectedProduct={selectedProduct}
+        onSelectProduct={(product, replace) => {
+          const nextHash = product
+            ? catalogProductHash(product)
+            : viewHashes.catalog;
+          if (location.hash === nextHash) return;
+          if (replace) {
+            history.replaceState(
+              null,
+              "",
+              location.pathname + location.search + nextHash,
+            );
+            window.dispatchEvent(new Event("hashchange"));
+          } else {
+            location.hash = nextHash;
+          }
+        }}
+      />
     );
   } else if (app) {
     page = (
@@ -728,11 +759,16 @@ export default function App() {
       </Status>
     );
   } else if (emailLink) {
+    const pendingReturn = peekLoginReturn();
+    const targetProduct = pendingReturn
+      ? knownCatalogProduct(catalogProductFromHash(pendingReturn))
+      : null;
     body = (
       <Login
         key={emailLink.otpId}
         emailLink={emailLink}
         documents={options.legal}
+        targetProduct={targetProduct}
         onComplete={() => {
           const target = takeLoginReturn();
           const oauth = target && oauthTargetFromHash(target);
