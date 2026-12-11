@@ -251,15 +251,15 @@ func creditsGet(c *Ctx, in *dropapi.CreditViewInput) (any, error) {
 		return nil, err
 	}
 	entries := []creditEntry{}
-	limit := in.Limit
-	if limit == 0 {
-		limit = 100
+	limit, offset, err := page(in.Limit, in.Offset)
+	if err != nil {
+		return nil, err
 	}
-	if limit < 1 || limit > 100 {
-		return nil, Invalid("limit", "Choose between 1 and 100 entries.")
+	if in.Before < 0 {
+		return nil, Invalid("before", "Choose a non-negative entry ID.")
 	}
 	params := dbx.Params{"o": owner, "before": in.Before, "self": owner == c.Auth.Id,
-		"kind": in.Kind, "q": strings.TrimSpace(strings.ToLower(in.Search)), "limit": limit + 1}
+		"kind": in.Kind, "q": strings.TrimSpace(strings.ToLower(in.Search)), "limit": limit + 1, "offset": offset}
 	err = c.App.DB().NewQuery(`WITH visible AS (SELECT id,kind,delta,
  CASE WHEN {:self} OR (NOT EXISTS(SELECT 1 FROM apps a WHERE a.id=l.app AND a.developer_private=1)
  AND NOT EXISTS(SELECT 1 FROM drop_app_deletions d WHERE d.app=l.app AND d.developer_private=1)) THEN l.app ELSE '' END AS app,
@@ -267,7 +267,7 @@ func creditsGet(c *Ctx, in *dropapi.CreditViewInput) (any, error) {
  SELECT v.* FROM visible v LEFT JOIN apps a ON a.id=v.app
  WHERE {:q}='' OR instr(lower(v.app),{:q})>0 OR instr(lower(a.name),{:q})>0 OR instr(lower(a.slug),{:q})>0 OR instr(lower(v.kind),{:q})>0
  OR instr(CASE v.kind WHEN 's3' THEN 's3 & egress storage' WHEN 'backup_storage' THEN 'backup storage' WHEN 'custom_domain' THEN 'custom domain' WHEN 'compute' THEN 'app runtime' WHEN 'expiry' THEN 'expired credits' WHEN 'refund' THEN 'refund' ELSE '' END,{:q})>0
- ORDER BY v.id DESC LIMIT {:limit}`).Bind(params).All(&entries)
+ ORDER BY v.id DESC LIMIT {:limit} OFFSET {:offset}`).Bind(params).All(&entries)
 	if err != nil {
 		return nil, err
 	}

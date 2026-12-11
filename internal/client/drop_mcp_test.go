@@ -1166,3 +1166,113 @@ func TestMCPAppIDWithOptionalDPrefixAndIsolation(t *testing.T) {
 		t.Fatalf("custom_domain.delete with d-<id>: %v", delRes)
 	}
 }
+
+func TestMCPReadLimitOffsetContract(t *testing.T) {
+	for _, r := range dropReads {
+		spec, ok := r.readSpec()
+		if !ok {
+			continue
+		}
+		hasLimit, hasOffset := false, false
+		for _, f := range inputFields(reflect.TypeOf(spec.Input)) {
+			if f.name == "limit" {
+				hasLimit = true
+			}
+			if f.name == "offset" {
+				hasOffset = true
+			}
+		}
+		if hasLimit && !hasOffset {
+			t.Errorf("drop_read what=%q (%s) accepts limit but does not accept offset", r.What, r.Op)
+		}
+	}
+}
+
+func TestMCPCreditsPaging(t *testing.T) {
+	h := hostedMCP(t)
+
+	for _, tc := range []struct {
+		email string
+		role  string
+	}{
+		{"credits-paging-user@example.test", "user"},
+		{"credits-paging-dev@example.test", "developer"},
+	} {
+		t.Run(tc.role, func(t *testing.T) {
+			rec, session := h.User(tc.email, tc.role)
+			bearer := h.OAuthToken(session)
+
+			const total = 125
+			baseTime := int64(1797000000)
+			for i := 0; i < total; i++ {
+				if _, err := h.App.DB().Insert("drop_credit_ledger", dbx.Params{
+					"owner":   rec.Id,
+					"app":     "app-" + tc.role,
+					"kind":    "compute",
+					"source":  fmt.Sprintf("mcp-paging-%s-%03d", tc.role, i),
+					"delta":   int64(-500),
+					"created": baseTime + int64(i)*3600,
+				}).Execute(); err != nil {
+					t.Fatalf("seed ledger %d: %v", i, err)
+				}
+			}
+
+			idsOf := func(m map[string]any) []int64 {
+				raw := m["entries"].([]any)
+				out := make([]int64, len(raw))
+				for i, item := range raw {
+					out[i] = int64(item.(map[string]any)["id"].(float64))
+				}
+				return out
+			}
+
+			// Default call returns 100 entries with has_more: true.
+			def := mustTool(t, h, bearer, "drop_read", map[string]any{"what": "credits"})
+			defIDs := idsOf(def)
+			if len(defIDs) != 100 || def["has_more"] != true {
+				t.Fatalf("default credits: len=%d has_more=%v, want 100/true", len(defIDs), def["has_more"])
+			}
+
+			// Schema max limit=500 works; limit=101 works; limit=501 is rejected with 400 invalid_input on limit.
+			maxRes := mustTool(t, h, bearer, "drop_read", map[string]any{"what": "credits", "limit": dropapi.MaxListLimit})
+			maxIDs := idsOf(maxRes)
+			if len(maxIDs) != total || maxRes["has_more"] != false {
+				t.Fatalf("limit=500: len=%d has_more=%v, want %d/false", len(maxIDs), maxRes["has_more"], total)
+			}
+			r101 := mustTool(t, h, bearer, "drop_read", map[string]any{"what": "credits", "limit": 101})
+			if len(idsOf(r101)) != 101 || r101["has_more"] != true {
+				t.Fatalf("limit=101: len=%d has_more=%v, want 101/true", len(idsOf(r101)), r101["has_more"])
+			}
+			ans501 := callTool(t, h, bearer, "drop_read", map[string]any{"what": "credits", "limit": dropapi.MaxListLimit + 1})
+			wantToolError(t, ans501, 400, "invalid_input")
+			if got := ans501.err()["field"]; got != "limit" {
+				t.Fatalf("limit=501 field = %v, want limit", got)
+			}
+
+			// offset=100 returns the older 25 entries; limit=50, offset=50 returns exact slice [50:100].
+			tail := mustTool(t, h, bearer, "drop_read", map[string]any{"what": "credits", "offset": 100})
+			tailIDs := idsOf(tail)
+			if len(tailIDs) != 25 || tail["has_more"] != false || !slices.Equal(tailIDs, maxIDs[100:]) {
+				t.Fatalf("offset=100: len=%d has_more=%v match=%v", len(tailIDs), tail["has_more"], slices.Equal(tailIDs, maxIDs[100:]))
+			}
+			mid := mustTool(t, h, bearer, "drop_read", map[string]any{"what": "credits", "limit": 50, "offset": 50})
+			midIDs := idsOf(mid)
+			if len(midIDs) != 50 || mid["has_more"] != true || !slices.Equal(midIDs, maxIDs[50:100]) {
+				t.Fatalf("limit=50 offset=50: len=%d has_more=%v match=%v", len(midIDs), mid["has_more"], slices.Equal(midIDs, maxIDs[50:100]))
+			}
+
+			// Walk full ledger via offset until has_more is false.
+			var walked []int64
+			for offset := 0; ; offset += 40 {
+				pageRes := mustTool(t, h, bearer, "drop_read", map[string]any{"what": "credits", "limit": 40, "offset": offset})
+				walked = append(walked, idsOf(pageRes)...)
+				if pageRes["has_more"] != true {
+					break
+				}
+			}
+			if !slices.Equal(walked, maxIDs) {
+				t.Fatalf("walked %d entries did not match full %d entries", len(walked), len(maxIDs))
+			}
+		})
+	}
+}

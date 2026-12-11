@@ -12,6 +12,8 @@ import (
 	"testing"
 	"time"
 
+	"ganigeorgiev.com/pocketbase/dbx"
+
 	"github.com/pocketcontext-labs/pocketcontext-drop/internal/dropapi"
 	"github.com/pocketcontext-labs/pocketcontext-drop/internal/dropserver"
 	"github.com/pocketcontext-labs/pocketcontext-drop/internal/droptest"
@@ -538,4 +540,128 @@ func TestSoftAppCreationLimits(t *testing.T) {
 	// Alice can now create her 6th app (5 < 6), and a 7th is blocked.
 	h.MustOp(alice, "catalog.install", map[string]any{"product": "demo", "name": "App 6"})
 	wantError(t, h.Op(alice, "catalog.install", map[string]any{"product": "demo", "name": "App 7"}), 409, dropapi.CodeAppLimitReached)
+}
+
+func TestBillingGetLedgerPaging(t *testing.T) {
+	h := droptest.NewHosted(t, droptest.Options{})
+	aliceRec, alice := h.User("ledger-alice@example.test", "user")
+	bobRec, bob := h.User("ledger-bob@example.test", "user")
+
+	const totalAlice = 125
+	const totalBob = 15
+	baseTime := int64(1797000000)
+	for i := 0; i < totalAlice; i++ {
+		if _, err := h.App.DB().Insert("drop_credit_ledger", dbx.Params{
+			"owner":   aliceRec.Id,
+			"app":     "app-alice",
+			"kind":    "compute",
+			"source":  fmt.Sprintf("paging-alice-%03d", i),
+			"delta":   int64(-1000),
+			"created": baseTime + int64(i)*3600,
+		}).Execute(); err != nil {
+			t.Fatalf("seed alice entry %d: %v", i, err)
+		}
+	}
+	for i := 0; i < totalBob; i++ {
+		if _, err := h.App.DB().Insert("drop_credit_ledger", dbx.Params{
+			"owner":   bobRec.Id,
+			"app":     "app-bob",
+			"kind":    "compute",
+			"source":  fmt.Sprintf("paging-bob-%03d", i),
+			"delta":   int64(-2000),
+			"created": baseTime + int64(i)*3600,
+		}).Execute(); err != nil {
+			t.Fatalf("seed bob entry %d: %v", i, err)
+		}
+	}
+
+	entryIDs := func(view map[string]any) []int64 {
+		raw := view["entries"].([]any)
+		ids := make([]int64, len(raw))
+		for i, item := range raw {
+			ids[i] = int64(num(item.(map[string]any)["id"]))
+		}
+		return ids
+	}
+
+	// Default returns 100 entries with has_more: true.
+	page1 := h.MustOp(alice, "billing.get", nil)
+	ids1 := entryIDs(page1)
+	if len(ids1) != 100 || page1["has_more"] != true {
+		t.Fatalf("default billing.get: len=%d has_more=%v, want 100/true", len(ids1), page1["has_more"])
+	}
+
+	// limit=500 returns all 125 entries with has_more: false.
+	allView := h.MustOp(alice, "billing.get", map[string]any{"limit": 500})
+	allIDs := entryIDs(allView)
+	if len(allIDs) != totalAlice || allView["has_more"] != false {
+		t.Fatalf("limit=500: len=%d has_more=%v, want %d/false", len(allIDs), allView["has_more"], totalAlice)
+	}
+	for i := 1; i < len(allIDs); i++ {
+		if allIDs[i] >= allIDs[i-1] {
+			t.Fatalf("entries not strictly descending by id at %d: %d >= %d", i, allIDs[i], allIDs[i-1])
+		}
+	}
+
+	// limit=101 succeeds (above old 100 cap).
+	v101 := h.MustOp(alice, "billing.get", map[string]any{"limit": 101})
+	if len(entryIDs(v101)) != 101 || v101["has_more"] != true {
+		t.Fatalf("limit=101: len=%d has_more=%v, want 101/true", len(entryIDs(v101)), v101["has_more"])
+	}
+
+	// offset=100 returns the remaining 25 older entries with has_more: false.
+	page2 := h.MustOp(alice, "billing.get", map[string]any{"offset": 100})
+	ids2 := entryIDs(page2)
+	if len(ids2) != 25 || page2["has_more"] != false {
+		t.Fatalf("offset=100: len=%d has_more=%v, want 25/false", len(ids2), page2["has_more"])
+	}
+	for i, id := range ids2 {
+		if id != allIDs[100+i] {
+			t.Fatalf("offset=100 mismatch at %d: got %d want %d", i, id, allIDs[100+i])
+		}
+	}
+
+	// limit=50, offset=50 returns exact middle slice.
+	mid := h.MustOp(alice, "billing.get", map[string]any{"limit": 50, "offset": 50})
+	midIDs := entryIDs(mid)
+	if len(midIDs) != 50 || mid["has_more"] != true {
+		t.Fatalf("limit=50 offset=50: len=%d has_more=%v, want 50/true", len(midIDs), mid["has_more"])
+	}
+	for i, id := range midIDs {
+		if id != allIDs[50+i] {
+			t.Fatalf("limit=50 offset=50 mismatch at %d: got %d want %d", i, id, allIDs[50+i])
+		}
+	}
+
+	// Existing cursor pagination with before still returns identical older entries.
+	byBefore := h.MustOp(alice, "billing.get", map[string]any{"before": ids1[len(ids1)-1]})
+	beforeIDs := entryIDs(byBefore)
+	if len(beforeIDs) != 25 || byBefore["has_more"] != false {
+		t.Fatalf("before cursor: len=%d has_more=%v, want 25/false", len(beforeIDs), byBefore["has_more"])
+	}
+	for i, id := range beforeIDs {
+		if id != ids2[i] {
+			t.Fatalf("before vs offset mismatch at %d: got %d want %d", i, id, ids2[i])
+		}
+	}
+
+	// Validation bounds for limit, offset, and before.
+	wantError(t, h.Op(alice, "billing.get", map[string]any{"limit": 501}), 400, dropapi.CodeInvalidInput)
+	wantError(t, h.Op(alice, "billing.get", map[string]any{"limit": -1}), 400, dropapi.CodeInvalidInput)
+	wantError(t, h.Op(alice, "billing.get", map[string]any{"offset": -1}), 400, dropapi.CodeInvalidInput)
+	wantError(t, h.Op(alice, "billing.get", map[string]any{"offset": 10001}), 400, dropapi.CodeInvalidInput)
+	wantError(t, h.Op(alice, "billing.get", map[string]any{"before": -1}), 400, dropapi.CodeInvalidInput)
+
+	// Tenant isolation: bob paging with offset sees only bob's own entries.
+	bobPage := h.MustOp(bob, "billing.get", map[string]any{"offset": 10})
+	if got := bobPage["entries"].([]any); len(got) != 5 || bobPage["has_more"] != false {
+		t.Fatalf("bob offset=10: len=%d has_more=%v, want 5/false", len(got), bobPage["has_more"])
+	} else {
+		for _, item := range got {
+			if item.(map[string]any)["app"] != "app-bob" {
+				t.Fatalf("bob received non-bob entry: %+v", item)
+			}
+		}
+	}
+	wantError(t, h.Op(bob, "billing.get", map[string]any{"account": aliceRec.Id, "offset": 10}), 404, dropapi.CodeNotFound)
 }

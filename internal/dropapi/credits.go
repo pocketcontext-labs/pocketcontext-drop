@@ -14,6 +14,7 @@ type CreditViewInput struct {
 	Account      string `json:"account,omitempty"`
 	Before       int64  `json:"before,omitempty"`
 	Limit        int    `json:"limit,omitempty"`
+	Offset       int    `json:"offset,omitempty"`
 	Kind         string `json:"kind,omitempty"`
 	Search       string `json:"search,omitempty"`
 	OrdersLimit  int    `json:"orders_limit,omitempty"`
