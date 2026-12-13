@@ -260,6 +260,9 @@ func validateApp(app App, lim Limits) *AppError {
 			return fail("appManageUrl", "%s", reason)
 		}
 	}
+	if app.WakeStream && app.GenericBeta {
+		return fail("wakeStream", "generic apps do not support wake streams")
+	}
 	if app.WakeSecret != "" {
 		if app.GenericBeta {
 			return fail("wakeSecret", "generic apps do not support wake streams")

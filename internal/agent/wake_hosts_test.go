@@ -21,6 +21,7 @@ func TestAgentWakeHostsLifecycleAndZeroLeak(t *testing.T) {
 	rel := e.release("crew-wake-v1")
 	crew := testApp("d-crew00000000001", 1, rel)
 	crew.ManagedCrew = true
+	crew.WakeStream = true
 	crew.CrewOwnerEmail = "owner@example.test"
 	crew.CrewReplicaBucket = "drop-test-replicas"
 	crew.AWSRegion = "eu-north-1"
@@ -30,8 +31,19 @@ func TestAgentWakeHostsLifecycleAndZeroLeak(t *testing.T) {
 		{Hostname: "crew.example.org", Kind: "custom"},
 	}
 
+	// Second managed app without wake_stream_v1 must NOT receive a wake secret or wake-hosts entry.
+	noWake := testApp("d-links0000000002", 1, rel)
+	noWake.ManagedCrew = true
+	noWake.WakeStream = false
+	noWake.CrewOwnerEmail = "owner@example.test"
+	noWake.CrewReplicaBucket = "drop-test-replicas"
+	noWake.AWSRegion = "eu-north-1"
+	noWake.Hostnames = []render.Hostname{
+		{Hostname: "links" + testSuffix, Kind: "platform"},
+	}
+
 	e.server.setDesired(func(d *dropapi.Desired) {
-		d.Apps = []dropapi.DesiredApp{crew}
+		d.Apps = []dropapi.DesiredApp{crew, noWake}
 	})
 
 	_, _ = e.start()
@@ -59,14 +71,20 @@ func TestAgentWakeHostsLifecycleAndZeroLeak(t *testing.T) {
 		t.Fatalf("unexpected wake-hosts.json: %+v", wf)
 	}
 	secret1 := wf.Apps[0].Secret
-	if len(wf.Apps[0].Hostnames) != 2 {
-		t.Fatalf("expected 2 hostnames (platform + custom), got %v", wf.Apps[0].Hostnames)
+	if len(wf.Apps[0].Hostnames) != 1 || wf.Apps[0].Hostnames[0] != "crew"+testSuffix {
+		t.Fatalf("expected only platform hostname in wake-hosts.json (custom domain must stay isolated), got %v", wf.Apps[0].Hostnames)
 	}
 
-	// Verify desired.json received DROP_WAKE_SECRET matching wake-hosts.json.
+	// Verify desired.json received DROP_WAKE_SECRET and DROP_WAKE_HOST matching wake-hosts.json.
 	desired := string(e.readDesired())
 	if !strings.Contains(desired, `"DROP_WAKE_SECRET": "`+secret1+`"`) {
 		t.Fatalf("desired.json missing DROP_WAKE_SECRET")
+	}
+	if !strings.Contains(desired, `"DROP_WAKE_HOST": "crew`+testSuffix+`"`) {
+		t.Fatalf("desired.json missing DROP_WAKE_HOST")
+	}
+	if strings.Count(desired, `"DROP_WAKE_SECRET"`) != 1 {
+		t.Fatalf("expected DROP_WAKE_SECRET only for wake_stream_v1 app")
 	}
 
 	// Second reconcile (deployment bump) must preserve the exact same wake secret!

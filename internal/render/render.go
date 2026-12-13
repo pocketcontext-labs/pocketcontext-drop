@@ -88,6 +88,9 @@ type App struct {
 	// hostServices.s3) instead of a workload identity token: the guest holds
 	// no AWS credential. The node agent sets it (DROP_AGENT_HOST_SERVICES).
 	HostS3 bool `json:"hostS3,omitzero"`
+	// WakeStream is set by the control plane when the app's verified manifest
+	// declares wake_stream_v1 (required or optional).
+	WakeStream bool `json:"wakeStream,omitzero"`
 	// WakeSecret is an optional node-local HMAC secret injected as
 	// DROP_WAKE_SECRET into desired.json so the guest can mint pcw1 wake
 	// tokens verified by privateingress without waking the microVM.
@@ -466,6 +469,9 @@ func renderEnvironment(app App) map[string]string {
 	}
 	if app.WakeSecret != "" {
 		env["DROP_WAKE_SECRET"] = app.WakeSecret
+		if host := app.platformHostname(); host != "" {
+			env["DROP_WAKE_HOST"] = host
+		}
 	}
 	env[envHost] = envHostRef
 	env["NIBRUN_DATA_DIR"] = dataDir

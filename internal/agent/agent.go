@@ -586,7 +586,7 @@ func (a *Agent) reconcile(ctx context.Context) (wrote bool, err error) {
 			used[secretKey{app.DeploymentID, s.Parameter, s.Version}] = true
 		}
 		renderApp := app.RenderApp(values)
-		if a.cfg.WakeHosts != "" && app.ManagedCrew && app.DesiredState != appspec.StateStopped {
+		if a.cfg.WakeHosts != "" && app.WakeStream && app.DesiredState != appspec.StateStopped {
 			sec := prevWake[id].Secret
 			if len(sec) < 16 {
 				sec, err = wakebroker.GenerateSecret()
@@ -596,16 +596,22 @@ func (a *Agent) reconcile(ctx context.Context) (wrote bool, err error) {
 				}
 			}
 			renderApp.WakeSecret = sec
+			// Register ONLY the platform / private workspace hostname in wake-hosts.json,
+			// never public custom domains (Sites, Links, Forms keep custom domains strictly
+			// isolated to public serving and return 404 on /.well-known/*).
 			var hosts []string
 			if app.PrivateRoute != nil && app.PrivateRoute.Hostname != "" {
 				hosts = append(hosts, app.PrivateRoute.Hostname)
-			}
-			for _, h := range app.Hostnames {
-				if h.Hostname != "" {
-					hosts = append(hosts, h.Hostname)
+			} else {
+				for _, h := range app.Hostnames {
+					if h.Kind == "platform" && h.Hostname != "" {
+						hosts = append(hosts, h.Hostname)
+					}
 				}
 			}
-			nextWake[id] = wakebroker.HostEntry{AppID: id, Hostnames: hosts, Secret: sec}
+			if len(hosts) > 0 {
+				nextWake[id] = wakebroker.HostEntry{AppID: id, Hostnames: hosts, Secret: sec}
+			}
 		}
 		apps = append(apps, renderApp)
 		// A stopped app never gains host services; one it already holds is kept
