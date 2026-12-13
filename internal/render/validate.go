@@ -260,6 +260,14 @@ func validateApp(app App, lim Limits) *AppError {
 			return fail("appManageUrl", "%s", reason)
 		}
 	}
+	if app.WakeSecret != "" {
+		if app.GenericBeta {
+			return fail("wakeSecret", "generic apps do not support wake streams")
+		}
+		if reason := appspec.CheckEnvValue("DROP_WAKE_SECRET", app.WakeSecret); reason != "" {
+			return fail("wakeSecret", "%s", reason)
+		}
+	}
 	if len(app.Env)+len(app.Secrets) > maxEnvEntries {
 		return fail("env", "at most %d entries with secrets", maxEnvEntries)
 	}

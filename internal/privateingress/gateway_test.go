@@ -1,14 +1,28 @@
 package privateingress
 
 import (
+	"bufio"
+	"context"
+	"crypto/hmac"
+	"crypto/sha256"
+	"encoding/base64"
+	"encoding/json"
+	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"os"
+	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
+	"time"
 
+	"github.com/pocketcontext-labs/pocketcontext-drop/internal/hostservices"
 	"github.com/pocketcontext-labs/pocketcontext-drop/internal/render"
+	"github.com/pocketcontext-labs/pocketcontext-drop/internal/wakebroker"
 )
 
 func TestAppRootAndRetiredSession(t *testing.T) {
@@ -140,5 +154,157 @@ func TestUnknownHostNotFoundPage(t *testing.T) {
 	g.ServeHTTP(nestedW, nestedReq)
 	if nestedW.Code != http.StatusNotFound || !strings.HasPrefix(nestedW.Header().Get("Content-Type"), "text/html") {
 		t.Fatalf("nested host browser 404 got %d %q", nestedW.Code, nestedW.Header().Get("Content-Type"))
+	}
+}
+
+func TestWakeStreamEndToEndSleepToZero(t *testing.T) {
+	const (
+		appID        = "d-abc123456789012"
+		deploymentID = "d-abc123456789012-dep-1"
+		domain       = "apps.example.test"
+		appHost      = "crew.apps.example.test"
+		control      = "https://drop.example.test"
+	)
+
+	dir := t.TempDir()
+	wakeSock := filepath.Join(dir, "wake-broker.sock")
+	hsSock := filepath.Join(dir, "host-services.sock")
+	wakeHostsPath := filepath.Join(dir, "wake-hosts.json")
+
+	secret, err := wakebroker.GenerateSecret()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := wakebroker.WriteHostsFile(wakeHostsPath, []wakebroker.HostEntry{
+		{AppID: appID, Hostnames: []string{appHost}, Secret: secret},
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	// Upstream NibRunner mock: must receive ZERO requests during wake SSE & ring!
+	var upstreamCalls atomic.Int64
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		upstreamCalls.Add(1)
+		_, _ = io.WriteString(w, "woke-microvm")
+	}))
+	defer upstream.Close()
+	upURL, _ := url.Parse(upstream.URL)
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	broker := wakebroker.New()
+	broker.Keepalive = time.Hour
+	wakeL, err := wakebroker.ListenRingSocket(wakeSock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer wakeL.Close()
+	go func() { _ = broker.ServeRingListener(ctx, wakeL) }()
+
+	reg := &wakebroker.HostsRegistry{HostsPath: wakeHostsPath, OnReload: broker.PruneApps}
+	gwHandler, err := NewWithWake(upURL.Host, domain, control, broker, reg.Lookup)
+	if err != nil {
+		t.Fatal(err)
+	}
+	gwSrv := httptest.NewServer(gwHandler)
+	defer gwSrv.Close()
+
+	// Host services server forwarding POST /_drop/wake -> wake-broker.sock.
+	hsSrv := &hostservices.Server{
+		Socket:  hsSock,
+		PeerUID: uint32(os.Getuid()),
+		Lookup: func(gotApp, gotDep string) (hostservices.App, bool) {
+			if gotApp == appID && gotDep == deploymentID {
+				return hostservices.App{AppID: appID, DeploymentID: deploymentID, Bucket: "bkt-test", Region: "eu-north-1"}, true
+			}
+			return hostservices.App{}, false
+		},
+		Proxy:    &hostservices.Proxy{},
+		WakeRing: wakebroker.NewRingSocketClient(wakeSock).Ring,
+	}
+	hsL, err := hsSrv.Listen()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer hsL.Close()
+	go func() { _ = hsSrv.Serve(ctx, hsL) }()
+
+	// Mint a topic-scoped pcw1 token for agent-b.
+	payloadRaw, _ := json.Marshal(wakebroker.TokenPayload{App: appID, Iat: time.Now().Unix(), Topics: []string{"agent-b"}})
+	encoded := base64.RawURLEncoding.EncodeToString(payloadRaw)
+	mac := hmac.New(sha256.New, []byte(secret))
+	mac.Write([]byte("drop-wake-v1\x00"))
+	mac.Write([]byte(encoded))
+	token := "pcw1." + encoded + "." + base64.RawURLEncoding.EncodeToString(mac.Sum(nil))
+
+	// Connect watcher to privateingress /.well-known/drop/wake.
+	sseCtx, sseCancel := context.WithCancel(context.Background())
+	defer sseCancel()
+	req, _ := http.NewRequestWithContext(sseCtx, http.MethodGet, gwSrv.URL+wakebroker.PublicWakePath, nil)
+	req.Host = appHost
+	req.Header.Set("X-Drop-Wake-Token", token)
+	resp, err := gwSrv.Client().Do(req)
+	if err != nil {
+		t.Fatalf("open SSE: %v", err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("SSE status = %d, want 200", resp.StatusCode)
+	}
+	rd := bufio.NewReader(resp.Body)
+	if line, err := rd.ReadString('\n'); err != nil || !strings.HasPrefix(line, ": connected ") {
+		t.Fatalf("expected connected line, got %q err=%v", line, err)
+	}
+	_, _ = rd.ReadString('\n')
+
+	// Simulate guest microVM ringing host-services over NibRunner's CONNECT socket:
+	// first for agent-a (must be filtered out), then for agent-b (must arrive!).
+	sendGuestRing := func(topic string) {
+		t.Helper()
+		conn, err := net.Dial("unix", hsSock)
+		if err != nil {
+			t.Fatalf("dial host-services: %v", err)
+		}
+		defer conn.Close()
+		body := fmt.Sprintf(`{"topic":%q}`, topic)
+		rawReq := fmt.Sprintf("CONNECT %s %s\nPOST /_drop/wake HTTP/1.1\r\nHost: host-services\r\nContent-Type: application/json\r\nContent-Length: %d\r\nConnection: close\r\n\r\n%s",
+			appID, deploymentID, len(body), body)
+		if _, err := io.WriteString(conn, rawReq); err != nil {
+			t.Fatalf("write guest ring: %v", err)
+		}
+		respBytes, err := io.ReadAll(conn)
+		if err != nil || !strings.Contains(string(respBytes), "204 No Content") {
+			t.Fatalf("guest ring response = %q err=%v", string(respBytes), err)
+		}
+	}
+
+	sendGuestRing("agent-a")
+	sendGuestRing("agent-b")
+
+	// Read the single SSE wake frame delivered to watcher B.
+	var evName, evData string
+	for {
+		line, err := rd.ReadString('\n')
+		if err != nil {
+			t.Fatalf("read SSE: %v", err)
+		}
+		line = strings.TrimRight(line, "\r\n")
+		if line == "" {
+			break
+		}
+		if v, ok := strings.CutPrefix(line, "event:"); ok {
+			evName = strings.TrimSpace(v)
+		} else if v, ok := strings.CutPrefix(line, "data:"); ok {
+			evData = strings.TrimSpace(v)
+		}
+	}
+	if evName != "wake" || !strings.Contains(evData, `"seq":2`) || !strings.Contains(evData, `"topic":"agent-b"`) {
+		t.Fatalf("unexpected SSE frame: event=%q data=%q", evName, evData)
+	}
+
+	// Prove sleep-to-zero: NibRunner upstream was NEVER touched!
+	if got := upstreamCalls.Load(); got != 0 {
+		t.Fatalf("NibRunner upstream was hit %d times during wake stream; sleeping microVM would have been woken!", got)
 	}
 }

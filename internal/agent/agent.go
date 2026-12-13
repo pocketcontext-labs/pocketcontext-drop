@@ -18,6 +18,7 @@ import (
 	"github.com/pocketcontext-labs/pocketcontext-drop/internal/manifestprobe"
 	"github.com/pocketcontext-labs/pocketcontext-drop/internal/nodescheduler"
 	"github.com/pocketcontext-labs/pocketcontext-drop/internal/render"
+	"github.com/pocketcontext-labs/pocketcontext-drop/internal/wakebroker"
 )
 
 // Refusal is a condition only the operator can fix: entries in desired.json
@@ -519,6 +520,15 @@ func (a *Agent) reconcile(ctx context.Context) (wrote bool, err error) {
 	hostApps := map[string]dropapi.DesiredApp{}
 	localOnly := map[string]bool{}
 	schedApps := make([]nodescheduler.SyncApp, 0, len(d.Apps))
+	prevWake := map[string]wakebroker.HostEntry{}
+	nextWake := map[string]wakebroker.HostEntry{}
+	if a.cfg.WakeHosts != "" {
+		if wf, werr := wakebroker.ReadHostsFile(a.cfg.WakeHosts); werr == nil {
+			for _, e := range wf.Apps {
+				prevWake[e.AppID] = e
+			}
+		}
+	}
 	for _, app := range d.Apps {
 		id := app.AppID
 		localOnly[id] = app.LocalOnly || app.S3Blocked
@@ -575,7 +585,29 @@ func (a *Agent) reconcile(ctx context.Context) (wrote bool, err error) {
 		for _, s := range app.Secrets {
 			used[secretKey{app.DeploymentID, s.Parameter, s.Version}] = true
 		}
-		apps = append(apps, app.RenderApp(values))
+		renderApp := app.RenderApp(values)
+		if a.cfg.WakeHosts != "" && app.ManagedCrew && app.DesiredState != appspec.StateStopped {
+			sec := prevWake[id].Secret
+			if len(sec) < 16 {
+				sec, err = wakebroker.GenerateSecret()
+				if err != nil {
+					fail(id, app.DeploymentID, "failed", "refused on the node: could not generate wake secret")
+					continue
+				}
+			}
+			renderApp.WakeSecret = sec
+			var hosts []string
+			if app.PrivateRoute != nil && app.PrivateRoute.Hostname != "" {
+				hosts = append(hosts, app.PrivateRoute.Hostname)
+			}
+			for _, h := range app.Hostnames {
+				if h.Hostname != "" {
+					hosts = append(hosts, h.Hostname)
+				}
+			}
+			nextWake[id] = wakebroker.HostEntry{AppID: id, Hostnames: hosts, Secret: sec}
+		}
+		apps = append(apps, renderApp)
 		// A stopped app never gains host services; one it already holds is kept
 		// while its VM is alive (hostPlan). Include both S3-backed and sign-in-email
 		// apps so host-services.json is the sole source of truth for host-services.
@@ -649,6 +681,36 @@ func (a *Agent) reconcile(ctx context.Context) (wrote bool, err error) {
 	// starts. Every VM counts as alive here; report passes revoke.
 	if _, err := a.writeHostApps(plan, nil); err != nil {
 		return false, fmt.Errorf("writing %s: %w", HostServicesAppsFile, err)
+	}
+	if a.cfg.WakeHosts != "" {
+		rejectedSet := map[string]bool{}
+		for _, r := range out.Rejected {
+			rejectedSet[r.AppID] = true
+		}
+		keepSet := map[string]bool{}
+		for _, id := range keep {
+			keepSet[id] = true
+		}
+		wakeEntries := make([]wakebroker.HostEntry, 0, len(nextWake)+len(keep))
+		for id, entry := range nextWake {
+			if rejectedSet[id] {
+				if old, ok := prevWake[id]; ok {
+					wakeEntries = append(wakeEntries, old)
+				}
+				continue
+			}
+			wakeEntries = append(wakeEntries, entry)
+		}
+		for id := range keepSet {
+			if _, ok := nextWake[id]; !ok {
+				if old, ok := prevWake[id]; ok {
+					wakeEntries = append(wakeEntries, old)
+				}
+			}
+		}
+		if err := wakebroker.WriteHostsFile(a.cfg.WakeHosts, wakeEntries); err != nil {
+			return false, fmt.Errorf("writing %s: %w", a.cfg.WakeHosts, err)
+		}
 	}
 
 	currentHash := ""

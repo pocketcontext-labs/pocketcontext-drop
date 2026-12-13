@@ -13,6 +13,7 @@ import (
 	"net/netip"
 	"net/url"
 	"os/signal"
+	"path/filepath"
 	"regexp"
 	"strconv"
 	"strings"
@@ -20,7 +21,13 @@ import (
 	"time"
 
 	"github.com/pocketcontext-labs/pocketcontext-drop/internal/render"
+	"github.com/pocketcontext-labs/pocketcontext-drop/internal/wakebroker"
 )
+
+// WakeLookup resolves an incoming app hostname to its (appID, wakeSecret) so
+// privateingress can authenticate and serve /.well-known/drop/wake directly on
+// the node without waking the sleeping microVM behind NibRunner.
+type WakeLookup func(host string) (appID string, secret []byte, ok bool)
 
 const sessionPath = "/.well-known/drop/app-session"
 const sessionCookie = "__Host-drop-runtime"
@@ -34,16 +41,50 @@ func loopbackAddress(address string) bool {
 
 // Run accepts plain HTTP exclusively on loopback behind TLS termination.
 func Run(listen, upstream, domain, controlOrigin string) error {
+	return RunWithWake(listen, upstream, domain, controlOrigin, "", "")
+}
+
+// RunWithWake runs privateingress and, when both wakeSocket and wakeHosts are
+// provided, enables the node-local SSE wake broker on /.well-known/drop/wake.
+func RunWithWake(listen, upstream, domain, controlOrigin, wakeSocket, wakeHosts string) error {
 	if !loopbackAddress(listen) || !loopbackAddress(upstream) || listen == upstream {
 		return errors.New("provide distinct loopback IP:port values for listen and upstream")
 	}
-	handler, err := New(upstream, domain, controlOrigin)
+	if (wakeSocket == "") != (wakeHosts == "") {
+		return errors.New("provide both --wake-socket and --wake-hosts to enable the node wake broker")
+	}
+	var (
+		broker     *wakebroker.Broker
+		wakeLookup WakeLookup
+	)
+	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
+	defer stop()
+	if wakeSocket != "" {
+		if !filepath.IsAbs(wakeSocket) || !filepath.IsAbs(wakeHosts) {
+			return errors.New("--wake-socket and --wake-hosts must be absolute paths")
+		}
+		broker = wakebroker.New()
+		reg := &wakebroker.HostsRegistry{
+			HostsPath: wakeHosts,
+			OnReload:  broker.PruneApps,
+		}
+		wakeLookup = reg.Lookup
+		l, err := wakebroker.ListenRingSocket(wakeSocket)
+		if err != nil {
+			return err
+		}
+		defer l.Close()
+		go func() {
+			if err := broker.ServeRingListener(ctx, l); err != nil && ctx.Err() == nil {
+				log.Printf("private-ingress wake socket: %v", err)
+			}
+		}()
+	}
+	handler, err := NewWithWake(upstream, domain, controlOrigin, broker, wakeLookup)
 	if err != nil {
 		return err
 	}
 	server := http.Server{Addr: listen, Handler: handler, ReadHeaderTimeout: 10 * time.Second, IdleTimeout: 90 * time.Second, MaxHeaderBytes: 1 << 17}
-	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
-	defer stop()
 	go func() {
 		<-ctx.Done()
 		shutCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
@@ -57,6 +98,10 @@ func Run(listen, upstream, domain, controlOrigin string) error {
 }
 
 func New(upstream, domain, controlOrigin string) (http.Handler, error) {
+	return NewWithWake(upstream, domain, controlOrigin, nil, nil)
+}
+
+func NewWithWake(upstream, domain, controlOrigin string, broker *wakebroker.Broker, wakeLookup WakeLookup) (http.Handler, error) {
 	origin, err := url.Parse(controlOrigin)
 	if err != nil || origin.Scheme != "https" || !hostnamePattern.MatchString(origin.Host) || controlOrigin != "https://"+origin.Host || !hostnamePattern.MatchString(domain) || !loopbackAddress(upstream) {
 		return nil, errors.New("require a canonical HTTPS Drop origin, app domain and fixed loopback upstream")
@@ -155,6 +200,16 @@ func New(upstream, domain, controlOrigin string) (http.Handler, error) {
 			} else {
 				http.Error(w, "Session handoff retired.", http.StatusGone)
 			}
+			return
+		}
+		if r.Method == http.MethodGet && r.URL.Path == wakebroker.PublicWakePath && broker != nil && wakeLookup != nil {
+			appID, secret, ok := wakeLookup(host)
+			if !ok {
+				w.Header().Set("Cache-Control", "no-store")
+				http.Error(w, "wake stream unavailable for this host", http.StatusNotFound)
+				return
+			}
+			broker.ServeSSE(w, r, appID, secret)
 			return
 		}
 		proxy.ServeHTTP(w, r)

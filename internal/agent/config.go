@@ -57,6 +57,9 @@ const (
 	DefaultManifestProbeSocket = "/run/drop-node-manifest-probe.sock"
 	EnvGuestControlSocket      = "DROP_AGENT_GUEST_CONTROL_SOCKET"
 	DefaultGuestControlSocket  = "/run/nibrunner/guest-connections.sock"
+	// EnvWakeHosts enables node-local wake streams by writing active app
+	// hostnames and HMAC secrets (mode 0600) for privateingress.
+	EnvWakeHosts = "DROP_AGENT_WAKE_HOSTS"
 	// EnvCredentialsDirectory is set by systemd for LoadCredential=.
 	EnvCredentialsDirectory = "CREDENTIALS_DIRECTORY"
 	// EnvStateDirectory is set by systemd for StateDirectory=.
@@ -117,6 +120,7 @@ type Config struct {
 	ManifestProbe       bool
 	ManifestProbeSocket string
 	GuestControlSocket  string
+	WakeHosts           string
 }
 
 // StatePath is the full path of state.json.
@@ -191,6 +195,10 @@ func LoadConfig(getenv func(string) string, o Overrides, needServer bool) (Confi
 	c.GuestControlSocket = pick("guest-control-socket", EnvGuestControlSocket, DefaultGuestControlSocket)
 	if !filepath.IsAbs(c.GuestControlSocket) {
 		return c, fmt.Errorf("%s must be an absolute path", EnvGuestControlSocket)
+	}
+	c.WakeHosts = getenv(EnvWakeHosts)
+	if c.WakeHosts != "" && !filepath.IsAbs(c.WakeHosts) {
+		return c, fmt.Errorf("%s must be an absolute path", EnvWakeHosts)
 	}
 	// Deprecated offline-grant env vars are accepted as no-ops so existing node
 	// environments continue starting cleanly after simplification.

@@ -25,6 +25,7 @@ import (
 	"github.com/pocketcontext-labs/pocketcontext-drop/internal/dropapi"
 	"github.com/pocketcontext-labs/pocketcontext-drop/internal/hostservices"
 	"github.com/pocketcontext-labs/pocketcontext-drop/internal/render"
+	"github.com/pocketcontext-labs/pocketcontext-drop/internal/wakebroker"
 )
 
 // Host services (docs/agent.md "Host services"). `drop agent run` with
@@ -42,6 +43,7 @@ const (
 	EnvHostServicesS3     = "DROP_HOST_SERVICES_S3_ENDPOINT"
 	EnvHostServicesSTS    = "DROP_HOST_SERVICES_STS_ENDPOINT"
 	EnvHostServicesRegion = "DROP_HOST_SERVICES_STS_REGION"
+	EnvWakeBrokerSocket   = "DROP_WAKE_BROKER_SOCKET"
 
 	HostServicesAppsFile  = "host-services.json"
 	HostServicesUsageFile = "host-services-usage.json"
@@ -66,6 +68,7 @@ type HostServicesConfig struct {
 	Desired        string
 	StateDir       string
 	Socket         string
+	WakeSocket     string
 	PeerUID        uint32
 	S3Endpoint     string
 	STSEndpoint    string
@@ -94,7 +97,7 @@ func LoadHostServicesConfig(getenv func(string) string, o Overrides) (HostServic
 		return HostServicesConfig{}, err
 	}
 	c := HostServicesConfig{nodeConfig: base, identity: base.identity, Desired: base.Desired, StateDir: base.StateDir,
-		Socket: getenv(EnvHostServicesSocket), S3Endpoint: getenv(EnvHostServicesS3), STSEndpoint: getenv(EnvHostServicesSTS),
+		Socket: getenv(EnvHostServicesSocket), WakeSocket: getenv(EnvWakeBrokerSocket), S3Endpoint: getenv(EnvHostServicesS3), STSEndpoint: getenv(EnvHostServicesSTS),
 		STSRegion: getenv(EnvHostServicesRegion)}
 	if dir := getenv(EnvCredentialsDirectory); dir != "" {
 		c.mailCredential = filepath.Join(dir, "sign-in-email.toml")
@@ -107,6 +110,9 @@ func LoadHostServicesConfig(getenv func(string) string, o Overrides) (HostServic
 	}
 	if !filepath.IsAbs(c.StateDir) || !filepath.IsAbs(c.Socket) {
 		return c, fmt.Errorf("the state directory and %s must be absolute paths", EnvHostServicesSocket)
+	}
+	if c.WakeSocket != "" && !filepath.IsAbs(c.WakeSocket) {
+		return c, fmt.Errorf("%s must be an absolute path", EnvWakeBrokerSocket)
 	}
 	if raw := getenv(EnvHostServicesPeer); raw != "" {
 		n, err := strconv.ParseUint(raw, 10, 32)
@@ -217,6 +223,9 @@ func RunHostServices(ctx context.Context, c HostServicesConfig, logf func(string
 func runHostServices(ctx context.Context, c HostServicesConfig, signer *workloadSigner, client *http.Client, logf func(string, ...any)) error {
 	registry := &hostservices.Registry{AppsPath: c.appsPath()}
 	srv := &hostservices.Server{Socket: c.Socket, PeerUID: c.PeerUID, Lookup: registry.Lookup, Logf: logf}
+	if c.WakeSocket != "" {
+		srv.WakeRing = wakebroker.NewRingSocketClient(c.WakeSocket).Ring
+	}
 	if c.mailCredential != "" {
 		mail, err := hostservices.NewSignInEmailWithLookup(c.mailCredential, registry.LookupSignInEmail)
 		if err != nil {

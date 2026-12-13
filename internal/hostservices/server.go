@@ -3,8 +3,10 @@ package hostservices
 import (
 	"bufio"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"net/http"
 	"os"
@@ -40,6 +42,7 @@ type Server struct {
 	Lookup     Lookup
 	Proxy      *Proxy
 	Mail       *SignInEmail
+	WakeRing   func(ctx context.Context, appID, topic string) error
 	MaxConns   int
 	MaxPerApp  int
 	Logf       func(string, ...any)
@@ -309,6 +312,25 @@ func (s *Server) serveHTTP(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		w.Header().Set("Connection", "close")
 		writeError(w, accessDenied("this deployment is no longer current"))
+		return
+	}
+	if r.Method == http.MethodPost && r.URL.Path == "/_drop/wake" {
+		if s.WakeRing == nil {
+			w.WriteHeader(http.StatusNoContent)
+			return
+		}
+		var body struct {
+			Topic string `json:"topic"`
+		}
+		if r.Body != nil {
+			_ = json.NewDecoder(io.LimitReader(r.Body, 512)).Decode(&body)
+		}
+		if err := s.WakeRing(r.Context(), app.AppID, body.Topic); err != nil {
+			s.logf("host services wake ring (%s): %v", app.AppID, err)
+			w.WriteHeader(http.StatusBadGateway)
+			return
+		}
+		w.WriteHeader(http.StatusNoContent)
 		return
 	}
 	s.Proxy.ServeApp(w, r, app)

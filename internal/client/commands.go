@@ -175,7 +175,7 @@ parsed:
 		"place":           {nil, {"clear"}},
 		"usage":           {{"requests-a", "requests-b", "bytes-out", "stored-bytes"}, {"reset"}},
 		"agent":           {agentValueFlags, nil},
-		"private-ingress": {{"listen", "upstream", "app-domain", "control-origin"}, nil},
+		"private-ingress": {{"listen", "upstream", "app-domain", "control-origin", "wake-socket", "wake-hosts"}, nil},
 	}
 	s, known := spec[command]
 	if !known {
@@ -189,7 +189,7 @@ parsed:
 		if len(a.pos) != 0 || a.has("db") {
 			return fail(2, "private-ingress takes only its listener and routing flags")
 		}
-		return privateingress.Run(a.flags["listen"], a.flags["upstream"], a.flags["app-domain"], a.flags["control-origin"])
+		return privateingress.RunWithWake(a.flags["listen"], a.flags["upstream"], a.flags["app-domain"], a.flags["control-origin"], a.flags["wake-socket"], a.flags["wake-hosts"])
 	}
 	if command == "agent" {
 		// The node agent never resolves a project.
