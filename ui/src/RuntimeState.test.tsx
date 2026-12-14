@@ -205,16 +205,16 @@ it("locks Open in the Apps list while an app is deploying and unlocks once runni
 
   render(<Apps />);
 
-  const lockedOpen = await screen.findByRole("button", { name: /^Open/ });
+  const lockedOpen = await screen.findByRole("button", { name: "Open" });
   expect(lockedOpen).toBeDisabled();
-  expect(screen.queryByRole("link", { name: /^Open/ })).toBeNull();
+  expect(screen.queryByRole("link", { name: "Open" })).toBeNull();
 
   phase = "running";
   await act(async () => {
     pushUpdate?.("report");
   });
 
-  const openLink = await screen.findByRole("link", { name: /^Open/ });
+  const openLink = await screen.findByRole("link", { name: "Open" });
   expect(openLink).toHaveAttribute("href", `https://${sampleApp.hostname}`);
 });
 
