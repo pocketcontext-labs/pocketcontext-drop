@@ -1,5 +1,5 @@
 import type { MeCredits } from "./dropApi";
-import { viewHashes } from "./routes";
+import { supportNewHash, viewHashes } from "./routes";
 
 export type AppLimitState = {
   appsCount: number;
@@ -115,6 +115,20 @@ export function AppLimitBanner({
             Manage your apps
           </a>
         )}
+        <a
+          className={
+            limit.nextStep === "delete_app" && context === "apps"
+              ? "button primary app-limit-cta"
+              : "button secondary app-limit-cta"
+          }
+          href={supportNewHash({
+            kind: "billing",
+            subject: "Request app limit increase",
+            source: "app_limit_banner",
+          })}
+        >
+          Request higher limit
+        </a>
       </div>
     </div>
   );

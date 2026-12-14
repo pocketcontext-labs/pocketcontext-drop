@@ -911,6 +911,41 @@
  },
  {
   "method": "DELETE",
+  "path": "/.well-known/drop/wake",
+  "allow": false
+ },
+ {
+  "method": "GET",
+  "path": "/.well-known/drop/wake",
+  "allow": true
+ },
+ {
+  "method": "HEAD",
+  "path": "/.well-known/drop/wake",
+  "allow": false
+ },
+ {
+  "method": "OPTIONS",
+  "path": "/.well-known/drop/wake",
+  "allow": false
+ },
+ {
+  "method": "PATCH",
+  "path": "/.well-known/drop/wake",
+  "allow": false
+ },
+ {
+  "method": "POST",
+  "path": "/.well-known/drop/wake",
+  "allow": false
+ },
+ {
+  "method": "PUT",
+  "path": "/.well-known/drop/wake",
+  "allow": false
+ },
+ {
+  "method": "DELETE",
   "path": "/oidc/jwks",
   "allow": false
  },

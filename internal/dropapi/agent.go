@@ -30,6 +30,10 @@ const NodeSchedulerCapability = "nodeScheduler"
 // appManageUrl field in drop.desired/v1 and render DROP_APP_MANAGE_URL.
 const AppManageURLCapability = "appManageUrl"
 
+// AppSupportURLCapability is advertised by agents that accept the non-privileged
+// appSupportUrl field in drop.desired/v1 and render DROP_APP_SUPPORT_URL.
+const AppSupportURLCapability = "appSupportUrl"
+
 // Agent routes and the node collection.
 const (
 	AgentDesiredRoute = "/api/drop/agent/desired"
@@ -340,6 +344,10 @@ type AppReport struct {
 	// Usage is the host services proxy's counters of the app's deployment
 	// (hostservices.go), when the app used it.
 	Usage *HostUsage `json:"usage,omitempty"`
+
+	// HTTPMetrics carries privacy-safe numeric HTTP response counters
+	// aggregated on the node agent from NibRunner's http_log.
+	HTTPMetrics *AppHTTPMetrics `json:"httpMetrics,omitempty"`
 }
 
 // ReportResult answers a report: the node's current desiredSeq and state, so

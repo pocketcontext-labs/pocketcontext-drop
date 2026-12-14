@@ -176,6 +176,7 @@ parsed:
 		"usage":           {{"requests-a", "requests-b", "bytes-out", "stored-bytes"}, {"reset"}},
 		"agent":           {agentValueFlags, nil},
 		"private-ingress": {{"listen", "upstream", "app-domain", "control-origin", "wake-socket", "wake-hosts"}, nil},
+		"watch":           {watchValueFlags, watchBoolFlags},
 	}
 	s, known := spec[command]
 	if !known {
@@ -194,6 +195,9 @@ parsed:
 	if command == "agent" {
 		// The node agent never resolves a project.
 		return runAgent(a)
+	}
+	if command == "watch" {
+		return runDropWatch(a)
 	}
 	pretty := a.bools["pretty"]
 	p, err := appconfig.Runtime.Resolve(a.flags["db"])

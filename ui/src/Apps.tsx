@@ -1,5 +1,9 @@
 import { ChevronDown, Plus } from "lucide-react";
 import { AppLimitBanner, getAppLimitState } from "./AppLimitBanner";
+import GetStarted from "./GetStarted";
+import Help from "./Help";
+import { helpIds, PageExplainer } from "./HideHelp";
+import "./backups.css";
 import { productName } from "./Catalog";
 import { MiniCellBar } from "./DeploymentProgress";
 import {
@@ -237,15 +241,27 @@ export default function Apps({
   const appsCount = apps !== null ? apps.length : undefined;
   const limit = getAppLimitState(credits, appsCount);
   return (
-    <section className="app-dashboard" aria-labelledby="apps-title">
-      <div className="dashboard-heading">
-        <h2 id="apps-title">Your apps</h2>
-        <CreateAppAction
-          developer={developer}
-          disabled={limit.reached}
-          disabledReason={limit.detail}
-        />
+    <section className="app-dashboard backups-page" aria-labelledby="apps-title">
+      <div className="backups-page-head">
+        <div>
+          <div className="inline-flex items-center gap-1">
+            <h1 id="apps-title">Your apps</h1>
+            <Help topic="apps" />
+          </div>
+          <p className="quiet">
+            Private PocketContext apps that sleep automatically when idle and wake in seconds.
+          </p>
+        </div>
+        <div className="backups-header-controls">
+          <CreateAppAction
+            developer={developer}
+            disabled={limit.reached}
+            disabledReason={limit.detail}
+          />
+        </div>
       </div>
+      <PageExplainer id={helpIds.page("apps")} topic="apps" />
+      {apps !== null && <GetStarted apps={apps} credits={credits} />}
       <AppLimitBanner credits={credits} appsCount={appsCount} context="apps" />
       {developer && (
         <form

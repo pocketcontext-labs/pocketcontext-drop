@@ -279,3 +279,44 @@ func WithdrawalConfirmationEmail(base, recipient, orderID, refundID string, refu
 	)
 	return subject, body, plain
 }
+
+// SupportReplyEmail builds the transactional notification email sent to a
+// customer when an admin or support agent posts a public reply on their ticket
+// (only when the ticket has notify_email enabled).
+func SupportReplyEmail(base, ticketID, ticketSubject, replyPreview string) (subject, body, plain string) {
+	domain := domainFromBaseURL(base)
+	ticketURL := strings.TrimRight(base, "/") + "/#/support/" + url.PathEscape(ticketID)
+	cleanSubject := strings.TrimSpace(ticketSubject)
+	if len(cleanSubject) > 120 {
+		cleanSubject = strings.TrimSpace(cleanSubject[:120]) + "…"
+	}
+	cleanPreview := strings.TrimSpace(replyPreview)
+	if len(cleanPreview) > 280 {
+		cleanPreview = strings.TrimSpace(cleanPreview[:280]) + "…"
+	}
+	subject = "New reply on your Drop support ticket: " + cleanSubject
+	previewRow := ""
+	if cleanPreview != "" {
+		previewRow = `<tr><td style="padding-bottom:20px"><table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#f6f8f7;border:1px solid #e3e8e5;border-radius:10px"><tr><td style="padding:14px 16px;font-size:14px;line-height:21px;color:#2c3631;white-space:pre-line">` +
+			html.EscapeString(cleanPreview) + `</td></tr></table></td></tr>`
+	}
+	rows := `<tr><td style="font-size:21px;line-height:28px;font-weight:700;letter-spacing:-0.3px;color:#11181c;padding-bottom:10px">New reply on your support ticket</td></tr>` +
+		`<tr><td style="font-size:15px;line-height:23px;color:#2c3631;padding-bottom:16px">There is a new reply on <strong style="color:#11181c">` + html.EscapeString(cleanSubject) + `</strong>.</td></tr>` +
+		previewRow +
+		emailPrimaryButtonRowHTML(ticketURL, "View ticket in Drop") +
+		`<tr><td style="font-size:13px;line-height:20px;color:#5c6862">You can turn off email updates for this ticket at any time from the ticket page in Drop.</td></tr>`
+	body = renderDropEmailHTML(emailCard{
+		beta:         false,
+		bodyRowsHTML: rows,
+		footerDomain: domain,
+		footerLabel:  "Support notification",
+	})
+	plain = "There is a new reply on your PocketContext Drop support ticket: " + cleanSubject + "\n\n"
+	if cleanPreview != "" {
+		plain += cleanPreview + "\n\n"
+	}
+	plain += "View and reply in Drop:\n" + ticketURL + "\n\n" +
+		"You can turn off email updates for this ticket at any time on the ticket page.\n\n" +
+		"PocketContext Drop\n"
+	return subject, body, plain
+}

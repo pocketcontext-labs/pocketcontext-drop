@@ -56,6 +56,9 @@ var commandHelp = map[string]helpEntry{
 	"op": {"op NAME [INPUT_JSON|-] [--idempotency-key KEY]",
 		"Call one of Drop's operations (POST /api/drop/op) with a JSON object as input (`-` reads it from standard input) and print its result. A retry with the same --idempotency-key and input within 24 hours replays the first result instead of acting twice. Errors print the HTTP status and a stable code; HTTP 409 is exit 4. See docs/ops.md for every operation.",
 		"drop op invite.list '{\"state\":\"open\"}'"},
+	"watch": {"watch [--url URL | --db PATH] [--wake-token TOKEN] [--topic support,incidents] [--runner claude|codex|agy|tmux|exec] [--mcp-server NAME] [--cmd CMD] [--cwd DIR] [--allow-all] [--dry-run] [--once]",
+		"Subscribe to Drop's admin wake_stream_v1 SSE doorbell (/.well-known/drop/wake) without polling and invoke a local agent runner or command whenever a support ticket or platform incident arrives. Pass --url and --wake-token (or DROP_WAKE_TOKEN) for remote Drop servers, or omit --url to mint a token through the local server's private socket.",
+		"drop watch --url https://drop.example.com --wake-token pcw1.... --topic support,incidents --runner claude"},
 }
 
 // printHelp prints the help of one command, or the overview for "".

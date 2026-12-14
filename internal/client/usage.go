@@ -52,6 +52,8 @@ Accounts and nodes (admins; Drop emails admin invitations):
   usage collect                      read new S3 usage logs now (also every 15 minutes)
   op NAME [INPUT_JSON|-] [--idempotency-key KEY]
                                      call any operation (docs/ops.md)
+  watch [--url URL] [--wake-token TOKEN] [--topic support,incidents] [--runner ...]
+                                     watch admin support/incident wake events without polling
   On a hosted server of this machine these act as the owner through the
   private socket.
 

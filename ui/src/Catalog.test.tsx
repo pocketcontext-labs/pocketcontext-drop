@@ -526,7 +526,9 @@ it("shows an empty catalog message when no official releases are published", asy
   render(<OfficialCatalog />);
   expect(await screen.findByText("No official apps are published yet.")).toBeVisible();
   expect(screen.queryByText(/awaiting activation/i)).toBeNull();
-  expect(screen.queryByRole("button")).toBeNull();
+  expect(
+    screen.queryAllByRole("button").filter((b) => !b.classList.contains("drop-help-button")),
+  ).toHaveLength(0);
 });
 
 it("shows local disk usage, S3 ingress/egress/storage, credits breakdown, and auto-scale banner on the app page", async () => {

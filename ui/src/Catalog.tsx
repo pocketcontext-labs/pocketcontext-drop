@@ -1,7 +1,8 @@
 import { AppLimitBanner, getAppLimitState } from "./AppLimitBanner";
 import PrivateBuildSource, { type Build } from "./PrivateBuildSource";
 import "./private-create.css";
-import HelpTip from "./HelpTip";
+import Help from "./Help";
+import { helpIds, PageExplainer } from "./HideHelp";
 import OpenArrow from "./OpenArrow";
 import { useEffect, useState } from "react";
 import { op, type App, type MeCredits } from "./dropApi";
@@ -223,7 +224,7 @@ export function Size({
   return (
     <div>
       <label className="size-label" htmlFor="workspace-size">Resources</label>{" "}
-      <HelpTip topic="app size">RAM and disk are hard limits for your app. CPU is a proportional share (1×–8×): apps split host CPU fairly under load and can burst up to 1–2 vCPU when spare capacity is available. Larger sizes use more credits while awake. You can change it later in App settings.</HelpTip>
+      <Help topic="compute-size" />
       <select id="workspace-size" aria-describedby="workspace-rate" value={value} onChange={(e) => onChange(Number(e.target.value))}>
         {Array.from({ length: 8 }, (_, i) => i + 1).map((n) => (
           <option value={n} key={n}>
@@ -408,9 +409,17 @@ export function CreateWorkspace({
   return (
     <section className={privateBuild ? "wide official-page private-create" : showCreateForm ? "panel wide official-page" : "wide official-page catalog-page"}>
       {privateBuild && <a className="private-back" href="#/apps">← Your apps</a>}
-      <h2>
-        {privateBuild ? "Create custom app" : headingProduct ? (`Create ${/^[aeiou]/i.test(headingProduct) ? "an" : "a"} ${productName(headingProduct)} app`) : "Catalog"}
-      </h2>
+      <div className="flex items-center gap-1.5">
+        <h2>
+          {privateBuild ? "Create custom app" : headingProduct ? (`Create ${/^[aeiou]/i.test(headingProduct) ? "an" : "a"} ${productName(headingProduct)} app`) : "Catalog"}
+        </h2>
+        {!privateBuild && <Help topic="catalog" />}
+      </div>
+      {!privateBuild && !showCreateForm && !pendingDeepLink && (
+        <div className="mb-4">
+          <PageExplainer id={helpIds.page("catalog")} topic="catalog" />
+        </div>
+      )}
       {!privateBuild && !showCreateForm && !pendingDeepLink && products.length > 0 && (
         <p className="catalog-intro">
           Choose an app to launch for your account. Each app runs privately on Drop and sleeps automatically when idle.
@@ -517,7 +526,7 @@ export function CreateWorkspace({
           </label>}
           </div>
           {privateBuild ? <fieldset className="private-size">
-            <legend>Compute Size{" "}<HelpTip topic="compute size">RAM and disk are hard limits for your app. CPU is a proportional share (1×–8×): apps split host CPU fairly under load and can burst up to 1–2 vCPU when spare capacity is available.</HelpTip></legend>
+            <legend>Compute Size{" "}<Help topic="compute-size" /></legend>
             <div className="tier-grid">
               {Array.from({ length: 8 }, (_, index) => index + 1).map((n) => (
                 <label className="tier-option" key={n}>

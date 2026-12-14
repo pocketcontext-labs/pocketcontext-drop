@@ -38,6 +38,9 @@ func PublicRoute(method, p string) bool {
 	switch p {
 	case "/.well-known/openid-configuration", "/oidc/jwks":
 		return method == http.MethodGet
+	case dropapi.WakeRoute:
+		// Admin wake_stream_v1 SSE doorbell authenticated by pcw1. HMAC bearer token.
+		return method == http.MethodGet
 	case "/oidc/token":
 		return method == http.MethodPost
 	}

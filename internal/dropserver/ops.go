@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"ganigeorgiev.com/pocketbase/pocketbase/core"
+	"ganigeorgiev.com/pocketbase/pocketbase/tools/security"
 
 	"github.com/pocketcontext-labs/pocketcontext-drop/internal/dropapi"
 )
@@ -387,8 +388,21 @@ func writeResult(re *core.RequestEvent, result any, replayed bool) error {
 func writeError(re *core.RequestEvent, err error) error {
 	var e *dropapi.Error
 	if !errors.As(err, &e) {
-		re.App.Logger().Error("Drop operation failed", "error", err.Error())
-		e = &dropapi.Error{Status: http.StatusInternalServerError, Code: dropapi.CodeInternal, Message: "Something went wrong. Please retry."}
+		reqID := "req_" + security.RandomStringWithAlphabet(12, "abcdefghijklmnopqrstuvwxyz0123456789")
+		re.App.Logger().Error("Drop operation failed", "request_id", reqID, "error", err.Error())
+		recordIncident(re.App, incidentInput{
+			DedupKey: "op_internal:" + re.Request.URL.Path,
+			Kind:     "op_internal",
+			Severity: dropapi.IncidentSeverityCritical,
+			Summary:  "Internal server error on " + re.Request.URL.Path,
+			Detail:   map[string]any{"request_id": reqID, "path": re.Request.URL.Path},
+		})
+		e = &dropapi.Error{
+			Status:  http.StatusInternalServerError,
+			Code:    dropapi.CodeInternal,
+			Message: "Something went wrong. Please retry.",
+			Data:    map[string]any{"request_id": reqID},
+		}
 	}
 	out := *e
 	if out.Data == nil {

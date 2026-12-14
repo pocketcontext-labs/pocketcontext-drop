@@ -1,5 +1,6 @@
 import CopyButton from "./CopyButton";
-import HelpTip from "./HelpTip";
+import Help from "./Help";
+import { helpIds, PageExplainer } from "./HideHelp";
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
   computeRunway,
@@ -13,7 +14,7 @@ import {
 import type { PublishedLegal } from "./api";
 import { createBillingCheckout, op } from "./dropApi";
 import { message } from "./errors";
-import { browserNavigation } from "./routes";
+import { browserNavigation, supportNewHash } from "./routes";
 
 interface Account {
   id: string;
@@ -946,17 +947,26 @@ export default function Credits({ admin, onPurchase, legal }: { admin: boolean; 
       </div>
     )}
     {admin && selected && !data && <p role="status">Loading account balance…</p>}
+    {!admin && (
+      <div className="mb-4">
+        <PageExplainer id={helpIds.page("credits")} topic="credits" />
+      </div>
+    )}
     {data && runway && <>
       <div className="credit-summary-grid">
         <div className="credit-stat">
-          <span className="credit-stat-label">Current balance</span>
+          <span className="credit-stat-label inline-flex items-center">
+            Current balance <Help topic="credits-balance" />
+          </span>
           <strong className={data.state.balance < 0 ? "credit-neg" : undefined} title={`${formatCreditsExact(data.state.balance)} credits`}>
             {formatCredits(data.state.balance)} credits
           </strong>
           <dl className="credit-breakdown">
             {overdraftLimit > 0 && (
               <div className="credit-breakdown-row">
-                <dt>Negative balance limit</dt>
+                <dt className="inline-flex items-center">
+                  Negative balance limit <Help topic="negative-balance" />
+                </dt>
                 <dd>Down to −{overdraftLimit.toLocaleString()} credits</dd>
               </div>
             )}
@@ -968,13 +978,30 @@ export default function Credits({ admin, onPurchase, legal }: { admin: boolean; 
             </div>
             {data.state.app_limit !== undefined && data.state.apps_count !== undefined && (
               <div className="credit-breakdown-row">
-                <dt>App limit</dt>
+                <dt className="inline-flex items-center">
+                  App limit <Help topic="app-limit" />
+                </dt>
                 <dd>
                   <strong>{data.state.apps_count} of {data.state.app_limit}</strong>
                   {data.state.balance <= 0 &&
                     (data.state.funded_app_limit ?? 0) > (data.state.unfunded_app_limit ?? 0) && (
                       <>{" "}<span className="credit-breakdown-hint">(up to {data.state.funded_app_limit} with credits)</span></>
                     )}
+                  {!admin && (
+                    <>
+                      {" · "}
+                      <a
+                        href={supportNewHash({
+                          kind: "billing",
+                          subject: "Request app limit increase",
+                          source: "credits",
+                        })}
+                        className="font-medium underline underline-offset-2 whitespace-nowrap"
+                      >
+                        Request increase
+                      </a>
+                    </>
+                  )}
                 </dd>
               </div>
             )}
@@ -993,7 +1020,9 @@ export default function Credits({ admin, onPurchase, legal }: { admin: boolean; 
           )}
         </div>
         <div className="credit-stat">
-          <span className="credit-stat-label">Estimated time left <HelpTip topic="days left">Estimated from your available credits (including the negative balance allowance) divided by your recent daily running costs, or by active app rates if no costs have posted yet. Sleeping apps use zero compute credits.</HelpTip></span>
+          <span className="credit-stat-label inline-flex items-center">
+            Estimated time left <Help topic="estimated-time" />
+          </span>
           <strong>{runway.label || "No running costs yet"}</strong>
           <span className="quiet">
             {runway.basis === "limit" && `Credit limit reached (−${overdraftLimit.toLocaleString()} credits). Bring balance above 0 credits to resume.`}
@@ -1167,7 +1196,17 @@ export default function Credits({ admin, onPurchase, legal }: { admin: boolean; 
             )}
             {data.state.unfunded_app_limit !== undefined && data.state.funded_app_limit !== undefined && (
               <li>
-                <strong>App creation limits:</strong> You can create up to {data.state.unfunded_app_limit} {data.state.unfunded_app_limit === 1 ? "app" : "apps"} without credits and up to {data.state.funded_app_limit} {data.state.funded_app_limit === 1 ? "app" : "apps"} with a positive credit balance. Existing apps stay running if your balance later dips below 0 credits.
+                <strong>App creation limits:</strong> You can create up to {data.state.unfunded_app_limit} {data.state.unfunded_app_limit === 1 ? "app" : "apps"} without credits and up to {data.state.funded_app_limit} {data.state.funded_app_limit === 1 ? "app" : "apps"} with a positive credit balance. Existing apps stay running if your balance later dips below 0 credits. Need more apps?{" "}
+                <a
+                  href={supportNewHash({
+                    kind: "billing",
+                    subject: "Request app limit increase",
+                    source: "credits",
+                  })}
+                >
+                  Request a limit increase
+                </a>
+                .
               </li>
             )}
           </ul>
@@ -1257,7 +1296,10 @@ export default function Credits({ admin, onPurchase, legal }: { admin: boolean; 
       {data.apps.length > 0 && (() => {
         const hasDomainSpend = data.apps.some(a => (a.custom_domain ?? 0) > 0);
         return <>
-          <h3>App usage <HelpTip topic="app usage">Rate shows each app’s compute rate in credits/hour while awake (sleeping apps use zero compute). S3 &amp; egress charges (requests, egress, and replica storage) post once per UTC day from S3 access logs and daily inventory; today’s live figure is an estimate that reconciles daily.</HelpTip></h3>
+          <div className="flex items-center gap-1">
+            <h3>App usage</h3>
+            <Help topic="app-usage" />
+          </div>
           <div className="credit-table credit-usage"><table><thead><tr>
             <th>App</th>
             <th>Rate</th>

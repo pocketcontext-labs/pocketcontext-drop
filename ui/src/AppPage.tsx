@@ -24,6 +24,7 @@ import {
 } from "./dropApi";
 import { message } from "./errors";
 import AppAddress from "./AppAddress";
+import Help from "./Help";
 import Releases from "./Releases";
 import UsagePanel from "./Usage";
 import { appHash, viewHashes, type AppTab } from "./routes";
@@ -162,7 +163,9 @@ function Phase({ app }: { app: App }) {
     );
   return (
     <>
-      <dt>Phase</dt>
+      <dt className="inline-flex items-center">
+        Phase <Help topic="sleep-awake" />
+      </dt>
       <dd>
         <span className={`phase phase-${status.phase}`}>
           {phaseLabels[status.phase] ?? status.phase}
@@ -228,7 +231,9 @@ function Overview({
           <dt>Sign-in recipient</dt><dd>{app.crew_owner_email}</dd>
           <dt>Email delivery</dt><dd>{app.sign_in_email_enabled ? "Enabled" : "Disabled"}. Delivery pauses while the app is stopped.</dd>
         </>}
-        <dt>App URL</dt>
+        <dt className="inline-flex items-center">
+          App URL <Help topic="private-address" />
+        </dt>
         <dd>
           {app.hostname ? (
             <AppAddress hostname={app.hostname} />

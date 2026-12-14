@@ -123,6 +123,7 @@ func serveReport(re *core.RequestEvent, state *agentState) error {
 			publicCustomBefore := jsonMap(fresh, "versions")[dropapi.CustomPublicIngress] == true
 			nodeSchedBefore := jsonMap(fresh, "versions")[dropapi.NodeSchedulerCapability] == true
 			cpuWeightBefore := jsonMap(fresh, "versions")["cpuWeight"] == true
+			appSupportBefore := jsonMap(fresh, "versions")[dropapi.AppSupportURLCapability] == true
 			capacityBefore := normalizedValue(fresh.Get("capacity"))
 			allocatableBefore := normalizedValue(fresh.Get("allocatable"))
 			nodeFields.apply(fresh, now)
@@ -135,9 +136,10 @@ func serveReport(re *core.RequestEvent, state *agentState) error {
 			publicCustomAfter := jsonMap(fresh, "versions")[dropapi.CustomPublicIngress] == true
 			nodeSchedAfter := jsonMap(fresh, "versions")[dropapi.NodeSchedulerCapability] == true
 			cpuWeightAfter := jsonMap(fresh, "versions")["cpuWeight"] == true
+			appSupportAfter := jsonMap(fresh, "versions")[dropapi.AppSupportURLCapability] == true
 			capacityChanged := string(capacityBefore) != string(normalizedValue(fresh.Get("capacity")))
 			allocFallbackChanged := len(jsonMap(fresh, "capacity")) == 0 && string(allocatableBefore) != string(normalizedValue(fresh.Get("allocatable")))
-			needSync = publicCustomBefore != publicCustomAfter || nodeSchedBefore != nodeSchedAfter || cpuWeightBefore != cpuWeightAfter || capacityChanged || allocFallbackChanged
+			needSync = publicCustomBefore != publicCustomAfter || nodeSchedBefore != nodeSchedAfter || cpuWeightBefore != cpuWeightAfter || appSupportBefore != appSupportAfter || capacityChanged || allocFallbackChanged
 		}
 		if memory != nil {
 			if err := saveGuestMemory(tx, node.Id, memory, now); err != nil {
@@ -207,6 +209,7 @@ func serveReport(re *core.RequestEvent, state *agentState) error {
 			state.memoryPersisted(node.Id, *memory, now)
 		}
 	}
+	processReportIncidents(re.App, node, &report, outcome.incidents, now)
 	state.resumeReported(node.Id, resumed.live)
 	state.maybeOpenResume(re.App)
 	current, err := re.App.FindRecordById(dropapi.NodeCollection, node.Id)
@@ -327,7 +330,7 @@ func checkReport(r *dropapi.Report) error {
 		if a.HeldDeploymentID != "" && !appspec.DeploymentIDOK(a.AppID, a.HeldDeploymentID) {
 			return reportInvalid(field+".heldDeploymentId", "heldDeploymentId must be <appId>-dep-<n> or empty.")
 		}
-		if a.Tombstone && (a.Fence != nil || a.LocalResize != nil || a.Usage != nil || a.FirstRun != nil || a.LogTail != "" || a.AwakeCounter != nil || a.VolumeUsage != nil) {
+		if a.Tombstone && (a.Fence != nil || a.LocalResize != nil || a.Usage != nil || a.FirstRun != nil || a.LogTail != "" || a.AwakeCounter != nil || a.VolumeUsage != nil || a.HTTPMetrics != nil) {
 			return reportInvalid(field+".tombstone", "A tombstone entry only states what the node holds.")
 		}
 		if !slices.Contains(dropapi.ReportPhases, a.Phase) {
@@ -363,6 +366,9 @@ func checkReport(r *dropapi.Report) error {
 		}
 		if !a.FirstRun.Valid() {
 			return reportInvalid(field+".firstRun", "Invalid first-run action.")
+		}
+		if !a.HTTPMetrics.Valid() || (a.HTTPMetrics != nil && a.HTTPMetrics.DeploymentID != "" && !appspec.DeploymentIDOK(a.AppID, a.HTTPMetrics.DeploymentID)) {
+			return reportInvalid(field+".httpMetrics", "Invalid HTTP metrics counters.")
 		}
 		if len(a.LogTail) > 1024 {
 			return reportInvalid(field+".logTail", "A log tail is at most 1024 bytes.")
@@ -436,6 +442,7 @@ type reportOutcome struct {
 	// (moves.go); moved is true when a move committed (DNS follows).
 	moveNodes []string
 	moved     bool
+	incidents []appIncidentSignal
 }
 
 // ingestApps compares the app reports of node with its node_reports rows
@@ -540,8 +547,23 @@ func ingestApps(app core.App, nodeID string, reports []dropapi.AppReport, now ti
 			liveS3Of(app).Observe(appRecord.Id, r.Usage, baseDep, baseSeq, baseCounters, now)
 		}
 		previousPhase := ""
+		prevRestarts := 0
 		if row != nil {
 			previousPhase = row.GetString("phase")
+			prevRestarts = row.GetInt("restart_count")
+		}
+		if apply || r.HTTPMetrics != nil {
+			out.incidents = append(out.incidents, appIncidentSignal{
+				app:          appRecord,
+				phase:        r.Phase,
+				message:      r.Message,
+				deploymentID: r.DeploymentID,
+				restartCount: r.RestartCount,
+				prevRestarts: prevRestarts,
+				lastExitCode: r.LastExitCode,
+				lastHook:     r.LastHook,
+				httpMetrics:  r.HTTPMetrics,
+			})
 		}
 		updateVolume := newVolumeMeasurement(row, r.VolumeUsage, now, sampleAt) && r.DeploymentID == deploymentID(appRecord) && r.VolumeUsage.TotalBytes <= int64(appRecord.GetInt("disk_mib"))<<20
 		if row != nil && !updateVolume && sameReport(row, r) && !hostUsageDue(row, r, now) {

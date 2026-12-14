@@ -699,27 +699,51 @@ func appStatus(c *Ctx, in *dropapi.StatusInput) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	out := dropapi.Status{
-		App: app.Id, DesiredState: app.GetString("desired_state"), DeploymentID: deploymentID(app),
-		Hostname: appHostname(app, servicesOf(c.App).AppDomain),
-	}
-	placement, err := placementOf(c.App, app.Id)
+	out, err := appStatusOf(c.App, app, c.Admin)
 	if err != nil {
 		return nil, err
 	}
+	if app.GetBool("developer_private") && out.ReportedDeploymentID == out.DeploymentID && app.GetString("owner") == c.Auth.Id {
+		if placement, perr := placementOf(c.App, app.Id); perr == nil && placement != nil {
+			var rows []*core.Record
+			if rerr := c.App.RecordQuery("node_reports").AndWhere(dbx.HashExp{"node": placement.GetString("node"), "app": app.Id}).Limit(1).All(&rows); rerr == nil && len(rows) > 0 {
+				out.LogTail = rows[0].GetString("log_tail")
+			}
+		}
+	}
+	if in.VerifyURL && out.ReportedDeploymentID == out.DeploymentID &&
+		(out.Phase == "running" || out.Phase == "sleeping") {
+		readinessPath := ""
+		if m, _, err := appRuntimeManifest(c.App, app); err == nil {
+			readinessPath = m.ReadinessPath
+		}
+		out.URLReady = manifestURLReady(c.Request.Context(), servicesOf(c.App).AppDomain, app.GetString("slug"), out.Hostname, readinessPath, readinessClient)
+	}
+	return out, nil
+}
+
+func appStatusOf(coreApp core.App, app *core.Record, includeAdmin bool) (dropapi.Status, error) {
+	out := dropapi.Status{
+		App: app.Id, DesiredState: app.GetString("desired_state"), DeploymentID: deploymentID(app),
+		Hostname: appHostname(app, servicesOf(coreApp).AppDomain),
+	}
+	placement, err := placementOf(coreApp, app.Id)
+	if err != nil {
+		return out, err
+	}
 	var node *core.Record
 	if placement != nil {
-		if node, err = c.App.FindRecordById(dropapi.NodeCollection, placement.GetString("node")); err != nil {
-			return nil, err
+		if node, err = coreApp.FindRecordById(dropapi.NodeCollection, placement.GetString("node")); err != nil {
+			return out, err
 		}
 		out.Placed = true
-		if c.Admin {
+		if includeAdmin {
 			out.Node = node.GetString("name")
 		}
 		if moving(placement) {
 			out.Moving = true
-			if c.Admin {
-				if target, err := c.App.FindRecordById(dropapi.NodeCollection, placement.GetString("moving_to")); err == nil {
+			if includeAdmin {
+				if target, err := coreApp.FindRecordById(dropapi.NodeCollection, placement.GetString("moving_to")); err == nil {
 					out.MovingTo = target.GetString("name")
 				}
 				out.MoveDeadline = placement.GetDateTime("move_deadline").Time().UTC().Format(time.RFC3339)
@@ -737,12 +761,12 @@ func appStatus(c *Ctx, in *dropapi.StatusInput) (any, error) {
 		out.Phase, out.Message = dropapi.PhaseUnplaced, "Waiting for an admin to place the app on a node."
 		return out, nil
 	}
-	out.Restoring = appHasPendingRestore(c.App, app.Id)
+	out.Restoring = appHasPendingRestore(coreApp, app.Id)
 	var rows []*core.Record
-	if err := c.App.RecordQuery("node_reports").AndWhere(dbx.HashExp{"node": node.Id, "app": app.Id}).Limit(1).All(&rows); err != nil {
-		return nil, err
+	if err := coreApp.RecordQuery("node_reports").AndWhere(dbx.HashExp{"node": node.Id, "app": app.Id}).Limit(1).All(&rows); err != nil {
+		return out, err
 	}
-	state := agentStateOf(c.App)
+	state := agentStateOf(coreApp)
 	if seen := state.lastSeen(node); !seen.IsZero() {
 		out.LastSeen = seen.UTC().Format(time.RFC3339)
 	}
@@ -756,9 +780,6 @@ func appStatus(c *Ctx, in *dropapi.StatusInput) (any, error) {
 	row := rows[0]
 	out.Phase, out.Message = row.GetString("phase"), row.GetString("message")
 	out.ReportedDeploymentID = row.GetString("deployment_id")
-	if app.GetBool("developer_private") && out.ReportedDeploymentID == out.DeploymentID && app.GetString("owner") == c.Auth.Id {
-		out.LogTail = row.GetString("log_tail")
-	}
 	out.RestartCount = row.GetInt("restart_count")
 	if row.GetBool("has_exit_code") {
 		code := row.GetInt("last_exit_code")
@@ -776,14 +797,5 @@ func appStatus(c *Ctx, in *dropapi.StatusInput) (any, error) {
 	if out.Restoring {
 		out.Message = "Restoring backup."
 	}
-	if in.VerifyURL && out.ReportedDeploymentID == out.DeploymentID &&
-		(out.Phase == "running" || out.Phase == "sleeping") {
-		readinessPath := ""
-		if m, _, err := appRuntimeManifest(c.App, app); err == nil {
-			readinessPath = m.ReadinessPath
-		}
-		out.URLReady = manifestURLReady(c.Request.Context(), servicesOf(c.App).AppDomain, app.GetString("slug"), out.Hostname, readinessPath, readinessClient)
-	}
-
 	return out, nil
 }

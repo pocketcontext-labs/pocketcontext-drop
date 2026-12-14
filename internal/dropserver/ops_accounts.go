@@ -40,6 +40,9 @@ func me(c *Ctx) (dropapi.Me, error) {
 		Admin:  c.Admin,
 		Owner:  c.Owner,
 	}
+	if hidden, err := loadHiddenHelp(c.App, c.Auth.Id); err == nil && len(hidden) > 0 {
+		out.HiddenHelp = hidden
+	}
 	if domain := servicesOf(c.App).AppDomain; isDeveloper(c.Auth) && ValidAppDomain(domain) {
 		out.AppDomain = domain
 	}
@@ -78,6 +81,17 @@ func me(c *Ctx) (dropapi.Me, error) {
 			AppLimitNextStep:    state.AppLimitNextStep,
 			MinTopUpLabel:       state.MinTopUpLabel,
 		}
+	}
+	badges := &dropapi.MeBadges{}
+	if out.Admin {
+		_ = c.App.DB().NewQuery("SELECT COUNT(*) FROM drop_support_tickets WHERE status='open'").Row(&badges.SupportOpen)
+		_ = c.App.DB().NewQuery("SELECT COUNT(*) FROM drop_incidents WHERE status='open'").Row(&badges.IncidentsOpen)
+	} else {
+		_ = c.App.DB().NewQuery("SELECT COUNT(*) FROM drop_support_tickets WHERE owner={:o} AND status='waiting_on_user'").
+			Bind(dbx.Params{"o": c.Auth.Id}).Row(&badges.SupportWaitingOnUser)
+	}
+	if badges.SupportOpen > 0 || badges.SupportWaitingOnUser > 0 || badges.IncidentsOpen > 0 {
+		out.Badges = badges
 	}
 	return out, nil
 }

@@ -17,8 +17,10 @@ import (
 
 // Hooks returns the product code at each point the server diverges.
 func Hooks() appserver.Hooks {
+	var hostedDomain string
 	return appserver.Hooks{
 		PreRegister: func(app core.App, _ *appserver.Project, opts appserver.ServeOptions) error {
+			hostedDomain = opts.HTTPSDomain
 			rememberAccounts(app, opts)
 			takeServices(app)
 			return configureGuestIdentity(app, opts.HTTPSDomain)
@@ -28,6 +30,7 @@ func Hooks() appserver.Hooks {
 			if err := bindReplica(app, ctx.LivePath); err != nil {
 				return err
 			}
+			bindWake(app, ctx.LivePath, hostedDomain)
 			bindAccounts(app)
 			bindBetaTerms(app)
 			bindPlatformMail(app)
@@ -38,6 +41,7 @@ func Hooks() appserver.Hooks {
 				registerLegalHeaders(e)
 				registerWaitlist(e)
 				registerOpRoutes(e)
+				registerWakeRoute(e)
 				registerUploadRoute(e)
 				registerAgentRoutes(e)
 				registerBackupRoutes(e)
@@ -72,6 +76,8 @@ func Hooks() appserver.Hooks {
 			workers.Go(func() { runSecretCleanup(ctx, app) })
 			workers.Go(func() { runUploadLinkPruning(ctx, app) })
 			workers.Go(func() { runWaitlistMail(ctx, app) })
+			workers.Go(func() { runSupportMail(ctx, app) })
+			workers.Go(func() { runIncidentMonitor(ctx, app) })
 			workers.Go(func() { runUsageCollector(ctx, app) })
 			workers.Go(func() { runDNSSync(ctx, app) })
 			workers.Go(func() { runPlatformCredentialRetry(ctx, app) })
@@ -83,7 +89,7 @@ func Hooks() appserver.Hooks {
 		},
 		// --hosted-restore: core rotates the accounts' token keys; Drop adds
 		// the nodes' (restore.go).
-		OnHostedRestore: InvalidateNodeTokens,
+		OnHostedRestore: invalidateHostedRestore,
 		AllowSignIn:     AllowSignIn,
 	}
 }

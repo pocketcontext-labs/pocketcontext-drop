@@ -32,9 +32,15 @@ var userCustomDomainWrites = []string{
 	"custom_domain.delete",
 }
 
+var userSupportWrites = []string{
+	"support.create",
+	"support.reply",
+	"support.update",
+}
+
 func userCanRead(what string) bool {
 	switch what {
-	case "me", "apps", "app", "status", "backups", "custom_domain", "schedules", "credits", "catalog":
+	case "me", "apps", "app", "status", "backups", "custom_domain", "schedules", "credits", "catalog", "support_tickets", "support_ticket":
 		return true
 	default:
 		return false

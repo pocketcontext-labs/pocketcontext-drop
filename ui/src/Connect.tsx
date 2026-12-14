@@ -1,4 +1,5 @@
-import HelpTip from "./HelpTip";
+import Help from "./Help";
+import { helpIds, PageExplainer } from "./HideHelp";
 import { useEffect, useState } from "react";
 import { api, type ConnectedApp, type Connection } from "./api";
 import CopyButton from "./CopyButton";
@@ -91,8 +92,12 @@ export default function Connect() {
     };
   }, []);
   return (
-    <section className="panel connect-guide" aria-labelledby="connect-title">
-      <h2 id="connect-title">Connect an assistant</h2>
+    <section className="panel connect-guide flex flex-col gap-4" aria-labelledby="connect-title">
+      <div className="flex items-center gap-1">
+        <h2 id="connect-title" className="m-0">Connect an assistant</h2>
+        <Help topic="mcp" />
+      </div>
+      <PageExplainer id={helpIds.page("connect")} topic="connect" />
       {!connection && !failed && (
         <p role="status" className="quiet">
           Checking how this Drop is set up…
@@ -108,7 +113,7 @@ export default function Connect() {
           <ol>
             <li>
               <strong>Add this address to your assistant</strong>{" "}
-              <HelpTip topic="the MCP address">Open your assistant’s settings and look for connectors or MCP servers. Choose the option to add a server, then paste this address.</HelpTip>
+              <Help topic="mcp" />
               <p>Use it wherever your assistant asks for an MCP server.</p>
               <CopyButton text={connection.url} label="Copy MCP address" showAddress />
             </li>

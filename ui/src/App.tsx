@@ -1,9 +1,12 @@
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import {
+  Activity,
+  BookOpen,
   Clock,
   CreditCard,
   HardDriveDownload,
   LayoutGrid,
+  LifeBuoy,
   LogOut,
   Menu,
   Moon,
@@ -34,6 +37,10 @@ import { computeRunway, formatCredits } from "./creditRunway";
 import Backups from "./Backups";
 import Schedules from "./Schedules";
 import Connect from "./Connect";
+import Guide from "./Guide";
+import Support from "./Support";
+import AdminSupport from "./AdminSupport";
+import { seedHelpPrefs } from "./helpPrefs";
 import { dropApi, type Me } from "./dropApi";
 import Login from "./Login";
 import WorkspaceSignIn, { workspaceSignInRequest } from "./WorkspaceSignIn";
@@ -195,6 +202,7 @@ function Workspace({
     dropApi.me().then(
       (value) => {
         if (!active) return;
+        seedHelpPrefs(value.hidden_help);
         if (fromSignIn && value.admin) location.hash = viewHashes["admin-users"];
         setMe(value);
       },
@@ -222,10 +230,12 @@ function Workspace({
       if (!document.hidden) update();
     }, 30_000);
     window.addEventListener("drop-credits-changed", update);
+    window.addEventListener("drop-badges-changed", update);
     return () => {
       active = false;
       window.clearInterval(timer);
       window.removeEventListener("drop-credits-changed", update);
+      window.removeEventListener("drop-badges-changed", update);
     };
   }, [me?.id, me?.admin]);
 
@@ -256,16 +266,25 @@ function Workspace({
     else if (defaultPage || view === "admin-waitlist" || view === "admin-users")
       page = <UserDirectory me={me} waiting={view === "admin-waitlist"} />;
     else if (view === "admin-nodes") page = <AdminNodes />;
+    else if (view === "admin-support") page = <AdminSupport hash={hash} initialTab="tickets" />;
+    else if (view === "admin-incidents") page = <AdminSupport hash={hash} initialTab="incidents" />;
     else if (view === "credits") page = <Credits admin legal={legal} />;
     else if (view === "connect") page = <Connect />;
+    else if (view === "guide") page = <Guide hash={hash} />;
     else page = <NotFound admin />;
   } else if (
     view === "admin-releases" ||
     view === "admin-waitlist" ||
     view === "admin-users" ||
-    view === "admin-nodes"
+    view === "admin-nodes" ||
+    view === "admin-support" ||
+    view === "admin-incidents"
   ) {
     page = <NotFound />;
+  } else if (view === "support") {
+    page = <Support hash={hash} />;
+  } else if (view === "guide") {
+    page = <Guide hash={hash} />;
   } else if (view === "custom-new") {
     page = developer ? (
       <CreateWorkspace privateBuild credits={me.credits} />
@@ -334,6 +353,8 @@ function Workspace({
     label: string;
     active: boolean;
     icon: React.ReactNode;
+    badge?: number;
+    badgeTone?: "accent" | "alert";
   }[] = me.admin
     ? [
         {
@@ -356,6 +377,21 @@ function Workspace({
           icon: <Server size={16} aria-hidden="true" />,
         },
         {
+          href: viewHashes["admin-support"],
+          label: "Support",
+          active: view === "admin-support",
+          icon: <LifeBuoy size={16} aria-hidden="true" />,
+          badge: me.badges?.support_open ?? 0,
+        },
+        {
+          href: viewHashes["admin-incidents"],
+          label: "Incidents",
+          active: view === "admin-incidents",
+          icon: <Activity size={16} aria-hidden="true" />,
+          badge: me.badges?.incidents_open ?? 0,
+          badgeTone: "alert",
+        },
+        {
           href: viewHashes.credits,
           label: "Credits",
           active: view === "credits",
@@ -366,6 +402,12 @@ function Workspace({
           label: "Connect",
           active: view === "connect",
           icon: <Plug size={16} aria-hidden="true" />,
+        },
+        {
+          href: viewHashes.guide,
+          label: "Guide",
+          active: view === "guide",
+          icon: <BookOpen size={16} aria-hidden="true" />,
         },
       ]
     : [
@@ -405,7 +447,26 @@ function Workspace({
           active: view === "connect",
           icon: <Plug size={16} aria-hidden="true" />,
         },
+        {
+          href: viewHashes.support,
+          label: "Support",
+          active: view === "support",
+          icon: <LifeBuoy size={16} aria-hidden="true" />,
+          badge: me.badges?.support_waiting_on_user ?? 0,
+        },
+        {
+          href: viewHashes.guide,
+          label: "Guide",
+          active: view === "guide",
+          icon: <BookOpen size={16} aria-hidden="true" />,
+        },
       ];
+
+  const totalBadges = navItems.reduce((sum, item) => sum + (item.badge ?? 0), 0);
+  const hasAlertBadge = navItems.some(
+    (item) => item.badgeTone === "alert" && (item.badge ?? 0) > 0,
+  );
+  const formatBadge = (n: number) => (n > 99 ? "99+" : String(n));
 
   const resolvedEmail = email || me.email || "";
 
@@ -421,6 +482,14 @@ function Workspace({
         >
           {item.icon}
           <span>{item.label}</span>
+          {(item.badge ?? 0) > 0 && (
+            <span
+              className={`drop-nav-badge${item.badgeTone === "alert" ? " drop-nav-badge--alert" : ""}`}
+              aria-label={`${item.badge} pending`}
+            >
+              {formatBadge(item.badge!)}
+            </span>
+          )}
         </a>
       ))}
     </nav>
@@ -498,15 +567,25 @@ function Workspace({
         {/* Mobile Sticky Top Bar */}
         <header className="drop-mobile-topbar md:hidden">
           <div className="flex items-center gap-2 min-w-0">
-            <Button
-              variant="ghost"
-              size="icon"
-              aria-label="Open navigation"
-              aria-expanded={drawerOpen}
-              onClick={() => setDrawerOpen(true)}
-            >
-              <Menu size={18} aria-hidden="true" />
-            </Button>
+            <span className="relative inline-flex">
+              <Button
+                variant="ghost"
+                size="icon"
+                aria-label="Open navigation"
+                aria-expanded={drawerOpen}
+                onClick={() => setDrawerOpen(true)}
+              >
+                <Menu size={18} aria-hidden="true" />
+              </Button>
+              {totalBadges > 0 && (
+                <span
+                  className={`drop-menu-badge${hasAlertBadge ? " drop-menu-badge--alert" : ""}`}
+                  aria-hidden="true"
+                >
+                  {formatBadge(totalBadges)}
+                </span>
+              )}
+            </span>
             <Brand />
           </div>
           <div className="flex items-center gap-1 shrink-0">

@@ -3,6 +3,8 @@ import CopyButton from "./CopyButton";
 import { formatCredits } from "./creditRunway";
 import { dropApi, type App, type CustomDomainDetail, type CustomDomainView } from "./dropApi";
 import { message } from "./errors";
+import Help from "./Help";
+import { helpIds, PageExplainer } from "./HideHelp";
 
 function formatDomainPrice(view: CustomDomainView | null): string {
   const micro = view?.daily_microcredits ?? 4_000_000;
@@ -241,11 +243,19 @@ export function AppCustomDomainPanel({
   return (
     <div className="cd-panel" id="custom-domain" ref={panelRef}>
       <div className="cd-header">
-        <h2>Custom domain</h2>
+        <div className="inline-flex items-center gap-1">
+          <h2>Custom domain</h2>
+          <Help topic="custom-domain" />
+        </div>
         <span className="cd-price">
           {priceLabel} · prepaid daily (non-refundable) · auto-pauses when credits run out
         </span>
       </div>
+      {!domain && (
+        <div className="mb-3">
+          <PageExplainer id={helpIds.page("custom_domain")} topic="custom-domain" />
+        </div>
+      )}
 
       {loading && !view ? (
         <p className="quiet" style={{ margin: 0 }}>Loading custom domain…</p>

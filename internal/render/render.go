@@ -110,8 +110,9 @@ type App struct {
 	Resources      Resources   `json:"resources"`
 	HealthCheck    HealthCheck `json:"healthCheck"`
 	Hostnames    []Hostname `json:"hostnames"`
-	CustomDomain string     `json:"customDomain,omitempty"`
-	AppManageURL string     `json:"appManageUrl,omitempty"`
+	CustomDomain  string `json:"customDomain,omitempty"`
+	AppManageURL  string `json:"appManageUrl,omitempty"`
+	AppSupportURL string `json:"appSupportUrl,omitempty"`
 	// Env holds the app's non-secret environment.
 	Env map[string]string `json:"env"`
 	// Secrets carry resolved values. Values end up in desired.json only.
@@ -466,6 +467,9 @@ func renderEnvironment(app App) map[string]string {
 	}
 	if app.AppManageURL != "" {
 		env["DROP_APP_MANAGE_URL"] = app.AppManageURL
+	}
+	if app.AppSupportURL != "" {
+		env["DROP_APP_SUPPORT_URL"] = app.AppSupportURL
 	}
 	if app.WakeSecret != "" {
 		env["DROP_WAKE_SECRET"] = app.WakeSecret

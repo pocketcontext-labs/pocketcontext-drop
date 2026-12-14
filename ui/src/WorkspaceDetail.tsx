@@ -5,7 +5,7 @@ import { AppSchedulesPanel } from "./Schedules";
 import { formatApproxCredits, formatCredits, formatCreditsExact } from "./creditRunway";
 import { op, type App, type AppCreditSummary, type AppS3Summary } from "./dropApi";
 import { message } from "./errors";
-import { viewHashes } from "./routes";
+import { supportNewHash, viewHashes } from "./routes";
 import { formatBytes } from "./Usage";
 import {
   clearDeploymentStarted,
@@ -223,9 +223,17 @@ export function WorkspaceDetail({
   return (
     <div className="workspace-detail">
       <section className="panel app-status-card">
-        <a className="status-back" href="#/apps">
-          ← Apps
-        </a>
+        <div className="flex items-center justify-between gap-2 flex-wrap">
+          <a className="status-back" href="#/apps">
+            ← Apps
+          </a>
+          <a
+            className="text-xs text-[var(--pc-text-muted)] hover:text-[var(--pc-accent)]"
+            href={supportNewHash({ app: app.id, kind: "bug", source: "drop_app" })}
+          >
+            Report issue / Get help
+          </a>
+        </div>
         <header className="status-header">
           <div className="status-identity">
             <h1>{app.name}</h1>

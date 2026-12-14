@@ -191,8 +191,9 @@ type Agent struct {
 	// probes holds the manifest probe jobs and answers (probes.go);
 	// runProbe is nil when this node runs none (and does not advertise
 	// dropapi.ManifestProbeCapability). reportNow asks for a report.
-	probes     *probeWorker
-	runProbe   probeRunner
+	probes      *probeWorker
+	runProbe    probeRunner
+	httpMetrics *httpMetricsCollector
 	probeReady func(context.Context) bool
 	reportNow  chan struct{}
 	jobWake    chan struct{}
@@ -811,6 +812,7 @@ func (a *Agent) report(ctx context.Context) error {
 		}
 		body.Nibrunner.Versions[dropapi.CustomPublicIngress] = true
 		body.Nibrunner.Versions[dropapi.AppManageURLCapability] = true
+		body.Nibrunner.Versions[dropapi.AppSupportURLCapability] = true
 		if a.schedStore != nil {
 			body.Nibrunner.Versions[dropapi.NodeSchedulerCapability] = true
 		}
@@ -832,6 +834,15 @@ func (a *Agent) report(ctx context.Context) error {
 	}
 	body.Deleted = confirmedVolumeRemovals(a.deleted, rep, a.hostID, a.writtenRevision)
 	logs := filepath.Join(filepath.Dir(a.cfg.Reported), "logs")
+	if a.httpMetrics == nil {
+		a.httpMetrics = newHTTPMetricsCollector(a.now())
+	}
+	for i := range body.Apps {
+		app := &body.Apps[i]
+		if !app.Tombstone && app.DeploymentID != "" {
+			app.HTTPMetrics = a.httpMetrics.Read(logs, app.AppID, app.DeploymentID)
+		}
+	}
 	for _, intent := range a.intents {
 		if !intent.DeveloperPrivate {
 			continue

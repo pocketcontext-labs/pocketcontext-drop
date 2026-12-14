@@ -470,44 +470,72 @@
     margin-top: 0.75rem;
   }
   .backup-dialog {
-    width: min(38rem, calc(100% - 2rem));
+    width: min(38rem, calc(100vw - 2rem));
+    max-width: calc(100vw - 2rem);
     box-sizing: border-box;
+    margin: auto;
     max-height: calc(100dvh - 2rem);
     overflow-x: clip;
     overflow-y: auto;
     overflow-wrap: anywhere;
-    border-radius: 0.75rem;
-    padding: clamp(1rem, 4vw, 1.75rem);
-    color: inherit;
-    background: var(--panel);
-    border: 1px solid var(--border);
+    border-radius: 14px;
+    padding: clamp(1.1rem, 4vw, 1.5rem);
+    color: var(--pc-text);
+    background: var(--pc-surface);
+    border: 1px solid var(--pc-border);
+    box-shadow: 0 20px 50px rgba(0, 0, 0, 0.24);
   }
   .backup-dialog::backdrop {
-    background: rgb(0 0 0 / 55%);
+    background: rgba(10, 16, 20, 0.48);
+    backdrop-filter: blur(2px);
   }
   .backup-dialog h2 {
     margin: 0 0 0.5rem;
-    line-height: 1.2;
+    line-height: 1.25;
+  }
+  .backup-dialog > p {
+    margin: 0 0 1rem;
+    line-height: 1.5;
+  }
+  .backup-dialog form p {
+    margin: 0;
+    line-height: 1.5;
+  }
+  .backup-dialog select {
+    padding-right: 2.1rem;
+    appearance: none;
+    -webkit-appearance: none;
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 24 24' fill='none' stroke='%236b7280' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
+    background-repeat: no-repeat;
+    background-position: right 0.65rem center;
+    background-size: 1rem 1rem;
   }
   .backup-dialog input[type="file"] {
+    width: 100%;
     min-width: 0;
-    padding: 0.35rem 0.5rem;
-    color: var(--muted);
+    padding: 0.45rem 0.6rem;
+    border: 1px dashed var(--pc-border-strong);
+    border-radius: 8px;
+    background: var(--pc-surface-subtle);
+    color: var(--pc-text-muted);
+    font-size: 0.85rem;
     cursor: pointer;
   }
   .backup-dialog input[type="file"]::file-selector-button {
-    border: 1px solid var(--border);
+    border: 1px solid var(--pc-border-strong);
     border-radius: 6px;
-    background: var(--accent-soft);
-    color: var(--text);
+    background: var(--pc-surface);
+    color: var(--pc-text);
     font: inherit;
-    font-weight: 600;
-    padding: 0.4rem 0.85rem;
+    font-weight: 500;
+    padding: 0.35rem 0.75rem;
     margin-right: 0.75rem;
     cursor: pointer;
+    transition: background-color 140ms ease;
   }
   .backup-dialog input[type="file"]::file-selector-button:hover {
-    background: color-mix(in srgb, var(--accent) 16%, var(--panel));
+    background: var(--pc-accent-soft);
+    border-color: var(--pc-accent);
   }
   .backup-dialog input[type="file"]:disabled,
   .backup-dialog input[type="file"]:disabled::file-selector-button {

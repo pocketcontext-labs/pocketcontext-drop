@@ -55,6 +55,7 @@ func buildDesired(app core.App, node *core.Record) (*dropapi.Desired, error) {
 	cpuWeightSupported := versions["cpuWeight"] == true
 	nodeScheduler := versions[dropapi.NodeSchedulerCapability] == true
 	appManageURLSupported := versions[dropapi.AppManageURLCapability] == true
+	appSupportURLSupported := versions[dropapi.AppSupportURLCapability] == true
 	apps := []dropapi.DesiredApp{}
 	for _, p := range placements {
 		record, err := app.FindRecordById("apps", p.GetString("app"))
@@ -64,7 +65,7 @@ func buildDesired(app core.App, node *core.Record) (*dropapi.Desired, error) {
 		if record.GetBool("archived") {
 			continue
 		}
-		desired, ok, err := desiredApp(app, record, services, versions[dropapi.CustomPublicIngress] == true, cpuWeightSupported, appManageURLSupported)
+		desired, ok, err := desiredApp(app, record, services, versions[dropapi.CustomPublicIngress] == true, cpuWeightSupported, appManageURLSupported, appSupportURLSupported)
 		if err != nil {
 			return nil, err
 		}
@@ -144,7 +145,7 @@ func buildDesired(app core.App, node *core.Record) (*dropapi.Desired, error) {
 }
 
 // desiredApp maps one placed app; ok is false when it has no current release.
-func desiredApp(app core.App, record *core.Record, services Services, publicCustom, cpuWeightSupported, appManageURLSupported bool) (dropapi.DesiredApp, bool, error) {
+func desiredApp(app core.App, record *core.Record, services Services, publicCustom, cpuWeightSupported, appManageURLSupported, appSupportURLSupported bool) (dropapi.DesiredApp, bool, error) {
 	releaseID := record.GetString("current_release")
 	if releaseID == "" {
 		return dropapi.DesiredApp{}, false, nil
@@ -250,6 +251,17 @@ func desiredApp(app core.App, record *core.Record, services Services, publicCust
 	if appManageURLSupported && a.PrivateRoute == nil && services.GuestIdentity != nil {
 		if supported, _ := appSupportsCustomDomain(app, record); supported {
 			a.AppManageURL = services.GuestIdentity.Origin() + "/#/apps/" + record.Id + "?section=custom-domain"
+		}
+	}
+	if appSupportURLSupported && a.PrivateRoute == nil {
+		origin := ""
+		if services.GuestIdentity != nil {
+			origin = services.GuestIdentity.Origin()
+		} else if raw := strings.TrimRight(strings.TrimSpace(app.Settings().Meta.AppURL), "/"); raw != "" {
+			origin = raw
+		}
+		if origin != "" {
+			a.AppSupportURL = origin + "/#/support/new?app=" + record.Id
 		}
 	}
 	secrets, err := secretRecords(app, record)

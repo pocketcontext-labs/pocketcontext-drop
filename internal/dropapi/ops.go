@@ -217,6 +217,38 @@ var specs = []Spec{
 		Summary: "Check DNS propagation and ask Cloudflare for SaaS to revalidate an app's pending custom domain now."},
 	{Name: "custom_domain.delete", Role: RoleUser, MCP: true, Input: &CustomDomainDeleteInput{},
 		Summary: "Detach and remove an app's custom domain, settling any accrued daily balance and stopping future charges."},
+	{Name: "support.diagnostics", Role: RoleUser, Read: true, Input: &SupportDiagnosticsInput{},
+		Summary: "Preview the metadata-only diagnostic snapshot that can be attached to a support ticket for an app."},
+	{Name: "support.create", Role: RoleUser, MCP: true, Input: &SupportCreateInput{},
+		Summary: "Open a support ticket or bug report in Drop, optionally attached to one of your apps with transparent metadata-only diagnostics."},
+	{Name: "support.list", Role: RoleUser, Read: true, Input: &SupportListInput{},
+		Summary: "List your support tickets newest first; admins can pass all:true to list every account's tickets."},
+	{Name: "support.get", Role: RoleUser, Read: true, Input: &SupportGetInput{},
+		Summary: "Read one support ticket and its conversation thread (admins also see internal notes and live app context)."},
+	{Name: "support.reply", Role: RoleUser, MCP: true, Input: &SupportReplyInput{},
+		Summary: "Add a reply to a support ticket (admins can add private internal notes and queue transactional user email notifications)."},
+	{Name: "support.update", Role: RoleUser, MCP: true, Input: &SupportUpdateInput{},
+		Summary: "Update a support ticket's status or email notification preference."},
+	{Name: "incident.list", Role: RoleAdmin, Read: true, Input: &IncidentListInput{},
+		Summary: "List detected platform and runtime incidents (degraded apps, crash loops, offline nodes, failed jobs, HTTP 5xx spikes)."},
+	{Name: "incident.update", Role: RoleAdmin, MCP: true, Input: &IncidentUpdateInput{},
+		Summary: "Update a platform incident's status (open, acknowledged, resolved)."},
+	{Name: "wake.status", Role: RoleAdmin, Read: true, Input: &MeInput{},
+		Summary: "Read Drop's admin wake_stream_v1 SSE doorbell status and active subscriber counts."},
+	{Name: "wake.token", Role: RoleAdmin, OnceResult: true, Input: &WakeTokenInput{},
+		Summary: "Mint or rotate an admin wake_stream_v1 HMAC bearer token (shown once) for /.well-known/drop/wake."},
+	{Name: "wake.test", Role: RoleAdmin, Input: &WakeTestInput{},
+		Summary: "Ring Drop's admin wake_stream_v1 SSE doorbell for diagnostic testing."},
+	{Name: "wake_webhook.status", Role: RoleAdmin, Read: true, Input: &MeInput{},
+		Summary: "Read Drop's admin outbound wake webhook status without exposing secrets."},
+	{Name: "wake_webhook.set", Role: RoleAdmin, SecretInput: true, Input: &WakeWebhookSetInput{},
+		Summary: "Configure Drop's admin outbound wake webhook URL, secret, enabled state, and topics."},
+	{Name: "wake_webhook.test", Role: RoleAdmin, Standalone: true, Input: &WakeWebhookTestInput{},
+		Summary: "Send a diagnostic test ping to Drop's configured admin wake webhook."},
+	{Name: "prefs.get", Role: RoleUser, Read: true, Input: &MeInput{},
+		Summary: "Read your saved reader preferences (dismissed help tips)."},
+	{Name: "prefs.set", Role: RoleUser, Input: &UserPrefsSetInput{},
+		Summary: "Save your reader preferences (dismissed help tips)."},
 }
 
 func init() {
@@ -248,7 +280,7 @@ func (s Spec) Allows(role Role) bool {
 		return true
 	}
 	if role == RoleAdmin && s.Role == RoleUser {
-		return s.Read || s.Name == "app.delete"
+		return s.Read || s.Name == "app.delete" || s.Name == "support.reply" || s.Name == "support.update"
 	}
 	return role == s.Role
 }

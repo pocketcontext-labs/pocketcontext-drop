@@ -3,6 +3,8 @@ import { CronSchedulePicker } from "./CronSchedulePicker";
 import { describeCron, localTimezone, previewCron } from "./cron";
 import { closeOnBackdropClick } from "./dialog";
 import { op } from "./dropApi";
+import Help from "./Help";
+import { helpIds, PageExplainer } from "./HideHelp";
 import { viewHashes } from "./routes";
 import "./backups.css";
 
@@ -416,7 +418,10 @@ export default function Schedules({ initialApp = "" }: { initialApp?: string }) 
     <div className="backups-page">
       <div className="backups-page-head">
         <div>
-          <h1>Schedules</h1>
+          <div className="inline-flex items-center gap-1">
+            <h1>Schedules</h1>
+            <Help topic="cron-schedule" />
+          </div>
           <p className="quiet">
             Run tasks automatically on a schedule. Apps wake when a task runs
             and sleep in between.
@@ -450,6 +455,8 @@ export default function Schedules({ initialApp = "" }: { initialApp?: string }) 
           </div>
         )}
       </div>
+
+      <PageExplainer id={helpIds.page("schedules")} topic="schedules" />
 
       {loadError && (
         <p role="alert">

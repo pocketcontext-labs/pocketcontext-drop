@@ -20,16 +20,35 @@ const (
 // MeInput is the empty input of "me".
 type MeInput struct{}
 
+// MeBadges holds unread/actionable counts for sidebar navigation badges.
+type MeBadges struct {
+	SupportOpen          int `json:"support_open,omitempty"`
+	SupportWaitingOnUser int `json:"support_waiting_on_user,omitempty"`
+	IncidentsOpen        int `json:"incidents_open,omitempty"`
+}
+
 // Me is the signed-in account. Admin is true for role admin.
 type Me struct {
-	AppDomain string     `json:"app_domain,omitempty"`
-	Credits   *MeCredits `json:"credits,omitempty"`
-	Hosted    bool       `json:"hosted"`
-	ID        string     `json:"id"`
-	Email     string     `json:"email"`
-	Role      Role       `json:"role"`
-	Admin     bool       `json:"admin"`
-	Owner     bool       `json:"owner"`
+	AppDomain  string     `json:"app_domain,omitempty"`
+	Credits    *MeCredits `json:"credits,omitempty"`
+	Badges     *MeBadges  `json:"badges,omitempty"`
+	HiddenHelp []string   `json:"hidden_help,omitempty"`
+	Hosted     bool       `json:"hosted"`
+	ID         string     `json:"id"`
+	Email      string     `json:"email"`
+	Role       Role       `json:"role"`
+	Admin      bool       `json:"admin"`
+	Owner      bool       `json:"owner"`
+}
+
+// UserPrefsSetInput replaces the signed-in user's dismissed help IDs.
+type UserPrefsSetInput struct {
+	HiddenHelp []string `json:"hidden_help"`
+}
+
+// UserPrefsResult is returned by prefs.get and prefs.set.
+type UserPrefsResult struct {
+	HiddenHelp []string `json:"hidden_help"`
 }
 
 // UserListInput selects one page of accounts, newest first.

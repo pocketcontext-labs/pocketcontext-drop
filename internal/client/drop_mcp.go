@@ -53,11 +53,16 @@ var dropReads = []dropRead{
 	{"schedules", "schedule.list", dropapi.RoleUser, "your cron webhook schedules and recent runs (optional app)"},
 	{"credits", "billing.get", dropapi.RoleUser, "your credit balance, personal app limits (including app_limit_reached, app_limit_message, app_limit_next_step), recent ledger entries, orders and billing status"},
 	{"catalog", "catalog.list", dropapi.RoleUser, "published product releases in the app catalog"},
+	{"support_tickets", "support.list", dropapi.RoleUser, "your support tickets (or every account's with all:true for admins); optional status, app, limit, offset"},
+	{"support_ticket", "support.get", dropapi.RoleUser, "one support ticket and its conversation thread (ticket: id; admins also see internal notes and live app context)"},
 	{"users", "user.list", dropapi.RoleAdmin, "every account with role, suspension, personal app limits and sign-in status"},
 	{"invites", "invite.list", dropapi.RoleAdmin, "invites and their state (open, used, revoked, expired)"},
 	{"nodes", "node.list", dropapi.RoleAdmin, "hosts and their state"},
 	{"billing_accounts", "billing.accounts", dropapi.RoleAdmin, "customer credit accounts, personal app limits, fleet summary, and credit settings including overdraft_limit and default app limits"},
 	{"waitlist_settings", "waitlist.settings", dropapi.RoleAdmin, "whether the waitlist is enabled (invite-only) or disabled (open email sign-in)"},
+	{"incidents", "incident.list", dropapi.RoleAdmin, "detected platform and runtime incidents (optional status, app, limit, offset)"},
+	{"wake_status", "wake.status", dropapi.RoleAdmin, "admin wake_stream_v1 SSE doorbell status and active subscriber counts"},
+	{"wake_webhook", "wake_webhook.status", dropapi.RoleAdmin, "admin outbound wake webhook configuration status (never exposes secrets)"},
 }
 
 // readSpec returns the registered read operation of a `what`, if any.
@@ -205,15 +210,15 @@ func dropReadDescription(role dropapi.Role) string {
 func dropInstructions(role dropapi.Role) string {
 	customDomainGuide := " For custom domains, use drop_read (what=custom_domain, app) and drop_write (custom_domain.set, custom_domain.check, custom_domain.delete). Note: PocketContext Sites serves public static websites exclusively on a custom domain—never on the Drop app domain (*.pocketcontext.store, which stays strictly private for the PocketContext Sites app and MCP for domain security and accountability). Attaching a custom domain requires positive credits (at least 1 prepaid day; overdraft cannot be used), so check what=credits first and guide the person to add credits if needed."
 	if role == dropapi.RoleUser {
-		return "Use drop_read to see your account (what=me, including credit balance and app_limit_reached), apps and catalog. Before creating an app (catalog.install or restoring a backup as a new app), check me.credits.app_limit_reached; if true, share me.credits.app_limit_message and guide the person to the next step (add credits on the Credits page when app_limit_next_step is add_credits, or delete an unused app). Use drop_write to create an app from the catalog or permanently delete an app after explicit confirmation." + customDomainGuide
+		return "Use drop_read to see your account (what=me, including credit balance and app_limit_reached), apps and catalog. Before creating an app (catalog.install or restoring a backup as a new app), check me.credits.app_limit_reached; if true, share me.credits.app_limit_message and guide the person to the next step (add credits on the Credits page when app_limit_next_step is add_credits, delete an unused app, or open a billing support ticket via drop_write op=support.create with kind=billing to request a higher app limit). Use drop_write to create an app from the catalog or permanently delete an app after explicit confirmation." + customDomainGuide
 	}
 	admin := ""
 	if role == dropapi.RoleAdmin {
-		admin = " As an admin you also read accounts and invites and invite people (invite.create returns a sign-in URL and emails admin invitations) and change accounts (role, suspension, or personal unfunded_app_limit/funded_app_limit) with user.set: do so only when the person asks, naming the address. You also manage nodes (node.create and node.rotate_secret return the node's agent password once: pass it on only to whoever installs the agent), place apps on them (placement.set, placement.clear), read and adjust credit settings such as overdraft_limit and default_unfunded_app_limit/default_funded_app_limit (billing_accounts, billing.configure), and toggle the waitlist between invite-only and open email sign-in (waitlist_settings, waitlist.configure), only on the person's request."
+		admin = " As an admin you also read accounts and invites and invite people (invite.create returns a sign-in URL and emails admin invitations) and change accounts (role, suspension, or personal unfunded_app_limit/funded_app_limit) with user.set: do so only when the person asks, naming the address (including when fulfilling an approved soft-limit increase request from support_tickets). You also manage nodes (node.create and node.rotate_secret return the node's agent password once: pass it on only to whoever installs the agent), place apps on them (placement.set, placement.clear), read and adjust credit settings such as overdraft_limit and default_unfunded_app_limit/default_funded_app_limit (billing_accounts, billing.configure), and toggle the waitlist between invite-only and open email sign-in (waitlist_settings, waitlist.configure), only on the person's request."
 	}
 	custom := ""
 	if role == dropapi.RoleDeveloper {
-		custom = " Before creating an app (catalog.install, developer.build_create, or restoring a backup as a new app), check me.credits.app_limit_reached; if true, share me.credits.app_limit_message and guide the person to add credits or delete an unused app. For a custom app, obtain a one-time PUT URL with developer.build_upload or import a public HTTPS executable with developer.build_import. Keep executable bytes out of this conversation. After inspection, use developer.build_create with the returned sha256, app name and multiplier. Open the HTTPS root of the returned hostname directly."
+		custom = " Before creating an app (catalog.install, developer.build_create, or restoring a backup as a new app), check me.credits.app_limit_reached; if true, share me.credits.app_limit_message and guide the person to add credits, delete an unused app, or open a billing support ticket (support.create, kind=billing) to request a higher limit. For a custom app, obtain a one-time PUT URL with developer.build_upload or import a public HTTPS executable with developer.build_import. Keep executable bytes out of this conversation. After inspection, use developer.build_create with the returned sha256, app name and multiplier. Open the HTTPS root of the returned hostname directly."
 	}
 	return "Drop runs people's apps (one Linux executable each) on PocketContext-managed hosts. Two tools, both with the account that approved this connection: drop_read reads (start with what=me, then apps), drop_write changes things through Drop's operations. Every call is checked on the server against your role and ownership." + admin + custom + customDomainGuide +
 		" A change to what an app runs with starts a new deployment, which restarts it. " + secretWarning +
@@ -224,6 +229,8 @@ func dropInstructions(role dropapi.Role) string {
 type readArgs struct {
 	What     string `json:"what"`
 	App      string `json:"app,omitempty"`
+	Ticket   string `json:"ticket,omitempty"`
+	Status   string `json:"status,omitempty"`
 	All      bool   `json:"all,omitempty"`
 	Archived bool   `json:"archived,omitempty"`
 	Limit    int    `json:"limit,omitempty"`
@@ -245,7 +252,9 @@ func readSchema(role dropapi.Role) map[string]any {
 	properties := map[string]any{
 		"what":     map[string]any{"type": "string", "enum": whats, "description": "What to read; see the list in the description."},
 		"app":      map[string]any{"type": "string", "description": "An app's id or slug."},
-		"all":      map[string]any{"type": "boolean", "description": "Admins: everyone's apps or every event."},
+		"ticket":   map[string]any{"type": "string", "description": "A support ticket ID (for what=support_ticket)."},
+		"status":   map[string]any{"type": "string", "description": "Optional status filter (for support_tickets or incidents)."},
+		"all":      map[string]any{"type": "boolean", "description": "Admins: everyone's apps, support tickets, or every event."},
 		"archived": map[string]any{"type": "boolean", "description": "Apps: list archived apps instead of active ones."},
 		"limit":    map[string]any{"type": "integer", "minimum": 1, "maximum": dropapi.MaxListLimit, "description": "Page size of a list (default 100)."},
 		"offset":   map[string]any{"type": "integer", "minimum": 0, "description": "Skip this many list entries; follow has_more."},
@@ -280,11 +289,13 @@ func mcpWriteNames(role dropapi.Role) []string {
 	if role == dropapi.RoleUser {
 		names := append([]string{"catalog.install", "app.upgrade", "app.delete"}, userBackupWrites...)
 		names = append(names, userScheduleWrites...)
-		return append(names, userCustomDomainWrites...)
+		names = append(names, userCustomDomainWrites...)
+		return append(names, userSupportWrites...)
 	}
 	names := append([]string{"catalog.install", "app.resize", "app.upgrade", "app.delete"}, userBackupWrites...)
 	names = append(names, userScheduleWrites...)
 	names = append(names, userCustomDomainWrites...)
+	names = append(names, userSupportWrites...)
 	for _, spec := range dropapi.Specs() {
 		if role == dropapi.RoleDeveloper && (strings.HasPrefix(spec.Name, "developer.") || spec.PrivateOwnerWrite()) && spec.MCP && spec.Allows(role) && !slices.Contains(names, spec.Name) {
 			names = append(names, spec.Name)
@@ -311,7 +322,8 @@ func makeDropMCPServer(api http.Handler, role dropapi.Role) *mcp.Server {
 		description = userWriteDescription +
 			"\nBackup operations:\n" + userWriteTable(userBackupWrites) +
 			"\nSchedule operations:\n" + userWriteTable(userScheduleWrites) +
-			"\nCustom domain operations:\n" + userWriteTable(userCustomDomainWrites)
+			"\nCustom domain operations:\n" + userWriteTable(userCustomDomainWrites) +
+			"\nSupport operations:\n" + userWriteTable(userSupportWrites)
 	} else if role != dropapi.RoleAdmin {
 		description = "Official apps suspend automatically and wake on HTTP requests. Read the catalog before creating or upgrading one. " + description
 	}
@@ -498,6 +510,12 @@ func runDropReadFor(c *Client, raw json.RawMessage, role dropapi.Role) (any, err
 	given := map[string]any{}
 	if args.App != "" {
 		given["app"] = args.App
+	}
+	if args.Ticket != "" {
+		given["ticket"] = args.Ticket
+	}
+	if args.Status != "" {
+		given["status"] = args.Status
 	}
 	if args.All {
 		given["all"] = true

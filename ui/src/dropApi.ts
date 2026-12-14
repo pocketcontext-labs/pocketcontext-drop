@@ -94,6 +94,22 @@ export const OPS = [
   "custom_domain.set",
   "custom_domain.check",
   "custom_domain.delete",
+  "support.diagnostics",
+  "support.create",
+  "support.list",
+  "support.get",
+  "support.reply",
+  "support.update",
+  "incident.list",
+  "incident.update",
+  "wake.status",
+  "wake.token",
+  "wake.test",
+  "wake_webhook.status",
+  "wake_webhook.set",
+  "wake_webhook.test",
+  "prefs.get",
+  "prefs.set",
 ] as const;
 export type Op = (typeof OPS)[number];
 
@@ -116,9 +132,16 @@ export interface MeCredits {
   app_limit_next_step?: "add_credits" | "delete_app";
   min_top_up_label?: string;
 }
+export interface MeBadges {
+  support_open?: number;
+  support_waiting_on_user?: number;
+  incidents_open?: number;
+}
 export interface Me {
   app_domain?: string;
   credits?: MeCredits;
+  badges?: MeBadges;
+  hidden_help?: string[];
   hosted?: boolean;
   id: string;
   email: string;
@@ -402,6 +425,7 @@ export class OpError extends Error {
     readonly code: string,
     message: string,
     readonly field?: string,
+    readonly requestId?: string,
   ) {
     super(message);
   }
@@ -432,7 +456,7 @@ export async function op<T>(name: Op, input: object = {}, idempotencyKey?: strin
   } catch (error) {
     const e = error as {
       status?: number;
-      response?: { code?: unknown; message?: unknown; data?: { field?: unknown } };
+      response?: { code?: unknown; message?: unknown; data?: { field?: unknown; request_id?: unknown } };
     };
     const message =
       typeof e.response?.message === "string" && e.response.message
@@ -442,11 +466,16 @@ export async function op<T>(name: Op, input: object = {}, idempotencyKey?: strin
       typeof e.response?.data?.field === "string" && e.response.data.field
         ? e.response.data.field
         : undefined;
+    const requestId =
+      typeof e.response?.data?.request_id === "string" && e.response.data.request_id
+        ? e.response.data.request_id
+        : undefined;
     throw new OpError(
       e.status ?? 0,
       typeof e.response?.code === "string" ? e.response.code : "",
       message,
       field,
+      requestId,
     );
   }
 }
@@ -772,6 +801,149 @@ export interface WaitlistEntry {
   mail_state: "" | "queued" | "sent" | "failed";
 }
 
+export type SupportKind = "bug" | "help" | "billing" | "feature";
+export type SupportStatus = "open" | "waiting_on_user" | "resolved" | "closed";
+export interface SupportTicket {
+  id: string;
+  owner: string;
+  owner_email?: string;
+  app?: string;
+  app_slug?: string;
+  product?: string;
+  kind: SupportKind;
+  status: SupportStatus;
+  subject: string;
+  diagnostics?: Record<string, unknown>;
+  request_id?: string;
+  notify_email: boolean;
+  message_count: number;
+  last_actor: "user" | "admin";
+  last_message_at: string;
+  created: string;
+  updated: string;
+}
+export interface SupportMessage {
+  id: string;
+  ticket: string;
+  author: string;
+  author_email?: string;
+  author_role: string;
+  body: string;
+  internal_note?: boolean;
+  created: string;
+}
+export interface SupportCounts {
+  open: number;
+  waiting_on_user: number;
+  resolved: number;
+  closed: number;
+}
+export interface SupportAccountLimits {
+  apps_count: number;
+  app_limit: number;
+  unfunded_app_limit: number;
+  funded_app_limit: number;
+  app_limit_reached: boolean;
+  funded: boolean;
+}
+export interface SupportLiveContext {
+  account_role?: string;
+  account_suspended?: boolean;
+  account_limits?: SupportAccountLimits;
+  app_phase?: string;
+  app_message?: string;
+  node_name?: string;
+  installed_version?: string;
+}
+export interface SupportTicketResult {
+  ticket: SupportTicket;
+  messages: SupportMessage[];
+  live_context?: SupportLiveContext;
+}
+export interface SupportListResult {
+  tickets: SupportTicket[];
+  has_more: boolean;
+  counts: SupportCounts;
+}
+export interface SupportDiagnosticsResult {
+  app?: string;
+  app_slug?: string;
+  product?: string;
+  diagnostics: Record<string, unknown>;
+}
+export type IncidentStatus = "open" | "acknowledged" | "resolved";
+export type IncidentSeverity = "warning" | "critical";
+export interface Incident {
+  id: string;
+  dedup_key: string;
+  kind: string;
+  severity: IncidentSeverity;
+  status: IncidentStatus;
+  app?: string;
+  app_slug?: string;
+  product?: string;
+  product_version?: string;
+  node?: string;
+  node_name?: string;
+  summary: string;
+  detail?: Record<string, unknown>;
+  count: number;
+  first_seen: string;
+  last_seen: string;
+  ack_by?: string;
+  ack_at?: string;
+  resolved_by?: string;
+  resolved_at?: string;
+}
+export interface IncidentSummary {
+  open: number;
+  acknowledged: number;
+  resolved: number;
+  critical: number;
+  offline_nodes: number;
+  degraded_apps: number;
+  recent_http_5xx: number;
+}
+export interface IncidentListResult {
+  incidents: Incident[];
+  has_more: boolean;
+  summary: IncidentSummary;
+}
+export interface WakeStatus {
+  mode: string;
+  configured: boolean;
+  wake_path: string;
+  wake_host?: string;
+  subscribers_total: number;
+  wildcard_subscribers: number;
+  connected_topics: string[];
+  available_topics: string[];
+}
+export interface WakeTokenResult {
+  token: string;
+  wake_path: string;
+  wake_host?: string;
+  mode: string;
+  rotatable: boolean;
+  topics: string[];
+  queue_id: string;
+  seq: number;
+  subscribers: number;
+}
+export interface WakeWebhookStatus {
+  enabled: boolean;
+  url_configured: boolean;
+  receiver_host?: string;
+  secret_configured: boolean;
+  topics: string[];
+  available_topics: string[];
+  last_status?: number;
+  last_error?: string;
+  last_delivery_at?: string;
+  last_test_ok: boolean;
+  last_test_at?: string;
+}
+
 export const dropApi = {
   getWaitlistSettings: () => op<{ enabled: boolean }>("waitlist.settings"),
   setWaitlistEnabled: (enabled: boolean) =>
@@ -820,4 +992,69 @@ export const dropApi = {
     op<CustomDomainView>("custom_domain.check", { app }),
   deleteCustomDomain: (app: string) =>
     op<{ deleted: boolean; hostname: string }>("custom_domain.delete", { app }),
+  getSupportDiagnostics: (app = "", request_id = "") =>
+    op<SupportDiagnosticsResult>("support.diagnostics", {
+      ...(app ? { app } : {}),
+      ...(request_id ? { request_id } : {}),
+    }),
+  createSupportTicket: (input: {
+    kind: SupportKind;
+    subject: string;
+    body: string;
+    app?: string;
+    include_diagnostics?: boolean;
+    notify_email?: boolean;
+    request_id?: string;
+    client_context?: { route?: string; error_code?: string; viewport?: string; source?: string };
+  }) => op<SupportTicketResult>("support.create", input),
+  listSupportTickets: (input: {
+    all?: boolean;
+    status?: string;
+    kind?: string;
+    app?: string;
+    limit?: number;
+    offset?: number;
+  } = {}) => op<SupportListResult>("support.list", input),
+  getSupportTicket: (ticket: string) =>
+    op<SupportTicketResult>("support.get", { ticket }),
+  replySupportTicket: (input: {
+    ticket: string;
+    body: string;
+    internal_note?: boolean;
+    status?: SupportStatus;
+  }) => op<{ ticket: SupportTicket; message: SupportMessage; email_queued?: boolean }>("support.reply", input),
+  updateSupportTicket: (input: {
+    ticket: string;
+    status?: SupportStatus;
+    notify_email?: boolean;
+  }) => op<SupportTicketResult>("support.update", input),
+  listIncidents: (input: {
+    status?: string;
+    kind?: string;
+    app?: string;
+    node?: string;
+    limit?: number;
+    offset?: number;
+  } = {}) => op<IncidentListResult>("incident.list", input),
+  updateIncident: (incident: string, status: IncidentStatus) =>
+    op<{ incident: Incident }>("incident.update", { incident, status }),
+  getWakeStatus: () => op<WakeStatus>("wake.status"),
+  mintWakeToken: (input: { rotate?: boolean; topics?: string[] } = {}) =>
+    op<WakeTokenResult>("wake.token", input),
+  testWake: (topic = "") =>
+    op<{ ok: boolean; topic?: string; seq: number; subscribers: number }>("wake.test", topic ? { topic } : {}),
+  getWakeWebhook: () => op<WakeWebhookStatus>("wake_webhook.status"),
+  setWakeWebhook: (input: {
+    enabled?: boolean;
+    url?: string;
+    secret?: string;
+    clear_secret?: boolean;
+    clear?: boolean;
+    topics?: string[];
+  }) => op<WakeWebhookStatus>("wake_webhook.set", input),
+  testWakeWebhook: (topic = "") =>
+    op<{ ok: boolean; status_code?: number; error?: string }>("wake_webhook.test", topic ? { topic } : {}),
+  getPrefs: () => op<{ hidden_help: string[] }>("prefs.get"),
+  setPrefs: (hidden_help: string[]) =>
+    op<{ hidden_help: string[] }>("prefs.set", { hidden_help }),
 };

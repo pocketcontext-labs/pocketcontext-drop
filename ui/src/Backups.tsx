@@ -9,6 +9,8 @@ import { closeOnBackdropClick } from "./dialog";
 import { op } from "./dropApi";
 import { appHash } from "./routes";
 import { RuntimeSpinner } from "./RuntimeState";
+import Help from "./Help";
+import { helpIds, PageExplainer } from "./HideHelp";
 import "./backups.css";
 
 interface Workspace {
@@ -1278,7 +1280,10 @@ export default function Backups({
     <div className="backups-page">
       <div className="backups-page-head">
         <div>
-          <h1>Backups</h1>
+          <div className="inline-flex items-center gap-1">
+            <h1>Backups</h1>
+            <Help topic="backups" />
+          </div>
           <p className="quiet">
             Automatic copies kept for 7 days. Restore anytime or download a ZIP.
           </p>
@@ -1329,6 +1334,8 @@ export default function Backups({
           </div>
         )}
       </div>
+
+      <PageExplainer id={helpIds.page("backups")} topic="backups" />
 
       {error && (
         <p role="alert">
@@ -1404,12 +1411,15 @@ export default function Backups({
 
           <section className="panel backup-panel">
             <div className="backup-panel-head">
-              <h2>
-                Saved backups{" "}
-                {data.backups.length > 0 && (
-                  <span className="quiet">({data.backups.length})</span>
-                )}
-              </h2>
+              <div className="inline-flex items-center gap-1">
+                <h2>
+                  Saved backups{" "}
+                  {data.backups.length > 0 && (
+                    <span className="quiet">({data.backups.length})</span>
+                  )}
+                </h2>
+                <Help topic="backups-restore" />
+              </div>
               {totalBytes > 0 && (
                 <span className="quiet">{size(totalBytes)} stored</span>
               )}
