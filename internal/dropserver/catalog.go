@@ -3,6 +3,7 @@ package dropserver
 import (
 	"database/sql"
 	"errors"
+	"net/http"
 	"regexp"
 	"slices"
 	"strconv"
@@ -135,19 +136,34 @@ func catalogUpload(c *Ctx, in *dropapi.CatalogUpload) (any, error) {
 	if err := validateCandidate(in.Product, in.Version); err != nil {
 		return nil, err
 	}
-	if servicesOf(c.App).Releases == nil {
+	services := servicesOf(c.App)
+	if services.Releases == nil {
 		return nil, releasesUnavailable()
 	}
 	if err := recordCommit(c, in.CommitURL); err != nil {
 		return nil, err
 	}
 	token := security.RandomString(dropapi.UploadTokenLength)
-	err := waitExec(c.App, `INSERT INTO drop_official_uploads(token_hash,owner,product,version,commit_url,expires_at)
+	expires := time.Now().UTC().Add(dropapi.UploadLinkTTL).Truncate(time.Millisecond)
+	if err := waitExec(c.App, `INSERT INTO drop_official_uploads(token_hash,owner,product,version,commit_url,expires_at)
 	VALUES({:hash},{:owner},{:product},{:version},{:commit},{:expires})
 	ON CONFLICT(owner) DO UPDATE SET commit_url=excluded.commit_url,token_hash=excluded.token_hash,product=excluded.product,version=excluded.version,expires_at=excluded.expires_at`,
-		dbx.Params{"commit": in.CommitURL, "hash": tokenHash(token), "owner": c.Auth.Id, "product": in.Product, "version": in.Version, "expires": time.Now().Add(dropapi.UploadLinkTTL).Unix()})
-	c.Event(Event{Detail: map[string]any{"product": in.Product, "version": in.Version}})
-	return map[string]string{"path": dropapi.UploadRoutePrefix + token}, err
+		dbx.Params{"commit": in.CommitURL, "hash": tokenHash(token), "owner": c.Auth.Id, "product": in.Product, "version": in.Version, "expires": expires.Unix()}); err != nil {
+		return nil, err
+	}
+	path := dropapi.UploadRoutePrefix + token
+	url := c.publicURL() + path
+	expiresAt := expires.Format(time.RFC3339)
+	// The event never holds the token or the URL.
+	c.Event(Event{Detail: map[string]any{"product": in.Product, "version": in.Version, "expires_at": expiresAt}})
+	return dropapi.UploadLink{
+		URL:       url,
+		Path:      path,
+		Method:    http.MethodPut,
+		MaxBytes:  services.ReleaseMaxBytes,
+		ExpiresAt: expiresAt,
+		Example:   "curl -fsS -T FILE '" + url + "'",
+	}, nil
 }
 
 var catalogPrefixPattern = regexp.MustCompile(`^[a-z]([a-z0-9-]{0,14}[a-z0-9])?$`)

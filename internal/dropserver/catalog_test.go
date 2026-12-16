@@ -16,6 +16,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/pocketcontext-labs/pocketcontext-drop/internal/dropapi"
 	"github.com/pocketcontext-labs/pocketcontext-drop/internal/droptest"
@@ -56,7 +57,29 @@ func TestCatalogWorkspaceLifecycle(t *testing.T) {
 		digest := sha(body)
 		input := map[string]any{"product": product, "version": version, "commit_url": "https://github.com/example/product/commit/" + digest[:40]}
 		wantError(t, h.Op(alice, "catalog.upload", input), 403, dropapi.CodeForbidden)
-		path := h.MustOp(admin, "catalog.upload", input)["path"].(string)
+		link := h.MustOp(admin, "catalog.upload", input)
+		path, _ := link["path"].(string)
+		url, _ := link["url"].(string)
+		if !strings.HasPrefix(path, dropapi.UploadRoutePrefix) || url != "https://"+droptest.Domain+path {
+			t.Fatalf("catalog.upload path/url mismatch: %+v", link)
+		}
+		if link["method"] != http.MethodPut || int64(link["max_bytes"].(float64)) != dropapi.MaxReleaseBytes {
+			t.Fatalf("catalog.upload method/max_bytes: %+v", link)
+		}
+		if expiresAt, _ := link["expires_at"].(string); expiresAt == "" {
+			t.Fatalf("catalog.upload missing expires_at: %+v", link)
+		} else if _, err := time.Parse(time.RFC3339, expiresAt); err != nil {
+			t.Fatalf("catalog.upload invalid expires_at %q: %v", expiresAt, err)
+		}
+		if example, _ := link["example"].(string); !strings.Contains(example, url) {
+			t.Fatalf("catalog.upload example missing url: %+v", link)
+		}
+		token := strings.TrimPrefix(path, dropapi.UploadRoutePrefix)
+		for _, ev := range events(t, h, "catalog.upload") {
+			if strings.Contains(ev.GetString("detail"), token) {
+				t.Fatalf("catalog.upload event leaked upload token: %s", ev.GetString("detail"))
+			}
+		}
 		ch := make(chan error, 1)
 		go func() {
 			c, err := ln.Accept()

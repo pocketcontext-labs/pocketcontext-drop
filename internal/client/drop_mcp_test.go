@@ -1,6 +1,7 @@
 package client
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"crypto/rand"
@@ -10,13 +11,16 @@ import (
 	"io"
 	"log"
 	"log/slog"
+	"net"
 	"net/http"
 	"os"
+	"path/filepath"
 	"reflect"
 	"slices"
 	"sort"
 	"strings"
 	"testing"
+	"time"
 
 	"ganigeorgiev.com/pocketbase/dbx"
 	"ganigeorgiev.com/pocketbase/pocketbase/tools/logger"
@@ -35,7 +39,7 @@ import (
 // on their specs.
 var (
 	ticketUserWrites  = []string{"backup.configure", "backup.create", "backup.restore", "backup.import_begin", "backup.import_apply", "schedule.create", "schedule.update", "schedule.delete", "schedule.run", "app.delete", "catalog.install", "app.upgrade", "app.set", "app.start", "app.stop", "secret.set", "secret.delete", "custom_domain.set", "custom_domain.check", "custom_domain.delete", "support.create", "support.reply", "support.update"}
-	ticketAdminWrites = []string{"app.delete", "billing.configure", "invite.create", "invite.revoke", "user.set", "waitlist.configure", "node.create", "node.rotate_secret", "node.set_state", "placement.set", "placement.clear", "support.reply", "support.update", "incident.update"}
+	ticketAdminWrites = []string{"app.delete", "billing.configure", "catalog.upload", "catalog.publish", "catalog.archive", "catalog.upgrade_app", "invite.create", "invite.revoke", "user.set", "waitlist.configure", "node.create", "node.rotate_secret", "node.set_state", "placement.set", "placement.clear", "support.reply", "support.update", "incident.update"}
 	ticketUserReads   = []string{"me", "apps", "app", "releases", "secrets", "status", "usage", "events", "backups", "custom_domain", "schedules", "credits", "catalog", "support_tickets", "support_ticket"} // usage: owner decision 6 of S3 metering (Phase 1)
 	ticketAdminReads  = []string{"users", "invites", "nodes", "billing_accounts", "waitlist_settings", "incidents", "wake_status", "wake_webhook"}
 )
@@ -267,9 +271,15 @@ func TestMCPToolsByRole(t *testing.T) {
 	if reflect.DeepEqual(enums["user"], enums["admin"]) || !reflect.DeepEqual(enums["admin"], enums["owner"]) {
 		t.Errorf("enums by role: %v", enums)
 	}
-	for _, op := range []string{"invite.create", "user.set"} {
-		if slices.Contains(enums["user"][1], op) || !slices.Contains(enums["admin"][1], op) {
+	for _, op := range []string{"invite.create", "user.set", "catalog.upload", "catalog.publish", "catalog.archive", "catalog.upgrade_app"} {
+		if slices.Contains(enums["user"][1], op) || slices.Contains(enums["developer"][1], op) || !slices.Contains(enums["admin"][1], op) {
 			t.Errorf("%s in the wrong enums", op)
+		}
+	}
+	adminInstructions := dropInstructions(dropapi.RoleAdmin)
+	for _, needle := range []string{"catalog.upload", "catalog.publish", "catalog.archive", "catalog.upgrade_app", "curl -fsS -T FILE URL"} {
+		if !strings.Contains(adminInstructions, needle) {
+			t.Errorf("admin instructions missing %q: %s", needle, adminInstructions)
 		}
 	}
 	for _, what := range []string{"users", "invites"} {
@@ -463,24 +473,36 @@ func TestMCPAdminOpAsUserForbidden(t *testing.T) {
 	bearer := h.OAuthToken(session)
 	invite := h.Invite("someone@example.test", "user")
 	for op, input := range map[string]map[string]any{
-		"invite.create":      {"email": "new@example.test"},
-		"invite.revoke":      {"invite": invite},
-		"user.set":           {"user": "user@example.test", "role": "admin"},
-		"billing.configure":  {"overdraft_limit": 200},
-		"waitlist.configure": {"enabled": false},
+		"invite.create":       {"email": "new@example.test"},
+		"invite.revoke":       {"invite": invite},
+		"user.set":            {"user": "user@example.test", "role": "admin"},
+		"billing.configure":   {"overdraft_limit": 200},
+		"waitlist.configure":  {"enabled": false},
+		"catalog.upload":      {"product": "demo", "version": "1.0.0", "commit_url": "https://github.com/example/demo/commit/" + strings.Repeat("a", 40)},
+		"catalog.publish":     {"sha256": strings.Repeat("a", 64), "prefix": "demo"},
+		"catalog.archive":     {"sha256": strings.Repeat("a", 64)},
+		"catalog.upgrade_app": {"app": "missing"},
 	} {
 		wantToolError(t, callTool(t, h, bearer, "drop_write", map[string]any{"op": op, "input": input}), 403, "forbidden")
 	}
 	for _, args := range []map[string]any{{"what": "users"}, {"what": "invites"}, {"what": "billing_accounts"}, {"what": "waitlist_settings"}, {"what": "apps", "all": true}, {"what": "events", "all": true}} {
 		wantToolError(t, callTool(t, h, bearer, "drop_read", args), 403, "forbidden")
 	}
-	// Developers are also refused admin billing/waitlist controls.
+	// Developers are also refused admin billing/waitlist/catalog controls.
 	_, devSession := h.User("dev-forbidden@example.test", "developer")
 	devBearer := h.OAuthToken(devSession)
 	wantToolError(t, callTool(t, h, devBearer, "drop_read", map[string]any{"what": "billing_accounts"}), 403, "forbidden")
 	wantToolError(t, callTool(t, h, devBearer, "drop_read", map[string]any{"what": "waitlist_settings"}), 403, "forbidden")
-	wantToolError(t, callTool(t, h, devBearer, "drop_write", map[string]any{"op": "billing.configure", "input": map[string]any{"overdraft_limit": 200}}), 403, "forbidden")
-	wantToolError(t, callTool(t, h, devBearer, "drop_write", map[string]any{"op": "waitlist.configure", "input": map[string]any{"enabled": false}}), 403, "forbidden")
+	for op, input := range map[string]map[string]any{
+		"billing.configure":   {"overdraft_limit": 200},
+		"waitlist.configure":  {"enabled": false},
+		"catalog.upload":      {"product": "demo", "version": "1.0.0", "commit_url": "https://github.com/example/demo/commit/" + strings.Repeat("a", 40)},
+		"catalog.publish":     {"sha256": strings.Repeat("a", 64), "prefix": "demo"},
+		"catalog.archive":     {"sha256": strings.Repeat("a", 64)},
+		"catalog.upgrade_app": {"app": "missing"},
+	} {
+		wantToolError(t, callTool(t, h, devBearer, "drop_write", map[string]any{"op": op, "input": input}), 403, "forbidden")
+	}
 	if me := h.MustOp(session, "me", nil); me["role"] != "user" {
 		t.Fatalf("the user became %v", me["role"])
 	}
@@ -1275,4 +1297,218 @@ func TestMCPCreditsPaging(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestMCPAdminCatalogReleaseLifecycle(t *testing.T) {
+	sock := filepath.Join(t.TempDir(), "probe.sock")
+	ln, err := net.Listen("unix", sock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = ln.Close() })
+
+	h := droptest.NewHosted(t, droptest.Options{MCPHandler: newMCPHandler, ProbeSocket: sock})
+	adminSession := h.Token(h.Owner())
+	adminBearer := h.OAuthToken(adminSession)
+	_, userSession := h.User("catalog-mcp-user@example.test", "user")
+	userBearer := h.OAuthToken(userSession)
+	_, devSession := h.User("catalog-mcp-dev@example.test", "developer")
+	devBearer := h.OAuthToken(devSession)
+
+	_, _, nodeToken := h.Node("mcp-cat-node", "host-mcp-cat")
+	h.MustOp(adminSession, "node.set_pool", map[string]any{"node": "mcp-cat-node", "pool": "shared"})
+	reportBody, _ := json.Marshal(map[string]any{
+		"schema":           dropapi.ReportSchema,
+		"hostId":           "host-mcp-cat",
+		"agentVersion":     "0.1.0",
+		"desiredSeq":       0,
+		"acceptedRevision": "",
+		"nibrunner": map[string]any{
+			"state":       "ready",
+			"reportedAt":  "2026-11-20T10:00:00Z",
+			"capacity":    map[string]any{"vcpuCount": 8, "memoryMib": 16384, "cacheBytes": 256 << 30},
+			"allocatable": map[string]any{"vcpuCount": 8, "memoryMib": 16384, "cacheBytes": 256 << 30},
+			"versions":    map[string]any{"agent": "0.1", dropapi.CustomPublicIngress: true, "cpuQuarterQuota": true},
+		},
+		"apps": []any{},
+	})
+	if w := h.Request(http.MethodPost, dropapi.AgentReportRoute, nodeToken, string(reportBody)); w.Code != http.StatusOK {
+		t.Fatalf("node report: %d %s", w.Code, w.Body)
+	}
+
+	// Verify role isolation in tools/list.
+	catalogAdminOps := []string{"catalog.upload", "catalog.publish", "catalog.archive", "catalog.upgrade_app"}
+	adminOps := listTools(t, h, adminBearer)[1].InputSchema.Properties["op"].Enum
+	userOps := listTools(t, h, userBearer)[1].InputSchema.Properties["op"].Enum
+	devOps := listTools(t, h, devBearer)[1].InputSchema.Properties["op"].Enum
+	for _, op := range catalogAdminOps {
+		if !slices.Contains(adminOps, op) {
+			t.Fatalf("admin drop_write enum missing %s: %v", op, adminOps)
+		}
+		if slices.Contains(userOps, op) {
+			t.Fatalf("user drop_write enum unexpectedly contains %s: %v", op, userOps)
+		}
+		if slices.Contains(devOps, op) {
+			t.Fatalf("developer drop_write enum unexpectedly contains %s: %v", op, devOps)
+		}
+	}
+
+	serveProbe := func(version string, expectedSize int) chan error {
+		ch := make(chan error, 1)
+		go func() {
+			c, err := ln.Accept()
+			if err != nil {
+				ch <- err
+				return
+			}
+			defer c.Close()
+			r := bufio.NewReader(c)
+			if _, err = r.ReadString('\n'); err == nil {
+				_, err = io.CopyN(io.Discard, r, int64(expectedSize))
+			}
+			if err == nil {
+				manifest := fmt.Sprintf(`{"schema":"drop.manifest/v1","app":"demo","version":%q,"http_port":8080,"hook_port":0,"health":"tcp","hooks":[],"minimum":{"cpu_quarters":1,"memory_mib":256,"disk_mib":1024}}`, version)
+				err = json.NewEncoder(c).Encode(map[string]any{"outcome": "success", "manifest": json.RawMessage(manifest)})
+			}
+			ch <- err
+		}()
+		return ch
+	}
+
+	stageViaMCP := func(version string, seed byte, idempKey string) (string, string) {
+		t.Helper()
+		commit := "https://github.com/example/demo/commit/" + strings.Repeat(fmt.Sprintf("%x", seed%16), 40)
+		args := map[string]any{
+			"op": "catalog.upload",
+			"input": map[string]any{
+				"product":    "demo",
+				"version":    version,
+				"commit_url": commit,
+			},
+		}
+		if idempKey != "" {
+			args["idempotency_key"] = idempKey
+		}
+		resp := mustTool(t, h, adminBearer, "drop_write", args)
+		if resp["op"] != "catalog.upload" {
+			t.Fatalf("catalog.upload op = %v", resp["op"])
+		}
+		res, _ := resp["result"].(map[string]any)
+		path, _ := res["path"].(string)
+		url, _ := res["url"].(string)
+		method, _ := res["method"].(string)
+		maxBytes, _ := res["max_bytes"].(float64)
+		expiresAt, _ := res["expires_at"].(string)
+		example, _ := res["example"].(string)
+
+		if !strings.HasPrefix(path, dropapi.UploadRoutePrefix) {
+			t.Fatalf("catalog.upload invalid path: %+v", res)
+		}
+		token := strings.TrimPrefix(path, dropapi.UploadRoutePrefix)
+		if !dropapi.UploadTokenPattern.MatchString(token) {
+			t.Fatalf("catalog.upload invalid token %q", token)
+		}
+		wantURL := "https://" + droptest.Domain + path
+		if url != wantURL {
+			t.Fatalf("catalog.upload url = %q, want %q", url, wantURL)
+		}
+		if method != http.MethodPut {
+			t.Fatalf("catalog.upload method = %q, want PUT", method)
+		}
+		if int64(maxBytes) != dropapi.MaxReleaseBytes {
+			t.Fatalf("catalog.upload max_bytes = %v, want %d", maxBytes, dropapi.MaxReleaseBytes)
+		}
+		if _, err := time.Parse(time.RFC3339, expiresAt); err != nil {
+			t.Fatalf("catalog.upload expires_at %q: %v", expiresAt, err)
+		}
+		if !strings.Contains(example, "curl -fsS -T FILE '"+wantURL+"'") {
+			t.Fatalf("catalog.upload example = %q, want curl command with %q", example, wantURL)
+		}
+		if idempKey != "" {
+			wantToolError(t, callTool(t, h, adminBearer, "drop_write", args), http.StatusConflict, dropapi.CodeIdempotencyNoResult)
+		}
+
+		body := droptest.ELF(4096, seed)
+		probeCh := serveProbe(version, len(body))
+		up := h.Upload(path, body)
+		if up.Code != http.StatusOK {
+			t.Fatalf("PUT %s: %d %s", path, up.Code, up.Body)
+		}
+		if err := <-probeCh; err != nil {
+			t.Fatal(err)
+		}
+		var staged struct {
+			SHA256 string `json:"sha256"`
+		}
+		if err := json.Unmarshal(up.Body.Bytes(), &staged); err != nil || staged.SHA256 == "" {
+			t.Fatalf("upload body: %s", up.Body)
+		}
+		return staged.SHA256, token
+	}
+
+	// Stage and publish 1.0.0 end-to-end via admin MCP.
+	sha1, tok1 := stageViaMCP("1.0.0", 61, "cat-upload-1")
+	pub1 := mustTool(t, h, adminBearer, "drop_write", map[string]any{
+		"op":    "catalog.publish",
+		"input": map[string]any{"sha256": sha1, "prefix": "demo"},
+	})
+	if dig(pub1, "result", "published") != true {
+		t.Fatalf("catalog.publish 1.0.0: %+v", pub1)
+	}
+
+	// Verify upload token never lands in audit events.
+	evs := mustTool(t, h, adminBearer, "drop_read", map[string]any{"what": "events", "all": true})
+	rawEvs, _ := json.Marshal(evs)
+	if strings.Contains(string(rawEvs), tok1) {
+		t.Fatalf("catalog.upload token leaked into events: %s", rawEvs)
+	}
+
+	// Standard user installs the published app; admin stages 1.1.0 and force-upgrades via MCP.
+	installed := mustTool(t, h, userBearer, "drop_write", map[string]any{
+		"op":    "catalog.install",
+		"input": map[string]any{"product": "demo", "name": "Demo App"},
+	})
+	appID := dig(installed, "result", "app", "id").(string)
+
+	sha2, _ := stageViaMCP("1.1.0", 62, "")
+	pub2 := mustTool(t, h, adminBearer, "drop_write", map[string]any{
+		"op":    "catalog.publish",
+		"input": map[string]any{"sha256": sha2},
+	})
+	if dig(pub2, "result", "published") != true {
+		t.Fatalf("catalog.publish 1.1.0: %+v", pub2)
+	}
+
+	// Non-admins still cannot call catalog.upgrade_app or catalog.archive on real targets.
+	for _, nonAdmin := range []string{userBearer, devBearer} {
+		wantToolError(t, callTool(t, h, nonAdmin, "drop_write", map[string]any{
+			"op":    "catalog.upgrade_app",
+			"input": map[string]any{"app": appID, "sha256": sha2},
+		}), http.StatusForbidden, "forbidden")
+		wantToolError(t, callTool(t, h, nonAdmin, "drop_write", map[string]any{
+			"op":    "catalog.archive",
+			"input": map[string]any{"sha256": sha2},
+		}), http.StatusForbidden, "forbidden")
+	}
+
+	upgraded := mustTool(t, h, adminBearer, "drop_write", map[string]any{
+		"op":    "catalog.upgrade_app",
+		"input": map[string]any{"app": appID, "sha256": sha2},
+	})
+	if dig(upgraded, "result", "app", "target_sha256") != sha2 {
+		t.Fatalf("catalog.upgrade_app via MCP: %+v", upgraded)
+	}
+
+	// Admin retires 1.1.0 via MCP catalog.archive; re-publishing an archived release is refused.
+	archived := mustTool(t, h, adminBearer, "drop_write", map[string]any{
+		"op":    "catalog.archive",
+		"input": map[string]any{"sha256": sha2},
+	})
+	if dig(archived, "result", "archived") != true {
+		t.Fatalf("catalog.archive via MCP: %+v", archived)
+	}
+	wantToolError(t, callTool(t, h, adminBearer, "drop_write", map[string]any{
+		"op":    "catalog.publish",
+		"input": map[string]any{"sha256": sha2},
+	}), http.StatusConflict, "release_archived")
 }

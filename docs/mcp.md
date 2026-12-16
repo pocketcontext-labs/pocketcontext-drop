@@ -44,7 +44,7 @@ The op enum and the op table in the tool description (name, role, input signatur
 
 - users: create a catalog app with `catalog.install {product,name}`, upgrade forward with `app.upgrade {app,sha256}`, permanently delete their own app with `app.delete {app,confirm_slug}` after explicit confirmation, manage backups with `backup.configure`, `backup.create`, `backup.restore`, `backup.import_begin`, `backup.import_apply`, and manage cron schedules with `schedule.create`, `schedule.update`, `schedule.delete`, `schedule.run`;
 - developers: user operations, release selection, resizing, upgrades and custom apps, including build inspection, custom app creation and release submission;
-- admins: `app.delete`, `billing.configure`, `invite.create`, `invite.revoke`, `user.set`, `waitlist.configure`, `node.create`, `node.rotate_secret`, `node.set_state`, `placement.set`, `placement.clear`.
+- admins: `app.delete`, `billing.configure`, `catalog.upload`, `catalog.publish`, `catalog.archive`, `catalog.upgrade_app`, `invite.create`, `invite.revoke`, `user.set`, `waitlist.configure`, `node.create`, `node.rotate_secret`, `node.set_state`, `placement.set`, `placement.clear`, `support.reply`, `support.update`, `incident.update`.
 
 Every operation on these lists is registered (`node.create` and `node.rotate_secret` return a node's agent password once: it passes through the conversation, so the instructions ask admins to hand it only to whoever installs the agent). Reads sent to `drop_write` are refused (use `drop_read`), and so are operations not offered through MCP (`app.archive`, `app.restore`).
 
