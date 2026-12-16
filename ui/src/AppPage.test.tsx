@@ -446,3 +446,53 @@ it("keeps Open app consistent for Sites and explains custom domain requirement b
     screen.getByText(/Private PocketContext Sites app & MCP only — custom domain required to go live/i),
   ).toBeVisible();
 });
+
+it("lets users rename an official app inline and supports cancel and Escape", async () => {
+  let current = { ...app, product: "crew", name: "My Crew" };
+  vi.spyOn(dropApi, "getApp").mockImplementation(async () => ({ app: current, secrets: [] }));
+  const rename = vi.spyOn(dropApi, "renameApp").mockImplementation(async (_appId, nextName) => {
+    current = { ...current, name: nextName };
+    return current;
+  });
+  history.replaceState(null, "", `/#/apps/${id}`);
+  render(<App />);
+
+  expect(await screen.findByRole("heading", { level: 1, name: "My Crew" })).toBeVisible();
+  fireEvent.click(screen.getByRole("button", { name: "Rename app" }));
+  const input = screen.getByLabelText("App name");
+  expect(input).toHaveValue("My Crew");
+
+  // Escape cancels without calling API.
+  fireEvent.change(input, { target: { value: "Temporary" } });
+  fireEvent.keyDown(input, { key: "Escape" });
+  expect(screen.getByRole("heading", { level: 1, name: "My Crew" })).toBeVisible();
+  expect(rename).not.toHaveBeenCalled();
+
+  // Save trims and calls app.rename, then updates heading.
+  fireEvent.click(screen.getByRole("button", { name: "Rename app" }));
+  fireEvent.change(screen.getByLabelText("App name"), { target: { value: "  Production Crew  " } });
+  fireEvent.click(screen.getByRole("button", { name: "Save" }));
+  await vi.waitFor(() => expect(rename).toHaveBeenCalledWith(id, "Production Crew"));
+  expect(await screen.findByRole("heading", { level: 1, name: "Production Crew" })).toBeVisible();
+});
+
+it("hides rename trigger for archived apps and lets developers rename custom apps", async () => {
+  vi.spyOn(dropApi, "me").mockResolvedValue({ ...member, role: "developer" });
+  const custom = { ...app, developer_private: true, private_tiered: true, name: "Custom Tool" };
+  const getApp = vi.spyOn(dropApi, "getApp").mockResolvedValue({ app: { ...custom, archived: true }, secrets: [] });
+  history.replaceState(null, "", `/#/apps/${id}`);
+  const { unmount } = render(<App />);
+
+  expect(await screen.findByRole("heading", { level: 1, name: "Custom Tool" })).toBeVisible();
+  expect(screen.queryByRole("button", { name: "Rename app" })).not.toBeInTheDocument();
+
+  unmount();
+  getApp.mockResolvedValue({ app: custom, secrets: [] });
+  const rename = vi.spyOn(dropApi, "renameApp").mockRejectedValue(new OpError(400, "invalid_input", "The name must be 1-80 characters of text."));
+  render(<App />);
+  fireEvent.click(await screen.findByRole("button", { name: "Rename app" }));
+  fireEvent.change(screen.getByLabelText("App name"), { target: { value: "Updated Tool" } });
+  fireEvent.click(screen.getByRole("button", { name: "Save" }));
+  expect(await screen.findByRole("alert")).toHaveTextContent("The name must be 1-80 characters of text.");
+  expect(rename).toHaveBeenCalledWith(id, "Updated Tool");
+});

@@ -9,12 +9,14 @@ import (
 	"github.com/pocketcontext-labs/pocketcontext-drop/internal/dropapi"
 )
 
-const userWriteDescription = "catalog.install takes {product, name}. Drop selects the release and resources. app.upgrade takes {app} to upgrade a catalog app forward to the current release. app.delete takes {app, confirm_slug}. Obtain explicit confirmation and the exact slug from the person before permanently deleting the app. Use its immutable ID for app. Reuse idempotency_key when retrying the same request."
+const userWriteDescription = "catalog.install takes {product, name}. Drop selects the release and resources. app.rename takes {app, name} to change an app's display title (its slug, hostname and deployment stay unchanged). app.upgrade takes {app} to upgrade a catalog app forward to the current release. app.delete takes {app, confirm_slug}. Obtain explicit confirmation and the exact slug from the person before permanently deleting the app. Use its immutable ID for app. Reuse idempotency_key when retrying the same request."
 
 var userBackupWrites = []string{
 	"backup.configure",
 	"backup.create",
 	"backup.restore",
+	"backup.job_cancel",
+	"backup.delete",
 	"backup.import_begin",
 	"backup.import_apply",
 }
@@ -40,7 +42,7 @@ var userSupportWrites = []string{
 
 func userCanRead(what string) bool {
 	switch what {
-	case "me", "apps", "app", "status", "backups", "custom_domain", "schedules", "credits", "catalog", "support_tickets", "support_ticket":
+	case "me", "apps", "app", "status", "deletions", "backups", "custom_domain", "schedules", "credits", "catalog", "support_tickets", "support_ticket", "support_diagnostics":
 		return true
 	default:
 		return false

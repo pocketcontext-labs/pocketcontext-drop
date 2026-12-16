@@ -1550,6 +1550,50 @@
     margin: 0;
     overflow-wrap: anywhere;
   }
+  .app-rename-trigger {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 2rem;
+    height: 2rem;
+    padding: 0;
+    border-radius: 0.5rem;
+    border: 1px solid transparent;
+    background: transparent;
+    color: var(--pc-text-muted);
+    cursor: pointer;
+    transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease;
+  }
+  .app-rename-trigger:hover {
+    background: var(--pc-surface-subtle, rgba(127, 127, 127, 0.1));
+    border-color: var(--pc-border);
+    color: var(--pc-text);
+  }
+  .app-rename-form {
+    display: inline-flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 0.5rem;
+    max-width: 100%;
+  }
+  .app-rename-form input {
+    min-width: 14rem;
+    max-width: 24rem;
+    width: auto;
+    font-size: 1.05rem;
+    font-weight: 600;
+    padding: 0.35rem 0.65rem;
+  }
+  .app-rename-action {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.3rem;
+    padding: 0.4rem 0.7rem;
+    font-size: 0.875rem;
+  }
+  .app-rename-error {
+    margin: -0.25rem 0 0.75rem;
+  }
   .status-row {
     margin-top: 1rem;
   }

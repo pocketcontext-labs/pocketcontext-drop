@@ -206,6 +206,11 @@ func runApp(c *Client, sub string, a *args) (any, error) {
 			return nil, err
 		}
 		return c.Op("app.status", dropapi.StatusInput{App: a.pos[1]}, "")
+	case "rename":
+		if err := a.need(3, "app rename APP NAME"); err != nil {
+			return nil, err
+		}
+		return c.Op("app.rename", dropapi.AppRenameInput{App: a.pos[1], Name: a.pos[2]}, "")
 	case "delete":
 		usage := "app delete APP_ID --confirm-slug SLUG"
 		if err := a.need(2, usage); err != nil {
@@ -216,7 +221,7 @@ func runApp(c *Client, sub string, a *args) (any, error) {
 		}
 		return c.Op("app.delete", dropapi.AppDeleteInput{App: a.pos[1], ConfirmSlug: a.flags["confirm-slug"]}, "")
 	}
-	return nil, fail(2, "usage: drop app list|show|status|delete ...")
+	return nil, fail(2, "usage: drop app list|show|status|rename|delete ...")
 }
 
 func runSecret(c *Client, sub string, a *args) (any, error) {

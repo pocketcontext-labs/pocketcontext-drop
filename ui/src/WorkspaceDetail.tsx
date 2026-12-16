@@ -1,9 +1,11 @@
 import { useEffect, useRef, useState } from "react";
+import { Check, Pencil, X } from "lucide-react";
+import { NAME_LIMIT, validName } from "./api";
 import { AppBackupSetting } from "./Backups";
 import { AppCustomDomainPanel } from "./CustomDomain";
 import { AppSchedulesPanel } from "./Schedules";
 import { formatApproxCredits, formatCredits, formatCreditsExact } from "./creditRunway";
-import { op, type App, type AppCreditSummary, type AppS3Summary } from "./dropApi";
+import { dropApi, op, type App, type AppCreditSummary, type AppS3Summary } from "./dropApi";
 import { message } from "./errors";
 import { supportNewHash, viewHashes } from "./routes";
 import { formatBytes } from "./Usage";
@@ -73,7 +75,11 @@ export function WorkspaceDetail({
   const [size, setSize] = useState(app.memory_mib / 256),
     [error, setError] = useState(""),
     [busy, setBusy] = useState(false),
-    [review, setReview] = useState(false);
+    [review, setReview] = useState(false),
+    [renaming, setRenaming] = useState(false),
+    [draftName, setDraftName] = useState(app.name),
+    [renameBusy, setRenameBusy] = useState(false),
+    [renameError, setRenameError] = useState("");
 
   const startedMeta = readDeploymentStarted(app.id);
   const { status, stream, refresh, transitions } = useRuntimeStatusDetail(app.id, app.deployment_id);
@@ -99,6 +105,45 @@ export function WorkspaceDetail({
   useEffect(() => {
     setSize(app.memory_mib / 256);
   }, [app.id, app.memory_mib]);
+
+  useEffect(() => {
+    setRenaming(false);
+    setDraftName(app.name);
+    setRenameError("");
+  }, [app.id]);
+
+  function cancelRename() {
+    setRenaming(false);
+    setDraftName(app.name);
+    setRenameError("");
+  }
+
+  async function submitRename() {
+    if (renameBusy) return;
+    let trimmed: string;
+    try {
+      trimmed = validName(draftName);
+    } catch (e) {
+      setRenameError(message(e));
+      return;
+    }
+    if (trimmed === app.name) {
+      setRenaming(false);
+      setRenameError("");
+      return;
+    }
+    setRenameBusy(true);
+    setRenameError("");
+    try {
+      await dropApi.renameApp(app.id, trimmed);
+      setRenaming(false);
+      reload();
+    } catch (e) {
+      setRenameError(message(e));
+    } finally {
+      setRenameBusy(false);
+    }
+  }
 
   useEffect(() => {
     const meta = readDeploymentStarted(app.id);
@@ -236,7 +281,72 @@ export function WorkspaceDetail({
         </div>
         <header className="status-header">
           <div className="status-identity">
-            <h1>{app.name}</h1>
+            {renaming ? (
+              <form
+                className="app-rename-form"
+                aria-label="Rename app"
+                onSubmit={(event) => {
+                  event.preventDefault();
+                  void submitRename();
+                }}
+              >
+                <input
+                  name="app_name"
+                  aria-label="App name"
+                  value={draftName}
+                  maxLength={NAME_LIMIT}
+                  required
+                  autoFocus
+                  disabled={renameBusy}
+                  onChange={(event) => {
+                    setDraftName(event.target.value);
+                    if (renameError) setRenameError("");
+                  }}
+                  onKeyDown={(event) => {
+                    if (event.key === "Escape") {
+                      event.preventDefault();
+                      cancelRename();
+                    }
+                  }}
+                />
+                <button
+                  type="submit"
+                  className="primary app-rename-action"
+                  disabled={renameBusy}
+                >
+                  <Check size={14} aria-hidden="true" />
+                  <span>{renameBusy ? "Saving…" : "Save"}</span>
+                </button>
+                <button
+                  type="button"
+                  className="secondary app-rename-action"
+                  disabled={renameBusy}
+                  onClick={cancelRename}
+                >
+                  <X size={14} aria-hidden="true" />
+                  <span>Cancel</span>
+                </button>
+              </form>
+            ) : (
+              <>
+                <h1>{app.name}</h1>
+                {!app.archived && (
+                  <button
+                    type="button"
+                    className="app-rename-trigger"
+                    aria-label="Rename app"
+                    title="Rename app"
+                    onClick={() => {
+                      setDraftName(app.name);
+                      setRenameError("");
+                      setRenaming(true);
+                    }}
+                  >
+                    <Pencil size={15} aria-hidden="true" />
+                  </button>
+                )}
+              </>
+            )}
             <RuntimeBadge status={status} />
             {app.developer_private && <span className="custom-app-label">Custom</span>}
           </div>
@@ -269,6 +379,11 @@ export function WorkspaceDetail({
               </a>
             ))}
         </header>
+        {renameError && (
+          <p role="alert" className="error app-rename-error">
+            {renameError}
+          </p>
+        )}
         {!app.archived &&
         app.custom_domain?.state === "active" &&
         appURL(app.custom_domain.hostname) ? (

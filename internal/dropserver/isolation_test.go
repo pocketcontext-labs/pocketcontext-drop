@@ -269,7 +269,7 @@ func TestAppAndSecretIsolation(t *testing.T) {
 	// Operations on another account's app: 404, by id and by slug.
 	for _, ref := range []string{appA, "app-of-a"} {
 		for op, input := range map[string]map[string]any{
-			"app.get": {}, "app.set": {"name": "Hijacked"}, "app.start": {}, "app.stop": {}, "app.archive": {}, "app.restore": {},
+			"app.get": {}, "app.rename": {"name": "Hijacked"}, "app.set": {"name": "Hijacked"}, "app.start": {}, "app.stop": {}, "app.archive": {}, "app.restore": {},
 			"secret.list": {}, "secret.set": {"name": "TOKEN", "value": "x"}, "secret.delete": {"name": "TOKEN"},
 			"custom_domain.get": {}, "custom_domain.set": {"hostname": "hijack.example.org"}, "custom_domain.check": {}, "custom_domain.delete": {},
 		} {
@@ -306,6 +306,7 @@ func TestAppAndSecretIsolation(t *testing.T) {
 	if s := h.MustOp(owner, "secret.list", map[string]any{"app": appA})["secrets"].([]any); len(s) != 1 {
 		t.Fatalf("admin secret names %v", s)
 	}
+	wantError(t, h.Op(owner, "app.rename", map[string]any{"app": appA, "name": "Admin was here"}), 403, "forbidden")
 	wantError(t, h.Op(owner, "app.set", map[string]any{"app": appA, "name": "Admin was here"}), 403, "forbidden")
 	wantError(t, h.Op(owner, "secret.set", map[string]any{"app": appA, "name": "TOKEN", "value": "x"}), 403, "forbidden")
 	wantError(t, h.Op(owner, "custom_domain.set", map[string]any{"app": appA, "hostname": "admin.example.org"}), 403, "forbidden")

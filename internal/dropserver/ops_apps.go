@@ -42,6 +42,7 @@ func appHostname(a *core.Record, domain string) string {
 func init() {
 	register("app.list", appList)
 	register("app.get", appGet)
+	register("app.rename", appRename)
 	register("app.set", appSet)
 	register("app.start", appStart)
 	register("app.stop", appStop)
@@ -679,12 +680,54 @@ func createApp(c *Ctx, in *dropapi.AppCreateInput, features runtimeFeatures) (an
 	return dropapi.AppResult{App: c.appOut(app, nil)}, nil
 }
 
+func appRename(c *Ctx, in *dropapi.AppRenameInput) (any, error) {
+	app, err := c.findApp(in.App, true)
+	if err != nil {
+		return nil, err
+	}
+	if app.GetBool("developer_private") && !isDeveloper(c.Auth) {
+		return nil, Forbidden("Developer access is required to change this custom app.")
+	}
+	if app.GetBool("archived") {
+		return nil, Conflict(dropapi.CodeAppArchived, "This app is archived. Restore it first.")
+	}
+	name, err := cleanName(in.Name)
+	if err != nil {
+		return nil, err
+	}
+	previous := app.GetString("name")
+	app.Set("name", name)
+	if err := c.App.Save(app); err != nil {
+		return nil, err
+	}
+	c.Event(Event{App: app.Id, Detail: map[string]any{"name": name, "previous_name": previous}})
+	return dropapi.AppResult{App: c.appOut(app, nil)}, nil
+}
+
+func onlyAppName(in *dropapi.AppSetInput) bool {
+	return in.Name != nil &&
+		in.DesiredState == nil &&
+		in.IdleTimeoutMs == nil &&
+		in.VCPU == nil &&
+		in.MemoryMiB == nil &&
+		in.DiskMiB == nil &&
+		in.HTTPPort == nil &&
+		in.HookPort == nil &&
+		in.ExecutableName == nil &&
+		in.Args == nil &&
+		in.Env == nil &&
+		in.HealthKind == nil &&
+		in.HealthPath == nil &&
+		in.SignInEmailEnabled == nil &&
+		in.ReplicaSyncInterval == nil
+}
+
 func appSet(c *Ctx, in *dropapi.AppSetInput) (any, error) {
 	app, err := c.writableApp(in.App)
 	if err != nil {
 		return nil, err
 	}
-	if app.GetString("beta_digest") != "" || app.GetString("official_product") != "" || app.GetBool("private_tiered") {
+	if (app.GetString("beta_digest") != "" || app.GetString("official_product") != "" || app.GetBool("private_tiered")) && !onlyAppName(in) {
 		return nil, Forbidden("Drop manages the settings for this app.")
 	}
 	s := settingsOf(app)

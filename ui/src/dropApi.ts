@@ -62,6 +62,7 @@ export const OPS = [
   "invite.revoke",
   "app.list",
   "app.get",
+  "app.rename",
   "app.set",
   "app.start",
   "app.stop",
@@ -597,6 +598,9 @@ interface AppDetail {
 async function getApp(app: string, inventory = false): Promise<AppDetail> {
   return op("app.get", inventory ? { app, deletion_inventory: true } : { app });
 }
+async function renameApp(app: string, name: string): Promise<App> {
+  return (await op<{ app: App }>("app.rename", { app, name })).app;
+}
 async function setApp(
   app: string,
   change: AppSettings & {
@@ -956,6 +960,7 @@ export const dropApi = {
   revokeInvite,
   listApps,
   getApp,
+  renameApp,
   listDeletions: (app = "", offset = 0) =>
     op<{deletions: DeletionReceipt[]; has_more: boolean}>("app.deletions", { app, offset, limit: 25 }),
   deleteApp: async (app: string, slug: string) => {

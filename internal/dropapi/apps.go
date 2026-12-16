@@ -237,6 +237,13 @@ type EnvChange struct {
 	Unset []string          `json:"unset,omitempty"`
 }
 
+// AppRenameInput changes an app's display title without changing its slug,
+// hostname or deployment.
+type AppRenameInput struct {
+	App  string `json:"app"`
+	Name string `json:"name"`
+}
+
 // AppSetInput changes an app's settings. Absent fields stay; Args replaces
 // the arguments. The slug cannot change.
 type AppSetInput struct {

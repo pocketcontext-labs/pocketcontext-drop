@@ -6,6 +6,9 @@ import (
 	"strings"
 	"testing"
 
+	"ganigeorgiev.com/pocketbase/pocketbase/core"
+
+	"github.com/pocketcontext-labs/pocketcontext-drop/internal/dropapi"
 	"github.com/pocketcontext-labs/pocketcontext-drop/internal/droptest"
 )
 
@@ -264,4 +267,82 @@ func TestSecretStoreUnavailable(t *testing.T) {
 	if app := appOf(t, failing.MustOp(token, "app.get", map[string]any{"app": "dev-failing"})); num(app["deployment_seq"]) != 1 {
 		t.Fatal("a failed store call bumped the deployment")
 	}
+}
+
+// TestAppRename: owners rename active apps (including managed catalog/tiered
+// apps) without bumping deployment_seq or changing slug/hostname; archived apps
+// and invalid names are refused; app.set allows name-only changes on managed
+// apps while still refusing runtime setting mutations.
+func TestAppRename(t *testing.T) {
+	h := droptest.NewHosted(t, droptest.Options{})
+	_, userTok := h.User("user@example.test", "user")
+	_, otherTok := h.User("other@example.test", "user")
+	ownerTok := h.Token(h.Owner())
+
+	// Seed an official catalog app owned by user@example.test.
+	userRec, err := h.App.FindAuthRecordByEmail("users", "user@example.test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	col, err := h.App.FindCachedCollectionByNameOrId("apps")
+	if err != nil {
+		t.Fatal(err)
+	}
+	rec := core.NewRecord(col)
+	rec.Set("owner", userRec.Id)
+	rec.Set("name", "Original Title")
+	rec.Set("slug", "crew-rename-test")
+	rec.Set("nib_app_id", "d-renametest00001")
+	rec.Set("volume_id", "d-renametest00001-vol")
+	rec.Set("hostname", "crew-rename-test.apps.example.test")
+	rec.Set("desired_state", "on-request")
+	rec.Set("start_state", "on-request")
+	rec.Set("idle_timeout_ms", 300000)
+	rec.Set("vcpu", 1)
+	rec.Set("memory_mib", 512)
+	rec.Set("disk_mib", 2048)
+	rec.Set("http_port", 8080)
+	rec.Set("hook_port", 8081)
+	rec.Set("executable_name", "crew")
+	rec.Set("args", []string{})
+	rec.Set("env", map[string]string{})
+	rec.Set("health_kind", "tcp")
+	rec.Set("health_path", "")
+	rec.Set("deployment_seq", 1)
+	rec.Set("official_product", "crew")
+	if err := h.App.Save(rec); err != nil {
+		t.Fatal(err)
+	}
+
+	// Owner renames via app.rename (slug, hostname and deployment_seq stay intact).
+	renamed := appOf(t, h.MustOp(userTok, "app.rename", map[string]any{"app": rec.Id, "name": "  Team Crew  "}))
+	if renamed["name"] != "Team Crew" || renamed["slug"] != "crew-rename-test" || num(renamed["deployment_seq"]) != 1 {
+		t.Fatalf("renamed app: %+v", renamed)
+	}
+	evs := events(t, h, "app.rename")
+	if len(evs) != 1 {
+		t.Fatalf("want 1 app.rename event, got %d", len(evs))
+	}
+	var detail map[string]any
+	_ = evs[0].UnmarshalJSONField("detail", &detail)
+	if detail["previous_name"] != "Original Title" || detail["name"] != "Team Crew" {
+		t.Fatalf("app.rename event detail: %+v", detail)
+	}
+
+	// app.set with name-only also works on managed apps, while runtime fields remain forbidden.
+	viaSet := h.MustOp(userTok, "app.set", map[string]any{"app": rec.Id, "name": "Team Crew v2"})
+	if appOf(t, viaSet)["name"] != "Team Crew v2" || viaSet["deployment_bumped"] != false {
+		t.Fatalf("app.set name-only on managed app: %+v", viaSet)
+	}
+	wantError(t, h.Op(userTok, "app.set", map[string]any{"app": rec.Id, "name": "Nope", "vcpu": 2}), 403, "forbidden")
+
+	// Validation, isolation and role boundaries.
+	wantError(t, h.Op(userTok, "app.rename", map[string]any{"app": rec.Id, "name": "   "}), 400, "invalid_input")
+	wantError(t, h.Op(userTok, "app.rename", map[string]any{"app": rec.Id, "name": strings.Repeat("a", 81)}), 400, "invalid_input")
+	wantError(t, h.Op(otherTok, "app.rename", map[string]any{"app": rec.Id, "name": "Stolen"}), 404, "not_found")
+	wantError(t, h.Op(ownerTok, "app.rename", map[string]any{"app": rec.Id, "name": "Admin Edit"}), 403, "forbidden")
+
+	// Archived app refuses rename.
+	h.MustOp(userTok, "app.archive", map[string]any{"app": rec.Id})
+	wantError(t, h.Op(userTok, "app.rename", map[string]any{"app": rec.Id, "name": "Archived Edit"}), 409, dropapi.CodeAppArchived)
 }

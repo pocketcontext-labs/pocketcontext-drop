@@ -95,8 +95,8 @@ var specs = []Spec{
 	{Name: "backup.configure", Role: RoleUser, MCP: true, Input: &BackupPolicyInput{}, Summary: "Enable, disable or schedule backups for a supported app."},
 	{Name: "backup.create", Role: RoleUser, MCP: true, Input: &BackupAppInput{}, Summary: "Capture a backup of a supported app."},
 	{Name: "backup.restore", Role: RoleUser, MCP: true, Input: &BackupRestoreInput{}, Summary: "Restore a backup into its original or a new app."},
-	{Name: "backup.job_cancel", Role: RoleUser, Input: &BackupJobCancelInput{}, Summary: "Cancel a pending backup restore job."},
-	{Name: "backup.delete", Role: RoleUser, Input: &BackupDeleteInput{}, Summary: "Permanently delete a backup."},
+	{Name: "backup.job_cancel", Role: RoleUser, MCP: true, Input: &BackupJobCancelInput{}, Summary: "Cancel a pending backup restore job."},
+	{Name: "backup.delete", Role: RoleUser, MCP: true, Input: &BackupDeleteInput{}, Summary: "Permanently delete a backup."},
 	{Name: "backup.import_begin", Role: RoleUser, MCP: true, OnceResult: true, Input: &BackupImportBeginInput{}, Summary: "Start importing a portable backup archive from another environment."},
 	{Name: "backup.import_apply", Role: RoleUser, MCP: true, Input: &BackupImportApplyInput{}, Summary: "Verify an uploaded portable backup archive and restore it into a new or existing app."},
 	{Name: "schedule.list", Role: RoleUser, Read: true, Input: &ScheduleListInput{}, Summary: "List cron webhook schedules and recent runs for your apps."},
@@ -130,8 +130,8 @@ var specs = []Spec{
 	{Name: "billing.checkout", Role: RoleUser, Standalone: true, Input: &BillingCheckoutInput{}, Summary: "Start a Polar hosted checkout session for a prepaid credit pack."},
 	{Name: "billing.withdraw", Role: RoleUser, Standalone: true, Input: &BillingWithdrawInput{}, Summary: "Exercise the 14-day statutory withdrawal right for unused credits of a Polar purchase."},
 	{Name: "billing.portal", Role: RoleUser, Standalone: true, Input: &MeInput{}, Summary: "Create a short-lived Polar Customer Portal link for viewing orders and VAT invoices."},
-	{Name: "billing.adjust", Role: RoleAdmin, Input: &CreditAdjustment{}, Summary: "Record a signed adjustment to an account balance."},
-	{Name: "billing.reconcile_polar", Role: RoleAdmin, Input: &BillingReconcilePolarInput{}, Summary: "Query Polar orders and apply any paid or refunded orders whose webhooks were missed."},
+	{Name: "billing.adjust", Role: RoleAdmin, MCP: true, Input: &CreditAdjustment{}, Summary: "Record a signed adjustment to an account balance (requires idempotency_key)."},
+	{Name: "billing.reconcile_polar", Role: RoleAdmin, MCP: true, Input: &BillingReconcilePolarInput{}, Summary: "Query Polar orders and apply any paid or refunded orders whose webhooks were missed."},
 	{Name: "billing.configure", Role: RoleAdmin, MCP: true, Input: &CreditConfigureInput{}, Summary: "Configure credit settings such as overdraft_limit (negative credit allowance in credits), default_unfunded_app_limit, default_funded_app_limit, pack, cap, starting grant, credit value and storage pricing conversions. Omitted fields keep their current values."},
 	{Name: "me", Role: RoleUser, Read: true, Input: &MeInput{},
 		Summary: "The signed-in account: id, email, role and whether it is the owner."},
@@ -144,9 +144,9 @@ var specs = []Spec{
 	{Name: "waitlist.settings", Role: RoleAdmin, Read: true, Input: &MeInput{}, Summary: "Read whether the waitlist is enabled (invite-only) or disabled (open email sign-in)."},
 	{Name: "waitlist.configure", Role: RoleAdmin, MCP: true, Input: &WaitlistConfigureInput{}, Summary: "Enable or disable the waitlist. When disabled, anyone with a valid email address can sign in with a 6-digit code without an invitation."},
 	{Name: "waitlist.list", Role: RoleAdmin, Read: true, Input: &WaitlistListInput{}, Summary: "List verified waitlist entries, oldest first."},
-	{Name: "waitlist.invite", Role: RoleAdmin, Input: &WaitlistInvite{}, Summary: "Invite a verified waitlist member and queue a welcome email."},
-	{Name: "waitlist.resend", Role: RoleAdmin, Input: &WaitlistID{}, Summary: "Resend an open waitlist invitation."},
-	{Name: "waitlist.revoke", Role: RoleAdmin, Input: &WaitlistID{}, Summary: "Revoke an open waitlist invitation."},
+	{Name: "waitlist.invite", Role: RoleAdmin, MCP: true, Input: &WaitlistInvite{}, Summary: "Invite a verified waitlist member and queue a welcome email."},
+	{Name: "waitlist.resend", Role: RoleAdmin, MCP: true, Input: &WaitlistID{}, Summary: "Resend an open waitlist invitation."},
+	{Name: "waitlist.revoke", Role: RoleAdmin, MCP: true, Input: &WaitlistID{}, Summary: "Revoke an open waitlist invitation."},
 	{Name: "invite.create", Role: RoleAdmin, MCP: true, Input: &InviteCreateInput{},
 		Summary: "Invite an email address (role user, developer or admin, 1-30 days, default 7). Returns the invite and a sign-in URL. Drop emails admin invitations."},
 	{Name: "invite.list", Role: RoleAdmin, Read: true, Input: &InviteListInput{},
@@ -157,6 +157,8 @@ var specs = []Spec{
 		Summary: "Your apps, newest first, with your retained-disk allowance in MiB; archived:true lists archived apps; all:true (admins) lists everyone's."},
 	{Name: "app.get", Role: RoleUser, Read: true, Input: &AppGetInput{},
 		Summary: "One app by id or slug, with the names of its secrets (never their values)."},
+	{Name: "app.rename", Role: RoleUser, MCP: true, Input: &AppRenameInput{},
+		Summary: "Rename an app (changes its display title only; its slug, hostname and deployment stay unchanged)."},
 	{Name: "app.set", Role: RoleUser, MCP: true, Input: &AppSetInput{},
 		Summary: "Change an app's settings (env as {set, unset}, sign_in_email_enabled as a boolean for Crew); a change to the instance configuration starts a new deployment. The slug cannot change; the disk cannot change once the app is placed."},
 	{Name: "app.start", Role: RoleUser, MCP: true, Input: &AppStartInput{},
@@ -187,9 +189,9 @@ var specs = []Spec{
 		Summary: "Replace a node's password (shown once); the old one and the agent's current tokens stop working until it gets the new one."},
 	{Name: "node.set_state", Role: RoleAdmin, MCP: true, Input: &NodeSetStateInput{},
 		Summary: "Set a node active, draining (keeps its apps, takes no new ones) or disabled (its agent is locked out and its apps stop being updated)."},
-	{Name: "node.set_pool", Role: RoleAdmin, Input: &NodeSetPoolInput{},
+	{Name: "node.set_pool", Role: RoleAdmin, MCP: true, Input: &NodeSetPoolInput{},
 		Summary: "Put a node in a placement pool: shared (places every account's new apps there), owner (the instance owner's own apps first) or empty (no automatic placement). Placed apps stay."},
-	{Name: "node.delete", Role: RoleAdmin, Input: &NodeDeleteInput{},
+	{Name: "node.delete", Role: RoleAdmin, MCP: true, Input: &NodeDeleteInput{},
 		Summary: "Permanently remove a disabled, offline node with no placed apps or pending volume deletions/backups after confirming its exact name."},
 	{Name: "placement.set", Role: RoleAdmin, MCP: true, Input: &PlacementSetInput{},
 		Summary: "Place an app (any account's) on an active node, or move it to another one; its disk size is fixed from the first placement. A moved app stops on the old node, whose copy of its data stays there."},
@@ -207,8 +209,8 @@ var specs = []Spec{
 		Summary: "Store a platform credential encrypted with KMS (smtp: host, port, username, password, from, tls; dns: zone_id, token); it takes effect at once."},
 	{Name: "platform_credential.delete", Role: RoleAdmin, Input: &PlatformCredentialNameInput{},
 		Summary: "Remove a stored platform credential; the server falls back to its environment configuration."},
-	{Name: "catalog.approve", Role: RoleAdmin, Input: &DigestInput{}, Summary: "Admit an exact release digest for inspection."},
-	{Name: "catalog.revoke", Role: RoleAdmin, Input: &DigestInput{}, Summary: "Revoke a release digest and stop its managed apps."},
+	{Name: "catalog.approve", Role: RoleAdmin, MCP: true, Input: &DigestInput{}, Summary: "Admit an exact release digest for inspection."},
+	{Name: "catalog.revoke", Role: RoleAdmin, MCP: true, Input: &DigestInput{}, Summary: "Revoke a release digest and stop its managed apps."},
 	{Name: "custom_domain.get", Role: RoleUser, Read: true, Input: &CustomDomainGetInput{},
 		Summary: "An app's custom domain configuration, required DNS records, validation state, grace deadline and pricing."},
 	{Name: "custom_domain.set", Role: RoleUser, MCP: true, Input: &CustomDomainSetInput{},
@@ -280,7 +282,7 @@ func (s Spec) Allows(role Role) bool {
 		return true
 	}
 	if role == RoleAdmin && s.Role == RoleUser {
-		return s.Read || s.Name == "app.delete" || s.Name == "support.reply" || s.Name == "support.update"
+		return s.Read || s.Name == "app.delete" || s.Name == "support.reply" || s.Name == "support.update" || s.Name == "prefs.set"
 	}
 	return role == s.Role
 }

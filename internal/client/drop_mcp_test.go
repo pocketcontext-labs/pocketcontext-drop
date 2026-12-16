@@ -38,10 +38,10 @@ import (
 // expected once they are: TestMCPWriteOpsFollowTicket then asks for MCP: true
 // on their specs.
 var (
-	ticketUserWrites  = []string{"backup.configure", "backup.create", "backup.restore", "backup.import_begin", "backup.import_apply", "schedule.create", "schedule.update", "schedule.delete", "schedule.run", "app.delete", "catalog.install", "app.upgrade", "app.set", "app.start", "app.stop", "secret.set", "secret.delete", "custom_domain.set", "custom_domain.check", "custom_domain.delete", "support.create", "support.reply", "support.update"}
-	ticketAdminWrites = []string{"app.delete", "billing.configure", "catalog.upload", "catalog.publish", "catalog.archive", "catalog.upgrade_app", "invite.create", "invite.revoke", "user.set", "waitlist.configure", "node.create", "node.rotate_secret", "node.set_state", "placement.set", "placement.clear", "support.reply", "support.update", "incident.update"}
-	ticketUserReads   = []string{"me", "apps", "app", "releases", "secrets", "status", "usage", "events", "backups", "custom_domain", "schedules", "credits", "catalog", "support_tickets", "support_ticket"} // usage: owner decision 6 of S3 metering (Phase 1)
-	ticketAdminReads  = []string{"users", "invites", "nodes", "billing_accounts", "waitlist_settings", "incidents", "wake_status", "wake_webhook"}
+	ticketUserWrites  = []string{"backup.configure", "backup.create", "backup.restore", "backup.job_cancel", "backup.delete", "backup.import_begin", "backup.import_apply", "schedule.create", "schedule.update", "schedule.delete", "schedule.run", "app.delete", "catalog.install", "app.rename", "app.upgrade", "app.set", "app.start", "app.stop", "secret.set", "secret.delete", "custom_domain.set", "custom_domain.check", "custom_domain.delete", "support.create", "support.reply", "support.update"}
+	ticketAdminWrites = []string{"app.delete", "billing.adjust", "billing.reconcile_polar", "billing.configure", "catalog.upload", "catalog.publish", "catalog.archive", "catalog.upgrade_app", "catalog.approve", "catalog.revoke", "invite.create", "invite.revoke", "user.set", "waitlist.configure", "waitlist.invite", "waitlist.resend", "waitlist.revoke", "node.create", "node.rotate_secret", "node.set_state", "node.set_pool", "node.delete", "placement.set", "placement.clear", "support.reply", "support.update", "incident.update"}
+	ticketUserReads   = []string{"me", "apps", "app", "releases", "secrets", "status", "deletions", "usage", "events", "backups", "custom_domain", "schedules", "credits", "catalog", "catalog_apps", "support_tickets", "support_ticket", "support_diagnostics"} // usage: owner decision 6 of S3 metering (Phase 1)
+	ticketAdminReads  = []string{"users", "invites", "waitlist", "nodes", "catalog_releases", "catalog_submissions", "billing_accounts", "waitlist_settings", "incidents", "wake_status", "wake_webhook"}
 )
 
 // mcpTool is one entry of tools/list.
@@ -271,9 +271,14 @@ func TestMCPToolsByRole(t *testing.T) {
 	if reflect.DeepEqual(enums["user"], enums["admin"]) || !reflect.DeepEqual(enums["admin"], enums["owner"]) {
 		t.Errorf("enums by role: %v", enums)
 	}
-	for _, op := range []string{"invite.create", "user.set", "catalog.upload", "catalog.publish", "catalog.archive", "catalog.upgrade_app"} {
+	for _, op := range []string{"invite.create", "user.set", "catalog.upload", "catalog.publish", "catalog.archive", "catalog.upgrade_app", "catalog.approve", "catalog.revoke", "waitlist.invite", "waitlist.resend", "waitlist.revoke", "billing.adjust", "billing.reconcile_polar", "node.set_pool", "node.delete"} {
 		if slices.Contains(enums["user"][1], op) || slices.Contains(enums["developer"][1], op) || !slices.Contains(enums["admin"][1], op) {
 			t.Errorf("%s in the wrong enums", op)
+		}
+	}
+	for _, op := range []string{"app.rename", "backup.delete", "backup.job_cancel"} {
+		if !slices.Contains(enums["user"][1], op) || !slices.Contains(enums["developer"][1], op) || slices.Contains(enums["admin"][1], op) {
+			t.Errorf("%s in the wrong enums: user=%v dev=%v admin=%v", op, enums["user"][1], enums["developer"][1], enums["admin"][1])
 		}
 	}
 	adminInstructions := dropInstructions(dropapi.RoleAdmin)
@@ -360,7 +365,7 @@ func TestMCPWriteOpsFollowTicket(t *testing.T) {
 	for _, r := range dropReadsFor(dropapi.RoleAdmin) {
 		admin2 = append(admin2, r.What)
 	}
-	if !slices.Equal(user2, []string{"me", "apps", "app", "status", "backups", "custom_domain", "schedules", "credits", "catalog", "support_tickets", "support_ticket"}) || !slices.Equal(admin2, append(append([]string(nil), ticketUserReads...), ticketAdminReads...)) {
+	if !slices.Equal(user2, []string{"me", "apps", "app", "status", "deletions", "backups", "custom_domain", "schedules", "credits", "catalog", "support_tickets", "support_ticket", "support_diagnostics"}) || !slices.Equal(admin2, append(append([]string(nil), ticketUserReads...), ticketAdminReads...)) {
 		t.Errorf("what values %v / %v", user2, admin2)
 	}
 }
@@ -412,6 +417,10 @@ func TestMCPReadsAndWrites(t *testing.T) {
 	slug, _ := dig(created, "result", "app", "slug").(string)
 	if created["op"] != "developer.build_create" || !strings.HasPrefix(slug, "dev-") {
 		t.Fatalf("developer.build_create %v", created)
+	}
+	renamed := mustTool(t, h, bearer, "drop_write", map[string]any{"op": "app.rename", "input": map[string]any{"app": slug, "name": "Hello Renamed"}})
+	if dig(renamed, "result", "app", "name") != "Hello Renamed" || dig(renamed, "result", "app", "slug") != slug {
+		t.Fatalf("developer app.rename %v", renamed)
 	}
 	replay := mustTool(t, h, bearer, "drop_write", map[string]any{"op": "developer.build_create", "input": map[string]any{"sha256": sha256Val, "name": "Hello", "multiplier": 1}, "idempotency_key": "create-1"})
 	if replay["replayed"] != true {
@@ -656,7 +665,7 @@ func TestMCPIsolation(t *testing.T) {
 			wantToolError(t, callTool(t, h, a, "drop_read", map[string]any{"what": what, "app": ref}), 404, "not_found")
 		}
 		for op, input := range map[string]map[string]any{
-			"app.set": {"name": "Hijacked"}, "app.start": {}, "app.stop": {}, "backup.create": {}, "backup.configure": {"enabled": true},
+			"app.rename": {"name": "Hijacked"}, "app.set": {"name": "Hijacked"}, "app.start": {}, "app.stop": {}, "backup.create": {}, "backup.configure": {"enabled": true},
 			"secret.set": {"name": "TOKEN", "value": "x"}, "secret.delete": {"name": "TOKEN"},
 		} {
 			input["app"] = ref
@@ -670,6 +679,7 @@ func TestMCPIsolation(t *testing.T) {
 	for _, what := range []string{"usage", "app", "secrets"} {
 		wantToolError(t, callTool(t, h, o, "drop_read", map[string]any{"what": what, "app": appA}), 404, "not_found")
 	}
+	wantToolError(t, callTool(t, h, o, "drop_write", map[string]any{"op": "app.rename", "input": map[string]any{"app": appA, "name": "Admin was here"}}), 403, "forbidden")
 	wantToolError(t, callTool(t, h, o, "drop_write", map[string]any{"op": "app.set", "input": map[string]any{"app": appA, "name": "Admin was here"}}), 403, "forbidden")
 	wantToolError(t, callTool(t, h, o, "drop_write", map[string]any{"op": "secret.delete", "input": map[string]any{"app": appA, "name": "TOKEN"}}), 403, "forbidden")
 	for _, id := range []string{appA, appB} {
@@ -998,7 +1008,7 @@ func TestOfficialUserAppControls(t *testing.T) {
 	h := hostedMCP(t)
 	_, session := h.User("catalog-user@example.test", "user")
 	bearer := h.OAuthToken(session)
-	if names := mcpWriteNames(dropapi.RoleUser); !slices.Equal(names, []string{"catalog.install", "app.upgrade", "app.delete", "backup.configure", "backup.create", "backup.restore", "backup.import_begin", "backup.import_apply", "schedule.create", "schedule.update", "schedule.delete", "schedule.run", "custom_domain.set", "custom_domain.check", "custom_domain.delete", "support.create", "support.reply", "support.update"}) {
+	if names := mcpWriteNames(dropapi.RoleUser); !slices.Equal(names, []string{"catalog.install", "app.rename", "app.upgrade", "app.delete", "backup.configure", "backup.create", "backup.restore", "backup.job_cancel", "backup.delete", "backup.import_begin", "backup.import_apply", "schedule.create", "schedule.update", "schedule.delete", "schedule.run", "custom_domain.set", "custom_domain.check", "custom_domain.delete", "support.create", "support.reply", "support.update"}) {
 		t.Fatalf("official user writes: %v", names)
 	}
 	wantToolError(t, callTool(t, h, bearer, "drop_write", map[string]any{"op": "app.resize"}), 403, "forbidden")
@@ -1463,12 +1473,71 @@ func TestMCPAdminCatalogReleaseLifecycle(t *testing.T) {
 		t.Fatalf("catalog.upload token leaked into events: %s", rawEvs)
 	}
 
-	// Standard user installs the published app; admin stages 1.1.0 and force-upgrades via MCP.
+	// Standard user installs the published app and can rename it via MCP without bumping deployment.
 	installed := mustTool(t, h, userBearer, "drop_write", map[string]any{
 		"op":    "catalog.install",
 		"input": map[string]any{"product": "demo", "name": "Demo App"},
 	})
 	appID := dig(installed, "result", "app", "id").(string)
+	appSlug := dig(installed, "result", "app", "slug").(string)
+	renamed := mustTool(t, h, userBearer, "drop_write", map[string]any{
+		"op":    "app.rename",
+		"input": map[string]any{"app": appID, "name": "Renamed Demo App"},
+	})
+	if dig(renamed, "result", "app", "name") != "Renamed Demo App" || dig(renamed, "result", "app", "slug") != appSlug {
+		t.Fatalf("user app.rename via MCP: %+v", renamed)
+	}
+	// Admin cannot rename a customer's app, and can inspect catalog_apps, catalog_releases, catalog_submissions and credits(account).
+	wantToolError(t, callTool(t, h, adminBearer, "drop_write", map[string]any{
+		"op":    "app.rename",
+		"input": map[string]any{"app": appID, "name": "Admin Hijack"},
+	}), http.StatusForbidden, "forbidden")
+	catApps := mustTool(t, h, adminBearer, "drop_read", map[string]any{"what": "catalog_apps"})
+	if list, _ := catApps["apps"].([]any); len(list) == 0 {
+		t.Fatalf("admin catalog_apps via MCP: %+v", catApps)
+	}
+	catRels := mustTool(t, h, adminBearer, "drop_read", map[string]any{"what": "catalog_releases", "product": "demo"})
+	if list, _ := catRels["releases"].([]any); len(list) == 0 {
+		t.Fatalf("admin catalog_releases via MCP: %+v", catRels)
+	}
+	catSubs := mustTool(t, h, adminBearer, "drop_read", map[string]any{"what": "catalog_submissions"})
+	if _, ok := catSubs["submissions"].([]any); !ok {
+		t.Fatalf("admin catalog_submissions via MCP: %+v", catSubs)
+	}
+	// Admin can read a customer's credits via what=credits with account, and adjust balance via billing.adjust.
+	userMe := mustTool(t, h, userBearer, "drop_read", map[string]any{"what": "me"})
+	userID := userMe["id"].(string)
+	custCredits := mustTool(t, h, adminBearer, "drop_read", map[string]any{"what": "credits", "account": userID})
+	if custCredits["account"] != userID {
+		t.Fatalf("admin credits(account) via MCP: %+v", custCredits)
+	}
+	wantToolError(t, callTool(t, h, userBearer, "drop_read", map[string]any{"what": "credits", "account": userID}), http.StatusForbidden, "forbidden")
+	adj := mustTool(t, h, adminBearer, "drop_write", map[string]any{
+		"op":              "billing.adjust",
+		"input":           map[string]any{"account": userID, "microcredits": 1000000},
+		"idempotency_key": "mcp-adj-1",
+	})
+	if dig(adj, "result", "balance") == nil {
+		t.Fatalf("admin billing.adjust via MCP: %+v", adj)
+	}
+	// Admin can read waitlist and non-admins are refused admin catalog/waitlist reads.
+	wl := mustTool(t, h, adminBearer, "drop_read", map[string]any{"what": "waitlist"})
+	if _, ok := wl["entries"].([]any); !ok {
+		t.Fatalf("admin waitlist via MCP: %+v", wl)
+	}
+	for _, what := range []string{"catalog_releases", "catalog_submissions", "waitlist"} {
+		wantToolError(t, callTool(t, h, userBearer, "drop_read", map[string]any{"what": what}), http.StatusForbidden, "forbidden")
+		wantToolError(t, callTool(t, h, devBearer, "drop_read", map[string]any{"what": what}), http.StatusForbidden, "forbidden")
+	}
+	// Standard user can read own deletion receipts and support diagnostics.
+	dels := mustTool(t, h, userBearer, "drop_read", map[string]any{"what": "deletions"})
+	if _, ok := dels["deletions"].([]any); !ok {
+		t.Fatalf("user deletions via MCP: %+v", dels)
+	}
+	diags := mustTool(t, h, userBearer, "drop_read", map[string]any{"what": "support_diagnostics", "app": appID})
+	if diags["app"] != appID {
+		t.Fatalf("user support_diagnostics via MCP: %+v", diags)
+	}
 
 	sha2, _ := stageViaMCP("1.1.0", 62, "")
 	pub2 := mustTool(t, h, adminBearer, "drop_write", map[string]any{

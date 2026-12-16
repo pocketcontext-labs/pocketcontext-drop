@@ -51,4 +51,17 @@ func TestUserHelpPrefsPersistenceAndIsolation(t *testing.T) {
 	if len(cleared.HiddenHelp) != 0 {
 		t.Fatalf("expected empty hidden_help after clear, got %v", cleared.HiddenHelp)
 	}
+
+	// Admins can also save and read their own dismissed help tips.
+	adminTok := h.Token(h.Owner())
+	adminSaved := decodeMap[dropapi.UserPrefsResult](t, h.MustOp(adminTok, "prefs.set", map[string]any{
+		"hidden_help": []string{"page.guide"},
+	}))
+	if !slices.Equal(adminSaved.HiddenHelp, []string{"page.guide"}) {
+		t.Fatalf("admin prefs.set=%v, want [page.guide]", adminSaved.HiddenHelp)
+	}
+	adminRead := decodeMap[dropapi.UserPrefsResult](t, h.MustOp(adminTok, "prefs.get", map[string]any{}))
+	if !slices.Equal(adminRead.HiddenHelp, []string{"page.guide"}) {
+		t.Fatalf("admin prefs.get=%v, want [page.guide]", adminRead.HiddenHelp)
+	}
 }

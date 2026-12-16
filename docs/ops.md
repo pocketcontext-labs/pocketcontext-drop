@@ -58,6 +58,7 @@ Each hosted account has one role. Users deploy approved catalog releases and man
 | `waitlist.configure` | admin | `{enabled}` | `{enabled}` (toggles waitlist / open email sign-in) |
 | `app.list` | user | `{all?, archived?, include_archived?, limit?, offset?}` | `{apps, has_more, quota}`, newest first |
 | `app.get` | user | `{app}` | `{app, secrets}` |
+| `app.rename` | user | `{app, name}` | `{app}` |
 | `identity.authorize` | user | `{client_id, redirect_uri, code_challenge, nonce}` | `{code}`, for a configured official workspace owned by the caller |
 | `app.set` | user | `{app, name?, sign_in_email_enabled?, replica_sync_interval?, desired_state?, idle_timeout_ms?, vcpu?, memory_mib?, disk_mib?, http_port?, hook_port?, executable_name?, args?, env?: {set?, unset?}, health_kind?, health_path?}` | `{app, deployment_bumped}` |
 | `app.start`, `app.stop` | user | `{app}` | `{app}` |
@@ -105,6 +106,7 @@ Each hosted account has one role. Users deploy approved catalog releases and man
 - **Apps** are created either from published catalog releases (`catalog.install`) or by developers from inspected `--drop-manifest` executables (`developer.build_create`).
 - `hook_port` is 0 for no lifecycle listener or a guest port from 1 through 65535 distinct from the app HTTP listener. A change starts a new deployment.
 - **Crew sign-in.** When creating a catalog Crew app, Drop requires a verified hosted account and copies its current email to the immutable `crew_owner_email` property in the creation transaction. Later account changes affect only new apps. The creating account supplies no mail settings. A Crew owner can switch delivery off or back on with `app.set` and the boolean `sign_in_email_enabled` (CLI `--sign-in-email disabled|enabled`).
+- **`app.rename`** changes an active app's display title (`name`, 1–80 characters of text, trimmed) for any official catalog or custom app owned by the caller. Its slug, hostname and deployment stay unchanged, and no node desired document is bumped.
 - **`app.set`** changes the given fields (`args` replaces the list; `env` sets and unsets names, a name in both is refused). The slug is not an input (unknown field, 400). A change to the instance configuration bumps the deployment (below) and answers `deployment_bumped: true`. The disk is refused (409 `disk_locked`) once the app has been placed on a node (even after the placement is cleared: the volume exists there); `disk_locked` in the app says so.
 - **Replica sync interval.** A Crew app's Litestream sync interval, `replica_sync_interval` on `app.set` (CLI `--replica-sync-interval`), is a Go duration of whole seconds from `1s` to `300s`; new Crew apps start at `1s` (pre-0.3.0 Crew apps have none and keep the guest's default until it is set). The node hands it to the guest as `DROP_REPLICA_SYNC_INTERVAL` (`1s`). A change starts a new deployment; ordinary apps refuse it (400).
 - **`app.start`** sets `desired_state` back to the state the app had before it stopped (`running` or `on-request`, kept as `start_state`); **`app.stop`** sets `stopped`. Neither bumps the deployment.
