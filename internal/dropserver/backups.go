@@ -489,7 +489,11 @@ func backupJobCancel(c *Ctx, in *dropapi.BackupJobCancelInput) (any, error) {
 	if err := waitExec(c.App, "UPDATE drop_backup_jobs SET state='failed',error='cancelled' WHERE id={:j} AND state='pending'", dbx.Params{"j": in.Job}); err != nil {
 		return nil, err
 	}
-	c.Event(Event{App: row.Target, Detail: map[string]any{"job": in.Job}})
+	eventApp, err := existingEventApp(c.App, row.Target)
+	if err != nil {
+		return nil, err
+	}
+	c.Event(Event{App: eventApp, Detail: map[string]any{"job": in.Job}})
 	return map[string]any{"job": in.Job, "app": row.Target, "state": "failed"}, nil
 }
 
@@ -539,13 +543,9 @@ func backupDelete(c *Ctx, in *dropapi.BackupDeleteInput) (any, error) {
 	if changed == 0 {
 		return nil, NotFound("Backup")
 	}
-	eventApp := ""
-	if b.App != "" {
-		if _, err := c.App.FindRecordById("apps", b.App); err == nil {
-			eventApp = b.App
-		} else if !errors.Is(err, sql.ErrNoRows) {
-			return nil, err
-		}
+	eventApp, err := existingEventApp(c.App, b.App)
+	if err != nil {
+		return nil, err
 	}
 	c.Event(Event{App: eventApp, Detail: map[string]any{"backup": in.Backup, "name": b.Name}})
 	c.deleteBackup = &backupPurgeTarget{ID: in.Backup, Owner: c.Auth.Id}

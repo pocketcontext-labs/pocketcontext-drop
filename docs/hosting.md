@@ -68,6 +68,7 @@ The service reads these variables from its environment (never from the project):
 | `DROP_CONTROL_LIVE_DB` | optional, with `DROP_REPLICA_SOCKET`: the database path Litestream follows; serve refuses to start when it is not the server's private working database |
 | `POLAR_ENVIRONMENT` | optional: `sandbox` (default when Polar is configured) or `production` |
 | `POLAR_API_BASE_URL` | optional: Polar API base URL (`https://sandbox-api.polar.sh/v1` for sandbox, `https://api.polar.sh/v1` for production) |
+| `POLAR_API_VERSION` | optional: Polar API version sent in the `Polar-Version` request header (`YYYY-MM`, default `2027-01`) |
 | `POLAR_ACCESS_TOKEN` | with Polar billing: organization access token (`polar_oat_...`) used by `billing.checkout`, `billing.withdraw` and `billing.portal` |
 | `POLAR_WEBHOOK_SECRET` | with Polar billing: Standard Webhooks signing secret (`whsec_...` / `polar_whs_...`) verifying `POST /api/drop/webhooks/polar` |
 | `POLAR_PRODUCT_ID_5EUR` | with Polar billing: required Polar product ID for the €5 (500 cents) credit pack; `POLAR_PRODUCT_ID_15EUR` (€15) and `POLAR_PRODUCT_ID_50EUR` (€50) are optional, or override all packs via `POLAR_PACKS` JSON |

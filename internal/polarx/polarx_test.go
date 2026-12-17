@@ -45,6 +45,9 @@ func TestConfigFromEnvSandboxDefaultsAndPacks(t *testing.T) {
 	if cfg.APIBaseURL != SandboxAPIBaseURL {
 		t.Fatalf("baseURL=%q, want %q", cfg.APIBaseURL, SandboxAPIBaseURL)
 	}
+	if cfg.APIVersion != DefaultAPIVersion {
+		t.Fatalf("apiVersion=%q, want %q", cfg.APIVersion, DefaultAPIVersion)
+	}
 	p, ok := cfg.PackBySlug(Pack15EUR)
 	if !ok || p.ProductID != "prod_15" || p.AmountCents != 1500 {
 		t.Fatalf("PackBySlug(15eur) = %+v, %v", p, ok)
@@ -108,6 +111,26 @@ func TestConfigValidationRejectsMismatches(t *testing.T) {
 				EnvProductID5EUR: "prod_5",
 			},
 		},
+		{
+			name: "invalid polar api version format",
+			env: map[string]string{
+				EnvEnvironment:   EnvironmentSandbox,
+				EnvAPIVersion:    "2027-13",
+				EnvAccessToken:   "polar_oat_1",
+				EnvWebhookSecret: "whsec_dGVzdA==",
+				EnvProductID5EUR: "prod_5",
+			},
+		},
+		{
+			name: "non-numeric polar api version",
+			env: map[string]string{
+				EnvEnvironment:   EnvironmentSandbox,
+				EnvAPIVersion:    "latest",
+				EnvAccessToken:   "polar_oat_1",
+				EnvWebhookSecret: "whsec_dGVzdA==",
+				EnvProductID5EUR: "prod_5",
+			},
+		},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -121,11 +144,13 @@ func TestConfigValidationRejectsMismatches(t *testing.T) {
 func TestHTTPClientCreateCheckout(t *testing.T) {
 	const sentinelToken = "polar_oat_sentinel_never_echo"
 	var gotAuth string
+	var gotVersion string
 	var gotPath string
 	var gotPayload map[string]any
 
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		gotAuth = r.Header.Get("Authorization")
+		gotVersion = r.Header.Get(HeaderAPIVersion)
 		gotPath = r.URL.Path
 		if err := json.NewDecoder(r.Body).Decode(&gotPayload); err != nil {
 			t.Errorf("decode body: %v", err)
@@ -149,6 +174,9 @@ func TestHTTPClientCreateCheckout(t *testing.T) {
 	if gotAuth != "Bearer "+sentinelToken {
 		t.Fatalf("auth header=%q", gotAuth)
 	}
+	if gotVersion != DefaultAPIVersion {
+		t.Fatalf("Polar-Version header=%q, want %q", gotVersion, DefaultAPIVersion)
+	}
 	if gotPath != "/v1/checkouts/" {
 		t.Fatalf("path=%q, want /v1/checkouts/", gotPath)
 	}
@@ -158,17 +186,23 @@ func TestHTTPClientCreateCheckout(t *testing.T) {
 	if gotPayload["external_customer_id"] != "user12345678901" {
 		t.Fatalf("external_customer_id=%v", gotPayload["external_customer_id"])
 	}
+	products, ok := gotPayload["products"].([]any)
+	if !ok || len(products) != 1 || products[0] != "prod_5" {
+		t.Fatalf("products=%v, want [prod_5]", gotPayload["products"])
+	}
 }
 
 func TestHTTPClientCreateRefundAndCustomerSession(t *testing.T) {
 	const sentinelToken = "polar_oat_refund_portal_sentinel"
 	var paths []string
+	var versions []string
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Header.Get("Authorization") != "Bearer "+sentinelToken {
 			w.WriteHeader(http.StatusUnauthorized)
 			return
 		}
 		paths = append(paths, r.URL.Path)
+		versions = append(versions, r.Header.Get(HeaderAPIVersion))
 		w.Header().Set("Content-Type", "application/json")
 		switch r.URL.Path {
 		case "/v1/refunds/":
@@ -199,6 +233,64 @@ func TestHTTPClientCreateRefundAndCustomerSession(t *testing.T) {
 	}
 	if len(paths) != 2 || paths[0] != "/v1/refunds/" || paths[1] != "/v1/customer-sessions/" {
 		t.Fatalf("paths=%v", paths)
+	}
+	for i, v := range versions {
+		if v != DefaultAPIVersion {
+			t.Fatalf("request %d Polar-Version=%q, want %q", i, v, DefaultAPIVersion)
+		}
+	}
+}
+
+func TestHTTPClientListAndGetOrdersPinVersion(t *testing.T) {
+	const sentinelToken = "polar_oat_orders_sentinel"
+	var versions []string
+	var paths []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") != "Bearer "+sentinelToken {
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		paths = append(paths, r.URL.Path)
+		versions = append(versions, r.Header.Get(HeaderAPIVersion))
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Path {
+		case "/v1/orders/":
+			_, _ = w.Write([]byte(`{"items":[{"id":"ord_1","status":"paid","paid":true}],"pagination":{"total_count":1,"max_page":1}}`))
+		case "/v1/orders/ord_1":
+			_, _ = w.Write([]byte(`{"id":"ord_1","status":"paid","paid":true}`))
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer srv.Close()
+
+	cfg, err := ConfigFromEnv(envMap(map[string]string{
+		EnvEnvironment:   EnvironmentSandbox,
+		EnvAPIBaseURL:    srv.URL + "/v1",
+		EnvAPIVersion:    "2026-10",
+		EnvAccessToken:   sentinelToken,
+		EnvWebhookSecret: "whsec_dGVzdA==",
+		EnvProductID5EUR: "prod_5",
+	}))
+	if err != nil {
+		t.Fatalf("ConfigFromEnv: %v", err)
+	}
+	client := NewHTTPClient(cfg)
+	list, err := client.ListOrders(context.Background(), ListOrdersRequest{Page: 1, Limit: 25})
+	if err != nil || len(list.Items) != 1 || list.Items[0].ID != "ord_1" {
+		t.Fatalf("ListOrders = %+v, %v", list, err)
+	}
+	ord, err := client.GetOrder(context.Background(), "ord_1")
+	if err != nil || ord.ID != "ord_1" {
+		t.Fatalf("GetOrder = %+v, %v", ord, err)
+	}
+	if len(paths) != 2 || paths[0] != "/v1/orders/" || paths[1] != "/v1/orders/ord_1" {
+		t.Fatalf("paths=%v", paths)
+	}
+	for i, v := range versions {
+		if v != "2026-10" {
+			t.Fatalf("request %d Polar-Version=%q, want 2026-10", i, v)
+		}
 	}
 }
 

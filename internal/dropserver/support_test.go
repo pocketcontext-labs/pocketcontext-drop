@@ -265,6 +265,104 @@ func TestIncidentsFromNodeReportAndHTTP5xx(t *testing.T) {
 	}
 }
 
+func TestSupportAndIncidentOpsAfterAppDeleted(t *testing.T) {
+	h := droptest.NewHosted(t, droptest.Options{})
+	ownerTok := h.Token(h.Owner())
+	_, aliceTok := h.User("alice@example.test", "developer")
+
+	appID := newApp(t, h, aliceTok, "ephemeral-app")
+	appRec, err := h.App.FindRecordById("apps", appID)
+	if err != nil {
+		t.Fatalf("find app: %v", err)
+	}
+	slug := appRec.GetString("slug")
+
+	// Open a support ticket linked to the app.
+	ticket := decodeMap[dropapi.SupportTicketResult](t, h.MustOp(aliceTok, "support.create", map[string]any{
+		"kind":    "bug",
+		"app":     appID,
+		"subject": "App bug before deletion",
+		"body":    "Something broke before I deleted this app.",
+	})).Ticket
+	if ticket.App != appID {
+		t.Fatalf("expected ticket.app=%q, got %q", appID, ticket.App)
+	}
+
+	// Register a node and trigger an app-linked incident.
+	nodeRes := h.MustOp(ownerTok, "node.create", map[string]any{"name": "node-del", "host_id": "host-del-1"})
+	authW := h.Request(http.MethodPost, dropapi.NodeAuthRoute, "", `{"identity":"node-del","password":`+jsonString(nodeRes["password"].(string))+`}`)
+	if authW.Code != http.StatusOK {
+		t.Fatalf("node auth failed: %d %s", authW.Code, authW.Body)
+	}
+	var authBody struct {
+		Token string `json:"token"`
+	}
+	_ = json.Unmarshal(authW.Body.Bytes(), &authBody)
+	h.MustOp(ownerTok, "placement.set", map[string]any{"app": appID, "node": "node-del"})
+	rep := dropapi.Report{
+		Schema:           dropapi.ReportSchema,
+		HostID:           "host-del-1",
+		AgentVersion:     "0.43.1",
+		DesiredSeq:       1,
+		AcceptedRevision: "drop-1-abcdef123456",
+		Nibrunner: &dropapi.HostReport{
+			State:       "ready",
+			ReportedAt:  time.Now().UTC().Format(time.RFC3339),
+			Capacity:    map[string]any{"vcpuCount": 4, "memoryMib": 8192, "cacheBytes": 100 << 30},
+			Allocatable: map[string]any{"vcpuCount": 4, "memoryMib": 8192, "cacheBytes": 100 << 30},
+		},
+		Apps: []dropapi.AppReport{{
+			AppID:        "d-" + appID,
+			DeploymentID: "d-" + appID + "-dep-1",
+			Phase:        "failed",
+			Message:      "exit status 1",
+		}},
+	}
+	raw, _ := json.Marshal(rep)
+	if w := h.Request(http.MethodPost, dropapi.AgentReportRoute, authBody.Token, string(raw)); w.Code != http.StatusOK {
+		t.Fatalf("node report failed: %d %s", w.Code, w.Body)
+	}
+	incList := decodeMap[dropapi.IncidentListResult](t, h.MustOp(ownerTok, "incident.list", map[string]any{"kind": "app_phase", "status": "open"}))
+	if len(incList.Incidents) != 1 {
+		t.Fatalf("expected 1 open app_phase incident, got %d", len(incList.Incidents))
+	}
+	incID := incList.Incidents[0].ID
+
+	// Unplace and permanently delete the app (remove its apps row).
+	h.MustOp(ownerTok, "placement.clear", map[string]any{"app": appID})
+	h.MustOp(aliceTok, "app.delete", map[string]any{"app": appID, "confirm_slug": slug})
+	// Simulate completed deletion teardown removing the apps row.
+	if _, err := h.App.DB().NewQuery("DELETE FROM apps WHERE id={:id}").Bind(map[string]any{"id": appID}).Execute(); err != nil {
+		t.Fatalf("delete app row: %v", err)
+	}
+
+	// Replying to and closing/reopening the support ticket must succeed even though its app is gone.
+	replyRes := decodeMap[dropapi.SupportReplyResult](t, h.MustOp(aliceTok, "support.reply", map[string]any{
+		"ticket": ticket.ID,
+		"body":   "I deleted the app, closing this ticket.",
+	}))
+	if replyRes.Message.ID == "" {
+		t.Fatalf("expected reply message id, got %+v", replyRes)
+	}
+	closed := decodeMap[dropapi.SupportTicketResult](t, h.MustOp(aliceTok, "support.update", map[string]any{
+		"ticket":       ticket.ID,
+		"status":       "closed",
+		"notify_email": false,
+	}))
+	if closed.Ticket.Status != "closed" || closed.Ticket.NotifyEmail {
+		t.Fatalf("expected closed ticket with notify_email=false, got %+v", closed.Ticket)
+	}
+
+	// Updating the incident linked to the deleted app must also succeed.
+	incRes := decodeMap[dropapi.IncidentResult](t, h.MustOp(ownerTok, "incident.update", map[string]any{
+		"incident": incID,
+		"status":   "resolved",
+	}))
+	if incRes.Incident.Status != "resolved" {
+		t.Fatalf("expected resolved incident, got %+v", incRes.Incident)
+	}
+}
+
 func jsonString(s string) string {
 	b, _ := json.Marshal(s)
 	return string(b)

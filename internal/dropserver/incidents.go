@@ -346,8 +346,12 @@ func incidentUpdate(c *Ctx, in *dropapi.IncidentUpdateInput) (any, error) {
 	}); err != nil {
 		return nil, err
 	}
+	eventApp, err := existingEventApp(c.App, row.App)
+	if err != nil {
+		return nil, err
+	}
 	c.Event(Event{
-		App: row.App,
+		App: eventApp,
 		Detail: map[string]any{
 			"incident": row.ID,
 			"kind":     row.Kind,

@@ -15,6 +15,7 @@ import (
 const (
 	EnvEnvironment    = "POLAR_ENVIRONMENT"
 	EnvAPIBaseURL     = "POLAR_API_BASE_URL"
+	EnvAPIVersion     = "POLAR_API_VERSION"
 	EnvAccessToken    = "POLAR_ACCESS_TOKEN"
 	EnvWebhookSecret  = "POLAR_WEBHOOK_SECRET"
 	EnvPacks          = "POLAR_PACKS"
@@ -27,6 +28,9 @@ const (
 
 	SandboxAPIBaseURL    = "https://sandbox-api.polar.sh/v1"
 	ProductionAPIBaseURL = "https://api.polar.sh/v1"
+
+	HeaderAPIVersion  = "Polar-Version"
+	DefaultAPIVersion = "2027-01"
 
 	Pack5EUR  = "5eur"
 	Pack15EUR = "15eur"
@@ -45,6 +49,7 @@ type Pack struct {
 type Config struct {
 	Environment    string
 	APIBaseURL     string
+	APIVersion     string
 	AccessToken    string
 	WebhookSecret  string
 	CustomPacks    []Pack
@@ -60,6 +65,7 @@ func ConfigFromEnv(getenv func(string) string) (*Config, error) {
 	cfg := &Config{
 		Environment:    strings.TrimSpace(getenv(EnvEnvironment)),
 		APIBaseURL:     strings.TrimSpace(getenv(EnvAPIBaseURL)),
+		APIVersion:     strings.TrimSpace(getenv(EnvAPIVersion)),
 		AccessToken:    strings.TrimSpace(getenv(EnvAccessToken)),
 		WebhookSecret:  strings.TrimSpace(getenv(EnvWebhookSecret)),
 		ProductID5EUR:  strings.TrimSpace(getenv(EnvProductID5EUR)),
@@ -72,7 +78,7 @@ func ConfigFromEnv(getenv func(string) string) (*Config, error) {
 			return nil, fmt.Errorf("%s must be a JSON array of {pack, product_id, amount_cents}", EnvPacks)
 		}
 	}
-	if cfg.Environment == "" && cfg.APIBaseURL == "" && cfg.AccessToken == "" &&
+	if cfg.Environment == "" && cfg.APIBaseURL == "" && cfg.APIVersion == "" && cfg.AccessToken == "" &&
 		cfg.WebhookSecret == "" && len(cfg.CustomPacks) == 0 && cfg.ProductID5EUR == "" && cfg.ProductID15EUR == "" && cfg.ProductID50EUR == "" {
 		return nil, nil
 	}
@@ -124,6 +130,13 @@ func (c *Config) Validate() error {
 	}
 	if c.Environment == EnvironmentProduction && host == "sandbox-api.polar.sh" {
 		return fmt.Errorf("%s cannot point at sandbox-api.polar.sh when %s=%s", EnvAPIBaseURL, EnvEnvironment, EnvironmentProduction)
+	}
+
+	if c.APIVersion == "" {
+		c.APIVersion = DefaultAPIVersion
+	}
+	if !validAPIVersion(c.APIVersion) {
+		return fmt.Errorf("%s must be in YYYY-MM format (for example %s)", EnvAPIVersion, DefaultAPIVersion)
 	}
 
 	if !validToken(c.AccessToken) {
@@ -207,6 +220,22 @@ func (c *Config) PackByProductID(productID string) (Pack, bool) {
 		}
 	}
 	return Pack{}, false
+}
+
+func validAPIVersion(v string) bool {
+	if len(v) != 7 || v[4] != '-' {
+		return false
+	}
+	for i := 0; i < 7; i++ {
+		if i == 4 {
+			continue
+		}
+		if v[i] < '0' || v[i] > '9' {
+			return false
+		}
+	}
+	month := (v[5]-'0')*10 + (v[6] - '0')
+	return month >= 1 && month <= 12
 }
 
 func validToken(v string) bool {

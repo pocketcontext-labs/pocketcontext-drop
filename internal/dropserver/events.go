@@ -1,7 +1,9 @@
 package dropserver
 
 import (
+	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"regexp"
 
@@ -58,4 +60,20 @@ func WriteEvent(app core.App, e EventRecord) error {
 	record.Set("action", e.Action)
 	record.Set("detail", json.RawMessage(raw))
 	return app.Save(record)
+}
+
+// existingEventApp returns appID when that apps record still exists and "" when
+// it has been deleted, so operations on historical records (support tickets,
+// incidents, backups) do not fail WriteEvent's relation lookup.
+func existingEventApp(app core.App, appID string) (string, error) {
+	if appID == "" {
+		return "", nil
+	}
+	if _, err := app.FindRecordById("apps", appID); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return "", nil
+		}
+		return "", err
+	}
+	return appID, nil
 }

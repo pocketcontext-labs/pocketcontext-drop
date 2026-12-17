@@ -211,7 +211,7 @@ func serveServices(a *args, listenAddr string, getenv func(string) string) (drop
 	if polarCfg != nil {
 		s.Polar = polarCfg
 		s.PolarClient = polarx.NewHTTPClient(polarCfg)
-		log.Printf("drop: Polar billing on (environment %s, %d credit pack(s))", polarCfg.Environment, len(polarCfg.Packs()))
+		log.Printf("drop: Polar billing on (environment %s, api version %s, %d credit pack(s))", polarCfg.Environment, polarCfg.APIVersion, len(polarCfg.Packs()))
 	}
 	return s, nil
 }

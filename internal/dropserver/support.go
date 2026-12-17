@@ -741,8 +741,12 @@ func supportReply(c *Ctx, in *dropapi.SupportReplyInput) (any, error) {
 		emailQueued = true
 	}
 
+	eventApp, err := existingEventApp(c.App, row.App)
+	if err != nil {
+		return nil, err
+	}
 	c.Event(Event{
-		App: row.App,
+		App: eventApp,
 		Detail: map[string]any{
 			"ticket":        row.ID,
 			"internal_note": in.InternalNote,
@@ -809,8 +813,12 @@ func supportUpdate(c *Ctx, in *dropapi.SupportUpdateInput) (any, error) {
 		dbx.Params{"status": nextStatus, "notify": nextNotify, "now": now, "id": row.ID}); err != nil {
 		return nil, err
 	}
+	eventApp, err := existingEventApp(c.App, row.App)
+	if err != nil {
+		return nil, err
+	}
 	c.Event(Event{
-		App: row.App,
+		App: eventApp,
 		Detail: map[string]any{
 			"ticket":       row.ID,
 			"status":       nextStatus,

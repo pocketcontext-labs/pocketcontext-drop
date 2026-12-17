@@ -92,6 +92,7 @@ type Client interface {
 // HTTPClient calls Polar's REST API directly over net/http.
 type HTTPClient struct {
 	BaseURL     string
+	APIVersion  string
 	AccessToken string
 	HTTP        *http.Client
 }
@@ -100,9 +101,27 @@ type HTTPClient struct {
 func NewHTTPClient(cfg *Config) *HTTPClient {
 	return &HTTPClient{
 		BaseURL:     strings.TrimRight(cfg.APIBaseURL, "/"),
+		APIVersion:  cfg.APIVersion,
 		AccessToken: cfg.AccessToken,
 		HTTP:        &http.Client{Timeout: 15 * time.Second},
 	}
+}
+
+func (c *HTTPClient) apiVersion() string {
+	if v := strings.TrimSpace(c.APIVersion); v != "" {
+		return v
+	}
+	return DefaultAPIVersion
+}
+
+func (c *HTTPClient) setHeaders(req *http.Request, hasBody bool) {
+	req.Header.Set("Authorization", "Bearer "+c.AccessToken)
+	if hasBody {
+		req.Header.Set("Content-Type", "application/json")
+	}
+	req.Header.Set("Accept", "application/json")
+	req.Header.Set("User-Agent", "pocketcontext-drop")
+	req.Header.Set(HeaderAPIVersion, c.apiVersion())
 }
 
 type polarCheckoutPayload struct {
@@ -137,10 +156,7 @@ func (c *HTTPClient) CreateCheckout(ctx context.Context, req CheckoutRequest) (C
 	if err != nil {
 		return CheckoutResponse{}, fmt.Errorf("build polar checkout request: %w", err)
 	}
-	httpReq.Header.Set("Authorization", "Bearer "+c.AccessToken)
-	httpReq.Header.Set("Content-Type", "application/json")
-	httpReq.Header.Set("Accept", "application/json")
-	httpReq.Header.Set("User-Agent", "pocketcontext-drop")
+	c.setHeaders(httpReq, true)
 
 	hc := c.HTTP
 	if hc == nil {
@@ -307,9 +323,7 @@ func (c *HTTPClient) getJSON(ctx context.Context, path string, label string) ([]
 	if err != nil {
 		return nil, fmt.Errorf("build polar %s request: %w", label, err)
 	}
-	httpReq.Header.Set("Authorization", "Bearer "+c.AccessToken)
-	httpReq.Header.Set("Accept", "application/json")
-	httpReq.Header.Set("User-Agent", "pocketcontext-drop")
+	c.setHeaders(httpReq, false)
 
 	hc := c.HTTP
 	if hc == nil {
@@ -344,10 +358,7 @@ func (c *HTTPClient) postJSON(ctx context.Context, path string, payload any, lab
 	if err != nil {
 		return nil, fmt.Errorf("build polar %s request: %w", label, err)
 	}
-	httpReq.Header.Set("Authorization", "Bearer "+c.AccessToken)
-	httpReq.Header.Set("Content-Type", "application/json")
-	httpReq.Header.Set("Accept", "application/json")
-	httpReq.Header.Set("User-Agent", "pocketcontext-drop")
+	c.setHeaders(httpReq, true)
 
 	hc := c.HTTP
 	if hc == nil {
