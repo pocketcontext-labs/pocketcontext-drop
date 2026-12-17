@@ -216,7 +216,7 @@ func buildSupportDiagnostics(c *Ctx, appRef, reqID string, clientCtx *dropapi.Su
 	if strings.TrimSpace(appRef) == "" {
 		return nil, diag, nil
 	}
-	appRec, err := c.findApp(strings.TrimSpace(appRef), true)
+	appRec, err := c.findApp(strings.TrimSpace(appRef), false)
 	if err != nil {
 		return nil, nil, err
 	}

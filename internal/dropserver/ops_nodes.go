@@ -788,9 +788,15 @@ func appStatusOf(coreApp core.App, app *core.Record, includeAdmin bool) (dropapi
 	out.LastHook = storedHook(row).ToStatus()
 	out.ConvergedAt = row.GetString("converged_at")
 	out.ObservedAt = dateString(row, "observed_at")
+	stopped, stopReason := appEffectiveStopReason(coreApp, app)
 	switch {
 	case !online(state, node, state.clock()):
 		out.Phase, out.Message = dropapi.PhaseUnknown, "The node has not reported for a while."
+	case stopped && (out.Phase == dropapi.PhaseStopped || out.Phase == dropapi.PhaseDeploying):
+		out.Phase = dropapi.PhaseStopped
+		if stopReason != "" {
+			out.Message = stopReason
+		}
 	case out.ReportedDeploymentID != out.DeploymentID && !failurePhases[out.Phase]:
 		out.Phase, out.Message = dropapi.PhaseDeploying, "Rolling out deployment "+out.DeploymentID+"."
 	}

@@ -321,3 +321,32 @@ func nodeDiskMiB(node *core.Record, field string) int64 {
 func replicaEligible(app core.App, record *core.Record) (bool, error) {
 	return servicesOf(app).CrewReplicaBucket != "", nil
 }
+
+// appEffectiveStopReason reports whether Drop currently requires record to stay
+// stopped on its node (either explicitly or by account/runtime policy), along
+// with an explanatory status message when stopped by policy.
+func appEffectiveStopReason(app core.App, record *core.Record) (bool, string) {
+	if record == nil {
+		return false, ""
+	}
+	if record.GetBool("archived") {
+		return true, "The app is archived."
+	}
+	if owner, err := app.FindRecordById("users", record.GetString("owner")); err == nil {
+		if owner.GetBool("suspended") {
+			return true, "Stopped because the owner account is suspended."
+		}
+		if record.GetBool("developer_private") && !isDeveloper(owner) {
+			return true, "Stopped because developer access is disabled."
+		}
+	}
+	if record.GetString("crew_enrollment") != "" && record.GetBool("required_s3") {
+		if eligible, err := replicaEligible(app, record); err == nil && !eligible {
+			return true, "Stopped because required S3 replication is unavailable."
+		}
+	}
+	if record.GetString("desired_state") == appspec.StateStopped {
+		return true, ""
+	}
+	return false, ""
+}

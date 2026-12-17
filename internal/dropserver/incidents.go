@@ -229,7 +229,7 @@ func incidentList(c *Ctx, in *dropapi.IncidentListInput) (any, error) {
 		params["kind"] = kind
 	}
 	if appRef := strings.TrimSpace(in.App); appRef != "" {
-		appRec, err := c.findApp(appRef, true)
+		appRec, err := c.findApp(appRef, false)
 		if err != nil {
 			return nil, err
 		}
@@ -392,6 +392,31 @@ func observeHTTPMetrics(app core.App, node *core.Record, appRec *core.Record, m 
 	st := httpMetricsStateOf(app)
 	st.mu.Lock()
 	cur := st.cursors[appRec.Id]
+	if cur == nil {
+		var stored struct {
+			DeploymentID string `db:"deployment_id"`
+			Seq          int64  `db:"seq"`
+			Total        int64  `db:"total"`
+			Status4xx    int64  `db:"status_4xx"`
+			Status5xx    int64  `db:"status_5xx"`
+			Status50234  int64  `db:"status_502_503_504"`
+			Updated      int64  `db:"updated"`
+		}
+		if err := app.DB().NewQuery(`SELECT deployment_id, seq, total, status_4xx, status_5xx, status_502_503_504, updated
+			FROM drop_app_http_cursors WHERE app={:app}`).
+			Bind(dbx.Params{"app": appRec.Id}).One(&stored); err == nil {
+			cur = &httpMetricsCursor{
+				deploymentID: stored.DeploymentID,
+				seq:          stored.Seq,
+				total:        stored.Total,
+				status4xx:    stored.Status4xx,
+				status5xx:    stored.Status5xx,
+				status50234:  stored.Status50234,
+				flushedAt:    time.Unix(stored.Updated, 0).UTC(),
+			}
+			st.cursors[appRec.Id] = cur
+		}
+	}
 	var dTotal, d4xx, d5xx, d50234 int64
 	if cur == nil || cur.deploymentID != m.DeploymentID || m.Seq < cur.seq || m.Total < cur.total {
 		dTotal = m.Total
@@ -419,7 +444,30 @@ func observeHTTPMetrics(app core.App, node *core.Record, appRec *core.Record, m 
 	cur.flushedAt = now
 	st.mu.Unlock()
 
-	hour := (now.UTC().Unix() / 3600) * 3600
+	nowUnix := now.UTC().Unix()
+	_ = waitExec(app, `INSERT INTO drop_app_http_cursors(
+		app, deployment_id, seq, total, status_4xx, status_5xx, status_502_503_504, updated
+	) VALUES (
+		{:app}, {:dep}, {:seq}, {:total}, {:s4}, {:s5}, {:s502}, {:now}
+	) ON CONFLICT(app) DO UPDATE SET
+		deployment_id=excluded.deployment_id,
+		seq=excluded.seq,
+		total=excluded.total,
+		status_4xx=excluded.status_4xx,
+		status_5xx=excluded.status_5xx,
+		status_502_503_504=excluded.status_502_503_504,
+		updated=excluded.updated`, dbx.Params{
+		"app":   appRec.Id,
+		"dep":   m.DeploymentID,
+		"seq":   m.Seq,
+		"total": m.Total,
+		"s4":    m.Status4xx,
+		"s5":    m.Status5xx,
+		"s502":  m.Status502_503_504,
+		"now":   nowUnix,
+	})
+
+	hour := (nowUnix / 3600) * 3600
 	product := appRec.GetString("official_product")
 	version := appRec.GetString("official_version")
 	_ = waitExec(app, `INSERT INTO drop_app_http_metrics(
@@ -613,7 +661,9 @@ func processReportIncidents(app core.App, node *core.Record, report *dropapi.Rep
 			})
 		}
 
-		if sig.httpMetrics != nil {
+		if stopped, _ := appEffectiveStopReason(app, a); stopped {
+			resolveIncidentByKey(app, "app_http_5xx:"+a.Id, "system")
+		} else if sig.httpMetrics != nil {
 			observeHTTPMetrics(app, node, a, sig.httpMetrics, now)
 		}
 	}
@@ -707,7 +757,8 @@ func scanPlatformIncidents(app core.App) {
 		}
 	}
 
-	// Prune old HTTP metrics older than 30 days.
+	// Prune old HTTP metrics and stale cursors older than 30 days.
 	cutoff := time.Now().UTC().Add(-30 * 24 * time.Hour).Unix()
 	_ = waitExec(app, "DELETE FROM drop_app_http_metrics WHERE hour < {:cutoff}", dbx.Params{"cutoff": cutoff})
+	_ = waitExec(app, "DELETE FROM drop_app_http_cursors WHERE updated < {:cutoff}", dbx.Params{"cutoff": cutoff})
 }

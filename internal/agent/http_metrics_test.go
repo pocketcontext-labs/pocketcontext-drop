@@ -74,3 +74,42 @@ func TestHTTPMetricsCollectorCountsAndRotates(t *testing.T) {
 		t.Fatalf("expected nil for symlinked http log, got %+v", s)
 	}
 }
+
+func TestAppReportsStoppedIntentWithOlderDeploymentStaysStopped(t *testing.T) {
+	now := time.Now().UTC()
+	appID := "d-aaaaaaaaaaaaaaa"
+	rev := "drop-1-abcdef123456"
+	rep := &nibReported{
+		HostID:           "host-1",
+		State:            "ready",
+		ReportedAt:       now.Format(time.RFC3339Nano),
+		AcceptedRevision: &rev,
+		Instances: []nibInstance{
+			{
+				AppID:        appID,
+				DeploymentID: appID + "-dep-3",
+				State:        "stopped",
+			},
+		},
+	}
+
+	// Stopped intent + stopped instance on older deployment must report stopped, not deploying.
+	stoppedApps := appReports([]appIntent{{
+		AppID:        appID,
+		DeploymentID: appID + "-dep-4",
+		Stopped:      true,
+	}}, rep, rev, now)
+	if len(stoppedApps) != 1 || stoppedApps[0].Phase != "stopped" {
+		t.Fatalf("expected phase=stopped for stopped intent, got %+v", stoppedApps)
+	}
+
+	// Active intent + stopped instance on older deployment still reports deploying.
+	activeApps := appReports([]appIntent{{
+		AppID:        appID,
+		DeploymentID: appID + "-dep-4",
+		Stopped:      false,
+	}}, rep, rev, now)
+	if len(activeApps) != 1 || activeApps[0].Phase != "deploying" {
+		t.Fatalf("expected phase=deploying for active intent, got %+v", activeApps)
+	}
+}

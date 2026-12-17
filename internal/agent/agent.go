@@ -837,9 +837,15 @@ func (a *Agent) report(ctx context.Context) error {
 	if a.httpMetrics == nil {
 		a.httpMetrics = newHTTPMetricsCollector(a.now())
 	}
+	stoppedByApp := make(map[string]bool, len(a.intents))
+	for _, intent := range a.intents {
+		if intent.Stopped {
+			stoppedByApp[intent.AppID] = true
+		}
+	}
 	for i := range body.Apps {
 		app := &body.Apps[i]
-		if !app.Tombstone && app.DeploymentID != "" {
+		if !app.Tombstone && app.DeploymentID != "" && !stoppedByApp[app.AppID] {
 			app.HTTPMetrics = a.httpMetrics.Read(logs, app.AppID, app.DeploymentID)
 		}
 	}

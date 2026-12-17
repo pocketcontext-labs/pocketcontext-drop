@@ -323,6 +323,8 @@ func appReports(intents []appIntent, r *nibReported, writtenRevision string, now
 			rep.Phase, rep.Message = "unknown", "nibrunner report stale"
 		case !seen:
 			rep.Phase = "pending"
+		case in.Stopped && inst.State == "stopped":
+			rep.Phase = "stopped"
 		case inst.DeploymentID != in.DeploymentID:
 			rep.Phase = "deploying"
 		default:

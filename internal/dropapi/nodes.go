@@ -212,6 +212,7 @@ const (
 	PhaseUnplaced  = "unplaced"
 	PhasePending   = "pending"
 	PhaseDeploying = "deploying"
+	PhaseStopped   = "stopped"
 	PhaseUnknown   = "unknown"
 )
 
