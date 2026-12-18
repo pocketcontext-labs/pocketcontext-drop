@@ -1512,13 +1512,130 @@
   .workspace-delete > button:hover:not(:disabled) {
     background: var(--pc-danger-soft);
   }
-  .workspace-tools summary {
-    cursor: pointer;
-    font-weight: 600;
-    font-size: 0.9rem;
+  .workspace-tools {
+    overflow-anchor: none;
+  }
+  .workspace-tools-body {
+    min-height: 24rem;
+  }
+  .workspace-tools-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.75rem;
+    flex-wrap: wrap;
+    margin-bottom: 0.75rem;
+  }
+  .workspace-tools-header h2 {
+    margin: 0;
+  }
+  .workspace-tools-stop {
+    color: var(--pc-danger);
+    border-color: color-mix(in srgb, var(--pc-danger) 40%, transparent);
+  }
+  .workspace-tools-stop:hover:not(:disabled) {
+    background: var(--pc-danger-soft);
+    border-color: color-mix(in srgb, var(--pc-danger) 60%, transparent);
   }
   .workspace-tools .tabs {
-    margin-block: 0.75rem;
+    margin-top: 0;
+    margin-bottom: 1rem;
+  }
+  .dev-releases-hint {
+    margin: 0 0 0.875rem;
+    font-size: 0.875rem;
+    line-height: 1.5;
+  }
+  .dev-releases-dropzone {
+    justify-content: center;
+    padding: 1.15rem 1.25rem;
+    margin-bottom: 0;
+  }
+  .dev-release-upload-fieldset {
+    border: 0;
+    margin: 0.875rem 0 0;
+    padding: 0;
+  }
+  .dev-release-upload-bar {
+    display: flex;
+    align-items: flex-end;
+    gap: 0.75rem;
+    flex-wrap: wrap;
+  }
+  .dev-release-note-field {
+    display: grid;
+    gap: 0.35rem;
+    flex: 1 1 240px;
+    max-width: 26rem;
+    margin: 0;
+  }
+  .dev-release-note-field span {
+    font-size: 0.85rem;
+    font-weight: 600;
+  }
+  .dev-release-note-field input {
+    width: 100%;
+    margin: 0;
+  }
+  .dev-release-upload-bar > button {
+    flex-shrink: 0;
+    margin: 0;
+  }
+  .dev-releases-status {
+    margin: 0.75rem 0 0;
+  }
+  .dev-release-list {
+    list-style: none;
+    margin: 1.25rem 0 0;
+    padding: 0;
+    display: grid;
+    gap: 0.625rem;
+  }
+  .dev-release-item {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 1rem;
+    padding: 0.875rem 1rem;
+    border: 1px solid var(--pc-border);
+    border-radius: 10px;
+    background: var(--pc-surface);
+  }
+  .dev-release-item.current {
+    border-color: color-mix(in srgb, var(--pc-accent) 45%, var(--pc-border));
+    background: color-mix(in srgb, var(--pc-accent-soft) 35%, var(--pc-surface));
+  }
+  .dev-release-meta {
+    min-width: 0;
+    flex: 1;
+    display: grid;
+    gap: 0.25rem;
+  }
+  .dev-release-primary {
+    display: flex;
+    align-items: baseline;
+    flex-wrap: wrap;
+    gap: 0.5rem;
+    min-width: 0;
+  }
+  .dev-release-sha {
+    font-size: 0.82rem;
+    font-weight: 600;
+    flex-shrink: 0;
+  }
+  .dev-release-note {
+    font-size: 0.9rem;
+    font-weight: 500;
+    color: var(--pc-text);
+    overflow-wrap: anywhere;
+  }
+  .dev-release-sub {
+    font-size: 0.8rem;
+  }
+  .dev-release-action {
+    flex-shrink: 0;
+    display: flex;
+    align-items: center;
   }
   .custom-app-label {
     color: var(--pc-text-muted);

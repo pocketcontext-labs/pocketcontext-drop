@@ -607,7 +607,7 @@ export function WorkspaceDetail({
             <>
               <Size
                 value={size}
-                recommended={app.minimum_multiplier || 4}
+                recommended={app.developer_private ? 0 : (app.minimum_multiplier || 4)}
                 diskMiB={app.disk_resize_supported ? undefined : app.disk_mib}
                 onChange={setSize}
               />

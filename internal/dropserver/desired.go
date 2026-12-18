@@ -199,14 +199,14 @@ func desiredApp(app core.App, record *core.Record, services Services, publicCust
 		a.IdentityLogin = idCfg
 		delete(a.Env, guestIdentityCanonicalEnv)
 	}
+	if m, _, merr := appRuntimeManifest(app, record); merr == nil {
+		if m.EnvContract == "drop/v2" {
+			a.DropEnvOnly = true
+		}
+		a.WakeStream = manifestSupportsWakeStream(m)
+	}
 	if state := record.GetString("crew_enrollment"); state != "" {
 		a.ManagedCrew = true
-		if m, _, merr := appRuntimeManifest(app, record); merr == nil {
-			if m.EnvContract == "drop/v2" {
-				a.DropEnvOnly = true
-			}
-			a.WakeStream = manifestSupportsWakeStream(m)
-		}
 		eligible, err := replicaEligible(app, record)
 		if err != nil {
 			return a, false, err

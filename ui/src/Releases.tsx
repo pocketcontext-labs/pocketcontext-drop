@@ -128,15 +128,15 @@ export default function Releases({
   const disabled = busy || app.archived;
   const percent = progress && progress.total > 0 ? Math.round((progress.loaded / progress.total) * 100) : 0;
   return (
-    <section aria-labelledby="releases-title">
-      <h3 id="releases-title">Releases</h3>
-      <p className="quiet">
-        For each release, upload a static Linux (amd64) ELF app file of at most {Math.floor(MAX_RELEASE_BYTES / 1048576)} MiB. To build one with Go, run{" "}
-        <code>CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build</code>. It runs as{" "}
+    <section className="dev-releases" aria-labelledby="releases-title">
+      <h3 id="releases-title" className="visually-hidden">Releases</h3>
+      <p className="quiet dev-releases-hint">
+        Upload a static Linux (amd64) ELF executable up to {Math.floor(MAX_RELEASE_BYTES / 1048576)} MiB (e.g.{" "}
+        <code>CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build</code>). Runs as{" "}
         <code>{app.executable_name}</code> on port {app.http_port}.
       </p>
       <div
-        className={dragging ? "dropzone dragging" : "dropzone"}
+        className={dragging ? "dropzone dev-releases-dropzone dragging" : "dropzone dev-releases-dropzone"}
         aria-disabled={disabled}
         onDragOver={(event) => {
           event.preventDefault();
@@ -171,30 +171,28 @@ export default function Releases({
           {problem}
         </p>
       )}
-      <fieldset disabled={disabled}>
-        <div className="row">
-          <label>
-            Note (optional)
+      <fieldset disabled={disabled} className="dev-release-upload-fieldset">
+        <div className="dev-release-upload-bar">
+          <label className="dev-release-note-field">
+            <span>Note (optional)</span>
             <input
               name="release_note"
               value={note}
               maxLength={500}
               onChange={(event) => setNote(event.target.value)}
-              placeholder="v1.2.0"
+              placeholder="e.g. v1.2.0 or short change summary"
             />
           </label>
+          <button
+            type="button"
+            className="primary"
+            disabled={disabled || !file || problem !== ""}
+            onClick={() => void upload()}
+          >
+            Upload app file
+          </button>
         </div>
       </fieldset>
-      <div className="row">
-        <button
-          type="button"
-          className="primary"
-          disabled={disabled || !file || problem !== ""}
-          onClick={() => void upload()}
-        >
-          Upload app file
-        </button>
-      </div>
       {progress && (
         <p className="progress">
           <progress value={progress.loaded} max={progress.total || 1} aria-label="App file upload progress" />{" "}
@@ -206,35 +204,44 @@ export default function Releases({
           {error}
         </p>
       )}
-      <p role="status" className="quiet">
-        {status}
-      </p>
+      {status && (
+        <p role="status" className="quiet dev-releases-status">
+          {status}
+        </p>
+      )}
       {releases === null ? (
         !error && <p className="quiet">Loading the releases…</p>
       ) : releases.length === 0 ? (
         <p className="empty">No releases yet.</p>
       ) : (
-        <ul className="apps" aria-label="Releases">
+        <ul className="dev-release-list" aria-label="Releases">
           {releases.map((release) => (
-            <li key={release.id} className="row">
-              <p>
-                <code title={release.sha256}>{release.sha256.slice(0, 12)}</code>{" "}
-                <span className="quiet">
+            <li key={release.id} className={release.current ? "dev-release-item current" : "dev-release-item"}>
+              <div className="dev-release-meta">
+                <div className="dev-release-primary">
+                  <code className="dev-release-sha" title={release.sha256}>
+                    {release.sha256.slice(0, 12)}
+                  </code>
+                  {release.note && <span className="dev-release-note">{release.note}</span>}
+                </div>
+                <div className="dev-release-sub quiet">
                   {mib(release.size_bytes)} · uploaded {formatDate(release.created)}
-                </span>
-                {release.note && <> · {release.note}</>}
-                {release.current && <span className="badge">Current</span>}
-              </p>
-              {!release.current && (
-                <button
-                  type="button"
-                  className="secondary"
-                  disabled={disabled}
-                  onClick={() => void deploy(release)}
-                >
-                  Deploy
-                </button>
-              )}
+                </div>
+              </div>
+              <div className="dev-release-action">
+                {release.current ? (
+                  <span className="badge">Current</span>
+                ) : (
+                  <button
+                    type="button"
+                    className="secondary"
+                    disabled={disabled}
+                    onClick={() => void deploy(release)}
+                  >
+                    Deploy
+                  </button>
+                )}
+              </div>
             </li>
           ))}
         </ul>

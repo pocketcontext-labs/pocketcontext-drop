@@ -785,7 +785,25 @@ function AppDetailPage({ id, tab, canDeployBinary }: { id: string; tab: AppTab; 
   const [missing, setMissing] = useState(false);
   const [error, setError] = useState("");
   const [version, setVersion] = useState(0);
+  const [devToolsMinHeight, setDevToolsMinHeight] = useState(0);
+  const devToolsBodyRef = useRef<HTMLDivElement>(null);
   const mounted = useRef(true);
+  useEffect(() => {
+    setDevToolsMinHeight(0);
+  }, [id]);
+  useEffect(() => {
+    const el = devToolsBodyRef.current;
+    if (!el) return;
+    const measure = () => {
+      const h = Math.ceil(el.getBoundingClientRect().height);
+      if (h > 0) setDevToolsMinHeight((prev) => (h > prev ? h : prev));
+    };
+    measure();
+    if (typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(measure);
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [id, tab, app?.id]);
   const load = useCallback(async () => {
     try {
       const detail = await dropApi.getApp(id);
@@ -838,38 +856,80 @@ function AppDetailPage({ id, tab, canDeployBinary }: { id: string; tab: AppTab; 
     return <WorkspaceDetail app={app} credits={credits} s3Summary={s3Summary} reload={() => void load()} showSettings={false} />;
   }
   if (app?.product) return <OfficialWorkspace app={app} credits={credits} s3Summary={s3Summary} reload={() => void load()} />;
-  if (app?.developer_private) return <WorkspaceDetail app={app} credits={credits} s3Summary={s3Summary} reload={() => void load()}>
-    <details key={tab} className="panel workspace-tools" open={tab !== "overview"}>
-      <summary>Developer tools</summary>
-      {canDeployBinary && !app.archived && <div className="row">
-        <button type="button" className="secondary" disabled={updating === app.id} onClick={async () => {
-          setUpdating(app.id);
-          setError("");
-          try {
-            changed(await dropApi.appAction(app.desired_state === "stopped" ? "app.start" : "app.stop", app.id));
-          } catch (e) {
-            setError(message(e));
-          } finally {
-            setUpdating("");
-          }
-        }}>{app.desired_state === "stopped" ? "Start" : "Stop"}</button>
-      </div>}
-      {error && <p role="alert">{error}</p>}
-      <nav className="nav tabs" aria-label="Developer tools">
-        {tabs.filter(t => t.tab !== "overview" && !(app.private_tiered && t.tab === "settings") && (canDeployBinary || t.tab !== "releases")).map(t =>
-          <a key={t.tab} href={appHash(id, t.tab)} aria-current={tab === t.tab ? "page" : undefined}>
-            {t.tab === "settings" ? "Runtime settings" : t.tab === "env" && app.private_tiered ? "Secrets" : t.label}
-          </a>)}
-      </nav>
-      {tab === "releases" && canDeployBinary && <Releases app={app} onChange={() => void load()} />}
-      {tab === "settings" && !app.private_tiered && <Settings key={app.id + version} app={app} onChange={setApp} />}
-      {tab === "env" && <>
-        {!app.private_tiered && <EnvVars app={app} secrets={secrets} onChange={changed} />}
-        <Secrets app={app} secrets={secrets} onChange={() => void load()} />
-      </>}
-      {tab === "usage" && <UsagePanel app={app} />}
-    </details>
-  </WorkspaceDetail>;
+  if (app?.developer_private) {
+    const devTabs = tabs.filter(
+      (t) =>
+        t.tab !== "overview" &&
+        !(app.private_tiered && t.tab === "settings") &&
+        (canDeployBinary || t.tab !== "releases"),
+    );
+    const activeDevTab = devTabs.some((t) => t.tab === tab)
+      ? tab
+      : (devTabs[0]?.tab ?? "env");
+    const stopped = app.desired_state === "stopped";
+    return (
+      <WorkspaceDetail app={app} credits={credits} s3Summary={s3Summary} reload={() => void load()}>
+        <section className="panel workspace-tools" aria-labelledby="developer-tools-title">
+          <div className="workspace-tools-header">
+            <h2 id="developer-tools-title">Developer tools</h2>
+            {canDeployBinary && !app.archived && (
+              <button
+                type="button"
+                className={stopped ? "primary" : "secondary workspace-tools-stop"}
+                disabled={updating === app.id}
+                onClick={async () => {
+                  setUpdating(app.id);
+                  setError("");
+                  try {
+                    changed(await dropApi.appAction(stopped ? "app.start" : "app.stop", app.id));
+                  } catch (e) {
+                    setError(message(e));
+                  } finally {
+                    setUpdating("");
+                  }
+                }}
+              >
+                {updating === app.id
+                  ? stopped
+                    ? "Starting…"
+                    : "Stopping…"
+                  : stopped
+                    ? "Start app"
+                    : "Stop app"}
+              </button>
+            )}
+          </div>
+          {error && <p role="alert" className="error">{error}</p>}
+          <nav className="nav tabs" aria-label="Developer tools">
+            {devTabs.map((t) => (
+              <a
+                key={t.tab}
+                href={appHash(id, t.tab)}
+                aria-current={activeDevTab === t.tab ? "page" : undefined}
+              >
+                {t.tab === "settings" ? "Runtime settings" : t.tab === "env" && app.private_tiered ? "Secrets" : t.label}
+              </a>
+            ))}
+          </nav>
+          <div
+            ref={devToolsBodyRef}
+            className="workspace-tools-body"
+            style={devToolsMinHeight > 0 ? { minHeight: `${devToolsMinHeight}px` } : undefined}
+          >
+            {activeDevTab === "releases" && canDeployBinary && <Releases app={app} onChange={() => void load()} />}
+            {activeDevTab === "settings" && !app.private_tiered && <Settings key={app.id + version} app={app} onChange={setApp} />}
+            {activeDevTab === "env" && (
+              <>
+                {!app.private_tiered && <EnvVars app={app} secrets={secrets} onChange={changed} />}
+                <Secrets app={app} secrets={secrets} onChange={() => void load()} />
+              </>
+            )}
+            {activeDevTab === "usage" && <UsagePanel app={app} />}
+          </div>
+        </section>
+      </WorkspaceDetail>
+    );
+  }
   if (missing)
     return (
       <section className="panel" aria-labelledby="not-found-title">

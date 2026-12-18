@@ -462,6 +462,12 @@ func renderEnvironment(app App) map[string]string {
 			env["POCKETCONTEXT_IDENTITY_LOGIN"] = app.IdentityLogin
 		}
 	}
+	if app.DropEnvOnly || app.IdentityLogin != "" {
+		if host := app.platformHostname(); host != "" {
+			env["DROP_DOMAIN"] = host
+		}
+		env["DROP_APP_ID"] = app.AppID
+	}
 	if app.CustomDomain != "" {
 		env["DROP_CUSTOM_DOMAIN"] = app.CustomDomain
 	}

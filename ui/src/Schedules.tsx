@@ -108,28 +108,55 @@ function useSchedules(appFilter?: string) {
   return { data, error, refresh };
 }
 
+interface SchedulePrefill {
+  app?: string;
+  name?: string;
+  job?: string;
+  cron?: string;
+  tz?: string;
+}
+
+function readSchedulePrefillFromHash(): SchedulePrefill | null {
+  if (typeof window === "undefined") return null;
+  const qIdx = window.location.hash.indexOf("?");
+  if (qIdx < 0) return null;
+  const params = new URLSearchParams(window.location.hash.slice(qIdx + 1));
+  if (params.get("new") !== "1" && !params.get("job")) return null;
+  return {
+    app: params.get("app") || undefined,
+    name: params.get("name") || undefined,
+    job: params.get("job") || undefined,
+    cron: params.get("cron") || undefined,
+    tz: params.get("tz") || undefined,
+  };
+}
+
 function ScheduleDialog({
   apps,
   initialApp,
   editing,
+  prefill,
   close,
   onSaved,
 }: {
   apps: EligibleApp[];
   initialApp?: string;
   editing?: ScheduleRecord | null;
+  prefill?: SchedulePrefill | null;
   close: () => void;
   onSaved: (notice: string) => void;
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
   const [appId, setAppId] = useState(
-    editing?.app || initialApp || apps[0]?.id || "",
+    editing?.app || prefill?.app || initialApp || apps[0]?.id || "",
   );
-  const [name, setName] = useState(editing?.name || "");
-  const [job, setJob] = useState(editing?.job || "");
-  const [cronExpr, setCronExpr] = useState(editing?.cron_expr || "0 3 * * *");
+  const [name, setName] = useState(editing?.name || prefill?.name || "");
+  const [job, setJob] = useState(editing?.job || prefill?.job || "");
+  const [cronExpr, setCronExpr] = useState(
+    editing?.cron_expr || prefill?.cron || "0 3 * * *",
+  );
   const [timezone, setTimezone] = useState(
-    editing?.timezone || localTimezone(),
+    editing?.timezone || prefill?.tz || localTimezone(),
   );
   const [paramsText, setParamsText] = useState(
     editing?.params ? JSON.stringify(editing.params) : "{}",
@@ -146,7 +173,8 @@ function ScheduleDialog({
   const hasAdvanced =
     Boolean(editing?.params && Object.keys(editing.params).length > 0) ||
     Boolean(editing && editing.job !== editing.name) ||
-    Boolean(editing && editing.timeout_sec !== 60);
+    Boolean(editing && editing.timeout_sec !== 60) ||
+    Boolean(prefill?.job && prefill.job !== (prefill.name || ""));
 
   async function submit(event: React.FormEvent) {
     event.preventDefault();
@@ -357,11 +385,47 @@ export default function Schedules({ initialApp = "" }: { initialApp?: string }) 
   const [error, setError] = useState("");
   const [dialogOpen, setDialogOpen] = useState(false);
   const [editing, setEditing] = useState<ScheduleRecord | null>(null);
+  const [prefill, setPrefill] = useState<SchedulePrefill | null>(null);
+  const prefillHandled = useRef(false);
 
   const apps = data?.eligible_apps ?? [];
   const appNames = new Map(apps.map((a) => [a.id, a.name]));
   const allSchedules = data?.schedules ?? [];
   const allRuns = data?.runs ?? [];
+
+  useEffect(() => {
+    if (!data || prefillHandled.current) return;
+    const req = readSchedulePrefillFromHash();
+    if (!req) return;
+    prefillHandled.current = true;
+    const targetApp = req.app || initialApp;
+    if (targetApp) setFilterApp(targetApp);
+    // Clean deep-link params from hash so refreshing won't re-open the modal.
+    const cleanHash = targetApp
+      ? `${viewHashes.schedules}?app=${encodeURIComponent(targetApp)}`
+      : viewHashes.schedules;
+    window.history.replaceState(
+      null,
+      "",
+      window.location.pathname + window.location.search + cleanHash,
+    );
+    const existing = req.job
+      ? data.schedules.find(
+          (s) => (!targetApp || s.app === targetApp) && s.job === req.job,
+        )
+      : undefined;
+    if (existing) {
+      setFeedback(
+        `Schedule “${existing.name}” (job ${existing.job}) is already configured below — you can run, pause, or edit it.`,
+      );
+      return;
+    }
+    if (data.eligible_apps.some((a) => !targetApp || a.id === targetApp)) {
+      setEditing(null);
+      setPrefill({ ...req, app: targetApp || data.eligible_apps[0]?.id });
+      setDialogOpen(true);
+    }
+  }, [data, initialApp]);
   const schedules = filterApp
     ? allSchedules.filter((s) => s.app === filterApp)
     : allSchedules;
@@ -673,13 +737,16 @@ export default function Schedules({ initialApp = "" }: { initialApp?: string }) 
           apps={apps}
           initialApp={filterApp || apps[0]?.id}
           editing={editing}
+          prefill={prefill}
           close={() => {
             setDialogOpen(false);
             setEditing(null);
+            setPrefill(null);
           }}
           onSaved={(notice) => {
             setFeedback(notice);
             setError("");
+            setPrefill(null);
             void refresh();
           }}
         />

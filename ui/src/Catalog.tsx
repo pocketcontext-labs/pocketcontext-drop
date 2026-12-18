@@ -212,7 +212,7 @@ function catalogPresentation(r: Published) {
 
 export function Size({
   value,
-  recommended = 4,
+  recommended = 0,
   diskMiB,
   onChange,
 }: {
@@ -532,7 +532,7 @@ export function CreateWorkspace({
                 <label className="tier-option" key={n}>
                   <input type="radio" name="private-size" value={n} checked={size === n}
                     onChange={() => { setSize(n); resetKey(); }} />
-                  <span><strong>{n}×</strong> {n === 4 && <small>Recommended</small>}
+                  <span><strong>{n}×</strong>
                     <span className="tier-spec">{256 * n} MiB RAM · {2 * n} GiB disk · {n}× CPU share ({Math.ceil(n / 4)} vCPU)</span>
                   </span>
                 </label>

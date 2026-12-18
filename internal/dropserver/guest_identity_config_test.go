@@ -58,6 +58,7 @@ func TestGuestIdentityConfigurationFollowsRegistration(t *testing.T) {
 		t.Fatal(err)
 	}
 	if env["PORT"] != "8080" || config["subject"] != record.GetString("owner") ||
+		config["client_id"] != record.Id ||
 		config["issuer"] != "https://issuer.example.test" || config["public_key"] == "" || config["private_key"] != "" {
 		t.Fatal("unexpected guest configuration")
 	}

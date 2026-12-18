@@ -350,13 +350,16 @@ it("shows the workspace overview and resizes a custom app without opening its ru
   vi.spyOn(dropApi, "getApp").mockResolvedValue({ app: { ...app, developer_private: true,
     private_tiered: true, current_release: release.id, installed_version: "1.3", executable_name: "field-notes",
     disk_resize_supported: true }, secrets: [] });
+  vi.spyOn(dropApi, "listReleases").mockResolvedValue({ releases: [release], current_release: release.id, has_more: false });
   history.replaceState(null, "", `/#/apps/${id}`);
   render(<App />);
   expect(await screen.findByRole("heading", { name: "App settings" })).toBeVisible();
   expect(screen.getByText(/Installed · Field Notes 1.3/)).toBeVisible();
   expect(screen.getByRole("link", {name: "Open app"})).toHaveAttribute("href", "https://" + app.hostname);
   expect(screen.getByText("Custom")).toBeVisible();
-  expect(screen.getByText("Developer tools").closest("details")).not.toHaveAttribute("open");
+  expect(screen.getByRole("heading", { name: "Developer tools" })).toBeVisible();
+  expect(screen.getByRole("button", { name: "Stop app" })).toBeVisible();
+  expect(screen.getByRole("link", { name: "Releases" })).toHaveAttribute("aria-current", "page");
   expect(screen.getByRole("button", {name: "Copy app URL"})).toBeVisible();
   expect(screen.getByRole("link", {name: "https://" + app.hostname})).toHaveAttribute("href", "https://" + app.hostname);
   expect(screen.queryByText("Testers")).toBeNull();

@@ -124,7 +124,7 @@ func applyGuestIdentityForManifest(app core.App, workspace *core.Record, manifes
 	var config string
 	if issuer != nil && manifest != nil && manifestDeclaresGuestIdentity(*manifest) && managedAppCallback(app, workspace) != "" {
 		var err error
-		config, err = issuer.GuestConfiguration(workspace.GetString("owner"))
+		config, err = issuer.GuestConfiguration(workspace.GetString("owner"), workspace.Id)
 		if err != nil {
 			return false, err
 		}
