@@ -128,6 +128,7 @@ func applyDiskReceipt(app core.App, a, p *core.Record, r *dropapi.ResizeObservat
 		if err := bumpDeployment(app, a); err != nil {
 			return false, err
 		}
+		resolveMemoryIncidents(app, a.Id)
 	}
 	req.Outcome = r.Outcome
 	req.At = agentStateOf(app).clock().UTC().Unix()

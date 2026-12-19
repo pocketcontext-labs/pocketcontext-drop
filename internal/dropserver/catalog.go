@@ -473,6 +473,7 @@ func appResize(c *Ctx, in *dropapi.AppResize) (any, error) {
 		if err := c.App.Save(a); err != nil {
 			return nil, err
 		}
+		resolveMemoryIncidents(c.App, a.Id)
 	}
 	c.Event(Event{App: a.Id, Detail: map[string]any{"multiplier": in.Multiplier}})
 	return dropapi.AppResult{App: c.appOut(a, nil)}, nil

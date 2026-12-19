@@ -61,3 +61,67 @@ func guestMemory(r *nibReported, now time.Time) *dropapi.GuestMemory {
 		RunningVMs:   count,
 	}
 }
+
+func bytesToMiBCeil(b uint64) int {
+	if b == 0 {
+		return 0
+	}
+	const maxMiB = uint64(1 << 20)
+	mib := (b + (1 << 20) - 1) >> 20
+	if mib > maxMiB {
+		mib = maxMiB
+	}
+	return int(mib)
+}
+
+func clampCounter(v uint64) int64 {
+	const maxCounter = uint64(1) << 50
+	if v > maxCounter {
+		return int64(maxCounter)
+	}
+	return int64(v)
+}
+
+// appMemoryTelemetry converts one NibRunner instance's per-deployment cgroup v2
+// memory telemetry (falling back to coarse guest /proc/meminfo on older hosts)
+// into a validated drop.report/v1 AppMemoryTelemetry entry.
+func appMemoryTelemetry(inst nibInstance) *dropapi.AppMemoryTelemetry {
+	if m := inst.Memory; m != nil && m.MeasuredAt != "" {
+		peakBytes := max(m.WindowPeakBytes, m.WorkingSetBytes)
+		out := &dropapi.AppMemoryTelemetry{
+			DeploymentID:        inst.DeploymentID,
+			Source:              dropapi.MemorySourceCgroupV2,
+			CurrentMiB:          bytesToMiBCeil(m.WorkingSetBytes),
+			PeakMiB:             bytesToMiBCeil(peakBytes),
+			LimitMiB:            bytesToMiBCeil(m.LimitBytes),
+			OOMKills:            clampCounter(m.OOMKills),
+			ThrashKills:         clampCounter(m.ThrashKills),
+			MajorFaults:         clampCounter(m.MajorFaults),
+			ActiveSampleSeconds: clampCounter(m.ActiveSampleSeconds),
+			MeasuredAt:          m.MeasuredAt,
+		}
+		if out.Valid() {
+			return out
+		}
+	}
+	if c := inst.Compute; c != nil && c.UsedBytes != nil && c.TotalBytes > 0 && *c.UsedBytes <= c.TotalBytes && c.MeasuredAt != "" {
+		used := bytesToMiBCeil(*c.UsedBytes)
+		total := bytesToMiBCeil(c.TotalBytes)
+		limit := max(64, total-32)
+		if total < 96 {
+			limit = total
+		}
+		out := &dropapi.AppMemoryTelemetry{
+			DeploymentID: inst.DeploymentID,
+			Source:       dropapi.MemorySourceGuestMeminfo,
+			CurrentMiB:   used,
+			PeakMiB:      used,
+			LimitMiB:     limit,
+			MeasuredAt:   c.MeasuredAt,
+		}
+		if out.Valid() {
+			return out
+		}
+	}
+	return nil
+}

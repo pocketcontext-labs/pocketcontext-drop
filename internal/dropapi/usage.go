@@ -82,6 +82,7 @@ type Usage struct {
 	EstimateNote   string             `json:"estimate_note"`
 	Exceeded       []UsageExceeded    `json:"exceeded"`
 	Metered        bool               `json:"metered"` // the server runs the usage collector
+	Memory         *AppMemorySummary  `json:"memory,omitempty"`
 }
 
 // UsageSetLimitsInput overrides an app's monthly soft limits (hard limits are

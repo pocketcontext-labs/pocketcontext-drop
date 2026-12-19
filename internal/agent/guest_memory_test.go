@@ -45,3 +45,47 @@ func TestCompleteConcurrentMemory(t *testing.T) {
 		t.Fatal("missing instances reported as idle")
 	}
 }
+
+func TestAppMemoryTelemetry(t *testing.T) {
+	now := time.Date(2026, 12, 18, 12, 0, 0, 0, time.UTC).Format(time.RFC3339)
+	inst := nibInstance{
+		AppID:        "d-123456789012345",
+		DeploymentID: "d-123456789012345-dep-2",
+		State:        "idle",
+		Memory: &nibTenantMemory{
+			WorkingSetBytes:     90 << 20,
+			WindowPeakBytes:     140 << 20,
+			DeploymentPeakBytes: 180 << 20,
+			LimitBytes:          213 << 20,
+			OOMKills:            1,
+			ThrashKills:         0,
+			MajorFaults:         420,
+			ActiveSampleSeconds: 600,
+			MeasuredAt:          now,
+		},
+	}
+	got := appMemoryTelemetry(inst)
+	if got == nil {
+		t.Fatal("expected cgroup_v2 telemetry even while idle")
+	}
+	if got.Source != "cgroup_v2" || got.CurrentMiB != 90 || got.PeakMiB != 140 || got.LimitMiB != 213 || got.OOMKills != 1 || got.ActiveSampleSeconds != 600 {
+		t.Fatalf("unexpected telemetry: %+v", got)
+	}
+
+	// Fallback to /proc/meminfo compute reading on older NibRunner hosts.
+	used := uint64(64 << 20)
+	legacy := nibInstance{
+		AppID:        "d-123456789012345",
+		DeploymentID: "d-123456789012345-dep-2",
+		State:        "running",
+		Compute: &guestCompute{
+			UsedBytes:  &used,
+			TotalBytes: 245 << 20,
+			MeasuredAt: now,
+		},
+	}
+	fb := appMemoryTelemetry(legacy)
+	if fb == nil || fb.Source != "guest_meminfo" || fb.CurrentMiB != 64 || fb.PeakMiB != 64 || fb.LimitMiB != 213 {
+		t.Fatalf("unexpected fallback telemetry: %+v", fb)
+	}
+}

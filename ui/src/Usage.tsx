@@ -9,6 +9,7 @@ import {
   type UsageLimit,
 } from "./dropApi";
 import { message } from "./errors";
+import Help from "./Help";
 
 const GB = 2 ** 30;
 
@@ -181,8 +182,79 @@ export default function UsagePanel({ app }: { app: App }) {
     );
   if (!usage) return <p className="quiet">Loading usage…</p>;
   const mtd = usage.month_to_date;
+  const mem = usage.memory;
   return (
     <div className="usage">
+      {mem && (
+        <section aria-labelledby="usage-memory-title">
+          <h3 id="usage-memory-title" className="inline-flex items-center gap-1">
+            Memory &amp; rightsizing (last {mem.window_days} days) <Help topic="memory-rightsizing" />
+          </h3>
+          <dl className="facts">
+            <dt>Working-set peak</dt>
+            <dd>
+              {mem.observed_hours > 0 || mem.peak_mib > 0 || mem.oom_kills > 0 || mem.thrash_kills > 0 ? (
+                <>
+                  <strong>{mem.peak_mib} MiB</strong> of {mem.limit_mib} MiB ceiling ({mem.peak_percent}%)
+                  {mem.current_mib > 0 ? ` · ${mem.current_mib} MiB last reading` : ""}
+                </>
+              ) : (
+                <span className="quiet">No active samples yet ({mem.limit_mib} MiB ceiling)</span>
+              )}
+            </dd>
+            <dt>Memory kills</dt>
+            <dd>
+              {mem.oom_kills} OOM, {mem.thrash_kills} thrashing · {mem.major_faults.toLocaleString("en-US")} major page faults
+            </dd>
+            <dt>Observed active time</dt>
+            <dd>
+              {mem.active_sample_seconds >= 3600
+                ? `${(mem.active_sample_seconds / 3600).toFixed(1)} hours`
+                : `${Math.floor(mem.active_sample_seconds / 60)} min`}{" "}
+              across {mem.observed_hours} UTC hour{mem.observed_hours === 1 ? "" : "s"} on {mem.recommendation.current_tier}×
+            </dd>
+            <dt>Recommendation</dt>
+            <dd>
+              <strong>{mem.recommendation.status.replace("_", " ")}</strong>
+              {mem.recommendation.recommended_tier ? ` (${mem.recommendation.recommended_tier}×)` : ""} ·{" "}
+              {mem.recommendation.reason}
+              {mem.recommendation.manifest_note && (
+                <div className="quiet">{mem.recommendation.manifest_note}</div>
+              )}
+            </dd>
+          </dl>
+          {mem.hourly && mem.hourly.length > 0 && (
+            <div className="table-scroll">
+              <table className="usage-hours">
+                <thead>
+                  <tr>
+                    <th scope="col">Hour (UTC)</th>
+                    <th scope="col">Peak MiB</th>
+                    <th scope="col">Avg MiB</th>
+                    <th scope="col">Ceiling</th>
+                    <th scope="col">Active</th>
+                    <th scope="col">OOM / Thrash</th>
+                    <th scope="col">Major faults</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {mem.hourly.slice(-24).reverse().map((h) => (
+                    <tr key={h.hour}>
+                      <th scope="row">{hourLabel(h.hour)}</th>
+                      <td>{h.peak_mib} MiB</td>
+                      <td>{h.avg_mib} MiB</td>
+                      <td>{h.limit_mib} MiB</td>
+                      <td>{Math.max(1, Math.round(h.active_sample_seconds / 60))} min</td>
+                      <td>{h.oom_kills} / {h.thrash_kills}</td>
+                      <td>{h.major_faults.toLocaleString("en-US")}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </section>
+      )}
       {!usage.metered && (
         <p className="quiet">This server does not meter S3 usage; the numbers below stay at zero.</p>
       )}

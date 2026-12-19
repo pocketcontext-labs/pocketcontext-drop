@@ -90,30 +90,33 @@ function AdminTicketDetail({ ticketId }: { ticketId: string }) {
     void load();
   }, [load]);
 
-  const sendReply = async (e: FormEvent) => {
-    e.preventDefault();
+  const postReply = async (overrideStatus?: SupportStatus) => {
     if (!reply.trim()) return;
     setBusy(true);
     setError("");
     setNotice("");
+    const statusToSet = overrideStatus ?? (nextStatus || undefined);
     try {
       const res = await dropApi.replySupportTicket({
         ticket: ticketId,
         body: reply.trim(),
         internal_note: internalNote,
-        status: nextStatus || undefined,
+        status: statusToSet,
       });
       setTicket(res.ticket);
       setMessages((prev) => [...prev, res.message]);
       setReply("");
       setNextStatus("");
       window.dispatchEvent(new Event("drop-badges-changed"));
+      const statusSuffix = res.ticket.status !== ticket?.status
+        ? ` Status set to ${res.ticket.status.replace(/_/g, " ")}.`
+        : "";
       setNotice(
         internalNote
-          ? "Internal note saved (hidden from user)."
+          ? `Internal note saved (hidden from customer).${statusSuffix}`
           : res.email_queued
-            ? "Public reply posted and email notification queued."
-            : "Public reply posted (user has email notifications off).",
+            ? `Public reply sent and email queued.${statusSuffix}`
+            : `Public reply sent (customer opted out of email).${statusSuffix}`,
       );
     } catch (err) {
       setError(message(err));
@@ -122,12 +125,19 @@ function AdminTicketDetail({ ticketId }: { ticketId: string }) {
     }
   };
 
+  const sendReply = async (e: FormEvent) => {
+    e.preventDefault();
+    await postReply();
+  };
+
   const changeStatus = async (status: SupportStatus) => {
     setBusy(true);
     setError("");
+    setNotice("");
     try {
       const res = await dropApi.updateSupportTicket({ ticket: ticketId, status });
       setTicket(res.ticket);
+      setNotice(`Ticket marked as ${status.replace(/_/g, " ")}.`);
       window.dispatchEvent(new Event("drop-badges-changed"));
     } catch (err) {
       setError(message(err));
@@ -152,10 +162,28 @@ function AdminTicketDetail({ ticketId }: { ticketId: string }) {
     );
   }
 
+  const statusLabel = (s: SupportStatus) => {
+    switch (s) {
+      case "open":
+        return "Open";
+      case "waiting_on_user":
+        return "Waiting on user";
+      case "resolved":
+        return "Resolved";
+      case "closed":
+        return "Closed";
+    }
+  };
+
+  const autoStatusHint =
+    !internalNote && ticket.status === "open"
+      ? "Auto (set Waiting on user)"
+      : `Auto (keep ${statusLabel(ticket.status)})`;
+
   return (
     <div className="flex flex-col gap-5">
-      <div className="flex items-start justify-between gap-3 flex-wrap">
-        <div className="flex flex-col gap-1.5 min-w-0">
+      <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-3">
+        <div className="flex flex-col gap-1.5 min-w-0 flex-1">
           <a
             href={viewHashes["admin-support"]}
             className="inline-flex items-center gap-1.5 text-xs font-medium text-[var(--pc-text-muted)] hover:text-[var(--pc-text)] no-underline w-fit"
@@ -176,18 +204,93 @@ function AdminTicketDetail({ ticketId }: { ticketId: string }) {
             {ticket.request_id && <code>{ticket.request_id}</code>}
           </div>
         </div>
-        <div className="w-full sm:w-44 shrink-0">
-          <select
-            aria-label="Ticket status"
-            value={ticket.status}
-            disabled={busy}
-            onChange={(e) => void changeStatus(e.target.value as SupportStatus)}
-          >
-            <option value="open">Open</option>
-            <option value="waiting_on_user">Waiting on user</option>
-            <option value="resolved">Resolved</option>
-            <option value="closed">Closed</option>
-          </select>
+        <div className="flex items-center gap-1.5 flex-wrap shrink-0" role="group" aria-label="Ticket status actions">
+          {ticket.status === "open" && (
+            <>
+              <Button
+                variant="secondary"
+                size="sm"
+                disabled={busy}
+                onClick={() => void changeStatus("waiting_on_user")}
+              >
+                Waiting on user
+              </Button>
+              <Button
+                variant="primary"
+                size="sm"
+                disabled={busy}
+                onClick={() => void changeStatus("resolved")}
+              >
+                Resolve
+              </Button>
+              <Button
+                variant="ghost"
+                size="sm"
+                disabled={busy}
+                onClick={() => void changeStatus("closed")}
+              >
+                Close
+              </Button>
+            </>
+          )}
+          {ticket.status === "waiting_on_user" && (
+            <>
+              <Button
+                variant="secondary"
+                size="sm"
+                disabled={busy}
+                onClick={() => void changeStatus("open")}
+              >
+                Mark open
+              </Button>
+              <Button
+                variant="primary"
+                size="sm"
+                disabled={busy}
+                onClick={() => void changeStatus("resolved")}
+              >
+                Resolve
+              </Button>
+              <Button
+                variant="ghost"
+                size="sm"
+                disabled={busy}
+                onClick={() => void changeStatus("closed")}
+              >
+                Close
+              </Button>
+            </>
+          )}
+          {ticket.status === "resolved" && (
+            <>
+              <Button
+                variant="secondary"
+                size="sm"
+                disabled={busy}
+                onClick={() => void changeStatus("open")}
+              >
+                Reopen
+              </Button>
+              <Button
+                variant="ghost"
+                size="sm"
+                disabled={busy}
+                onClick={() => void changeStatus("closed")}
+              >
+                Close
+              </Button>
+            </>
+          )}
+          {ticket.status === "closed" && (
+            <Button
+              variant="secondary"
+              size="sm"
+              disabled={busy}
+              onClick={() => void changeStatus("open")}
+            >
+              Reopen
+            </Button>
+          )}
         </div>
       </div>
 
@@ -269,30 +372,50 @@ function AdminTicketDetail({ ticketId }: { ticketId: string }) {
         ))}
       </div>
 
-      <form className="flex flex-col gap-3 pt-3 border-t border-[var(--pc-border)]" onSubmit={sendReply}>
-        <div className="flex items-center justify-between gap-3 flex-wrap">
-          <div className="flex items-center gap-2 text-xs font-medium text-[var(--pc-text)]">
-            <Switch
-              checked={internalNote}
-              onCheckedChange={setInternalNote}
-              aria-label="Internal note only"
-            />
-            <span>Internal note (admins &amp; agents only, no email)</span>
-          </div>
-          <div className="w-full sm:w-48">
-            <select
-              aria-label="Status after reply"
-              value={nextStatus}
-              onChange={(e) => setNextStatus(e.target.value as SupportStatus | "")}
-              className="text-xs"
+      <form
+        className={`rounded-xl border p-4 flex flex-col gap-3 transition-colors ${
+          internalNote
+            ? "border-[var(--pc-warn)]/45 bg-[var(--pc-warn-soft)]/50"
+            : "border-[var(--pc-border)] bg-[var(--pc-surface-subtle)]/50"
+        }`}
+        onSubmit={sendReply}
+      >
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+          <div className="inline-flex rounded-lg border border-[var(--pc-border)] bg-[var(--pc-surface)] p-0.5 w-fit" role="group" aria-label="Reply visibility">
+            <button
+              type="button"
+              aria-pressed={!internalNote}
+              onClick={() => setInternalNote(false)}
+              className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-medium cursor-pointer transition-colors border-0 ${
+                !internalNote
+                  ? "bg-[var(--pc-accent-soft)] text-[var(--pc-accent)]"
+                  : "bg-transparent text-[var(--pc-text-muted)] hover:text-[var(--pc-text)]"
+              }`}
             >
-              <option value="">Default status update</option>
-              <option value="open">Keep Open</option>
-              <option value="waiting_on_user">Set Waiting on user</option>
-              <option value="resolved">Set Resolved</option>
-              <option value="closed">Set Closed</option>
-            </select>
+              <MessageSquare size={13} aria-hidden="true" />
+              Public reply
+            </button>
+            <button
+              type="button"
+              aria-pressed={internalNote}
+              onClick={() => setInternalNote(true)}
+              className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-medium cursor-pointer transition-colors border-0 ${
+                internalNote
+                  ? "bg-[var(--pc-warn-soft)] text-[var(--pc-warn)]"
+                  : "bg-transparent text-[var(--pc-text-muted)] hover:text-[var(--pc-text)]"
+              }`}
+            >
+              <Lock size={13} aria-hidden="true" />
+              Internal note
+            </button>
           </div>
+          <span className="text-xs text-[var(--pc-text-muted)]">
+            {internalNote
+              ? "Private to admins and AI agents — never shown or emailed to the customer."
+              : ticket.notify_email
+                ? `Visible to the customer and emailed to ${ticket.owner_email || ticket.owner}.`
+                : "Visible to the customer in Drop (customer opted out of email notifications)."}
+          </span>
         </div>
 
         <textarea
@@ -300,8 +423,8 @@ function AdminTicketDetail({ ticketId }: { ticketId: string }) {
           maxLength={10000}
           value={reply}
           onChange={(e) => setReply(e.target.value)}
-          placeholder={internalNote ? "Write an internal note for agents or admins…" : "Write a reply to the customer…"}
-          className="font-sans!"
+          placeholder={internalNote ? "Write a private internal note for admins or AI agents…" : "Write a public reply to the customer…"}
+          className="font-sans! bg-[var(--pc-surface)]!"
         />
 
         {notice && (
@@ -315,11 +438,40 @@ function AdminTicketDetail({ ticketId }: { ticketId: string }) {
           </p>
         )}
 
-        <div>
-          <Button type="submit" variant="primary" size="sm" disabled={busy || !reply.trim()}>
-            <Send size={13} aria-hidden="true" />
-            {busy ? "Saving…" : internalNote ? "Save internal note" : "Send public reply"}
-          </Button>
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+          <div className="flex items-center gap-2 flex-wrap">
+            <Button type="submit" variant="primary" size="sm" disabled={busy || !reply.trim()}>
+              {internalNote ? <Lock size={13} aria-hidden="true" /> : <Send size={13} aria-hidden="true" />}
+              {busy ? "Saving…" : internalNote ? "Save internal note" : "Send public reply"}
+            </Button>
+            {!internalNote && ticket.status !== "resolved" && ticket.status !== "closed" && (
+              <Button
+                type="button"
+                variant="secondary"
+                size="sm"
+                disabled={busy || !reply.trim()}
+                onClick={() => void postReply("resolved")}
+              >
+                <CheckCircle2 size={13} aria-hidden="true" />
+                Send &amp; resolve
+              </Button>
+            )}
+          </div>
+          <label className="inline-flex items-center gap-2 text-xs text-[var(--pc-text-muted)]">
+            <span className="shrink-0">After sending:</span>
+            <select
+              aria-label="Status after reply"
+              value={nextStatus}
+              onChange={(e) => setNextStatus(e.target.value as SupportStatus | "")}
+              className="text-xs w-auto min-w-[11.5rem] bg-[var(--pc-surface)]!"
+            >
+              <option value="">{autoStatusHint}</option>
+              <option value="open">Keep Open</option>
+              <option value="waiting_on_user">Set Waiting on user</option>
+              <option value="resolved">Set Resolved</option>
+              <option value="closed">Set Closed</option>
+            </select>
+          </label>
         </div>
       </form>
     </div>
@@ -450,8 +602,8 @@ function IncidentsPanel() {
               key={inc.id}
               className="rounded-xl border border-[var(--pc-border)] bg-[var(--pc-surface)] p-4 flex flex-col gap-2.5"
             >
-              <div className="flex items-start justify-between gap-3 flex-wrap">
-                <div className="flex flex-col gap-1 min-w-0">
+              <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-3">
+                <div className="flex flex-col gap-1 min-w-0 flex-1">
                   <div className="flex items-center gap-2 flex-wrap">
                     <AlertTriangle
                       size={15}
@@ -471,7 +623,7 @@ function IncidentsPanel() {
                     <span>Last seen {formatDate(inc.last_seen)}</span>
                   </div>
                 </div>
-                <div className="flex items-center gap-1.5">
+                <div className="flex items-center gap-1.5 shrink-0">
                   {inc.status === "open" && (
                     <Button
                       variant="secondary"

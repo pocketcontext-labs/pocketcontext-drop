@@ -719,6 +719,9 @@ func appStatus(c *Ctx, in *dropapi.StatusInput) (any, error) {
 		}
 		out.URLReady = manifestURLReady(c.Request.Context(), servicesOf(c.App).AppDomain, app.GetString("slug"), out.Hostname, readinessPath, readinessClient)
 	}
+	if canViewMemoryTelemetry(c) {
+		out.Memory = appMemorySummaryForApp(c.App, app, agentStateOf(c.App).clock().UTC(), false)
+	}
 	return out, nil
 }
 

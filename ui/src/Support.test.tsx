@@ -191,4 +191,99 @@ describe("Support UI", () => {
     const summaryInput = screen.getByPlaceholderText(/Short summary of the issue/i) as HTMLInputElement;
     expect(summaryInput.value).toBe("Request app limit increase");
   });
+
+  it("shows explicit status actions, reply visibility switcher, and Send & resolve on admin ticket detail", async () => {
+    const ticket = {
+      id: "ttttttttttttttt",
+      owner: "u1",
+      owner_email: "alice@example.test",
+      app: "aaaaaaaaaaaaaaa",
+      app_slug: "atlas-demo",
+      product: "atlas",
+      kind: "bug" as const,
+      status: "open" as const,
+      subject: "Foo",
+      notify_email: true,
+      message_count: 1,
+      last_actor: "user" as const,
+      last_message_at: "2026-12-14T00:00:00Z",
+      created: "2026-12-14T00:00:00Z",
+      updated: "2026-12-14T00:00:00Z",
+    };
+    vi.spyOn(dropApi, "listSupportTickets").mockResolvedValue({
+      tickets: [ticket],
+      has_more: false,
+      counts: { open: 1, waiting_on_user: 0, resolved: 0, closed: 0 },
+    });
+    vi.spyOn(dropApi, "getSupportTicket").mockResolvedValue({
+      ticket,
+      messages: [
+        {
+          id: "m1",
+          ticket: ticket.id,
+          author: "u1",
+          author_email: "alice@example.test",
+          author_role: "user",
+          body: "Bar",
+          internal_note: false,
+          created: "2026-12-14T00:00:00Z",
+        },
+      ],
+      live_context: { account_role: "developer" },
+    });
+    const updateSpy = vi.spyOn(dropApi, "updateSupportTicket").mockResolvedValue({
+      ticket: { ...ticket, status: "waiting_on_user" },
+      messages: [],
+    });
+    const replySpy = vi.spyOn(dropApi, "replySupportTicket").mockResolvedValue({
+      ticket: { ...ticket, status: "resolved" },
+      message: {
+        id: "m2",
+        ticket: ticket.id,
+        author: "admin1",
+        author_email: "admin@example.test",
+        author_role: "admin",
+        body: "Fixed now.",
+        internal_note: false,
+        created: "2026-12-14T00:05:00Z",
+      },
+      email_queued: true,
+    });
+
+    render(<AdminSupport hash={`#/admin/support/${ticket.id}`} initialTab="tickets" />);
+
+    await waitFor(() => {
+      expect(screen.getByRole("button", { name: /^Resolve$/i })).toBeTruthy();
+      expect(screen.getByRole("button", { name: /^Public reply$/i }).getAttribute("aria-pressed")).toBe("true");
+      expect(screen.getByText(/Visible to the customer and emailed to alice@example.test/i)).toBeTruthy();
+      expect(screen.getByText(/Auto \(set Waiting on user\)/i)).toBeTruthy();
+    });
+
+    // Switch to internal note and verify private wording + Send & resolve hidden.
+    fireEvent.click(screen.getByRole("button", { name: /^Internal note$/i }));
+    expect(screen.getByText(/Private to admins and AI agents/i)).toBeTruthy();
+    expect(screen.queryByRole("button", { name: /Send & resolve/i })).toBeNull();
+
+    // Switch back to Public reply and use Send & resolve.
+    fireEvent.click(screen.getByRole("button", { name: /^Public reply$/i }));
+    fireEvent.change(screen.getByPlaceholderText(/Write a public reply/i), {
+      target: { value: "Fixed now." },
+    });
+    fireEvent.click(screen.getByRole("button", { name: /Send & resolve/i }));
+
+    await waitFor(() => {
+      expect(replySpy).toHaveBeenCalledWith({
+        ticket: ticket.id,
+        body: "Fixed now.",
+        internal_note: false,
+        status: "resolved",
+      });
+    });
+
+    // Reopen button appears after resolving.
+    fireEvent.click(screen.getByRole("button", { name: /^Reopen$/i }));
+    await waitFor(() => {
+      expect(updateSpy).toHaveBeenCalledWith({ ticket: ticket.id, status: "open" });
+    });
+  });
 });

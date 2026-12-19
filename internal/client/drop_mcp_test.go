@@ -1581,3 +1581,125 @@ func TestMCPAdminCatalogReleaseLifecycle(t *testing.T) {
 		"input": map[string]any{"sha256": sha2},
 	}), http.StatusConflict, "release_archived")
 }
+
+// TestMCPMemoryTelemetryRoleVisibility checks UI/API/MCP parity for per-app
+// memory telemetry and rightsizing: standard users never see memory telemetry
+// in drop_read (app, status, usage), while developers and admins do on apps
+// they are allowed to view.
+func TestMCPMemoryTelemetryRoleVisibility(t *testing.T) {
+	h := hostedMCP(t)
+	adminSession := h.Token(h.Owner())
+	adminTok := h.OAuthToken(adminSession)
+	_, devSession := h.User("dev-mem-mcp@example.test", "developer")
+	devTok := h.OAuthToken(devSession)
+	userRec, userSession := h.User("user-mem-mcp@example.test", "user")
+	userTok := h.OAuthToken(userSession)
+
+	// Rotate mcp-node's secret so this test can post signed agent reports for apps placed on mcp-node.
+	rot := h.MustOp(adminSession, "node.rotate_secret", map[string]any{"node": "mcp-node"})
+	nodePass := rot["password"].(string)
+	wAuth := h.Request(http.MethodPost, "/api/collections/nodes/auth-with-password", "",
+		fmt.Sprintf(`{"identity":"mcp-node","password":%q}`, nodePass))
+	if wAuth.Code != http.StatusOK {
+		t.Fatalf("node auth: %d %s", wAuth.Code, wAuth.Body)
+	}
+	var authRes struct {
+		Token string `json:"token"`
+	}
+	_ = json.Unmarshal(wAuth.Body.Bytes(), &authRes)
+
+	// Developer-private custom app (auto-placed on mcp-node at 1x tier).
+	devCreated, _ := mcpCreateCustomApp(t, h, devTok, "Dev Mem", 81)
+	devAppID := dig(devCreated, "result", "app", "id").(string)
+
+	// Non-private user app (placed on mcp-node at 1x tier).
+	userCreated, _ := mcpCreateCustomApp(t, h, devTok, "User Mem", 82)
+	userAppID := dig(userCreated, "result", "app", "id").(string)
+	rec, err := h.App.FindRecordById("apps", userAppID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rec.Set("owner", userRec.Id)
+	rec.Set("developer_private", false)
+	rec.Set("memory_mib", 256)
+	rec.Set("disk_mib", 2048)
+	if err := h.App.Save(rec); err != nil {
+		t.Fatal(err)
+	}
+
+	devRecFresh, _ := h.App.FindRecordById("apps", devAppID)
+	userRecFresh, _ := h.App.FindRecordById("apps", userAppID)
+	now := time.Now().UTC().Truncate(time.Second)
+
+	rep := dropapi.Report{
+		Schema:           dropapi.ReportSchema,
+		HostID:           "host-mcp",
+		AgentVersion:     "0.44.0",
+		DesiredSeq:       4,
+		AcceptedRevision: "drop-4-abcdef123456",
+		Apps: []dropapi.AppReport{
+			{
+				AppID:        "d-" + devAppID,
+				DeploymentID: fmt.Sprintf("d-%s-dep-%d", devAppID, devRecFresh.GetInt("deployment_seq")),
+				Phase:        "running",
+				Memory: &dropapi.AppMemoryTelemetry{
+					DeploymentID:        fmt.Sprintf("d-%s-dep-%d", devAppID, devRecFresh.GetInt("deployment_seq")),
+					Source:              dropapi.MemorySourceCgroupV2,
+					CurrentMiB:          180,
+					PeakMiB:             205,
+					LimitMiB:            213,
+					OOMKills:            1,
+					ActiveSampleSeconds: 600,
+					MeasuredAt:          now.Format(time.RFC3339),
+				},
+			},
+			{
+				AppID:        "d-" + userAppID,
+				DeploymentID: fmt.Sprintf("d-%s-dep-%d", userAppID, userRecFresh.GetInt("deployment_seq")),
+				Phase:        "running",
+				Memory: &dropapi.AppMemoryTelemetry{
+					DeploymentID:        fmt.Sprintf("d-%s-dep-%d", userAppID, userRecFresh.GetInt("deployment_seq")),
+					Source:              dropapi.MemorySourceCgroupV2,
+					CurrentMiB:          190,
+					PeakMiB:             210,
+					LimitMiB:            213,
+					OOMKills:            2,
+					ActiveSampleSeconds: 900,
+					MeasuredAt:          now.Format(time.RFC3339),
+				},
+			},
+		},
+	}
+	rawRep, _ := json.Marshal(rep)
+	if w := h.Request(http.MethodPost, dropapi.AgentReportRoute, authRes.Token, string(rawRep)); w.Code != http.StatusOK {
+		t.Fatalf("agent report: %d %s", w.Code, w.Body)
+	}
+
+	// Standard user sees ZERO memory telemetry across app and status, and is
+	// forbidden from reading low-level usage via MCP.
+	for _, what := range []string{"app", "status"} {
+		out := mustTool(t, h, userTok, "drop_read", map[string]any{"what": what, "app": userAppID})
+		if _, has := out["memory"]; has {
+			t.Fatalf("user drop_read what=%s unexpectedly exposed memory: %+v", what, out["memory"])
+		}
+	}
+	wantToolError(t, callTool(t, h, userTok, "drop_read", map[string]any{"what": "usage", "app": userAppID}), http.StatusForbidden, "forbidden")
+
+	// Developer sees memory + upsize recommendation across app, status, and usage.
+	for _, what := range []string{"app", "status", "usage"} {
+		out := mustTool(t, h, devTok, "drop_read", map[string]any{"what": what, "app": devAppID})
+		if dig(out, "memory", "recommendation", "status") != dropapi.MemoryStatusUpsize {
+			t.Fatalf("developer drop_read what=%s memory=%+v, want upsize", what, out["memory"])
+		}
+	}
+
+	// Admin sees memory + upsize recommendation on the non-private user app,
+	// and gets 404 on the developer-private app.
+	for _, what := range []string{"app", "status", "usage"} {
+		out := mustTool(t, h, adminTok, "drop_read", map[string]any{"what": what, "app": userAppID})
+		if dig(out, "memory", "recommendation", "status") != dropapi.MemoryStatusUpsize {
+			t.Fatalf("admin drop_read what=%s memory=%+v, want upsize", what, out["memory"])
+		}
+		wantToolError(t, callTool(t, h, adminTok, "drop_read", map[string]any{"what": what, "app": devAppID}), http.StatusNotFound, "not_found")
+	}
+}

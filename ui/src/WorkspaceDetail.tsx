@@ -5,8 +5,9 @@ import { AppBackupSetting } from "./Backups";
 import { AppCustomDomainPanel } from "./CustomDomain";
 import { AppSchedulesPanel } from "./Schedules";
 import { formatApproxCredits, formatCredits, formatCreditsExact } from "./creditRunway";
-import { dropApi, op, type App, type AppCreditSummary, type AppS3Summary } from "./dropApi";
+import { dropApi, op, type App, type AppCreditSummary, type AppMemorySummary, type AppS3Summary } from "./dropApi";
 import { message } from "./errors";
+import Help from "./Help";
 import { supportNewHash, viewHashes } from "./routes";
 import { formatBytes } from "./Usage";
 import {
@@ -29,12 +30,14 @@ export function OfficialWorkspace({
   app,
   credits,
   s3Summary,
+  memory,
   reload,
   showSettings = true,
 }: {
   app: App;
   credits?: AppCreditSummary;
   s3Summary?: AppS3Summary;
+  memory?: AppMemorySummary;
   reload: () => void;
   showSettings?: boolean;
 }) {
@@ -45,6 +48,7 @@ export function OfficialWorkspace({
       app={app}
       credits={credits}
       s3Summary={s3Summary}
+      memory={memory}
       reload={reload}
       latest={latest}
       loadError={loadError}
@@ -57,6 +61,7 @@ export function WorkspaceDetail({
   app,
   credits,
   s3Summary,
+  memory,
   reload,
   latest,
   loadError,
@@ -66,6 +71,7 @@ export function WorkspaceDetail({
   app: App;
   credits?: AppCreditSummary;
   s3Summary?: AppS3Summary;
+  memory?: AppMemorySummary;
   reload: () => void;
   latest?: Published;
   loadError?: string;
@@ -446,7 +452,7 @@ export function WorkspaceDetail({
           </p>
         )}
       </section>
-      {(app.volume_usage || s3Summary || credits || app.auto_resize || (app.disk_resize?.auto && resizing)) && (() => {
+      {(app.volume_usage || s3Summary || credits || app.auto_resize || (app.disk_resize?.auto && resizing) || (showSettings && memory)) && (() => {
         const tier = Math.max(1, Math.round(app.disk_mib / 2048), Math.round(app.memory_mib / 256));
         const vu = app.volume_usage;
         const diskPct = vu && vu.total_bytes > 0 ? Math.min(100, Math.round((vu.used_bytes / vu.total_bytes) * 100)) : null;
@@ -454,6 +460,18 @@ export function WorkspaceDetail({
         const isTiered = Boolean(app.product || app.private_tiered);
         const bytesIn = s3Summary ? Math.max(s3Summary.bytes_in, s3Summary.live_bytes_in_today ?? 0) : 0;
         const bytesOut = s3Summary ? Math.max(s3Summary.bytes_out, s3Summary.live_bytes_out_today ?? 0) : 0;
+        const visibleMemory = showSettings ? memory : undefined;
+        const memRec = visibleMemory?.recommendation;
+        const memHasSamples = Boolean(
+          visibleMemory &&
+            (visibleMemory.observed_hours > 0 ||
+              visibleMemory.peak_mib > 0 ||
+              visibleMemory.oom_kills > 0 ||
+              visibleMemory.thrash_kills > 0),
+        );
+        const memHigh = Boolean(
+          memRec?.status === "upsize" || (visibleMemory && visibleMemory.peak_percent >= 85),
+        );
         return (
           <section className="panel workspace-usage-card">
             <div className="workspace-usage-head">
@@ -504,6 +522,74 @@ export function WorkspaceDetail({
                   : "Local persistent volume."}
               </span>
             </div>
+            {visibleMemory && (
+              <div className={memHigh ? "workspace-disk-block limit-hard" : "workspace-disk-block"}>
+                <div className="limit-head">
+                  <strong className="inline-flex items-center gap-1">
+                    Memory (7d peak) <Help topic="memory-rightsizing" />
+                  </strong>
+                  <span>
+                    {memHasSamples
+                      ? `${visibleMemory.peak_mib} MiB / ${visibleMemory.limit_mib} MiB (${visibleMemory.peak_percent}%)${
+                          visibleMemory.current_mib > 0 ? ` · ${visibleMemory.current_mib} MiB last` : ""
+                        }`
+                      : `${app.memory_mib} MiB allocated (${visibleMemory.limit_mib} MiB tenant ceiling)`}
+                  </span>
+                </div>
+                {memHasSamples && visibleMemory.limit_mib > 0 && (
+                  <div
+                    className="meter"
+                    role="meter"
+                    aria-label="Memory 7-day peak"
+                    aria-valuemin={0}
+                    aria-valuemax={visibleMemory.limit_mib}
+                    aria-valuenow={Math.min(visibleMemory.peak_mib, visibleMemory.limit_mib)}
+                  >
+                    <span className="meter-fill" style={{ width: `${Math.min(100, visibleMemory.peak_percent)}%` }} />
+                    <span className="meter-soft" style={{ left: "85%" }} title="Memory pressure threshold (85%)" />
+                  </div>
+                )}
+                {memRec && (memRec.status === "upsize" || memRec.status === "downsize") ? (
+                  <div
+                    className={
+                      memRec.status === "upsize"
+                        ? "credit-note credit-banner-warn"
+                        : "credit-note"
+                    }
+                    role={memRec.status === "upsize" ? "status" : "note"}
+                    style={{ marginTop: "0.5rem", marginBottom: 0 }}
+                  >
+                    <strong>
+                      {memRec.status === "upsize"
+                        ? `Consider resizing to ${memRec.recommended_tier}×`
+                        : `You can downsize to ${memRec.recommended_tier}×`}
+                    </strong>{" "}
+                    {memRec.reason}
+                    {isTiered && !app.archived && memRec.recommended_tier && memRec.recommended_tier !== tier && (
+                      <>
+                        {" "}
+                        <button
+                          type="button"
+                          className="link-button"
+                          style={{ fontWeight: 600, textDecoration: "underline", background: "none", border: 0, padding: 0, cursor: "pointer", color: "inherit", font: "inherit" }}
+                          onClick={() => {
+                            setSize(memRec.recommended_tier!);
+                            const el = document.getElementById("workspace-size");
+                            if (el && typeof el.scrollIntoView === "function") {
+                              el.scrollIntoView({ behavior: "smooth", block: "center" });
+                            }
+                          }}
+                        >
+                          Select {memRec.recommended_tier}× in Resources
+                        </button>
+                      </>
+                    )}
+                  </div>
+                ) : (
+                  <span className="quiet">{memRec?.reason ?? "Not enough usage data yet."}</span>
+                )}
+              </div>
+            )}
             {s3Summary && (
               <div className="workspace-metrics-grid" aria-label="S3 storage and transfer">
                 <div className="workspace-metric">
@@ -607,10 +693,25 @@ export function WorkspaceDetail({
             <>
               <Size
                 value={size}
-                recommended={app.developer_private ? 0 : (app.minimum_multiplier || 4)}
+                recommended={
+                  app.developer_private
+                    ? memory && memory.recommendation.status !== "insufficient_data"
+                      ? (memory.recommendation.recommended_tier ?? 0)
+                      : 0
+                    : memory &&
+                        (memory.recommendation.status === "upsize" || memory.recommendation.status === "downsize") &&
+                        memory.recommendation.recommended_tier
+                      ? memory.recommendation.recommended_tier
+                      : (app.minimum_multiplier || 4)
+                }
                 diskMiB={app.disk_resize_supported ? undefined : app.disk_mib}
                 onChange={setSize}
               />
+              {memory?.recommendation.manifest_note && (
+                <p className="quiet" style={{ marginTop: "0.35rem" }}>
+                  {memory.recommendation.manifest_note}
+                </p>
+              )}
               <button
                 className="secondary"
                 disabled={

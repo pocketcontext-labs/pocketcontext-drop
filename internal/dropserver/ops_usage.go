@@ -122,6 +122,9 @@ func usageGet(c *Ctx, in *dropapi.UsageGetInput) (any, error) {
 		_ = json.Unmarshal([]byte(e.GetString("detail")), &d)
 		out.Exceeded = append(out.Exceeded, dropapi.UsageExceeded{Metric: d.Metric, Level: d.Level, Stopped: d.Stopped, Message: d.Message, Created: dateString(e, "created")})
 	}
+	if canViewMemoryTelemetry(c) {
+		out.Memory = appMemorySummaryForApp(c.App, app, now, true)
+	}
 	return out, nil
 }
 

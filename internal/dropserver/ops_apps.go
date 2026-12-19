@@ -413,6 +413,9 @@ func appGet(c *Ctx, in *dropapi.AppGetInput) (any, error) {
 		}
 		detail.DeletionInventory = &inventory
 	}
+	if canViewMemoryTelemetry(c) {
+		detail.Memory = appMemorySummaryForApp(c.App, app, agentStateOf(c.App).clock().UTC(), false)
+	}
 	return detail, nil
 }
 

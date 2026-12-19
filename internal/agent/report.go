@@ -42,8 +42,21 @@ type guestCompute struct {
 	MeasuredAt string  `json:"measuredAt"`
 }
 
+type nibTenantMemory struct {
+	WorkingSetBytes     uint64 `json:"workingSetBytes"`
+	WindowPeakBytes     uint64 `json:"windowPeakBytes"`
+	DeploymentPeakBytes uint64 `json:"deploymentPeakBytes"`
+	LimitBytes          uint64 `json:"limitBytes"`
+	OOMKills            uint64 `json:"oomKills"`
+	ThrashKills         uint64 `json:"thrashKills"`
+	MajorFaults         uint64 `json:"majorFaults"`
+	ActiveSampleSeconds uint64 `json:"activeSampleSeconds"`
+	MeasuredAt          string `json:"measuredAt"`
+}
+
 type nibInstance struct {
 	Compute      *guestCompute         `json:"compute"`
+	Memory       *nibTenantMemory      `json:"memory"`
 	AwakeCounter *dropapi.AwakeCounter `json:"awakeCounter"`
 	LastHook     *dropapi.HookResult   `json:"lastHook"`
 	AppID        string                `json:"appId"`
@@ -140,6 +153,9 @@ func sanitizeVersions(raw json.RawMessage) map[string]any {
 	}
 	if v["cpuWeight"] == true {
 		out["cpuWeight"] = true
+	}
+	if v["tenantMemory"] == true {
+		out["tenantMemory"] = true
 	}
 	for _, k := range []string{"agent", "firecracker", "guestImage", "zerofs"} {
 		if s, ok := v[k].(string); ok {
@@ -345,6 +361,9 @@ func appReports(intents []appIntent, r *nibReported, writtenRevision string, now
 				}
 				if !stale && inst.AwakeCounter.Valid() {
 					rep.AwakeCounter = inst.AwakeCounter
+				}
+				if !stale && inst.DeploymentID == in.DeploymentID {
+					rep.Memory = appMemoryTelemetry(inst)
 				}
 				if inst.LastHook.Valid() {
 					rep.LastHook = inst.LastHook

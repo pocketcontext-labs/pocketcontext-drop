@@ -553,6 +553,7 @@ type appIncidentSignal struct {
 	lastExitCode   *int
 	lastHook       *dropapi.HookResult
 	httpMetrics    *dropapi.AppHTTPMetrics
+	memory         *dropapi.AppMemoryTelemetry
 }
 
 func processReportIncidents(app core.App, node *core.Record, report *dropapi.Report, signals []appIncidentSignal, now time.Time) {
@@ -666,6 +667,9 @@ func processReportIncidents(app core.App, node *core.Record, report *dropapi.Rep
 		} else if sig.httpMetrics != nil {
 			observeHTTPMetrics(app, node, a, sig.httpMetrics, now)
 		}
+		if sig.memory != nil {
+			observeAppMemory(app, node, a, sig.memory, now)
+		}
 	}
 }
 
@@ -761,4 +765,5 @@ func scanPlatformIncidents(app core.App) {
 	cutoff := time.Now().UTC().Add(-30 * 24 * time.Hour).Unix()
 	_ = waitExec(app, "DELETE FROM drop_app_http_metrics WHERE hour < {:cutoff}", dbx.Params{"cutoff": cutoff})
 	_ = waitExec(app, "DELETE FROM drop_app_http_cursors WHERE updated < {:cutoff}", dbx.Params{"cutoff": cutoff})
+	pruneAppMemoryData(app, now)
 }

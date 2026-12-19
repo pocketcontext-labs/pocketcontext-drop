@@ -204,6 +204,7 @@ type AppDetail struct {
 	DeletionInventory *DeletionInventory `json:"deletion_inventory,omitempty"`
 	Credits           *AppCreditSummary  `json:"credits,omitempty"`
 	S3Summary         *AppS3Summary      `json:"s3_summary,omitempty"`
+	Memory            *AppMemorySummary  `json:"memory,omitempty"`
 	App               App                `json:"app"`
 	Secrets           []Secret           `json:"secrets"`
 }

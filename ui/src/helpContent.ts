@@ -103,6 +103,12 @@ const glossaryEntries = {
     what: "RAM and Disk are your app’s memory and storage capacity. CPU share controls how fast your app responds under load. Bigger sizes use more credits while awake.",
     action: "Start with the smallest size for normal use — you can adjust RAM and CPU later from your app’s Settings tab.",
   },
+  "memory-rightsizing": {
+    name: "Memory telemetry & rightsizing",
+    question: "How does Drop measure memory and recommend a size?",
+    what: "Drop samples your app’s non-reclaimable working-set memory inside its microVM cgroup (excluding clean file page cache) plus kernel OOM and thrashing kills over the last 7 days at your current tier.",
+    action: "Any OOM/thrash kill or sustained high peak triggers an immediate upsize recommendation. Downsize recommendations wait for enough real active hours and keep comfortable RAM and disk headroom. Use the observed tier as evidence for minimum_multiplier in your app manifest.",
+  },
   "private-address": {
     name: "Private app address",
     question: "Who can access my app’s address?",

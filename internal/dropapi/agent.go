@@ -348,6 +348,10 @@ type AppReport struct {
 	// HTTPMetrics carries privacy-safe numeric HTTP response counters
 	// aggregated on the node agent from NibRunner's http_log.
 	HTTPMetrics *AppHTTPMetrics `json:"httpMetrics,omitempty"`
+
+	// Memory carries privacy-safe per-app cgroup v2 memory telemetry
+	// aggregated inside NibRunner for the current deployment.
+	Memory *AppMemoryTelemetry `json:"memory,omitempty"`
 }
 
 // ReportResult answers a report: the node's current desiredSeq and state, so

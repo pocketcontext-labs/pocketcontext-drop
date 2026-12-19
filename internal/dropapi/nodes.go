@@ -243,9 +243,10 @@ type Status struct {
 	LastSeen             string      `json:"last_seen"`
 	// Moving is true while the app moves to another node; admins also see
 	// the target's name (MovingTo) and the deadline (RFC 3339).
-	Moving       bool   `json:"moving,omitempty"`
-	MovingTo     string `json:"moving_to,omitempty"`
-	MoveDeadline string `json:"move_deadline,omitempty"`
+	Moving       bool              `json:"moving,omitempty"`
+	MovingTo     string            `json:"moving_to,omitempty"`
+	MoveDeadline string            `json:"move_deadline,omitempty"`
+	Memory       *AppMemorySummary `json:"memory,omitempty"`
 }
 
 // Error codes of nodes and placements.

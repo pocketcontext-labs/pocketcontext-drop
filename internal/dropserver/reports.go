@@ -330,7 +330,7 @@ func checkReport(r *dropapi.Report) error {
 		if a.HeldDeploymentID != "" && !appspec.DeploymentIDOK(a.AppID, a.HeldDeploymentID) {
 			return reportInvalid(field+".heldDeploymentId", "heldDeploymentId must be <appId>-dep-<n> or empty.")
 		}
-		if a.Tombstone && (a.Fence != nil || a.LocalResize != nil || a.Usage != nil || a.FirstRun != nil || a.LogTail != "" || a.AwakeCounter != nil || a.VolumeUsage != nil || a.HTTPMetrics != nil) {
+		if a.Tombstone && (a.Fence != nil || a.LocalResize != nil || a.Usage != nil || a.FirstRun != nil || a.LogTail != "" || a.AwakeCounter != nil || a.VolumeUsage != nil || a.HTTPMetrics != nil || a.Memory != nil) {
 			return reportInvalid(field+".tombstone", "A tombstone entry only states what the node holds.")
 		}
 		if !slices.Contains(dropapi.ReportPhases, a.Phase) {
@@ -369,6 +369,9 @@ func checkReport(r *dropapi.Report) error {
 		}
 		if !a.HTTPMetrics.Valid() || (a.HTTPMetrics != nil && a.HTTPMetrics.DeploymentID != "" && !appspec.DeploymentIDOK(a.AppID, a.HTTPMetrics.DeploymentID)) {
 			return reportInvalid(field+".httpMetrics", "Invalid HTTP metrics counters.")
+		}
+		if !a.Memory.Valid() || (a.Memory != nil && a.Memory.DeploymentID != "" && !appspec.DeploymentIDOK(a.AppID, a.Memory.DeploymentID)) {
+			return reportInvalid(field+".memory", "Invalid app memory telemetry.")
 		}
 		if len(a.LogTail) > 1024 {
 			return reportInvalid(field+".logTail", "A log tail is at most 1024 bytes.")
@@ -552,7 +555,7 @@ func ingestApps(app core.App, nodeID string, reports []dropapi.AppReport, now ti
 			previousPhase = row.GetString("phase")
 			prevRestarts = row.GetInt("restart_count")
 		}
-		if apply || r.HTTPMetrics != nil {
+		if apply || r.HTTPMetrics != nil || r.Memory != nil {
 			out.incidents = append(out.incidents, appIncidentSignal{
 				app:          appRecord,
 				phase:        r.Phase,
@@ -563,6 +566,7 @@ func ingestApps(app core.App, nodeID string, reports []dropapi.AppReport, now ti
 				lastExitCode: r.LastExitCode,
 				lastHook:     r.LastHook,
 				httpMetrics:  r.HTTPMetrics,
+				memory:       r.Memory,
 			})
 		}
 		updateVolume := newVolumeMeasurement(row, r.VolumeUsage, now, sampleAt) && r.DeploymentID == deploymentID(appRecord) && r.VolumeUsage.TotalBytes <= int64(appRecord.GetInt("disk_mib"))<<20

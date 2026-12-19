@@ -367,6 +367,7 @@ export interface AppStatus {
   moving?: boolean;
   moving_to?: string;
   move_deadline?: string;
+  memory?: AppMemorySummary;
 }
 
 /** The largest release (90 MiB, dropapi.MaxReleaseBytes). */
@@ -587,12 +588,57 @@ export interface AppS3Summary {
   live_bytes_out_today?: number;
   metered: boolean;
 }
+export type MemoryRightsizingStatus =
+  | "upsize"
+  | "downsize"
+  | "right_sized"
+  | "insufficient_data";
+
+export interface AppMemoryRecommendation {
+  status: MemoryRightsizingStatus;
+  current_tier: number;
+  recommended_tier?: number;
+  savings_credits_per_hour?: number;
+  reason: string;
+  manifest_tier_hint?: number;
+  manifest_note?: string;
+}
+
+export interface AppMemoryHour {
+  hour: string;
+  tier_multiplier: number;
+  limit_mib: number;
+  peak_mib: number;
+  avg_mib: number;
+  active_sample_seconds: number;
+  oom_kills: number;
+  thrash_kills: number;
+  major_faults: number;
+}
+
+export interface AppMemorySummary {
+  window_days: number;
+  current_mib: number;
+  peak_mib: number;
+  limit_mib: number;
+  peak_percent: number;
+  oom_kills: number;
+  thrash_kills: number;
+  major_faults: number;
+  active_sample_seconds: number;
+  observed_hours: number;
+  measured_at?: string;
+  recommendation: AppMemoryRecommendation;
+  hourly?: AppMemoryHour[];
+}
+
 export interface DeletionReceipt { app: string; slug: string; completed: boolean; waiting_nodes: number }
 interface AppDetail {
   app: App;
   secrets: Secret[];
   credits?: AppCreditSummary;
   s3_summary?: AppS3Summary;
+  memory?: AppMemorySummary;
   deletion_inventory?: { release_count: number; replica_mode: "enabled" | "local" | "none" };
 }
 async function getApp(app: string, inventory = false): Promise<AppDetail> {
@@ -777,6 +823,7 @@ export interface Usage {
   estimate_note: string;
   exceeded: { metric: string; level: string; stopped: boolean; message: string; created: string }[];
   metered: boolean;
+  memory?: AppMemorySummary;
 }
 async function getUsage(app: string): Promise<Usage> {
   return op("usage.get", { app });

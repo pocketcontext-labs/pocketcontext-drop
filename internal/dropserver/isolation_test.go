@@ -109,6 +109,10 @@ import (
 //	             Polar tokens, webhook secrets & portal tokens never leak          TestPolarSecretsNeverLeak (billing_polar_test.go)
 //	Custom       custom_domain.get/set/check/delete owner-scoped (404 other user,  TestAppAndSecretIsolation,
 //	domains      403 admin write); drop_custom_domains private table 404 on API    TestCustomDomainLifecycleBillingGraceAndProtocol (custom_domains_test.go)
+//	App memory   drop_app_memory_hourly/cursors private tables 404 on records API; TestAppMemoryTelemetryIsolationIncidentsAndLeakscan (app_memory_integration_test.go)
+//	telemetry    memory & rightsizing hidden from role=user on app.get/status/usage;
+//	             developer sees own apps (404 other/admin on developer_private);
+//	             N2 spoofing N1 ignored; tombstone memory 400; OOM incidents admin-only & non-private
 //	Browser      #/apps/<not yours> and #/admin/users as a non-admin show      TestTenantReader (tests, CI)
 //	             Not found
 

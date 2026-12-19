@@ -499,3 +499,56 @@ it("hides rename trigger for archived apps and lets developers rename custom app
   expect(await screen.findByRole("alert")).toHaveTextContent("The name must be 1-80 characters of text.");
   expect(rename).toHaveBeenCalledWith(id, "Updated Tool");
 });
+
+it("shows real memory telemetry and data-driven rightsizing to developers, and hides it from standard users", async () => {
+  vi.spyOn(dropApi, "me").mockResolvedValue({ ...member, role: "developer" });
+  const custom = { ...app, developer_private: true, private_tiered: true, memory_mib: 256, disk_mib: 2048, name: "Mem Tool" };
+  vi.spyOn(dropApi, "getApp").mockResolvedValue({
+    app: custom,
+    secrets: [],
+    memory: {
+      window_days: 7,
+      current_mib: 195,
+      peak_mib: 208,
+      limit_mib: 213,
+      peak_percent: 98,
+      oom_kills: 1,
+      thrash_kills: 0,
+      major_faults: 400,
+      active_sample_seconds: 600,
+      observed_hours: 2,
+      recommendation: {
+        status: "upsize",
+        current_tier: 1,
+        recommended_tier: 2,
+        reason: "Observed 1 out-of-memory kill on 1× (peak 208 MiB / 213 MiB ceiling). Increase to 2× (512 MiB RAM) for headroom.",
+        manifest_tier_hint: 2,
+        manifest_note: "Observed evidence supports 2× (512 MiB RAM) as minimum_multiplier for catalog submission.",
+      },
+    },
+  });
+  history.replaceState(null, "", `/#/apps/${id}`);
+  const { unmount } = render(<App />);
+
+  expect(await screen.findByText(/Consider resizing to 2×/i)).toBeVisible();
+  expect(screen.getByText(/208 MiB \/ 213 MiB \(98%\)/i)).toBeVisible();
+  expect(screen.getByText(/Observed evidence supports 2×/i)).toBeVisible();
+  const select = screen.getByLabelText("Resources") as HTMLSelectElement;
+  expect(select.options[1].textContent).toContain("recommended");
+  expect(select.options[3].textContent).not.toContain("recommended");
+
+  fireEvent.click(screen.getByRole("button", { name: /Select 2× in Resources/i }));
+  expect(select.value).toBe("2");
+  unmount();
+
+  // Standard user never sees memory telemetry or recommendations.
+  vi.spyOn(dropApi, "me").mockResolvedValue({ ...member, role: "user" });
+  vi.spyOn(dropApi, "getApp").mockResolvedValue({
+    app: { ...app, product: "crew", name: "User Crew" },
+    secrets: [],
+  });
+  render(<App />);
+  expect(await screen.findByRole("heading", { level: 1, name: "User Crew" })).toBeVisible();
+  expect(screen.queryByText(/Memory \(7d peak\)/i)).not.toBeInTheDocument();
+  expect(screen.queryByText(/Consider resizing/i)).not.toBeInTheDocument();
+});

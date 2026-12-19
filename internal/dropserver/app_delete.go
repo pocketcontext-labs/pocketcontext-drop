@@ -225,6 +225,7 @@ func finishAppDeletion(ctx context.Context, app core.App, id string) error {
 		if err := tx.Delete(a); err != nil {
 			return err
 		}
+		deleteAppMemoryData(tx, id)
 		return waitExec(tx, "UPDATE drop_app_deletions SET completed=1 WHERE app={:app}", p)
 	})
 }
