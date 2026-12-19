@@ -225,7 +225,15 @@ func (p *Proxy) ServeApp(w http.ResponseWriter, r *http.Request, app App) {
 			return
 		}
 	case OpDeleteObjects:
-		clean, keys, md5B64, shaHex, e := readDeleteKeys(pl.body, prefix)
+		xmlBody := pl.body
+		if pl.chunked {
+			if pl.decoded > maxXMLBody {
+				fail(refuse(http.StatusBadRequest, "MalformedXML", "the delete list is too large"))
+				return
+			}
+			xmlBody = &exactReader{r: newChunkDecoder(io.LimitReader(pl.body, pl.length)), n: pl.decoded}
+		}
+		clean, keys, md5B64, shaHex, e := readDeleteKeys(xmlBody, prefix)
 		if e != nil {
 			fail(e)
 			return
@@ -233,8 +241,11 @@ func (p *Proxy) ServeApp(w http.ResponseWriter, r *http.Request, app App) {
 		deleted = keys
 		pl.body = bytes.NewReader(clean)
 		pl.length = int64(len(clean))
+		pl.decoded = int64(len(clean))
 		pl.hash = shaHex
 		pl.contentMD5 = md5B64
+		pl.chunked = false
+		pl.rewritten = true
 	case OpCompleteUpload:
 		raw, err := io.ReadAll(io.LimitReader(pl.body, maxXMLBody+1))
 		if err != nil || len(raw) > maxXMLBody {

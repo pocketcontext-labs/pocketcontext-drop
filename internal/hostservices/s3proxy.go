@@ -298,6 +298,18 @@ func forwardHeader(name string) bool {
 	return forwardedHeaders[name] || strings.HasPrefix(name, "X-Amz-Meta-") || strings.HasPrefix(name, "X-Amz-Checksum-")
 }
 
+// isGuestChecksumHeader reports whether name is a guest-supplied payload
+// checksum or streaming-trailer header that becomes invalid when the proxy
+// rewrites the request body.
+func isGuestChecksumHeader(name string) bool {
+	canon := http.CanonicalHeaderKey(name)
+	switch canon {
+	case "Content-Md5", "X-Amz-Sdk-Checksum-Algorithm", "X-Amz-Checksum-Type", "X-Amz-Trailer", "X-Amz-Decoded-Content-Length":
+		return true
+	}
+	return strings.HasPrefix(canon, "X-Amz-Checksum-")
+}
+
 // s3Escape encodes a path the way S3 canonicalizes it: everything but
 // unreserved characters and the separator.
 func s3Escape(s string, keepSlash bool) string {
@@ -320,6 +332,7 @@ type payload struct {
 	length     int64     // Content-Length sent upstream (-1 none)
 	decoded    int64     // object bytes the request carries
 	chunked    bool      // aws-chunked framing kept (unsigned trailer)
+	rewritten  bool      // body was rewritten by the proxy; drop guest checksum/trailer headers
 	contentMD5 string    // optional replacement Content-MD5 for re-marshaled XML
 }
 
@@ -549,12 +562,17 @@ func (u *Upstream) build(ctx context.Context, in *http.Request, req *s3Request, 
 	if p.length == 0 {
 		out.Body = http.NoBody
 	}
+	rewritten := p.rewritten || p.contentMD5 != ""
 	for name, values := range in.Header {
-		if forwardHeader(name) {
-			out.Header[name] = append([]string(nil), values...)
+		if !forwardHeader(name) {
+			continue
 		}
+		if rewritten && isGuestChecksumHeader(name) {
+			continue
+		}
+		out.Header[name] = append([]string(nil), values...)
 	}
-	if p.chunked {
+	if p.chunked && !rewritten {
 		out.Header.Set("Content-Encoding", "aws-chunked")
 	} else {
 		out.Header.Del("X-Amz-Decoded-Content-Length")
