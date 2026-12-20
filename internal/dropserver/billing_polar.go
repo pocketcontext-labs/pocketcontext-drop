@@ -797,27 +797,32 @@ func runPolarReconcile(ctx context.Context, app core.App) {
 			if err != nil {
 				if ctx.Err() == nil {
 					app.Logger().Warn("Polar background reconcile failed", "error", err)
+					reportWorkerOutcome(app, "billing_reconcile_failed", "billing_reconcile_failed",
+						"Polar billing background reconcile failed repeatedly", 3, 10, err, nil)
 				}
-			} else if res.Credited > 0 || res.Refunded > 0 {
-				app.Logger().Warn(
-					"Polar background reconcile recovered missed webhook(s)",
-					"environment", res.Environment,
-					"scanned", res.Scanned,
-					"credited", res.Credited,
-					"refunded", res.Refunded,
-				)
-				_ = WriteEvent(app, EventRecord{
-					Action: "billing.polar_reconcile_auto",
-					Detail: map[string]any{
-						"environment": res.Environment,
-						"scanned":     res.Scanned,
-						"credited":    res.Credited,
-						"refunded":    res.Refunded,
-						"duplicates":  res.Duplicates,
-						"skipped":     res.Skipped,
-						"errors":      res.Errors,
-					},
-				})
+			} else {
+				reportWorkerOutcome(app, "billing_reconcile_failed", "billing_reconcile_failed", "", 3, 10, nil, nil)
+				if res.Credited > 0 || res.Refunded > 0 {
+					app.Logger().Warn(
+						"Polar background reconcile recovered missed webhook(s)",
+						"environment", res.Environment,
+						"scanned", res.Scanned,
+						"credited", res.Credited,
+						"refunded", res.Refunded,
+					)
+					_ = WriteEvent(app, EventRecord{
+						Action: "billing.polar_reconcile_auto",
+						Detail: map[string]any{
+							"environment": res.Environment,
+							"scanned":     res.Scanned,
+							"credited":    res.Credited,
+							"refunded":    res.Refunded,
+							"duplicates":  res.Duplicates,
+							"skipped":     res.Skipped,
+							"errors":      res.Errors,
+						},
+					})
+				}
 			}
 		}
 		select {

@@ -43,6 +43,8 @@ type SignInEmail struct {
 	tlsConfig       *tls.Config
 	desiredPath     string
 	lookupRecipient func(app, dep string) string
+	Logf            func(string, ...any)
+	OnResult        func(outcome, phase string)
 	submissions     chan struct{}
 	mu              sync.Mutex
 	apps, recipients mailWindow
@@ -211,6 +213,15 @@ func mailReply(c net.Conn, status string) {
 	fmt.Fprintf(c, "{\"status\":%q}\n", status)
 }
 
+func (s *SignInEmail) recordResult(app, outcome, phase string) {
+	if s.OnResult != nil {
+		s.OnResult(outcome, phase)
+	}
+	if outcome == "temporarily_unavailable" && s.Logf != nil {
+		s.Logf("host services: %s: sign-in email failed (%s)", app, phase)
+	}
+}
+
 func (s *SignInEmail) serve(c *guestConn) {
 	_ = c.SetReadDeadline(time.Now().Add(2 * time.Second))
 	code := readMailCode(c.r)
@@ -222,6 +233,7 @@ func (s *SignInEmail) serve(c *guestConn) {
 	case s.submissions <- struct{}{}:
 		defer func() { <-s.submissions }()
 	default:
+		s.recordResult(c.appID, "throttled", "concurrency")
 		mailReply(c, "throttled")
 		return
 	}
@@ -231,10 +243,13 @@ func (s *SignInEmail) serve(c *guestConn) {
 		return
 	}
 	if !s.admit(c.appID, recipient, time.Now()) {
+		s.recordResult(c.appID, "throttled", "rate_limit")
 		mailReply(c, "throttled")
 		return
 	}
-	mailReply(c, s.submit(c.appID, c.deploymentID, recipient, code))
+	outcome, phase := s.submit(c.appID, c.deploymentID, recipient, code)
+	s.recordResult(c.appID, outcome, phase)
+	mailReply(c, outcome)
 }
 
 // Some existing implicit-TLS relays advertise LOGIN only.
@@ -273,45 +288,48 @@ func (c smtpCredential) authenticate(client *smtp.Client) error {
 	}
 }
 
-func (s *SignInEmail) submit(app, dep, recipient, code string) string {
+func (s *SignInEmail) submit(app, dep, recipient, code string) (string, string) {
 	const failure = "temporarily_unavailable"
 	cred := s.credential
 	deadline := time.Now().Add(8 * time.Second)
 	conn, err := tls.DialWithDialer(&net.Dialer{Deadline: deadline}, "tcp", net.JoinHostPort(cred.Host, strconv.Itoa(int(cred.Port))), s.tlsConfig)
 	if err != nil {
-		return failure
+		return failure, "dial"
 	}
 	defer conn.Close()
 	if conn.SetDeadline(deadline) != nil {
-		return failure
+		return failure, "deadline"
 	}
 	client, err := smtp.NewClient(conn, cred.Host)
 	if err != nil {
-		return failure
+		return failure, "client"
 	}
 	defer client.Close()
 	if cred.authenticate(client) != nil {
-		return failure
+		return failure, "auth"
 	}
 	if s.recipient(app, dep) != recipient {
-		return "disabled"
+		return "disabled", ""
 	}
-	if client.Mail(cred.Sender) != nil || client.Rcpt(recipient) != nil {
-		return failure
+	if client.Mail(cred.Sender) != nil {
+		return failure, "mail"
+	}
+	if client.Rcpt(recipient) != nil {
+		return failure, "rcpt"
 	}
 	data, err := client.Data()
 	if err != nil {
-		return failure
+		return failure, "data"
 	}
 	raw, err := formatAppSignInMIME(cred.Sender, recipient, code, time.Now())
 	if err != nil {
-		return failure
+		return failure, "mime"
 	}
 	_, err = data.Write(raw)
 	if err != nil || data.Close() != nil {
-		return failure
+		return failure, "write"
 	}
-	return "accepted"
+	return "accepted", ""
 }
 
 func formatAppSignInMIME(sender, recipient, code string, now time.Time) ([]byte, error) {

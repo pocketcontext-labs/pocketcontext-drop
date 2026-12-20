@@ -29,9 +29,9 @@
       "Hour": "2026-11-25T14:00:00Z",
       "class_a": 5,
       "class_b": 4,
-      "deletes": 2,
+      "deletes": 3,
       "bytes_in": 5246976,
-      "bytes_out": 1304,
+      "bytes_out": 1614,
       "status_4xx": 3,
       "status_5xx": 0,
       "denied": 2
@@ -40,5 +40,5 @@
   "ignored": 2,
   "lines": 33,
   "malformed": 6,
-  "unattributed": 4
+  "unattributed": 3
 }

@@ -42,7 +42,7 @@ The table describes developer and admin results. Users see catalog product names
 | `catalog_submissions` | admin | `catalog.submissions` | pending developer GitHub commit submissions for catalog review |
 | `billing_accounts` | admin | `billing.accounts` | customer credit accounts, personal app limits, fleet summary, and credit settings including `overdraft_limit` and default app limits |
 | `waitlist_settings` | admin | `waitlist.settings` | whether the waitlist is enabled (invite-only) or disabled (open email sign-in) |
-| `incidents` | admin | `incident.list` | detected platform and runtime incidents |
+| `incidents` | admin | `incident.list` | detected platform, storage/S3, and runtime incidents (optional `status`, `kind`, `app`, `node`, `limit` filters; summary includes `storage_alerts` and `platform_alerts`) |
 | `wake_status` | admin | `wake.status` | admin `wake_stream_v1` SSE doorbell status and active subscriber counts |
 | `wake_webhook` | admin | `wake_webhook.status` | admin outbound wake webhook status (never exposes secrets) |
 

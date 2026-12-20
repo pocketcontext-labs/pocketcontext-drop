@@ -75,12 +75,13 @@ func (o Op) Class() string {
 
 // s3Request is one parsed, allowed guest request.
 type s3Request struct {
-	op     Op
-	key    string // object key (empty for bucket operations)
-	query  [][2]string
-	size   int64 // payload bytes for PutObject and UploadPart
-	upload string
-	part   int
+	op      Op
+	key     string // object key (empty for bucket operations)
+	query   [][2]string
+	size    int64 // payload bytes for PutObject and UploadPart
+	upload  string
+	part    int
+	grantID string
 }
 
 // s3Error is an S3-style refusal.
@@ -581,6 +582,11 @@ func (u *Upstream) build(ctx context.Context, in *http.Request, req *s3Request, 
 	if p.contentMD5 != "" {
 		out.Header.Set("Content-Md5", p.contentMD5)
 	}
+	if req.grantID != "" {
+		out.Header.Set("User-Agent", "drop-grant-s3/"+req.grantID)
+	} else {
+		out.Header.Set("User-Agent", "drop-host-services")
+	}
 	out.Header.Set("X-Amz-Content-Sha256", p.hash)
 	if p.length > 0 {
 		// S3 answers a failed precondition before reading the body; without
@@ -646,4 +652,67 @@ func readDeleteKeys(body io.Reader, prefix string) (clean []byte, keys []string,
 	mSum := md5.Sum(clean)
 	sSum := sha256.Sum256(clean)
 	return clean, keys, base64.StdEncoding.EncodeToString(mSum[:]), hex.EncodeToString(sSum[:]), nil
+}
+
+// sanitizeErrorToken strips anything outside [A-Za-z0-9_-] and bounds length
+// so error labels logged or reported never echo untrusted request data.
+func sanitizeErrorToken(s string, maxLen int) string {
+	var b strings.Builder
+	for i := 0; i < len(s) && b.Len() < maxLen; i++ {
+		c := s[i]
+		if ('A' <= c && c <= 'Z') || ('a' <= c && c <= 'z') || ('0' <= c && c <= '9') || c == '_' || c == '-' {
+			b.WriteByte(c)
+		}
+	}
+	return b.String()
+}
+
+func formatUpstreamError(op string, status int, code string) string {
+	opTok := sanitizeErrorToken(op, 32)
+	if opTok == "" {
+		opTok = "S3"
+	}
+	codeTok := sanitizeErrorToken(code, 48)
+	if codeTok == "" {
+		codeTok = "Unknown"
+	}
+	if status > 0 {
+		return fmt.Sprintf("%s:%d:%s", opTok, status, codeTok)
+	}
+	return fmt.Sprintf("%s:%s", opTok, codeTok)
+}
+
+// parseS3ErrorCode extracts only the sanitized <Error><Code> token from an S3
+// XML error response (never <Message>, which may echo keys or headers).
+func parseS3ErrorCode(body []byte) string {
+	var doc struct {
+		Code string `xml:"Code"`
+	}
+	if err := xml.Unmarshal(body, &doc); err != nil {
+		return "Unknown"
+	}
+	if tok := sanitizeErrorToken(doc.Code, 48); tok != "" {
+		return tok
+	}
+	return "Unknown"
+}
+
+// isAnomalousUpstreamStatus separates expected S3 probe/conditional statuses
+// (404 NoSuchKey/NoSuchUpload, 412 PreconditionFailed) from real upstream
+// failures (400 BadDigest/MalformedXML, 403 AccessDenied, 5xx, etc.).
+func isAnomalousUpstreamStatus(status int, code string) bool {
+	if status < http.StatusBadRequest {
+		return false
+	}
+	switch status {
+	case http.StatusNotFound:
+		return false
+	case http.StatusPreconditionFailed:
+		return false
+	}
+	switch code {
+	case "NoSuchKey", "NoSuchUpload", "NotFound", "PreconditionFailed":
+		return false
+	}
+	return true
 }

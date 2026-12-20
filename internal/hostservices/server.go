@@ -37,16 +37,17 @@ type Lookup func(appID, deploymentID string) (App, bool)
 
 // Server accepts nibrunnerd's forwarded guest connections on a Unix socket.
 type Server struct {
-	Socket     string
-	PeerUID    uint32 // only connections from this uid (nibrunnerd's) are accepted
-	Lookup     Lookup
-	Proxy      *Proxy
-	Mail       *SignInEmail
-	WakeRing   func(ctx context.Context, appID, topic string) error
-	MaxConns   int
-	MaxPerApp  int
-	Logf       func(string, ...any)
-	peerFilter func(*net.UnixConn) error // tests replace the SO_PEERCRED check
+	Socket      string
+	PeerUID     uint32 // only connections from this uid (nibrunnerd's) are accepted
+	Lookup      Lookup
+	Proxy       *Proxy
+	Mail        *SignInEmail
+	WakeRing    func(ctx context.Context, appID, topic string) error
+	OnWakeError func()
+	MaxConns    int
+	MaxPerApp   int
+	Logf        func(string, ...any)
+	peerFilter  func(*net.UnixConn) error // tests replace the SO_PEERCRED check
 
 	mu     sync.Mutex
 	active map[string]int
@@ -327,6 +328,9 @@ func (s *Server) serveHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		if err := s.WakeRing(r.Context(), app.AppID, body.Topic); err != nil {
 			s.logf("host services wake ring (%s): %v", app.AppID, err)
+			if s.OnWakeError != nil {
+				s.OnWakeError()
+			}
 			w.WriteHeader(http.StatusBadGateway)
 			return
 		}

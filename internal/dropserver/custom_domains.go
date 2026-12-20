@@ -1354,8 +1354,13 @@ func runCustomDomainMaintenance(ctx context.Context, app core.App) {
 	ticker := time.NewTicker(customDomainMaintenanceEvery)
 	defer ticker.Stop()
 	for {
-		if err := maintainCustomDomains(ctx, app, agentStateOf(app).clock()); err != nil && ctx.Err() == nil {
+		err := maintainCustomDomains(ctx, app, agentStateOf(app).clock())
+		if err != nil && ctx.Err() == nil {
 			app.Logger().Warn("Custom domain maintenance failed", "error", err)
+			reportWorkerOutcome(app, "custom_domain_sync_failed", "custom_domain_sync_failed",
+				"Cloudflare custom domain maintenance failed repeatedly", 3, 10, err, nil)
+		} else if err == nil {
+			reportWorkerOutcome(app, "custom_domain_sync_failed", "custom_domain_sync_failed", "", 3, 10, nil, nil)
 		}
 		select {
 		case <-ctx.Done():

@@ -2962,6 +2962,34 @@
     background: var(--pc-accent-soft);
     box-shadow: inset 0 0 0 1px var(--pc-accent);
   }
+  .credit-fleet-card.incident-card.active {
+    border-color: var(--pc-text-muted);
+    background: var(--pc-surface-subtle);
+    box-shadow: inset 0 0 0 1px var(--pc-text-muted);
+  }
+  .credit-fleet-card.incident-card:focus-visible {
+    outline-color: var(--pc-text-muted);
+  }
+  .credit-fleet-card.incident-alert {
+    border-color: color-mix(in srgb, var(--pc-danger) 35%, transparent);
+    background: var(--pc-danger-soft);
+  }
+  .credit-fleet-card.incident-alert:hover {
+    border-color: color-mix(in srgb, var(--pc-danger) 55%, transparent);
+  }
+  .credit-fleet-card.incident-alert.active {
+    border-color: var(--pc-danger);
+    background: var(--pc-danger-soft);
+    box-shadow: inset 0 0 0 1px var(--pc-danger);
+  }
+  .credit-fleet-card.incident-alert:focus-visible {
+    outline-color: var(--pc-danger);
+  }
+  .credit-fleet-card .credit-stat-sub {
+    font-size: 0.72rem;
+    color: var(--pc-text-muted);
+    line-height: 1.2;
+  }
   .credit-fleet-card.alert strong {
     color: var(--pc-danger);
   }
@@ -4398,12 +4426,25 @@
     color: var(--pc-danger);
   }
 
+  @keyframes pc-refresh-spin {
+    from {
+      transform: rotate(0deg);
+    }
+    to {
+      transform: rotate(360deg);
+    }
+  }
+  .pc-refresh-spin {
+    animation: pc-refresh-spin 650ms cubic-bezier(0.4, 0, 0.2, 1) infinite;
+  }
+
   @media (prefers-reduced-motion: reduce) {
     .deploy-spinner,
     .live-dot-halo,
     .cell-bar-seg.is-active,
     .open-app-unlocked,
-    .open-app-wrap.is-nudge {
+    .open-app-wrap.is-nudge,
+    .pc-refresh-spin {
       animation: none !important;
     }
   }

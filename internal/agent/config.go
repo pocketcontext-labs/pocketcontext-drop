@@ -30,6 +30,7 @@ import (
 
 	"github.com/pocketcontext-labs/pocketcontext-drop/internal/awsx"
 	"github.com/pocketcontext-labs/pocketcontext-drop/internal/dropapi"
+	"github.com/pocketcontext-labs/pocketcontext-drop/internal/hostservices"
 )
 
 // Environment variables the agent reads (systemd EnvironmentFile
@@ -109,7 +110,8 @@ type Config struct {
 	ReportInterval    time.Duration
 	// HostServices gives managed Crew apps the node's S3 proxy instead of a
 	// workload identity token (DROP_AGENT_HOST_SERVICES=s3, hostservices.go).
-	HostServices bool
+	HostServices       bool
+	HostServicesSocket string
 	// PrivateIngress is enabled only after the node's private ingress path is installed.
 	PrivateIngress bool
 	// TunnelID is the node's own Cloudflare Tunnel (DROP_AGENT_TUNNEL_ID).
@@ -219,6 +221,11 @@ func LoadConfig(getenv func(string) string, o Overrides, needServer bool) (Confi
 	}
 	if c.HostServices, err = hostServicesEnabled(getenv); err != nil {
 		return c, err
+	}
+	if s := getenv(EnvHostServicesSocket); s != "" {
+		c.HostServicesSocket = s
+	} else if c.HostServices {
+		c.HostServicesSocket = hostservices.DefaultSocketPath
 	}
 	if c.PullInterval, err = seconds(getenv(EnvPullInterval), DefaultPullInterval, 5, 3600, EnvPullInterval); err != nil {
 		return c, err

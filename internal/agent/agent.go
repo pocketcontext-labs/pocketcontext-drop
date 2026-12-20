@@ -191,10 +191,11 @@ type Agent struct {
 	// probes holds the manifest probe jobs and answers (probes.go);
 	// runProbe is nil when this node runs none (and does not advertise
 	// dropapi.ManifestProbeCapability). reportNow asks for a report.
-	probes      *probeWorker
-	runProbe    probeRunner
-	httpMetrics *httpMetricsCollector
-	probeReady func(context.Context) bool
+	probes         *probeWorker
+	runProbe       probeRunner
+	httpMetrics    *httpMetricsCollector
+	runtimeMetrics *runtimeMetricsCollector
+	probeReady     func(context.Context) bool
 	reportNow  chan struct{}
 	jobWake    chan struct{}
 	jobSeq     int64
@@ -837,6 +838,9 @@ func (a *Agent) report(ctx context.Context) error {
 	if a.httpMetrics == nil {
 		a.httpMetrics = newHTTPMetricsCollector(a.now())
 	}
+	if a.runtimeMetrics == nil {
+		a.runtimeMetrics = newRuntimeMetricsCollector(a.now())
+	}
 	stoppedByApp := make(map[string]bool, len(a.intents))
 	for _, intent := range a.intents {
 		if intent.Stopped {
@@ -847,6 +851,7 @@ func (a *Agent) report(ctx context.Context) error {
 		app := &body.Apps[i]
 		if !app.Tombstone && app.DeploymentID != "" && !stoppedByApp[app.AppID] {
 			app.HTTPMetrics = a.httpMetrics.Read(logs, app.AppID, app.DeploymentID)
+			app.RuntimeMetrics = a.runtimeMetrics.Read(logs, app.AppID, app.DeploymentID)
 		}
 	}
 	for _, intent := range a.intents {
@@ -871,6 +876,7 @@ func (a *Agent) report(ctx context.Context) error {
 			}
 		}
 	}
+	body.HostServices = hostServicesReport(a.cfg.HostServices, a.cfg.HostServicesSocket, filepath.Join(a.cfg.StateDir, HostServicesUsageFile))
 	res, err := a.client.Report(ctx, body)
 	if err != nil {
 		if statusOf(err) == http.StatusConflict && codeOf(err) == "host_mismatch" {

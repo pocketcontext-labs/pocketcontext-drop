@@ -184,6 +184,9 @@ type Report struct {
 	// CronReceipts carry completed node-scheduled cron webhook executions for
 	// asynchronous control-plane reconciliation.
 	CronReceipts []CronReceipt `json:"cronReceipts,omitempty"`
+	// HostServices carries node-wide host-services health and SMTP/wake error
+	// counters when host services are enabled on the node.
+	HostServices *HostServicesReport `json:"hostServices,omitempty"`
 }
 
 // HostReport is the host part of nibrunner's reported.json. Capacity and
@@ -352,6 +355,10 @@ type AppReport struct {
 	// Memory carries privacy-safe per-app cgroup v2 memory telemetry
 	// aggregated inside NibRunner for the current deployment.
 	Memory *AppMemoryTelemetry `json:"memory,omitempty"`
+
+	// RuntimeMetrics carries privacy-safe numeric runtime error counters
+	// (Litestream, SQLite, panic) scanned on the host from NibRunner logs.
+	RuntimeMetrics *AppRuntimeMetrics `json:"runtimeMetrics,omitempty"`
 }
 
 // ReportResult answers a report: the node's current desiredSeq and state, so

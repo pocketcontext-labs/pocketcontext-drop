@@ -330,7 +330,7 @@ func checkReport(r *dropapi.Report) error {
 		if a.HeldDeploymentID != "" && !appspec.DeploymentIDOK(a.AppID, a.HeldDeploymentID) {
 			return reportInvalid(field+".heldDeploymentId", "heldDeploymentId must be <appId>-dep-<n> or empty.")
 		}
-		if a.Tombstone && (a.Fence != nil || a.LocalResize != nil || a.Usage != nil || a.FirstRun != nil || a.LogTail != "" || a.AwakeCounter != nil || a.VolumeUsage != nil || a.HTTPMetrics != nil || a.Memory != nil) {
+		if a.Tombstone && (a.Fence != nil || a.LocalResize != nil || a.Usage != nil || a.FirstRun != nil || a.LogTail != "" || a.AwakeCounter != nil || a.VolumeUsage != nil || a.HTTPMetrics != nil || a.Memory != nil || a.RuntimeMetrics != nil) {
 			return reportInvalid(field+".tombstone", "A tombstone entry only states what the node holds.")
 		}
 		if !slices.Contains(dropapi.ReportPhases, a.Phase) {
@@ -373,10 +373,16 @@ func checkReport(r *dropapi.Report) error {
 		if !a.Memory.Valid() || (a.Memory != nil && a.Memory.DeploymentID != "" && !appspec.DeploymentIDOK(a.AppID, a.Memory.DeploymentID)) {
 			return reportInvalid(field+".memory", "Invalid app memory telemetry.")
 		}
+		if !a.RuntimeMetrics.Valid() || (a.RuntimeMetrics != nil && a.RuntimeMetrics.DeploymentID != "" && !appspec.DeploymentIDOK(a.AppID, a.RuntimeMetrics.DeploymentID)) {
+			return reportInvalid(field+".runtimeMetrics", "Invalid runtime metrics counters.")
+		}
 		if len(a.LogTail) > 1024 {
 			return reportInvalid(field+".logTail", "A log tail is at most 1024 bytes.")
 		}
 		a.Message = cleanMessage(a.Message)
+	}
+	if !r.HostServices.Valid() {
+		return reportInvalid("hostServices", "Invalid host services telemetry.")
 	}
 	if err := checkCronReceipts(r.CronReceipts); err != nil {
 		return err
@@ -538,35 +544,43 @@ func ingestApps(app core.App, nodeID string, reports []dropapi.AppReport, now ti
 			}
 		}
 		row := existing[r.AppID]
+		var baseDep string
+		var baseSeq int64
+		var baseCounters dropapi.UsageCounters
+		if row != nil {
+			baseDep = row.GetString("host_usage_deployment")
+			baseSeq = int64(row.GetInt("host_usage_seq"))
+			baseCounters = storedUsage(row, "host_usage")
+		}
 		if apply && r.Usage != nil {
-			var baseDep string
-			var baseSeq int64
-			var baseCounters dropapi.UsageCounters
-			if row != nil {
-				baseDep = row.GetString("host_usage_deployment")
-				baseSeq = int64(row.GetInt("host_usage_seq"))
-				baseCounters = storedUsage(row, "host_usage")
-			}
 			liveS3Of(app).Observe(appRecord.Id, r.Usage, baseDep, baseSeq, baseCounters, now)
 		}
 		previousPhase := ""
 		prevRestarts := 0
+		var prevHook *dropapi.HookResult
 		if row != nil {
 			previousPhase = row.GetString("phase")
 			prevRestarts = row.GetInt("restart_count")
+			prevHook = storedHook(row)
 		}
-		if apply || r.HTTPMetrics != nil || r.Memory != nil {
+		if apply || r.HTTPMetrics != nil || r.Memory != nil || r.Usage != nil || r.RuntimeMetrics != nil {
 			out.incidents = append(out.incidents, appIncidentSignal{
-				app:          appRecord,
-				phase:        r.Phase,
-				message:      r.Message,
-				deploymentID: r.DeploymentID,
-				restartCount: r.RestartCount,
-				prevRestarts: prevRestarts,
-				lastExitCode: r.LastExitCode,
-				lastHook:     r.LastHook,
-				httpMetrics:  r.HTTPMetrics,
-				memory:       r.Memory,
+				app:            appRecord,
+				phase:          r.Phase,
+				message:        r.Message,
+				deploymentID:   r.DeploymentID,
+				restartCount:   r.RestartCount,
+				prevRestarts:   prevRestarts,
+				lastExitCode:   r.LastExitCode,
+				lastHook:       r.LastHook,
+				prevHook:       prevHook,
+				httpMetrics:    r.HTTPMetrics,
+				memory:         r.Memory,
+				runtimeMetrics: r.RuntimeMetrics,
+				usage:          r.Usage,
+				usageBaseDep:   baseDep,
+				usageBaseSeq:   baseSeq,
+				usageBase:      baseCounters,
 			})
 		}
 		updateVolume := newVolumeMeasurement(row, r.VolumeUsage, now, sampleAt) && r.DeploymentID == deploymentID(appRecord) && r.VolumeUsage.TotalBytes <= int64(appRecord.GetInt("disk_mib"))<<20

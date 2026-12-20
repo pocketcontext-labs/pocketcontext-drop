@@ -71,10 +71,20 @@ func runUsageCollector(ctx context.Context, app core.App) {
 		r, err := CollectUsage(ctx, app, time.Now())
 		if err != nil && ctx.Err() == nil {
 			app.Logger().Error("Drop usage collection failed", "error", awsx.ErrorCode(err))
+			reportWorkerOutcome(app, "usage_collect_failed", "usage_collect_failed",
+				"S3 usage collector failed to list or process access logs", 2, 4,
+				errors.New(awsx.ErrorCode(err)), nil)
 		} else if err == nil {
 			app.Logger().Info("Drop usage collected", "objects", r.ObjectsProcessed, "failed", r.ObjectsFailed,
 				"lines", r.Lines, "malformed", r.Malformed, "alerts", r.Alerts, "stopped", len(r.Stopped),
 				"s3_billed_entries", r.S3BilledEntries, "s3_billed_microcredits", r.S3BilledMicrocredits)
+			if r.ObjectsFailed > 0 {
+				reportWorkerOutcome(app, "usage_collect_failed", "usage_collect_failed",
+					fmt.Sprintf("S3 usage collector failed to process %d log object(s)", r.ObjectsFailed), 2, 4,
+					fmt.Errorf("%d log object(s) failed", r.ObjectsFailed), map[string]any{"objects_failed": r.ObjectsFailed, "errors": r.Errors})
+			} else {
+				reportWorkerOutcome(app, "usage_collect_failed", "usage_collect_failed", "", 2, 4, nil, nil)
+			}
 		}
 		timer.Reset(usageInterval)
 	}
@@ -96,6 +106,8 @@ func CollectUsage(ctx context.Context, app core.App, now time.Time) (dropapi.Usa
 	if err != nil {
 		return r, err
 	}
+	batchErrors := map[usage.ErrorKey]int64{}
+	unexpectedUnattributed := 0
 	for d := usageLookbackDays - 1; d >= 0; d-- {
 		prefix := s.UsageConfig.LogPrefix + now.AddDate(0, 0, -d).Format("2006/01/02/")
 		call, cancel := context.WithTimeout(ctx, usageStoreTimeout)
@@ -109,17 +121,24 @@ func CollectUsage(ctx context.Context, app core.App, now time.Time) (dropapi.Usa
 			if ctx.Err() != nil {
 				return r, ctx.Err()
 			}
-			if err := collectLogObject(ctx, app, s.Usage, o.Key, apps, now, &r); err != nil {
+			if err := collectLogObject(ctx, app, s.Usage, o.Key, apps, now, &r, batchErrors, &unexpectedUnattributed); err != nil {
 				r.ObjectsFailed++
 				r.Errors = appendError(r.Errors, "log object: "+awsx.ErrorCode(err))
 				app.Logger().Error("Drop usage log object failed", "error", awsx.ErrorCode(err))
 			}
 		}
 	}
+	if r.ObjectsProcessed > 0 {
+		observeAccessLogBatch(app, apps, batchErrors, r.Lines, unexpectedUnattributed, r.Unattributed, r.Malformed)
+	}
 	if s.UsageConfig.InventoryPrefix != "" {
 		if err := collectInventory(ctx, app, s, apps, &r); err != nil {
 			r.Errors = appendError(r.Errors, "inventory: "+awsx.ErrorCode(err))
 			app.Logger().Error("Drop usage inventory failed", "error", awsx.ErrorCode(err))
+		}
+		checkInventoryFreshness(app, now)
+		if r.InventoryDay != "" {
+			checkStorageAnomalies(app, r.InventoryDay, now)
 		}
 	}
 	if s.metricsFilters() {
@@ -133,6 +152,7 @@ func CollectUsage(ctx context.Context, app core.App, now time.Time) (dropapi.Usa
 	if err := settleS3Usage(app, now, r.InventoryDay, s.UsageConfig.InventoryPrefix != "", &r); err != nil {
 		return r, err
 	}
+	checkUsageReconcileDrift(app, now)
 	cutoff := now.Add(-usageKeepProcessed).Format(time.RFC3339)
 	if _, err := app.DB().NewQuery("DELETE FROM drop_usage_log_objects WHERE processed_at < {:cutoff}").Bind(dbx.Params{"cutoff": cutoff}).Execute(); err != nil {
 		return r, err
@@ -178,7 +198,7 @@ func logObjectProcessed(app core.App, key string) (bool, error) {
 }
 
 // collectLogObject adds one new log object to the hourly rows.
-func collectLogObject(ctx context.Context, app core.App, store awsx.LogReader, key string, apps map[string]string, now time.Time, r *dropapi.UsageCollectResult) error {
+func collectLogObject(ctx context.Context, app core.App, store awsx.LogReader, key string, apps map[string]string, now time.Time, r *dropapi.UsageCollectResult, batchErrors map[usage.ErrorKey]int64, unexpectedUnattributed *int) error {
 	if done, err := logObjectProcessed(app, key); err != nil || done {
 		return err
 	}
@@ -228,9 +248,15 @@ func collectLogObject(ctx context.Context, app core.App, store awsx.LogReader, k
 	r.Lines += summary.Lines
 	r.Malformed += summary.Malformed
 	r.Unattributed += summary.Unattributed
+	if unexpectedUnattributed != nil {
+		*unexpectedUnattributed += summary.UnexpectedUnattributed
+	}
 	r.Ignored += summary.Ignored
 	r.UnknownApps += unknown
 	r.HoursUpdated += hours
+	for k, n := range summary.Errors {
+		batchErrors[k] += n
+	}
 	return nil
 }
 

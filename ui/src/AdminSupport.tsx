@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import {
   Activity,
   AlertTriangle,
@@ -478,16 +478,122 @@ function AdminTicketDetail({ ticketId }: { ticketId: string }) {
   );
 }
 
+type IncidentCategory = "all" | "storage" | "platform" | "runtime";
+
+interface IncidentKindMeta {
+  label: string;
+  category: Exclude<IncidentCategory, "all">;
+}
+
+const INCIDENT_KIND_META: Record<string, IncidentKindMeta> = {
+  app_s3_upstream_error: { label: "S3 Proxy", category: "storage" },
+  node_s3_upstream_error: { label: "Node S3 Proxy", category: "storage" },
+  s3_accesslog_error: { label: "S3 Access Log", category: "storage" },
+  s3_unattributed_spike: { label: "S3 Log Parsing", category: "storage" },
+  s3_object_growth: { label: "S3 Object Growth", category: "storage" },
+  s3_egress_anomaly: { label: "S3 Egress Anomaly", category: "storage" },
+  s3_version_bloat: { label: "S3 Version Bloat", category: "storage" },
+  usage_inventory_stale: { label: "S3 Inventory Stale", category: "storage" },
+  usage_collect_failed: { label: "Usage Collector", category: "storage" },
+  usage_reconcile_drift: { label: "Metering Drift", category: "storage" },
+  app_litestream_error: { label: "Litestream", category: "storage" },
+  node_litestream_error: { label: "Node Litestream", category: "storage" },
+  app_sqlite_error: { label: "SQLite", category: "storage" },
+  node_host_services_unhealthy: { label: "Host Services", category: "platform" },
+  node_smtp_failed: { label: "Node SMTP", category: "platform" },
+  node_wake_failed: { label: "Node Wake Ring", category: "platform" },
+  replica_barrier_failed: { label: "Replica Barrier", category: "platform" },
+  dns_sync_failed: { label: "DNS Sync", category: "platform" },
+  dns_record_conflict: { label: "DNS Conflict", category: "platform" },
+  custom_domain_sync_failed: { label: "Custom Domains", category: "platform" },
+  billing_reconcile_failed: { label: "Billing Reconcile", category: "platform" },
+  cleanup_queue_stuck: { label: "Cleanup Queue", category: "platform" },
+  wake_webhook_failed: { label: "Wake Webhook", category: "platform" },
+  mail_failed: { label: "Control Plane Mail", category: "platform" },
+  backup_failed: { label: "Backup Job", category: "platform" },
+  op_internal: { label: "Control Plane 500", category: "platform" },
+  node_offline: { label: "Node Offline", category: "platform" },
+  node_unhealthy: { label: "Node Unhealthy", category: "platform" },
+  app_cron_failed: { label: "Cron Schedule", category: "runtime" },
+  app_panic: { label: "Guest Panic", category: "runtime" },
+  app_http_5xx: { label: "App HTTP 5xx", category: "runtime" },
+  product_http_5xx: { label: "Catalog Regression", category: "runtime" },
+  app_memory_oom: { label: "Memory OOM", category: "runtime" },
+  app_memory_pressure: { label: "Memory Pressure", category: "runtime" },
+  product_memory_oom: { label: "Catalog Memory", category: "runtime" },
+  app_phase: { label: "App Phase", category: "runtime" },
+  app_crash: { label: "App Crash", category: "runtime" },
+  app_hook: { label: "Lifecycle Hook", category: "runtime" },
+};
+
+function incidentMeta(kind: string): IncidentKindMeta {
+  return INCIDENT_KIND_META[kind] ?? { label: kind.replace(/_/g, " "), category: "platform" };
+}
+
+function incidentHighlights(summary: string, detail?: Record<string, unknown>): string[] {
+  if (!detail) return [];
+  const lowerSummary = summary.toLowerCase();
+  const out: string[] = [];
+  const push = (label: string, key: string, skipIfInSummary = true) => {
+    const v = detail[key];
+    if (v === undefined || v === null || v === "") return;
+    const text = Array.isArray(v) ? v.join(", ") : String(v);
+    if (!text) return;
+    if (skipIfInSummary && lowerSummary.includes(text.toLowerCase())) return;
+    out.push(`${label}: ${text}`);
+  };
+  push("Last error", "last_upstream_error");
+  push("Code", "error_code");
+  push("Op", "operation");
+  push("Phase", "last_phase");
+  if (typeof detail["delta_502_503_504"] === "number" && (detail["delta_502_503_504"] as number) > 0) {
+    push("Gateway 502/503/504", "delta_502_503_504", false);
+  }
+  push("Affected apps", "affected_apps");
+  push("Versions", "versions");
+  push("Drift %", "drift_percent");
+  push("Queue", "queue");
+  push("Schedule", "schedule");
+  push("Hostname", "hostname");
+  push("Error", "error");
+  push("Last error", "last_error");
+  return out.slice(0, 4);
+}
+
+const MIN_REFRESH_SPIN_MS = 650;
+
+type IncidentQuickFilter = "all" | "critical" | "degraded" | "http_5xx";
+
+const DEGRADED_INCIDENT_KINDS = new Set([
+  "node_offline",
+  "node_unhealthy",
+  "node_host_services_unhealthy",
+  "app_phase",
+  "app_crash",
+]);
+
+const HTTP_5XX_INCIDENT_KINDS = new Set(["app_http_5xx", "product_http_5xx"]);
+
 function IncidentsPanel() {
   const [incidents, setIncidents] = useState<Incident[]>([]);
   const [summary, setSummary] = useState<IncidentSummary | null>(null);
   const [statusFilter, setStatusFilter] = useState<string>("open");
+  const [categoryFilter, setCategoryFilter] = useState<IncidentCategory>("all");
+  const [quickFilter, setQuickFilter] = useState<IncidentQuickFilter>("all");
   const [loading, setLoading] = useState(true);
+  const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState("");
   const [busyId, setBusyId] = useState("");
+  const hasLoadedRef = useRef(false);
 
-  const load = useCallback(async () => {
-    setLoading(true);
+  const load = useCallback(async (manual = false) => {
+    const started = Date.now();
+    if (!hasLoadedRef.current) {
+      setLoading(true);
+    }
+    if (manual) {
+      setRefreshing(true);
+    }
     setError("");
     try {
       const res = await dropApi.listIncidents({
@@ -496,10 +602,18 @@ function IncidentsPanel() {
       });
       setIncidents(res.incidents);
       setSummary(res.summary);
+      hasLoadedRef.current = true;
     } catch (e) {
       setError(message(e));
     } finally {
       setLoading(false);
+      if (manual) {
+        const remaining = Math.max(0, MIN_REFRESH_SPIN_MS - (Date.now() - started));
+        if (remaining > 0) {
+          await new Promise((resolve) => setTimeout(resolve, remaining));
+        }
+        setRefreshing(false);
+      }
     }
   }, [statusFilter]);
 
@@ -521,62 +635,173 @@ function IncidentsPanel() {
     }
   };
 
+  const visibleIncidents = incidents.filter((inc) => {
+    if (categoryFilter !== "all" && incidentMeta(inc.kind).category !== categoryFilter) {
+      return false;
+    }
+    if (quickFilter === "critical" && inc.severity !== "critical") {
+      return false;
+    }
+    if (quickFilter === "degraded" && !DEGRADED_INCIDENT_KINDS.has(inc.kind)) {
+      return false;
+    }
+    if (quickFilter === "http_5xx" && !HTTP_5XX_INCIDENT_KINDS.has(inc.kind)) {
+      return false;
+    }
+    return true;
+  });
+
+  const categoryCounts = {
+    all: incidents.length,
+    storage: incidents.filter((inc) => incidentMeta(inc.kind).category === "storage").length,
+    platform: incidents.filter((inc) => incidentMeta(inc.kind).category === "platform").length,
+    runtime: incidents.filter((inc) => incidentMeta(inc.kind).category === "runtime").length,
+  };
+
+  const toggleCategory = (cat: IncidentCategory) => {
+    setQuickFilter("all");
+    setCategoryFilter((prev) => (prev === cat ? "all" : cat));
+  };
+
+  const toggleQuick = (qf: IncidentQuickFilter) => {
+    setCategoryFilter("all");
+    setQuickFilter((prev) => (prev === qf ? "all" : qf));
+  };
+
+  const offlineOrDegraded = (summary?.offline_nodes ?? 0) + (summary?.degraded_apps ?? 0);
+
   return (
     <div className="flex flex-col gap-4">
       {summary && (
-        <div className="grid grid-cols-2 sm:grid-cols-5 gap-2.5">
+        <div className="credit-fleet-grid user-fleet-grid !my-0" role="group" aria-label="Platform incidents overview">
           {[
-            { label: "Open incidents", value: summary.open, alert: summary.open > 0 },
-            { label: "Critical", value: summary.critical, alert: summary.critical > 0 },
-            { label: "Offline nodes", value: summary.offline_nodes, alert: summary.offline_nodes > 0 },
-            { label: "Degraded apps", value: summary.degraded_apps, alert: summary.degraded_apps > 0 },
-            { label: "App HTTP 5xx (24h)", value: summary.recent_http_5xx, alert: summary.recent_http_5xx > 0 },
-          ].map((stat, idx) => (
-            <div
+            {
+              label: "Open incidents",
+              value: summary.open,
+              alert: summary.open > 0,
+              active: statusFilter === "open" && categoryFilter === "all" && quickFilter === "all",
+              onClick: () => {
+                setStatusFilter("open");
+                setCategoryFilter("all");
+                setQuickFilter("all");
+              },
+            },
+            {
+              label: "Critical",
+              value: summary.critical,
+              alert: summary.critical > 0,
+              active: quickFilter === "critical",
+              onClick: () => toggleQuick("critical"),
+            },
+            {
+              label: "Storage & S3",
+              value: summary.storage_alerts ?? 0,
+              alert: (summary.storage_alerts ?? 0) > 0,
+              active: categoryFilter === "storage",
+              onClick: () => toggleCategory("storage"),
+            },
+            {
+              label: "Platform & Infra",
+              value: summary.platform_alerts ?? 0,
+              alert: (summary.platform_alerts ?? 0) > 0,
+              active: categoryFilter === "platform",
+              onClick: () => toggleCategory("platform"),
+            },
+            {
+              label: "Offline / Degraded",
+              value: offlineOrDegraded,
+              sub: `${summary.offline_nodes} nodes · ${summary.degraded_apps} apps`,
+              alert: offlineOrDegraded > 0,
+              active: quickFilter === "degraded",
+              onClick: () => toggleQuick("degraded"),
+            },
+            {
+              label: "App HTTP 5xx (24h)",
+              value: summary.recent_http_5xx,
+              alert: summary.recent_http_5xx > 0,
+              active: quickFilter === "http_5xx",
+              onClick: () => toggleQuick("http_5xx"),
+            },
+          ].map((stat) => (
+            <button
               key={stat.label}
-              className={`rounded-xl border p-3 ${
-                idx === 4 ? "col-span-2 sm:col-span-1" : ""
-              } ${
-                stat.alert
-                  ? "border-[var(--pc-danger)]/35 bg-[var(--pc-danger-soft)]"
-                  : "border-[var(--pc-border)] bg-[var(--pc-surface-subtle)]"
-              }`}
+              type="button"
+              aria-pressed={stat.active}
+              onClick={stat.onClick}
+              className={`credit-fleet-card incident-card${stat.alert ? " incident-alert" : ""}${stat.active ? " active" : ""}`}
             >
-              <div className="text-xs text-[var(--pc-text-muted)]">{stat.label}</div>
-              <div className="text-xl font-semibold text-[var(--pc-text)] mt-0.5">
-                {stat.value}
-              </div>
-            </div>
+              <span className="credit-stat-label">{stat.label}</span>
+              <strong>{stat.value.toLocaleString()}</strong>
+              {stat.sub && <span className="credit-stat-sub">{stat.sub}</span>}
+            </button>
           ))}
         </div>
       )}
 
-      <div className="flex items-center justify-between gap-2 flex-wrap">
+      <div className="flex flex-col gap-2">
+        <div className="flex items-center justify-between gap-2 flex-wrap">
+          <div className="flex items-center gap-1.5 flex-wrap">
+            {[
+              { value: "open", label: `Open${summary ? ` (${summary.open})` : ""}` },
+              { value: "acknowledged", label: `Acknowledged${summary ? ` (${summary.acknowledged})` : ""}` },
+              { value: "resolved", label: `Resolved${summary ? ` (${summary.resolved})` : ""}` },
+              { value: "", label: "All" },
+            ].map((f) => (
+              <button
+                key={f.value}
+                type="button"
+                onClick={() => {
+                  setStatusFilter(f.value);
+                  setQuickFilter("all");
+                }}
+                className={`px-3 py-1.5 rounded-lg text-xs font-medium border cursor-pointer transition-colors ${
+                  statusFilter === f.value
+                    ? "border-[var(--pc-accent)] bg-[var(--pc-accent-soft)] text-[var(--pc-accent)]"
+                    : "border-[var(--pc-border)] bg-[var(--pc-surface)] text-[var(--pc-text-muted)]"
+                }`}
+              >
+                {f.label}
+              </button>
+            ))}
+          </div>
+          <Button
+            variant="ghost"
+            size="sm"
+            disabled={refreshing}
+            aria-busy={refreshing}
+            onClick={() => void load(true)}
+          >
+            <RefreshCw size={13} className={refreshing ? "pc-refresh-spin" : ""} aria-hidden="true" />
+            Refresh
+          </Button>
+        </div>
+
         <div className="flex items-center gap-1.5 flex-wrap">
-          {[
-            { value: "open", label: `Open${summary ? ` (${summary.open})` : ""}` },
-            { value: "acknowledged", label: `Acknowledged${summary ? ` (${summary.acknowledged})` : ""}` },
-            { value: "resolved", label: `Resolved${summary ? ` (${summary.resolved})` : ""}` },
-            { value: "", label: "All" },
-          ].map((f) => (
+          {(
+            [
+              { value: "all", label: `All categories (${categoryCounts.all})` },
+              { value: "storage", label: `Storage & S3 (${categoryCounts.storage})` },
+              { value: "platform", label: `Platform & Infra (${categoryCounts.platform})` },
+              { value: "runtime", label: `App Runtime (${categoryCounts.runtime})` },
+            ] as const
+          ).map((c) => (
             <button
-              key={f.value}
+              key={c.value}
               type="button"
-              onClick={() => setStatusFilter(f.value)}
-              className={`px-3 py-1.5 rounded-lg text-xs font-medium border cursor-pointer transition-colors ${
-                statusFilter === f.value
-                  ? "border-[var(--pc-accent)] bg-[var(--pc-accent-soft)] text-[var(--pc-accent)]"
-                  : "border-[var(--pc-border)] bg-[var(--pc-surface)] text-[var(--pc-text-muted)]"
+              onClick={() => {
+                setQuickFilter("all");
+                setCategoryFilter(c.value);
+              }}
+              className={`px-2.5 py-1 rounded-md text-[11px] font-medium border cursor-pointer transition-colors ${
+                categoryFilter === c.value && quickFilter === "all"
+                  ? "border-[var(--pc-text)]/40 bg-[var(--pc-surface-subtle)] text-[var(--pc-text)]"
+                  : "border-[var(--pc-border)] bg-transparent text-[var(--pc-text-muted)]"
               }`}
             >
-              {f.label}
+              {c.label}
             </button>
           ))}
         </div>
-        <Button variant="ghost" size="sm" onClick={() => void load()}>
-          <RefreshCw size={13} aria-hidden="true" />
-          Refresh
-        </Button>
       </div>
 
       {error && (
@@ -587,86 +812,118 @@ function IncidentsPanel() {
 
       {loading ? (
         <p className="text-sm text-[var(--pc-text-muted)] m-0">Loading incidents…</p>
-      ) : incidents.length === 0 ? (
+      ) : visibleIncidents.length === 0 ? (
         <div className="rounded-xl border border-dashed border-[var(--pc-border-strong)] p-8 text-center flex flex-col items-center gap-2">
           <CheckCircle2 size={24} className="text-[var(--pc-success)]" aria-hidden="true" />
           <div className="text-sm font-medium text-[var(--pc-text)]">No matching incidents</div>
-          <p className="text-xs text-[var(--pc-text-muted)] m-0 max-w-md">
-            Drop monitors app phases, crash loops, lifecycle hooks, node heartbeats, failed jobs, control-plane 500s, and node HTTP 5xx counters automatically.
+          <p className="text-xs text-[var(--pc-text-muted)] m-0 max-w-lg">
+            Drop monitors host S3/STS proxy errors, S3 access logs & daily inventory anomalies, guest Litestream/SQLite/panic counters, node SMTP & host-services health, DNS/custom-domain sync, durability barriers, cron schedules, memory OOMs, and HTTP 5xx automatically.
           </p>
         </div>
       ) : (
-        <div className="flex flex-col gap-3">
-          {incidents.map((inc) => (
-            <article
-              key={inc.id}
-              className="rounded-xl border border-[var(--pc-border)] bg-[var(--pc-surface)] p-4 flex flex-col gap-2.5"
-            >
-              <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-3">
-                <div className="flex flex-col gap-1 min-w-0 flex-1">
-                  <div className="flex items-center gap-2 flex-wrap">
-                    <AlertTriangle
-                      size={15}
-                      className={inc.severity === "critical" ? "text-[var(--pc-danger)] shrink-0" : "text-[var(--pc-warn)] shrink-0"}
-                      aria-hidden="true"
-                    />
-                    <span className="text-sm font-semibold text-[var(--pc-text)]">{inc.summary}</span>
-                    <Badge label={inc.severity} tone={inc.severity} />
-                    <Badge label={inc.status} tone={inc.status} />
-                    <code className="text-[11px]">{inc.kind}</code>
+        <div className="flex flex-col gap-2.5">
+          {visibleIncidents.map((inc) => {
+            const meta = incidentMeta(inc.kind);
+            const highlights = incidentHighlights(inc.summary, inc.detail);
+            const showStatusBadge = statusFilter === "" || inc.status !== statusFilter;
+            const statusTone = inc.status === "open" ? "neutral" : inc.status;
+            return (
+              <article
+                key={inc.id}
+                className="rounded-xl border border-[var(--pc-border)] bg-[var(--pc-surface)] p-4 flex flex-col gap-2"
+              >
+                <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-3">
+                  <div className="flex flex-col gap-1.5 min-w-0 flex-1">
+                    <div className="flex items-start gap-2 min-w-0">
+                      <AlertTriangle
+                        size={15}
+                        className={`mt-0.5 shrink-0 ${inc.severity === "critical" ? "text-[var(--pc-danger)]" : "text-[var(--pc-warn)]"}`}
+                        aria-hidden="true"
+                      />
+                      <span className="text-sm font-semibold text-[var(--pc-text)] leading-snug">
+                        {inc.summary}
+                      </span>
+                    </div>
+                    <div className="flex items-center gap-2 text-xs text-[var(--pc-text-muted)] flex-wrap pl-6">
+                      <Badge label={inc.severity} tone={inc.severity} />
+                      <span className="pc-chip pc-chip--neutral" title={inc.kind}>{meta.label}</span>
+                      {showStatusBadge && <Badge label={inc.status} tone={statusTone} />}
+                      {inc.app_slug && (
+                        <span>
+                          <code>{inc.app_slug}</code>
+                          {inc.product ? ` (${inc.product}${inc.product_version ? ` ${inc.product_version}` : ""})` : ""}
+                        </span>
+                      )}
+                      {!inc.app_slug && inc.product && (
+                        <span>{inc.product} {inc.product_version}</span>
+                      )}
+                      {inc.node_name && <span>Node <code>{inc.node_name}</code></span>}
+                      <span>{inc.count}×</span>
+                      <span>Last seen {formatDate(inc.last_seen)}</span>
+                    </div>
+                    {highlights.length > 0 && (
+                      <div className="flex items-center gap-1.5 flex-wrap pl-6 pt-0.5">
+                        {highlights.map((h) => (
+                          <code
+                            key={h}
+                            className="text-[11px] px-1.5 py-0.5 rounded bg-[var(--pc-surface-subtle)] border border-[var(--pc-border)] text-[var(--pc-text)]"
+                          >
+                            {h}
+                          </code>
+                        ))}
+                      </div>
+                    )}
                   </div>
-                  <div className="flex items-center gap-3 text-xs text-[var(--pc-text-muted)] flex-wrap">
-                    {inc.app_slug && <span>App: <code>{inc.app_slug}</code></span>}
-                    {inc.product && <span>Product: {inc.product} {inc.product_version}</span>}
-                    {inc.node_name && <span>Node: <code>{inc.node_name}</code></span>}
-                    <span>Count: {inc.count}</span>
-                    <span>Last seen {formatDate(inc.last_seen)}</span>
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    {inc.status === "open" && (
+                      <Button
+                        variant="secondary"
+                        size="sm"
+                        disabled={busyId === inc.id}
+                        onClick={() => void setStatus(inc.id, "acknowledged")}
+                      >
+                        Acknowledge
+                      </Button>
+                    )}
+                    {inc.status !== "resolved" ? (
+                      <Button
+                        variant="primary"
+                        size="sm"
+                        disabled={busyId === inc.id}
+                        onClick={() => void setStatus(inc.id, "resolved")}
+                      >
+                        Resolve
+                      </Button>
+                    ) : (
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        disabled={busyId === inc.id}
+                        onClick={() => void setStatus(inc.id, "open")}
+                      >
+                        Reopen
+                      </Button>
+                    )}
                   </div>
                 </div>
-                <div className="flex items-center gap-1.5 shrink-0">
-                  {inc.status === "open" && (
-                    <Button
-                      variant="secondary"
-                      size="sm"
-                      disabled={busyId === inc.id}
-                      onClick={() => void setStatus(inc.id, "acknowledged")}
-                    >
-                      Acknowledge
-                    </Button>
-                  )}
-                  {inc.status !== "resolved" ? (
-                    <Button
-                      variant="primary"
-                      size="sm"
-                      disabled={busyId === inc.id}
-                      onClick={() => void setStatus(inc.id, "resolved")}
-                    >
-                      Resolve
-                    </Button>
-                  ) : (
-                    <Button
-                      variant="ghost"
-                      size="sm"
-                      disabled={busyId === inc.id}
-                      onClick={() => void setStatus(inc.id, "open")}
-                    >
-                      Reopen
-                    </Button>
-                  )}
-                </div>
-              </div>
-              {inc.detail && Object.keys(inc.detail).length > 0 && (
-                <details className="text-xs">
+                <details className="text-xs pl-6">
                   <summary className="cursor-pointer text-[var(--pc-text-muted)] select-none">
                     Technical details
                   </summary>
-                  <pre className="mt-2 p-2.5 rounded bg-[var(--pc-surface-subtle)] border border-[var(--pc-border)] overflow-x-auto text-[11px] m-0">
-                    {JSON.stringify(inc.detail, null, 2)}
-                  </pre>
+                  <div className="mt-2 flex flex-col gap-1.5">
+                    <div className="text-[11px] text-[var(--pc-text-muted)]">
+                      Kind: <code>{inc.kind}</code> · Dedup: <code>{inc.dedup_key}</code>
+                    </div>
+                    {inc.detail && Object.keys(inc.detail).length > 0 && (
+                      <pre className="p-2.5 rounded bg-[var(--pc-surface-subtle)] border border-[var(--pc-border)] overflow-x-auto text-[11px] m-0">
+                        {JSON.stringify(inc.detail, null, 2)}
+                      </pre>
+                    )}
+                  </div>
                 </details>
-              )}
-            </article>
-          ))}
+              </article>
+            );
+          })}
         </div>
       )}
     </div>
@@ -996,14 +1253,22 @@ export default function AdminSupport({
   });
   const [statusFilter, setStatusFilter] = useState<string>("open");
   const [loading, setLoading] = useState(true);
+  const [refreshingTickets, setRefreshingTickets] = useState(false);
   const [error, setError] = useState("");
+  const ticketsLoadedRef = useRef(false);
 
   useEffect(() => {
     setTab(initialTab);
   }, [initialTab]);
 
-  const loadTickets = useCallback(async () => {
-    setLoading(true);
+  const loadTickets = useCallback(async (manual = false) => {
+    const started = Date.now();
+    if (!ticketsLoadedRef.current) {
+      setLoading(true);
+    }
+    if (manual) {
+      setRefreshingTickets(true);
+    }
     setError("");
     try {
       const res = await dropApi.listSupportTickets({
@@ -1013,10 +1278,18 @@ export default function AdminSupport({
       });
       setTickets(res.tickets);
       setCounts(res.counts);
+      ticketsLoadedRef.current = true;
     } catch (e) {
       setError(message(e));
     } finally {
       setLoading(false);
+      if (manual) {
+        const remaining = Math.max(0, MIN_REFRESH_SPIN_MS - (Date.now() - started));
+        if (remaining > 0) {
+          await new Promise((resolve) => setTimeout(resolve, remaining));
+        }
+        setRefreshingTickets(false);
+      }
     }
   }, [statusFilter]);
 
@@ -1102,8 +1375,14 @@ export default function AdminSupport({
                 </button>
               ))}
             </div>
-            <Button variant="ghost" size="sm" onClick={() => void loadTickets()}>
-              <RefreshCw size={13} aria-hidden="true" />
+            <Button
+              variant="ghost"
+              size="sm"
+              disabled={refreshingTickets}
+              aria-busy={refreshingTickets}
+              onClick={() => void loadTickets(true)}
+            >
+              <RefreshCw size={13} className={refreshingTickets ? "pc-refresh-spin" : ""} aria-hidden="true" />
               Refresh
             </Button>
           </div>

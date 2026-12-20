@@ -66,7 +66,7 @@ var dropReads = []dropRead{
 	{"catalog_submissions", "catalog.submissions", dropapi.RoleAdmin, "pending developer GitHub commit submissions for catalog review (optional search, limit, offset)"},
 	{"billing_accounts", "billing.accounts", dropapi.RoleAdmin, "customer credit accounts, personal app limits, fleet summary, and credit settings including overdraft_limit and default app limits (optional search, status, sort, limit, offset)"},
 	{"waitlist_settings", "waitlist.settings", dropapi.RoleAdmin, "whether the waitlist is enabled (invite-only) or disabled (open email sign-in)"},
-	{"incidents", "incident.list", dropapi.RoleAdmin, "detected platform and runtime incidents (optional status, kind, app, limit, offset)"},
+	{"incidents", "incident.list", dropapi.RoleAdmin, "detected platform, storage, S3, SMTP, worker and runtime incidents (optional status, kind, app, node, limit, offset)"},
 	{"wake_status", "wake.status", dropapi.RoleAdmin, "admin wake_stream_v1 SSE doorbell status and active subscriber counts"},
 	{"wake_webhook", "wake_webhook.status", dropapi.RoleAdmin, "admin outbound wake webhook configuration status (never exposes secrets)"},
 }
@@ -241,6 +241,7 @@ type readArgs struct {
 	Search   string `json:"search,omitempty"`
 	Sort     string `json:"sort,omitempty"`
 	Kind     string `json:"kind,omitempty"`
+	Node     string `json:"node,omitempty"`
 	Ticket   string `json:"ticket,omitempty"`
 	Status   string `json:"status,omitempty"`
 	All      bool   `json:"all,omitempty"`
@@ -270,6 +271,7 @@ func readSchema(role dropapi.Role) map[string]any {
 		"search":   map[string]any{"type": "string", "description": "Optional search query (for catalog, catalog_apps, catalog_releases, catalog_submissions, waitlist, credits or billing_accounts)."},
 		"sort":     map[string]any{"type": "string", "description": "Optional sort order (for catalog_apps or billing_accounts)."},
 		"kind":     map[string]any{"type": "string", "description": "Optional kind filter (for support_tickets, incidents or credits)."},
+		"node":     map[string]any{"type": "string", "description": "Admins: optional node ID or name filter (for what=incidents)."},
 		"ticket":   map[string]any{"type": "string", "description": "A support ticket ID (for what=support_ticket)."},
 		"status":   map[string]any{"type": "string", "description": "Optional status filter (for support_tickets, incidents, catalog_apps or billing_accounts)."},
 		"all":      map[string]any{"type": "boolean", "description": "Admins: everyone's apps, support tickets, or every event."},
@@ -518,7 +520,7 @@ func runDropReadFor(c *Client, raw json.RawMessage, role dropapi.Role) (any, err
 	if !ok {
 		return nil, invalidArguments("Unknown what; see the tool's description for the values.")
 	}
-	if role == dropapi.RoleUser && (args.All || args.Account != "" || !userCanRead(args.What)) {
+	if role == dropapi.RoleUser && (args.All || args.Account != "" || args.Node != "" || !userCanRead(args.What)) {
 		return nil, mcpUserForbidden()
 	}
 	spec, ok := read.readSpec()
@@ -551,6 +553,9 @@ func runDropReadFor(c *Client, raw json.RawMessage, role dropapi.Role) (any, err
 	}
 	if args.Kind != "" {
 		given["kind"] = args.Kind
+	}
+	if args.Node != "" {
+		given["node"] = args.Node
 	}
 	if args.Ticket != "" {
 		given["ticket"] = args.Ticket

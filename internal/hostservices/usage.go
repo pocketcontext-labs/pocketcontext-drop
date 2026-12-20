@@ -25,14 +25,29 @@ const UsageSchema = "drop.host-usage/v1"
 // Counters are one deployment's monotonic counters since it first used host
 // services on this node.
 type Counters struct {
-	ReadRequests     int64 `json:"readRequests"`
-	WriteRequests    int64 `json:"writeRequests"`
-	ListRequests     int64 `json:"listRequests"`
-	DeleteRequests   int64 `json:"deleteRequests"`
-	BudgetRefusals   int64 `json:"budgetRefusals,omitempty"`
-	RejectedRequests int64 `json:"rejectedRequests"`
-	BytesIn          int64 `json:"bytesIn"`
-	BytesOut         int64 `json:"bytesOut"`
+	ReadRequests      int64  `json:"readRequests"`
+	WriteRequests     int64  `json:"writeRequests"`
+	ListRequests      int64  `json:"listRequests"`
+	DeleteRequests    int64  `json:"deleteRequests"`
+	BudgetRefusals    int64  `json:"budgetRefusals,omitempty"`
+	RejectedRequests  int64  `json:"rejectedRequests"`
+	BytesIn           int64  `json:"bytesIn"`
+	BytesOut          int64  `json:"bytesOut"`
+	Upstream4xx       int64  `json:"upstream4xx,omitempty"`
+	Upstream5xx       int64  `json:"upstream5xx,omitempty"`
+	UpstreamTransport int64  `json:"upstreamTransport,omitempty"`
+	STSErrors         int64  `json:"stsErrors,omitempty"`
+	LastUpstreamError string `json:"lastUpstreamError,omitempty"`
+}
+
+// NodeCounters are node-wide monotonic counters for non-S3 host services
+// (guest sign-in email delivery and local wake ring forwarding).
+type NodeCounters struct {
+	MailAccepted   int64  `json:"mailAccepted,omitempty"`
+	MailFailed     int64  `json:"mailFailed,omitempty"`
+	MailThrottled  int64  `json:"mailThrottled,omitempty"`
+	LastMailError  string `json:"lastMailError,omitempty"`
+	WakeRingFailed int64  `json:"wakeRingFailed,omitempty"`
 }
 
 // DeploymentUsage is one deployment's counters and their sequence number,
@@ -52,15 +67,20 @@ type UsageFile struct {
 	Schema      string                      `json:"schema"`
 	Deployments []*DeploymentUsage          `json:"deployments"`
 	MonthOut    map[string]map[string]int64 `json:"monthBytesOut"` // appId → YYYY-MM → bytes
+	NodeSeq     int64                       `json:"nodeSeq,omitempty"`
+	Node        *NodeCounters               `json:"node,omitempty"`
 }
 
 // Usage holds every deployment's counters in memory and persists them.
 type Usage struct {
-	path string
-	mu   sync.Mutex
-	deps map[string]*DeploymentUsage
-	out  map[string]map[string]int64
-	nilU DeploymentUsage
+	path        string
+	mu          sync.Mutex
+	deps        map[string]*DeploymentUsage
+	out         map[string]map[string]int64
+	nodeSeq     int64
+	node        NodeCounters
+	nodeChanged bool
+	nilU        DeploymentUsage
 }
 
 // usageRef is a handle on one deployment's counters.
@@ -93,6 +113,10 @@ func OpenUsage(path string) (*Usage, error) {
 	}
 	for app, months := range f.MonthOut {
 		u.out[app] = months
+	}
+	if f.Node != nil {
+		u.node = *f.Node
+		u.nodeSeq = f.NodeSeq
 	}
 	return u, nil
 }
@@ -149,6 +173,79 @@ func (r usageRef) budgetRefusal() {
 		c.BudgetRefusals++
 		c.RejectedRequests++
 	})
+}
+
+func (r usageRef) upstreamError(status int, op Op, code string) {
+	label := formatUpstreamError(string(op), status, code)
+	r.update(func(c *Counters) {
+		if status >= 500 {
+			c.Upstream5xx++
+		} else {
+			c.Upstream4xx++
+		}
+		c.LastUpstreamError = label
+	})
+}
+
+func (r usageRef) upstreamTransport(op Op) {
+	label := formatUpstreamError(string(op), 0, "transport")
+	r.update(func(c *Counters) {
+		c.UpstreamTransport++
+		c.LastUpstreamError = label
+	})
+}
+
+func (r usageRef) stsError(code string) {
+	label := formatUpstreamError("STS", 0, code)
+	r.update(func(c *Counters) {
+		c.STSErrors++
+		c.LastUpstreamError = label
+	})
+}
+
+// RecordMail records one guest sign-in email delivery outcome without any
+// recipient or credential material.
+func (u *Usage) RecordMail(outcome, phase string) {
+	if u == nil {
+		return
+	}
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	switch outcome {
+	case "accepted":
+		u.node.MailAccepted++
+	case "throttled", "rate_limited":
+		u.node.MailThrottled++
+	case "temporarily_unavailable":
+		u.node.MailFailed++
+		if p := sanitizeErrorToken(phase, 32); p != "" {
+			u.node.LastMailError = p
+		}
+	default:
+		return
+	}
+	u.nodeChanged = true
+}
+
+// RecordWakeRingFailure records one failed local wake-broker ring forward.
+func (u *Usage) RecordWakeRingFailure() {
+	if u == nil {
+		return
+	}
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	u.node.WakeRingFailed++
+	u.nodeChanged = true
+}
+
+// NodeSnapshot returns the node-level counters and sequence number.
+func (u *Usage) NodeSnapshot() (int64, NodeCounters) {
+	if u == nil {
+		return 0, NodeCounters{}
+	}
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	return u.nodeSeq, u.node
 }
 
 func (r usageRef) request(class string, in int64) {
@@ -240,6 +337,16 @@ func (u *Usage) Flush(now time.Time) error {
 				f.MonthOut[app][m] = n
 			}
 		}
+	}
+	if u.nodeChanged {
+		u.nodeSeq++
+		u.nodeChanged = false
+		changed = true
+	}
+	if u.nodeSeq > 0 {
+		nc := u.node
+		f.NodeSeq = u.nodeSeq
+		f.Node = &nc
 	}
 	u.mu.Unlock()
 	if !changed || u.path == "" {

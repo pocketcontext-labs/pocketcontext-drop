@@ -169,6 +169,77 @@ describe("Support UI", () => {
     });
   });
 
+  it("filters admin incidents by category and renders diagnostic highlights", async () => {
+    vi.spyOn(dropApi, "listSupportTickets").mockResolvedValue({
+      tickets: [],
+      has_more: false,
+      counts: { open: 0, waiting_on_user: 0, resolved: 0, closed: 0 },
+    });
+    vi.spyOn(dropApi, "listIncidents").mockResolvedValue({
+      incidents: [
+        {
+          id: "inc000000000001",
+          dedup_key: "app_s3_upstream_error:a1",
+          kind: "app_s3_upstream_error",
+          severity: "critical",
+          status: "open",
+          app: "a1",
+          app_slug: "sites-demo",
+          node: "n1",
+          node_name: "drop-ax41",
+          summary: "App sites-demo S3 objects grew for 3+ days to 684 (3 MiB)",
+          detail: {
+            last_upstream_error: "DeleteObjects:400:BadDigest",
+            versions: 1420,
+          },
+          count: 12,
+          first_seen: "2026-12-19T12:00:00Z",
+          last_seen: "2026-12-19T12:10:00Z",
+        },
+        {
+          id: "inc000000000002",
+          dedup_key: "node_smtp_failed:n1",
+          kind: "node_smtp_failed",
+          severity: "warning",
+          status: "open",
+          node: "n1",
+          node_name: "drop-ax41",
+          summary: "Node drop-ax41 guest sign-in SMTP failed (2 this hour)",
+          detail: { last_phase: "auth" },
+          count: 2,
+          first_seen: "2026-12-19T12:05:00Z",
+          last_seen: "2026-12-19T12:11:00Z",
+        },
+      ],
+      has_more: false,
+      summary: {
+        open: 2,
+        acknowledged: 0,
+        resolved: 0,
+        critical: 1,
+        offline_nodes: 0,
+        degraded_apps: 0,
+        recent_http_5xx: 0,
+        storage_alerts: 1,
+        platform_alerts: 1,
+      },
+    });
+
+    render(<AdminSupport hash="#/admin/incidents" initialTab="incidents" />);
+
+    await waitFor(() => {
+      expect(screen.getByText(/Last error: DeleteObjects:400:BadDigest/i)).toBeTruthy();
+      expect(screen.getByText(/Versions: 1420/i)).toBeTruthy();
+      expect(screen.getByText(/Phase: auth/i)).toBeTruthy();
+    });
+
+    fireEvent.click(screen.getByRole("button", { name: /Storage & S3 \(1\)/i }));
+    await waitFor(() => {
+      expect(screen.getByText(/App sites-demo S3 objects grew/i)).toBeTruthy();
+      expect(screen.queryByText(/guest sign-in SMTP failed/i)).toBeNull();
+    });
+  });
+
   it("prefills billing topic and subject when requesting a soft limit increase", async () => {
     vi.spyOn(dropApi, "listApps").mockResolvedValue({
       apps: [],

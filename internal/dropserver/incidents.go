@@ -265,15 +265,22 @@ func incidentList(c *Ctx, in *dropapi.IncidentListInput) (any, error) {
 	var statusCounts []struct {
 		Status   string `db:"status"`
 		Severity string `db:"severity"`
+		Kind     string `db:"kind"`
 		N        int    `db:"n"`
 	}
-	_ = c.App.DB().NewQuery("SELECT status, severity, COUNT(*) AS n FROM drop_incidents GROUP BY status, severity").All(&statusCounts)
+	_ = c.App.DB().NewQuery("SELECT status, severity, kind, COUNT(*) AS n FROM drop_incidents GROUP BY status, severity, kind").All(&statusCounts)
 	for _, sc := range statusCounts {
 		switch sc.Status {
 		case dropapi.IncidentStatusOpen:
 			summary.Open += sc.N
 			if sc.Severity == dropapi.IncidentSeverityCritical {
 				summary.Critical += sc.N
+			}
+			if isStorageAlertKind(sc.Kind) {
+				summary.StorageAlerts += sc.N
+			}
+			if isPlatformAlertKind(sc.Kind) {
+				summary.PlatformAlerts += sc.N
 			}
 		case dropapi.IncidentStatusAcknowledged:
 			summary.Acknowledged += sc.N
@@ -291,9 +298,13 @@ func incidentList(c *Ctx, in *dropapi.IncidentListInput) (any, error) {
 			}
 		}
 	}
-	_ = c.App.DB().NewQuery("SELECT COUNT(*) FROM node_reports WHERE phase IN ('failed','unhealthy','staging_failed','secret_failed')").Row(&summary.DegradedApps)
+	_ = c.App.DB().NewQuery(`SELECT COUNT(*) FROM node_reports nr
+		JOIN apps a ON a.id = nr.app
+		WHERE nr.phase IN ('failed','unhealthy','staging_failed','secret_failed') AND NOT a.developer_private`).Row(&summary.DegradedApps)
 	since24h := time.Now().UTC().Add(-24 * time.Hour).Unix()
-	_ = c.App.DB().NewQuery("SELECT COALESCE(SUM(status_5xx), 0) FROM drop_app_http_metrics WHERE hour >= {:since}").
+	_ = c.App.DB().NewQuery(`SELECT COALESCE(SUM(m.status_5xx), 0) FROM drop_app_http_metrics m
+		JOIN apps a ON a.id = m.app
+		WHERE m.hour >= {:since} AND NOT a.developer_private`).
 		Bind(dbx.Params{"since": since24h}).Row(&summary.RecentHTTP5xx)
 
 	return dropapi.IncidentListResult{
@@ -493,7 +504,7 @@ func observeHTTPMetrics(app core.App, node *core.Record, appRec *core.Record, m 
 		"now":     now.UTC().Unix(),
 	})
 
-	if d5xx > 0 {
+	if d5xx > 0 && !appRec.GetBool("developer_private") {
 		var hour5xx int64
 		_ = app.DB().NewQuery("SELECT COALESCE(status_5xx, 0) FROM drop_app_http_metrics WHERE app={:app} AND hour={:hour}").
 			Bind(dbx.Params{"app": appRec.Id, "hour": hour}).Row(&hour5xx)
@@ -552,13 +563,20 @@ type appIncidentSignal struct {
 	prevRestarts   int
 	lastExitCode   *int
 	lastHook       *dropapi.HookResult
+	prevHook       *dropapi.HookResult
 	httpMetrics    *dropapi.AppHTTPMetrics
 	memory         *dropapi.AppMemoryTelemetry
+	runtimeMetrics *dropapi.AppRuntimeMetrics
+	usage          *dropapi.HostUsage
+	usageBaseDep   string
+	usageBaseSeq   int64
+	usageBase      dropapi.UsageCounters
 }
 
 func processReportIncidents(app core.App, node *core.Record, report *dropapi.Report, signals []appIncidentSignal, now time.Time) {
 	// Node is reporting now, so resolve any node_offline incident.
 	resolveIncidentByKey(app, "node_offline:"+node.Id, "system")
+	observeNodeHostServices(app, node, report.HostServices, now)
 	if report.Nibrunner != nil && report.Nibrunner.State != "" && report.Nibrunner.State != "ready" {
 		recordIncident(app, incidentInput{
 			DedupKey: "node_unhealthy:" + node.Id,
@@ -581,8 +599,9 @@ func processReportIncidents(app core.App, node *core.Record, report *dropapi.Rep
 		slug := a.GetString("slug")
 		product := a.GetString("official_product")
 		version := a.GetString("official_version")
+		isPrivate := a.GetBool("developer_private")
 
-		if slices.Contains(degradedAppPhases, sig.phase) {
+		if !isPrivate && slices.Contains(degradedAppPhases, sig.phase) {
 			sev := dropapi.IncidentSeverityWarning
 			if sig.phase == "failed" || sig.phase == "secret_failed" {
 				sev = dropapi.IncidentSeverityCritical
@@ -608,7 +627,7 @@ func processReportIncidents(app core.App, node *core.Record, report *dropapi.Rep
 			resolveIncidentByKey(app, "app_phase:"+a.Id, "system")
 		}
 
-		if sig.restartCount > sig.prevRestarts && sig.restartCount > 0 {
+		if !isPrivate && sig.restartCount > sig.prevRestarts && sig.restartCount > 0 {
 			exitVal := 0
 			hasExit := false
 			if sig.lastExitCode != nil {
@@ -641,25 +660,30 @@ func processReportIncidents(app core.App, node *core.Record, report *dropapi.Rep
 			})
 		}
 
-		if h := sig.lastHook; h != nil && h.Outcome != "ok" {
-			recordIncident(app, incidentInput{
-				DedupKey:       "app_hook:" + a.Id + ":" + h.Event,
-				Kind:           "app_hook",
-				Severity:       dropapi.IncidentSeverityWarning,
-				App:            a.Id,
-				AppSlug:        slug,
-				Product:        product,
-				ProductVersion: version,
-				Node:           node.Id,
-				NodeName:       node.GetString("name"),
-				Summary:        fmt.Sprintf("App %s %s hook %s", slug, h.Event, h.Outcome),
-				Detail: map[string]any{
-					"event":       h.Event,
-					"outcome":     h.Outcome,
-					"time":        h.Time,
-					"duration_ms": h.DurationMs,
-				},
-			})
+		if h := sig.lastHook; h != nil {
+			if h.Outcome == "ok" {
+				markHookObserved(app, a.Id, sig.prevHook, h)
+				resolveIncidentByKey(app, "app_hook:"+a.Id+":"+h.Event, "system")
+			} else if markHookObserved(app, a.Id, sig.prevHook, h) && !isPrivate {
+				recordIncident(app, incidentInput{
+					DedupKey:       "app_hook:" + a.Id + ":" + h.Event,
+					Kind:           "app_hook",
+					Severity:       dropapi.IncidentSeverityWarning,
+					App:            a.Id,
+					AppSlug:        slug,
+					Product:        product,
+					ProductVersion: version,
+					Node:           node.Id,
+					NodeName:       node.GetString("name"),
+					Summary:        fmt.Sprintf("App %s %s hook %s", slug, h.Event, h.Outcome),
+					Detail: map[string]any{
+						"event":       h.Event,
+						"outcome":     h.Outcome,
+						"time":        h.Time,
+						"duration_ms": h.DurationMs,
+					},
+				})
+			}
 		}
 
 		if stopped, _ := appEffectiveStopReason(app, a); stopped {
@@ -669,6 +693,12 @@ func processReportIncidents(app core.App, node *core.Record, report *dropapi.Rep
 		}
 		if sig.memory != nil {
 			observeAppMemory(app, node, a, sig.memory, now)
+		}
+		if sig.usage != nil {
+			observeHostS3Errors(app, node, a, sig.usage, sig.usageBaseDep, sig.usageBaseSeq, sig.usageBase, now)
+		}
+		if sig.runtimeMetrics != nil {
+			observeRuntimeMetrics(app, node, a, sig.runtimeMetrics, now)
 		}
 	}
 }
@@ -760,6 +790,9 @@ func scanPlatformIncidents(app core.App) {
 			})
 		}
 	}
+
+	// Extended platform checks (cleanup queues, wake webhook, repeated cron failures).
+	scanExtendedPlatformIncidents(app, now)
 
 	// Prune old HTTP metrics and stale cursors older than 30 days.
 	cutoff := time.Now().UTC().Add(-30 * 24 * time.Hour).Unix()

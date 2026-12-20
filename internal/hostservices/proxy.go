@@ -9,6 +9,7 @@ import (
 	"net"
 	"net/http"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -201,6 +202,7 @@ func (p *Proxy) ServeApp(w http.ResponseWriter, r *http.Request, app App) {
 		fail(e)
 		return
 	}
+	req.grantID = app.GrantID
 	pl, e := preparePayload(r, app.Limits.MaxObjectBytes)
 	if e != nil {
 		fail(e)
@@ -272,6 +274,14 @@ func (p *Proxy) ServeApp(w http.ResponseWriter, r *http.Request, app App) {
 	creds, err := p.Creds.Credentials(r.Context(), app.AppID)
 	if err != nil {
 		p.logf("host services: %s: credentials: %v", app.AppID, err)
+		code := "CredentialsFailed"
+		if msg := err.Error(); strings.Contains(msg, ": ") {
+			parts := strings.Split(msg, ": ")
+			if tok := sanitizeErrorToken(parts[len(parts)-1], 48); tok != "" {
+				code = tok
+			}
+		}
+		usage.stsError(code)
 		fail(refuse(http.StatusServiceUnavailable, "ServiceUnavailable", "Credentials are temporarily unavailable."))
 		return
 	}
@@ -287,11 +297,22 @@ func (p *Proxy) ServeApp(w http.ResponseWriter, r *http.Request, app App) {
 	if err != nil {
 		if r.Context().Err() == nil {
 			p.logf("host services: %s: %s: %v", app.AppID, req.op, err)
+			usage.upstreamTransport(req.op)
 		}
 		fail(refuse(http.StatusServiceUnavailable, "ServiceUnavailable", "Storage is temporarily unavailable."))
 		return
 	}
 	defer resp.Body.Close()
+	var respBody io.Reader = resp.Body
+	if resp.StatusCode >= http.StatusBadRequest {
+		peek, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
+		errCode := parseS3ErrorCode(peek)
+		if isAnomalousUpstreamStatus(resp.StatusCode, errCode) {
+			p.logf("host services: %s: %s upstream %d %s", app.AppID, req.op, resp.StatusCode, errCode)
+			usage.upstreamError(resp.StatusCode, req.op, errCode)
+		}
+		respBody = io.MultiReader(bytes.NewReader(peek), resp.Body)
+	}
 	var reservedOut int64
 	var remainingOut int64 = -1
 	if req.op == OpGetObject && resp.StatusCode/100 == 2 && app.Limits.MonthlyBytesOut > 0 {
@@ -338,9 +359,9 @@ func (p *Proxy) ServeApp(w http.ResponseWriter, r *http.Request, app App) {
 		return
 	}
 	w.WriteHeader(resp.StatusCode)
-	var body io.Reader = resp.Body
+	var body io.Reader = respBody
 	if remainingOut >= 0 {
-		body = io.LimitReader(resp.Body, remainingOut)
+		body = io.LimitReader(respBody, remainingOut)
 	}
 	n, _ := io.Copy(w, body)
 	p.Usage.bytesOut(app.AppID, app.DeploymentID, n, p.now())

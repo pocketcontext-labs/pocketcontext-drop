@@ -954,6 +954,8 @@ export interface IncidentSummary {
   offline_nodes: number;
   degraded_apps: number;
   recent_http_5xx: number;
+  storage_alerts?: number;
+  platform_alerts?: number;
 }
 export interface IncidentListResult {
   incidents: Incident[];

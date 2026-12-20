@@ -31,6 +31,13 @@ type liveS3Entry struct {
 	bytesIn  int64
 	bytesOut int64
 
+	// Yesterday's completed proxy snapshot for reconciliation drift checks.
+	prevDay      string
+	prevClassA   int64
+	prevClassB   int64
+	prevBytesIn  int64
+	prevBytesOut int64
+
 	// Throttled published snapshot shown to UI/API readers.
 	pubClassA   int64
 	pubClassB   int64
@@ -88,6 +95,11 @@ func (t *liveS3Tracker) Observe(appID string, u *dropapi.HostUsage, baselineDep 
 	e.lastSeenAt = now
 
 	if e.day != today {
+		e.prevDay = e.day
+		e.prevClassA = e.classA
+		e.prevClassB = e.classB
+		e.prevBytesIn = e.bytesIn
+		e.prevBytesOut = e.bytesOut
 		e.day = today
 		e.classA = 0
 		e.classB = 0
@@ -147,6 +159,22 @@ func (t *liveS3Tracker) Snapshot(appID, day string) (liveS3Snapshot, bool) {
 		},
 		UpdatedAt: e.publishedAt,
 	}, true
+}
+
+// CompletedDaySnapshots returns the proxy totals for a recently completed UTC
+// day (e.g. yesterday) so the collector can detect metering reconciliation drift.
+func (t *liveS3Tracker) CompletedDaySnapshots(day string) map[string]usage.Counts {
+	t.mu.RLock()
+	defer t.mu.RUnlock()
+	out := map[string]usage.Counts{}
+	for id, e := range t.entries {
+		if e.day == day {
+			out[id] = usage.Counts{ClassA: e.classA, ClassB: e.classB, BytesIn: e.bytesIn, BytesOut: e.bytesOut}
+		} else if e.prevDay == day {
+			out[id] = usage.Counts{ClassA: e.prevClassA, ClassB: e.prevClassB, BytesIn: e.prevBytesIn, BytesOut: e.prevBytesOut}
+		}
+	}
+	return out
 }
 
 // Prune drops stale entries for apps that have not reported recently.

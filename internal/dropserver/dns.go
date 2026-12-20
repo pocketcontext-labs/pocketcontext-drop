@@ -138,6 +138,13 @@ func syncDNS(ctx context.Context, app core.App, zone dnsx.Provider) error {
 		}
 		if taken {
 			app.Logger().Warn("Drop left an app hostname alone: it has a DNS record Drop does not manage", "hostname", name)
+			recordIncident(app, incidentInput{
+				DedupKey: "dns_record_conflict:" + name,
+				Kind:     "dns_record_conflict",
+				Severity: dropapi.IncidentSeverityWarning,
+				Summary:  "DNS sync skipped unmanaged record for " + name,
+				Detail:   map[string]any{"hostname": name},
+			})
 			continue
 		}
 		if err := zone.Create(ctx, name, target); err != nil {
@@ -162,8 +169,13 @@ func runDNSSync(ctx context.Context, app core.App) {
 	defer ticker.Stop()
 	for {
 		if zone := currentDNS(app); zone != nil {
-			if err := syncDNS(ctx, app, zone); err != nil && ctx.Err() == nil {
+			err := syncDNS(ctx, app, zone)
+			if err != nil && ctx.Err() == nil {
 				app.Logger().Error("Drop app DNS sync failed", "error", err.Error())
+				reportWorkerOutcome(app, "dns_sync_failed", "dns_sync_failed",
+					"Cloudflare app DNS sync failed repeatedly", 3, 10, err, nil)
+			} else if err == nil {
+				reportWorkerOutcome(app, "dns_sync_failed", "dns_sync_failed", "", 3, 10, nil, nil)
 			}
 		}
 		select {

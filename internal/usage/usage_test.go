@@ -74,7 +74,7 @@ func TestParseLogGolden(t *testing.T) {
 		t.Fatalf("app A 14:00: %+v", a)
 	}
 	b := s.Hours[HourKey{"d-bbbbbbbbbbbbbbb", "2026-11-25T14:00:00Z"}]
-	if b == nil || b.Denied != 2 || b.Deletes != 2 {
+	if b == nil || b.Denied != 2 || b.Deletes != 3 {
 		t.Fatalf("app B 14:00: %+v", b)
 	}
 	if late := s.Hours[HourKey{"d-aaaaaaaaaaaaaaa", "2026-11-25T15:00:00Z"}]; late == nil || late.ClassB != 2 {
@@ -118,6 +118,53 @@ func TestParseLogLongLine(t *testing.T) {
 	}
 	if s.Lines != 3 || s.Malformed != 1 || s.Hours[HourKey{"d-aaaaaaaaaaaaaaa", "2026-11-25T14:00:00Z"}].ClassB != 2 {
 		t.Fatalf("summary %+v", s)
+	}
+}
+
+func TestParseLogDeleteObjectsBadDigestAttributionAndErrorCode(t *testing.T) {
+	badDigest := `0000 bucket [15/Dec/2026:10:05:01 +0000] 192.0.2.1 arn:aws:sts::224391044680:assumed-role/workloads/d-ccccccccccccccc REQ1 REST.POST.MULTI_OBJECT_DELETE - "POST /?delete HTTP/1.1" 400 BadDigest 312 - 5 4 "-" "drop-host-services" - HOST= SigV4 TLS_AES_128_GCM_SHA256 AuthHeader bucket.s3.eu-north-1.amazonaws.com TLSv1.3 - -`
+	noSuchKey := `0000 bucket [15/Dec/2026:10:05:02 +0000] 192.0.2.1 arn:aws:sts::224391044680:assumed-role/workloads/d-ccccccccccccccc REQ2 REST.GET.OBJECT d-ccccccccccccccc/missing "GET /d-ccccccccccccccc/missing HTTP/1.1" 404 NoSuchKey 243 - 5 4 "-" "drop-host-services" - HOST= SigV4 TLS_AES_128_GCM_SHA256 AuthHeader bucket.s3.eu-north-1.amazonaws.com TLSv1.3 - -`
+	s, err := ParseLog(strings.NewReader(badDigest + "\n" + noSuchKey + "\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if s.Unattributed != 0 {
+		t.Fatalf("expected 0 unattributed, got %d", s.Unattributed)
+	}
+	c := s.Hours[HourKey{"d-ccccccccccccccc", "2026-12-15T10:00:00Z"}]
+	if c == nil || c.Deletes != 1 || c.ClassA != 0 || c.Status4xx != 2 {
+		t.Fatalf("expected DeleteObjects attributed as Delete (not ClassA), got %+v", c)
+	}
+	key := ErrorKey{App: "d-ccccccccccccccc", Operation: "REST.POST.MULTI_OBJECT_DELETE", Status: 400, Code: "BadDigest"}
+	if s.Errors[key] != 1 {
+		t.Fatalf("expected BadDigest in Errors, got %+v", s.Errors)
+	}
+	if len(s.Errors) != 1 {
+		t.Fatalf("expected 404 NoSuchKey excluded from anomalous Errors, got %+v", s.Errors)
+	}
+}
+
+func TestParseLogExpectedNonAppVsUnexpectedUnattributed(t *testing.T) {
+	lines := []string{
+		// Expected bucket-config & platform release traffic:
+		`0000 bucket [19/Dec/2026:13:20:01 +0000] 192.0.2.1 arn:aws:iam::224391044680:role/cp REQ1 REST.GET.METRICS - "GET /?metrics=&x-id=ListBucketMetricsConfigurations HTTP/1.1" 200 - 120 - 5 4 "-" "aws-sdk-go-v2" - HOST= SigV4 TLS_AES_128_GCM_SHA256 AuthHeader bucket.s3.eu-north-1.amazonaws.com TLSv1.3 - -`,
+		`0000 bucket [19/Dec/2026:13:20:02 +0000] 192.0.2.1 arn:aws:iam::224391044680:role/cp REQ2 REST.GET.LIFECYCLE - "GET /?lifecycle HTTP/1.1" 200 - 120 - 5 4 "-" "aws-sdk-go-v2" - HOST= SigV4 TLS_AES_128_GCM_SHA256 AuthHeader bucket.s3.eu-north-1.amazonaws.com TLSv1.3 - -`,
+		`0000 bucket [19/Dec/2026:13:20:03 +0000] 192.0.2.1 arn:aws:iam::224391044680:role/cp REQ3 REST.HEAD.BUCKET - "HEAD / HTTP/1.1" 200 - - - 5 4 "-" "aws-sdk-go-v2" - HOST= SigV4 TLS_AES_128_GCM_SHA256 AuthHeader bucket.s3.eu-north-1.amazonaws.com TLSv1.3 - -`,
+		`0000 bucket [19/Dec/2026:13:20:04 +0000] 192.0.2.1 arn:aws:iam::224391044680:role/cp REQ4 REST.PUT.OBJECT releases/abcdef0123 "PUT /releases/abcdef0123 HTTP/1.1" 200 - - 42 5 4 "-" "aws-sdk-go-v2" - HOST= SigV4 TLS_AES_128_GCM_SHA256 AuthHeader bucket.s3.eu-north-1.amazonaws.com TLSv1.3 - -`,
+		// Unexpected unattributed data/list/delete traffic:
+		`0000 bucket [19/Dec/2026:13:20:05 +0000] 192.0.2.1 - REQ5 REST.POST.MULTI_OBJECT_DELETE - "POST /?delete HTTP/1.1" 200 - 120 - 5 4 "-" "aws-sdk-go-v2" - HOST= SigV4 TLS_AES_128_GCM_SHA256 AuthHeader bucket.s3.eu-north-1.amazonaws.com TLSv1.3 - -`,
+		`0000 bucket [19/Dec/2026:13:20:06 +0000] 192.0.2.1 - REQ6 REST.GET.BUCKET - "GET /?list-type=2 HTTP/1.1" 200 - 120 - 5 4 "-" "aws-sdk-go-v2" - HOST= SigV4 TLS_AES_128_GCM_SHA256 AuthHeader bucket.s3.eu-north-1.amazonaws.com TLSv1.3 - -`,
+		`0000 bucket [19/Dec/2026:13:20:07 +0000] 192.0.2.1 - REQ7 REST.GET.OBJECT rogue/file.db "GET /rogue/file.db HTTP/1.1" 200 - 120 120 5 4 "-" "aws-sdk-go-v2" - HOST= SigV4 TLS_AES_128_GCM_SHA256 AuthHeader bucket.s3.eu-north-1.amazonaws.com TLSv1.3 - -`,
+	}
+	s, err := ParseLog(strings.NewReader(strings.Join(lines, "\n") + "\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if s.Unattributed != 7 {
+		t.Fatalf("expected 7 total unattributed, got %d", s.Unattributed)
+	}
+	if s.UnexpectedUnattributed != 3 {
+		t.Fatalf("expected 3 unexpected unattributed, got %d", s.UnexpectedUnattributed)
 	}
 }
 

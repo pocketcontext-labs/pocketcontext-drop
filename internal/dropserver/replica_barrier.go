@@ -38,8 +38,12 @@ func awaitReplica(ctx context.Context, app core.App, what string) error {
 	took := time.Since(started)
 	if err != nil {
 		app.Logger().Warn("Drop replica barrier failed", "what", what, "ms", took.Milliseconds(), "error", err.Error())
+		reportWorkerOutcome(app, "replica_barrier_failed", "replica_barrier_failed",
+			"Control-plane Litestream durability barrier failed", 2, 2, err,
+			map[string]any{"what": what, "ms": took.Milliseconds()})
 		return replicaUnavailable()
 	}
+	reportWorkerOutcome(app, "replica_barrier_failed", "replica_barrier_failed", "", 2, 2, nil, nil)
 	if took > slowOperation {
 		app.Logger().Warn("Drop slow replica barrier", "what", what, "ms", took.Milliseconds())
 	}

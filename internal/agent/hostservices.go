@@ -236,6 +236,9 @@ func runHostServices(ctx context.Context, c HostServicesConfig, signer *workload
 				logf("host services: invalid sign-in email credential; email disabled")
 			}
 		}
+		if mail != nil {
+			mail.Logf = logf
+		}
 		srv.Mail = mail
 	}
 	if signer == nil && srv.Mail == nil {
@@ -247,28 +250,31 @@ func runHostServices(ctx context.Context, c HostServicesConfig, signer *workload
 	}
 	defer l.Close()
 	logf("host services: listening on %s for uid %d", c.Socket, c.PeerUID)
-	if signer == nil {
-		return srv.Serve(ctx, l)
-	}
 	usage, err := hostservices.OpenUsage(c.usagePath())
 	if err != nil {
 		return err
 	}
-	if client == nil {
-		// No environment proxy and no redirects: a signed request goes to S3 or
-		// STS as built, and a redirect reaches the guest as S3 answered it.
-		client = &http.Client{
-			Transport: &http.Transport{Proxy: nil, ForceAttemptHTTP2: true, MaxIdleConnsPerHost: 64,
-				IdleConnTimeout: 90 * time.Second, TLSHandshakeTimeout: 10 * time.Second, ExpectContinueTimeout: 2 * time.Second},
-			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
-		}
+	if srv.Mail != nil {
+		srv.Mail.OnResult = usage.RecordMail
 	}
-	region := c.STSRegion
-	creds := &stsSessions{signer: signer, region: region, endpoint: c.STSEndpoint, client: client, now: time.Now}
-	srv.Proxy = &hostservices.Proxy{Upstream: hostservices.Upstream{Endpoint: c.S3Endpoint, Client: client}, Creds: creds, Usage: usage, Logf: logf}
-	registry.OnReload = func(active map[string]bool) {
-		srv.Proxy.PruneApps(active)
-		creds.PruneApps(active)
+	srv.OnWakeError = usage.RecordWakeRingFailure
+	if signer != nil {
+		if client == nil {
+			// No environment proxy and no redirects: a signed request goes to S3 or
+			// STS as built, and a redirect reaches the guest as S3 answered it.
+			client = &http.Client{
+				Transport: &http.Transport{Proxy: nil, ForceAttemptHTTP2: true, MaxIdleConnsPerHost: 64,
+					IdleConnTimeout: 90 * time.Second, TLSHandshakeTimeout: 10 * time.Second, ExpectContinueTimeout: 2 * time.Second},
+				CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+			}
+		}
+		region := c.STSRegion
+		creds := &stsSessions{signer: signer, region: region, endpoint: c.STSEndpoint, client: client, now: time.Now}
+		srv.Proxy = &hostservices.Proxy{Upstream: hostservices.Upstream{Endpoint: c.S3Endpoint, Client: client}, Creds: creds, Usage: usage, Logf: logf}
+		registry.OnReload = func(active map[string]bool) {
+			srv.Proxy.PruneApps(active)
+			creds.PruneApps(active)
+		}
 	}
 	flushed := make(chan struct{})
 	go func() {
@@ -327,13 +333,49 @@ func hostUsage(path string) map[string]*dropapi.HostUsage {
 		c := d.Counters
 		u := &dropapi.HostUsage{DeploymentID: d.DeploymentID, Seq: d.Seq, Counters: dropapi.UsageCounters{
 			ReadRequests: c.ReadRequests, WriteRequests: c.WriteRequests, ListRequests: c.ListRequests, DeleteRequests: c.DeleteRequests,
-			RejectedRequests: c.RejectedRequests, BudgetRefusals: c.BudgetRefusals, BytesIn: c.BytesIn, BytesOut: c.BytesOut}}
+			RejectedRequests: c.RejectedRequests, BudgetRefusals: c.BudgetRefusals, BytesIn: c.BytesIn, BytesOut: c.BytesOut,
+			Upstream4xx: c.Upstream4xx, Upstream5xx: c.Upstream5xx, UpstreamTransport: c.UpstreamTransport, STSErrors: c.STSErrors, LastUpstreamError: c.LastUpstreamError}}
 		if !u.Counters.Valid() {
 			continue
 		}
 		out[d.DeploymentID] = u
 	}
 	return out
+}
+
+// hostServicesReport reads node-wide host-services health (socket liveness +
+// SMTP/wake counters) for drop.report/v1.
+func hostServicesReport(enabled bool, socketPath, usagePath string) *dropapi.HostServicesReport {
+	f, err := hostservices.ReadUsageFile(usagePath)
+	var hasNode bool
+	var seq int64
+	var nc hostservices.NodeCounters
+	if err == nil && f != nil && f.Node != nil && f.NodeSeq > 0 {
+		hasNode = true
+		seq = f.NodeSeq
+		nc = *f.Node
+	}
+	if !enabled && !hasNode {
+		return nil
+	}
+	socketOK := true
+	if socketPath != "" {
+		st, serr := os.Lstat(socketPath)
+		socketOK = serr == nil && st.Mode()&os.ModeSocket != 0
+	}
+	rep := &dropapi.HostServicesReport{
+		SocketOK:       socketOK,
+		Seq:            seq,
+		MailAccepted:   nc.MailAccepted,
+		MailFailed:     nc.MailFailed,
+		MailThrottled:  nc.MailThrottled,
+		LastMailError:  nc.LastMailError,
+		WakeRingFailed: nc.WakeRingFailed,
+	}
+	if !rep.Valid() {
+		return nil
+	}
+	return rep
 }
 
 // awsErrorCode names an AWS error by its code only (never its message,

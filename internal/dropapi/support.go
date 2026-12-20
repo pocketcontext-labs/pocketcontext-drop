@@ -200,13 +200,15 @@ type Incident struct {
 }
 
 type IncidentSummary struct {
-	Open          int `json:"open"`
-	Acknowledged  int `json:"acknowledged"`
-	Resolved      int `json:"resolved"`
-	Critical      int `json:"critical"`
-	OfflineNodes  int `json:"offline_nodes"`
-	DegradedApps  int `json:"degraded_apps"`
-	RecentHTTP5xx int `json:"recent_http_5xx"`
+	Open            int `json:"open"`
+	Acknowledged    int `json:"acknowledged"`
+	Resolved        int `json:"resolved"`
+	Critical        int `json:"critical"`
+	OfflineNodes    int `json:"offline_nodes"`
+	DegradedApps    int `json:"degraded_apps"`
+	RecentHTTP5xx   int `json:"recent_http_5xx"`
+	StorageAlerts   int `json:"storage_alerts,omitempty"`
+	PlatformAlerts  int `json:"platform_alerts,omitempty"`
 }
 
 type IncidentListResult struct {
@@ -313,4 +315,25 @@ func (m *AppHTTPMetrics) Valid() bool {
 		m.Status4xx >= 0 && m.Status4xx <= m.Total &&
 		m.Status5xx >= 0 && m.Status5xx <= m.Total &&
 		m.Status502_503_504 >= 0 && m.Status502_503_504 <= m.Status5xx
+}
+
+// AppRuntimeMetrics carries privacy-safe, purely numeric runtime error counters
+// aggregated on the node agent from NibRunner's per-app stdout/stderr JSONL
+// logs. Never holds raw log lines, paths, or tenant data.
+type AppRuntimeMetrics struct {
+	DeploymentID     string `json:"deploymentId"`
+	Seq              int64  `json:"seq"`
+	LitestreamErrors int64  `json:"litestreamErrors,omitempty"`
+	SQLiteErrors     int64  `json:"sqliteErrors,omitempty"`
+	Panics           int64  `json:"panics,omitempty"`
+}
+
+func (m *AppRuntimeMetrics) Valid() bool {
+	if m == nil {
+		return true
+	}
+	return m.Seq >= 0 && m.Seq <= 1<<40 &&
+		m.LitestreamErrors >= 0 && m.LitestreamErrors <= 1<<40 &&
+		m.SQLiteErrors >= 0 && m.SQLiteErrors <= 1<<40 &&
+		m.Panics >= 0 && m.Panics <= 1<<40
 }

@@ -31,13 +31,16 @@ import (
 const OfflineGrantMarker = "drop-grant-s3/"
 
 type Line struct {
-	Grant string // deployment grant named by the node proxy
+	Grant      string // deployment grant named by the node proxy
+	Requester  string // AWS requester ARN or principal (f[4]), "" for "-"
+	SessionApp string // app id extracted from an STS assumed-role requester ARN
 
 	Time       time.Time
 	Operation  string // REST.GET.OBJECT, BATCH.DELETE.OBJECT, S3.EXPIRE.OBJECT, ...
 	Key        string // URL-encoded object key, "" for "-"
 	RequestURI string // "GET /key HTTP/1.1", "" for "-"
 	Status     int
+	ErrorCode  string // S3 error code (f[10]), "" for "-"
 	BytesSent  int64
 	ObjectSize int64
 }
@@ -169,7 +172,51 @@ func ParseLine(line string) (Line, error) {
 		}
 		return ""
 	}
-	return Line{Grant: tokenID(OfflineGrantMarker), Time: t.UTC(), Operation: op, Key: dash(f[7]), RequestURI: dash(f[8]), Status: status, BytesSent: sent, ObjectSize: size}, nil
+	return Line{
+		Grant:      tokenID(OfflineGrantMarker),
+		Requester:  dash(f[4]),
+		SessionApp: requesterSessionApp(dash(f[4])),
+		Time:       t.UTC(),
+		Operation:  op,
+		Key:        dash(f[7]),
+		RequestURI: dash(f[8]),
+		Status:     status,
+		ErrorCode:  sanitizeErrorCode(dash(f[10])),
+		BytesSent:  sent,
+		ObjectSize: size,
+	}, nil
+}
+
+// requesterSessionApp extracts an app id from an AWS STS assumed-role ARN
+// (`arn:aws:sts::<acct>:assumed-role/<role>/<appId>`).
+func requesterSessionApp(requester string) string {
+	if !strings.HasPrefix(requester, "arn:aws:sts:") {
+		return ""
+	}
+	idx := strings.Index(requester, ":assumed-role/")
+	if idx < 0 {
+		return ""
+	}
+	rest := requester[idx+len(":assumed-role/"):]
+	_, session, ok := strings.Cut(rest, "/")
+	if !ok || !appspec.AppIDPattern.MatchString(session) {
+		return ""
+	}
+	return session
+}
+
+func sanitizeErrorCode(code string) string {
+	if code == "" {
+		return ""
+	}
+	var b strings.Builder
+	for i := 0; i < len(code) && b.Len() < 64; i++ {
+		c := code[i]
+		if ('A' <= c && c <= 'Z') || ('a' <= c && c <= 'z') || ('0' <= c && c <= '9') || c == '_' || c == '-' {
+			b.WriteByte(c)
+		}
+	}
+	return b.String()
 }
 
 // Class is how S3 bills a request.
@@ -200,7 +247,7 @@ var listOperations = map[string]bool{
 // Classify returns the billing class of an operation.
 func Classify(op string) Class {
 	switch {
-	case op == "BATCH.DELETE.OBJECT":
+	case op == "BATCH.DELETE.OBJECT", op == "REST.POST.MULTI_OBJECT_DELETE":
 		return Delete
 	case op == "REST.COPY.OBJECT_GET":
 		return Ignored
@@ -229,22 +276,27 @@ func AppOf(l Line) string {
 		}
 		return appPrefix(key)
 	}
-	if !listOperations[l.Operation] {
-		return ""
+	if listOperations[l.Operation] {
+		parts := strings.Split(l.RequestURI, " ")
+		if len(parts) != 3 {
+			return ""
+		}
+		_, rawQuery, ok := strings.Cut(parts[1], "?")
+		if !ok {
+			return ""
+		}
+		query, err := url.ParseQuery(rawQuery)
+		if err != nil || len(query["prefix"]) != 1 {
+			return ""
+		}
+		return appPrefix(query.Get("prefix"))
 	}
-	parts := strings.Split(l.RequestURI, " ")
-	if len(parts) != 3 {
-		return ""
+	// Multi-object delete logs Key="-" without a prefix parameter; attribute
+	// authenticated requests using the AWS-verified STS RoleSessionName.
+	if l.Operation == "REST.POST.MULTI_OBJECT_DELETE" && l.SessionApp != "" && l.Status != 401 && l.Status != 403 {
+		return l.SessionApp
 	}
-	_, rawQuery, ok := strings.Cut(parts[1], "?")
-	if !ok {
-		return ""
-	}
-	query, err := url.ParseQuery(rawQuery)
-	if err != nil || len(query["prefix"]) != 1 {
-		return ""
-	}
-	return appPrefix(query.Get("prefix"))
+	return ""
 }
 
 func appPrefix(key string) string {
@@ -291,14 +343,56 @@ type HourKey struct {
 // HourOf formats the UTC hour of t.
 func HourOf(t time.Time) string { return t.UTC().Truncate(time.Hour).Format("2006-01-02T15:00:00Z") }
 
+// ErrorKey identifies one anomalous S3 access-log error bucket.
+type ErrorKey struct {
+	App       string // app id, d-…, or "" when unattributed
+	Operation string // e.g. REST.POST.MULTI_OBJECT_DELETE
+	Status    int
+	Code      string // e.g. BadDigest, SlowDown, AccessDenied
+}
+
+// IsAnomalousError reports whether an access-log status and S3 error code
+// represent an unexpected S3 failure (excluding normal 404/412 probes).
+func IsAnomalousError(status int, code string) bool {
+	if status < 400 {
+		return false
+	}
+	if status == 404 || status == 412 {
+		return false
+	}
+	switch code {
+	case "NoSuchKey", "NoSuchUpload", "NotFound", "PreconditionFailed":
+		return false
+	}
+	return true
+}
+
 // Summary is what one log object contributed.
 type Summary struct {
-	GrantUsage   map[HourKey]map[string]Counts
-	Lines        int // records read, malformed ones included
-	Malformed    int // lines that are not access-log records, skipped
-	Unattributed int // records whose key or prefix names no app
-	Ignored      int // records S3 does not bill as requests
-	Hours        map[HourKey]*Counts
+	GrantUsage             map[HourKey]map[string]Counts
+	Lines                  int // records read, malformed ones included
+	Malformed              int // lines that are not access-log records, skipped
+	Unattributed           int // records whose key or prefix names no app
+	UnexpectedUnattributed int // unattributed records outside expected bucket-admin/platform ops
+	Ignored                int // records S3 does not bill as requests
+	Hours                  map[HourKey]*Counts
+	Errors                 map[ErrorKey]int64 // anomalous S3 errors (400/403/5xx, etc.)
+}
+
+// isExpectedNonAppLine reports whether an unattributed S3 access-log record is
+// expected platform/bucket-admin traffic rather than missing app attribution.
+func isExpectedNonAppLine(l Line) bool {
+	if l.Key == "" {
+		// Bucket-level config/admin operations (metrics, lifecycle, policy,
+		// inventory, ACL, HEAD bucket, etc.) never carry an app key. Listing
+		// and multi-object delete without an app prefix/session stay unexpected.
+		return !listOperations[l.Operation] && l.Operation != "REST.POST.MULTI_OBJECT_DELETE"
+	}
+	key, err := url.PathUnescape(l.Key)
+	if err != nil {
+		return false
+	}
+	return strings.HasPrefix(key, "releases/")
 }
 
 // Record adds one parsed record to the summary.
@@ -309,8 +403,25 @@ func (s *Summary) Record(l Line) {
 		return
 	}
 	app := AppOf(l)
+	if IsAnomalousError(l.Status, l.ErrorCode) {
+		if s.Errors == nil {
+			s.Errors = map[ErrorKey]int64{}
+		}
+		errApp := app
+		if errApp == "" {
+			errApp = l.SessionApp
+		}
+		code := l.ErrorCode
+		if code == "" {
+			code = "HTTP" + strconv.Itoa(l.Status)
+		}
+		s.Errors[ErrorKey{App: errApp, Operation: l.Operation, Status: l.Status, Code: code}]++
+	}
 	if app == "" {
 		s.Unattributed++
+		if !isExpectedNonAppLine(l) {
+			s.UnexpectedUnattributed++
+		}
 		return
 	}
 	k := HourKey{App: app, Hour: HourOf(l.Time)}
