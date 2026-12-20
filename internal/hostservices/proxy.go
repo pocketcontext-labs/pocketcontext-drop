@@ -274,14 +274,7 @@ func (p *Proxy) ServeApp(w http.ResponseWriter, r *http.Request, app App) {
 	creds, err := p.Creds.Credentials(r.Context(), app.AppID)
 	if err != nil {
 		p.logf("host services: %s: credentials: %v", app.AppID, err)
-		code := "CredentialsFailed"
-		if msg := err.Error(); strings.Contains(msg, ": ") {
-			parts := strings.Split(msg, ": ")
-			if tok := sanitizeErrorToken(parts[len(parts)-1], 48); tok != "" {
-				code = tok
-			}
-		}
-		usage.stsError(code)
+		usage.stsError(stsErrorCode(err))
 		fail(refuse(http.StatusServiceUnavailable, "ServiceUnavailable", "Credentials are temporarily unavailable."))
 		return
 	}
@@ -687,13 +680,29 @@ type listResult struct {
 	NextContinuationToken string `xml:"NextContinuationToken"`
 }
 
+func stsErrorCode(err error) string {
+	code := "CredentialsFailed"
+	if err == nil {
+		return code
+	}
+	if msg := err.Error(); strings.Contains(msg, ": ") {
+		parts := strings.Split(msg, ": ")
+		if tok := sanitizeErrorToken(parts[len(parts)-1], 48); tok != "" {
+			code = tok
+		}
+	}
+	return code
+}
+
 // list reads every object under the app's prefix with the app's own session.
 func (p *Proxy) list(ctx context.Context, app App) (*inventory, error) {
+	usage := p.Usage.deployment(app.AppID, app.DeploymentID)
 	inv := &inventory{objects: map[string]int64{}}
 	token := ""
 	for page := 0; page < 10000; page++ {
 		creds, err := p.Creds.Credentials(ctx, app.AppID)
 		if err != nil {
+			usage.stsError(stsErrorCode(err))
 			return nil, err
 		}
 		q := [][2]string{{"list-type", "2"}, {"prefix", app.AppID + "/"}}
@@ -707,6 +716,9 @@ func (p *Proxy) list(ctx context.Context, app App) (*inventory, error) {
 		}
 		resp, err := p.upstreamClient().Do(out)
 		if err != nil {
+			if ctx.Err() == nil {
+				usage.upstreamTransport(OpListObjectsV2)
+			}
 			return nil, err
 		}
 		body, err := io.ReadAll(io.LimitReader(resp.Body, 16<<20))
@@ -715,6 +727,10 @@ func (p *Proxy) list(ctx context.Context, app App) (*inventory, error) {
 			return nil, err
 		}
 		if resp.StatusCode != http.StatusOK {
+			errCode := parseS3ErrorCode(body)
+			if isAnomalousUpstreamStatus(resp.StatusCode, errCode) {
+				usage.upstreamError(resp.StatusCode, OpListObjectsV2, errCode)
+			}
 			return nil, errors.New("list answered " + strconv.Itoa(resp.StatusCode))
 		}
 		var res listResult

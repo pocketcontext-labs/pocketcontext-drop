@@ -26,8 +26,8 @@ var headerPattern = regexp.MustCompile(`^CONNECT(-MAIL)? (d-[a-z0-9]{15}) (d-[a-
 const (
 	maxHeaderLine     = 128
 	headerTimeout     = 5 * time.Second
-	DefaultMaxConns   = 512
-	DefaultMaxPerApp  = 32
+	DefaultMaxConns   = 2048
+	DefaultMaxPerApp  = 256
 	DefaultSocketPath = "/run/drop-agent/host-services.sock"
 )
 
@@ -147,7 +147,7 @@ func (s *Server) Serve(ctx context.Context, l *net.UnixListener) error {
 		ReadHeaderTimeout: 30 * time.Second,
 		ReadTimeout:       5 * time.Minute,
 		WriteTimeout:      5 * time.Minute,
-		IdleTimeout:       2 * time.Minute,
+		IdleTimeout:       30 * time.Second,
 		MaxHeaderBytes:    64 << 10,
 		ConnContext: func(ctx context.Context, c net.Conn) context.Context {
 			return context.WithValue(ctx, connKey{}, c)
@@ -266,7 +266,9 @@ func (s *Server) handshake(c *net.UnixConn, cl *chanListener) {
 	}
 	s.mu.Lock()
 	if s.total >= s.MaxConns || s.active[appID] >= s.MaxPerApp {
+		activeApp, total := s.active[appID], s.total
 		s.mu.Unlock()
+		s.logf("host services: %s: connection limit reached (app=%d/%d total=%d/%d)", appID, activeApp, s.MaxPerApp, total, s.MaxConns)
 		if mail {
 			mailReply(c, "rate_limited")
 			_ = c.Close()

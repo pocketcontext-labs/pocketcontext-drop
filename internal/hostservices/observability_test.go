@@ -5,7 +5,9 @@ import (
 	"context"
 	"encoding/xml"
 	"errors"
+	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
@@ -343,5 +345,135 @@ func TestStrictS3ContractAllAllowedOperationsAWSSDKv2(t *testing.T) {
 	snap, _ := usage.Snapshot(testDep)
 	if snap.Counters.Upstream4xx != 0 || snap.Counters.Upstream5xx != 0 || snap.Counters.UpstreamTransport != 0 {
 		t.Fatalf("expected zero upstream errors across full contract matrix, got %+v", snap.Counters)
+	}
+}
+
+func TestServerConnectionLimitReturns503AndLogs(t *testing.T) {
+	if DefaultMaxPerApp != 256 || DefaultMaxConns != 2048 {
+		t.Fatalf("unexpected default connection caps: perApp=%d total=%d", DefaultMaxPerApp, DefaultMaxConns)
+	}
+	sock := filepath.Join(t.TempDir(), "hs.sock")
+	var logMu sync.Mutex
+	var logs []string
+	srv := &Server{
+		Socket:     sock,
+		MaxPerApp:  2,
+		MaxConns:   8,
+		peerFilter: func(*net.UnixConn) error { return nil },
+		Lookup: func(appID, depID string) (App, bool) {
+			return App{AppID: appID, DeploymentID: depID, Bucket: testBucket, Region: "eu-north-1"}, true
+		},
+		Proxy: &Proxy{Upstream: Upstream{Endpoint: "http://127.0.0.1:1"}, Creds: testCreds{}},
+		Logf: func(format string, args ...any) {
+			logMu.Lock()
+			defer logMu.Unlock()
+			logs = append(logs, fmt.Sprintf(format, args...))
+		},
+	}
+	ln, err := srv.Listen()
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() { done <- srv.Serve(ctx, ln) }()
+	defer func() {
+		cancel()
+		<-done
+	}()
+
+	connect := func() net.Conn {
+		c, err := net.Dial("unix", sock)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := fmt.Fprintf(c, "CONNECT %s %s\n", testApp, testDep); err != nil {
+			t.Fatal(err)
+		}
+		return c
+	}
+	c1 := connect()
+	defer c1.Close()
+	c2 := connect()
+	defer c2.Close()
+
+	// Wait until both handshakes acquire slots.
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		srv.mu.Lock()
+		n := srv.active[testApp]
+		srv.mu.Unlock()
+		if n == 2 {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+
+	overflow := connect()
+	defer overflow.Close()
+	_ = overflow.SetReadDeadline(time.Now().Add(2 * time.Second))
+	reply, err := io.ReadAll(overflow)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.HasPrefix(string(reply), "HTTP/1.1 503 Service Unavailable\r\n") {
+		t.Fatalf("expected 503 refusal, got %q", string(reply))
+	}
+
+	logMu.Lock()
+	joined := strings.Join(logs, "\n")
+	logMu.Unlock()
+	if !strings.Contains(joined, "connection limit reached") {
+		t.Fatalf("expected connection limit log, got %q", joined)
+	}
+}
+
+func TestProxyListInventoryFailuresIncrementObservabilityCounters(t *testing.T) {
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusServiceUnavailable)
+		_, _ = w.Write([]byte(`<Error><Code>SlowDown</Code><Message>busy</Message></Error>`))
+	}))
+	defer upstream.Close()
+
+	usage, err := OpenUsage(filepath.Join(t.TempDir(), "usage.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	proxy := &Proxy{
+		Upstream: Upstream{Endpoint: upstream.URL},
+		Creds:    testCreds{},
+		Usage:    usage,
+	}
+	app := App{
+		AppID:        testApp,
+		DeploymentID: testDep,
+		Bucket:       testBucket,
+		Region:       "eu-north-1",
+		Limits:       Limits{StoredBytesQuota: 10 << 20},
+	}
+
+	put := func() *httptest.ResponseRecorder {
+		r := httptest.NewRequest("PUT", "http://127.0.0.1/"+testBucket+"/"+testApp+"/a.ltx", bytes.NewReader([]byte("x")))
+		r.ContentLength = 1
+		rec := httptest.NewRecorder()
+		proxy.ServeApp(rec, r, app)
+		return rec
+	}
+
+	if rec := put(); rec.Code != http.StatusServiceUnavailable {
+		t.Fatalf("expected 503 on list failure, got %d", rec.Code)
+	}
+	snap, _ := usage.Snapshot(testDep)
+	if snap.Counters.Upstream5xx != 1 || snap.Counters.LastUpstreamError != "ListObjectsV2:503:SlowDown" {
+		t.Fatalf("expected list 503 tracked, got %+v", snap.Counters)
+	}
+
+	proxy.Creds = failingCreds{err: errors.New("STS failed: ExpiredToken")}
+	if rec := put(); rec.Code != http.StatusServiceUnavailable {
+		t.Fatalf("expected 503 on list STS failure, got %d", rec.Code)
+	}
+	snap, _ = usage.Snapshot(testDep)
+	if snap.Counters.STSErrors != 1 || snap.Counters.LastUpstreamError != "STS:ExpiredToken" {
+		t.Fatalf("expected list STS error tracked, got %+v", snap.Counters)
 	}
 }
