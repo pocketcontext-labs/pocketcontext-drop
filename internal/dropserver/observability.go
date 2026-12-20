@@ -27,8 +27,9 @@ const (
 	objectGrowthMinObjects     = 250
 	objectGrowthDenseMinObj    = 150
 	objectGrowthDensePerMiB    = 15
-	versionBloatMinVersions    = 500
-	versionBloatMinBytes       = 100 << 20 // 100 MiB
+	versionBloatMinVersions    = 1000
+	versionBloatMinRatio       = 8
+	versionBloatMinBytes       = 50 << 20 // 50 MiB
 	egressAnomalyMinBytesOut   = 50 << 20  // 50 MiB/24h
 	egressAnomalyMaxStored     = 10 << 20  // 10 MiB stored
 	egressAnomalyMinClassA     = 100
@@ -813,7 +814,7 @@ func checkStorageAnomalies(app core.App, latestDay string, now time.Time) {
 		}
 
 		// 2. Noncurrent version bloat (S3 lifecycle expiration rule broken/missing).
-		versionRatioBloat := cur.Versions >= versionBloatMinVersions && cur.Versions > 5*max(int64(1), cur.Objects)
+		versionRatioBloat := cur.Versions >= versionBloatMinVersions && cur.Versions > versionBloatMinRatio*max(int64(1), cur.Objects)
 		bytesRatioBloat := cur.NoncurrentBytes >= versionBloatMinBytes && cur.NoncurrentBytes > 5*max(int64(1), cur.CurrentBytes)
 		if versionRatioBloat || bytesRatioBloat {
 			recordIncident(app, incidentInput{

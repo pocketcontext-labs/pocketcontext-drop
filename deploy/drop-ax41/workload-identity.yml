@@ -14,7 +14,7 @@ Parameters:
     Description: Let Drop decide when to delete completed replica object versions.
   NoncurrentVersionDays:
     Type: Number
-    Default: 30
+    Default: 7
     MinValue: 1
     Description: Days a replaced or deleted replica object stays restorable.
   AccessLogDays:

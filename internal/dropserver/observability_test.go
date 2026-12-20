@@ -259,6 +259,37 @@ func TestObservabilityAccessLogInventoryAndWorkers(t *testing.T) {
 	if len(resolvedSpike.Incidents) != 1 {
 		t.Fatalf("expected s3_unattributed_spike auto-resolved on clean batch, got %+v", resolvedSpike.Incidents)
 	}
+
+	// Healthy 7-day 1s-sync noncurrent churn (185 objects, 750 versions, 5 MiB noncurrent)
+	// must auto-resolve s3_version_bloat instead of false-alarming.
+	_ = dropserver.ExportSetDaily(h.App, app1ID, d0, usage.Stored{
+		CurrentBytes:    5 << 20,
+		NoncurrentBytes: 5 << 20,
+		Objects:         185,
+		Versions:        750,
+	})
+	dropserver.ExportCheckStorageAnomalies(h.App, d0, now)
+	resolvedBloat := decodeMap[dropapi.IncidentListResult](t, h.MustOp(ownerTok, "incident.list", map[string]any{
+		"status": "resolved", "kind": "s3_version_bloat",
+	}))
+	if len(resolvedBloat.Incidents) != 1 {
+		t.Fatalf("expected s3_version_bloat auto-resolved for healthy 7-day churn, got %+v", resolvedBloat.Incidents)
+	}
+
+	// Real lifecycle breakage (>= 1000 versions and > 8x current objects) re-opens s3_version_bloat.
+	_ = dropserver.ExportSetDaily(h.App, app1ID, d0, usage.Stored{
+		CurrentBytes:    5 << 20,
+		NoncurrentBytes: 10 << 20,
+		Objects:         120,
+		Versions:        1050,
+	})
+	dropserver.ExportCheckStorageAnomalies(h.App, d0, now)
+	reopenedBloat := decodeMap[dropapi.IncidentListResult](t, h.MustOp(ownerTok, "incident.list", map[string]any{
+		"status": "open", "kind": "s3_version_bloat",
+	}))
+	if len(reopenedBloat.Incidents) != 1 {
+		t.Fatalf("expected s3_version_bloat re-opened on >8x/>=1000 versions, got %+v", reopenedBloat.Incidents)
+	}
 }
 
 func TestObservabilityHookDedupAndPrivateAppIsolation(t *testing.T) {
