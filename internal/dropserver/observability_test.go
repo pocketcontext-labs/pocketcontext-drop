@@ -1,6 +1,8 @@
 package dropserver_test
 
 import (
+	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -8,6 +10,7 @@ import (
 	"time"
 
 	"ganigeorgiev.com/pocketbase/dbx"
+	sqlite3 "github.com/mattn/go-sqlite3"
 
 	"github.com/pocketcontext-labs/pocketcontext-drop/internal/dropapi"
 	"github.com/pocketcontext-labs/pocketcontext-drop/internal/dropserver"
@@ -321,5 +324,49 @@ func TestObservabilityHookDedupAndPrivateAppIsolation(t *testing.T) {
 	stillOpen := decodeMap[dropapi.IncidentListResult](t, h.MustOp(ownerTok, "incident.list", map[string]any{"status": "open", "kind": "app_hook"}))
 	if len(stillOpen.Incidents) != 0 {
 		t.Fatalf("expected app_hook auto-resolved after ok hook, got %+v", stillOpen.Incidents)
+	}
+}
+
+func TestInternalErrorKindAndBusyTransactionRetry(t *testing.T) {
+	cases := []struct {
+		name string
+		err  error
+		want string
+	}{
+		{"nil", nil, "internal"},
+		{"sqlite_err_busy", sqlite3.Error{Code: sqlite3.ErrBusy}, "sqlite_busy"},
+		{"sqlite_err_locked", sqlite3.Error{Code: sqlite3.ErrLocked}, "sqlite_busy"},
+		{"wrapped_busy_text", errors.New("database is locked; failed query: UPDATE nodes"), "sqlite_busy"},
+		{"no_rows", sql.ErrNoRows, "sql_no_rows"},
+		{"timeout", context.DeadlineExceeded, "timeout"},
+		{"canceled", context.Canceled, "canceled"},
+		{"generic_secret_never_leaked", errors.New("super-secret-value-xyz"), "internal"},
+	}
+	for _, tc := range cases {
+		if got := dropserver.ExportInternalErrorKind(tc.err); got != tc.want {
+			t.Errorf("%s: got %q, want %q", tc.name, got, tc.want)
+		}
+	}
+
+	attempts := 0
+	err := dropserver.ExportRetryBusyTransaction(context.Background(), []time.Duration{time.Millisecond, time.Millisecond}, func() error {
+		attempts++
+		if attempts < 3 {
+			return errors.New("database is locked")
+		}
+		return nil
+	})
+	if err != nil || attempts != 3 {
+		t.Fatalf("expected busy retry to succeed on attempt 3, got attempts=%d err=%v", attempts, err)
+	}
+
+	nonBusyAttempts := 0
+	boom := errors.New("constraint failed")
+	err = dropserver.ExportRetryBusyTransaction(context.Background(), []time.Duration{time.Millisecond, time.Millisecond}, func() error {
+		nonBusyAttempts++
+		return boom
+	})
+	if !errors.Is(err, boom) || nonBusyAttempts != 1 {
+		t.Fatalf("expected non-busy error not to retry, got attempts=%d err=%v", nonBusyAttempts, err)
 	}
 }

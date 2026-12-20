@@ -1,6 +1,7 @@
 package dropserver
 
 import (
+	"context"
 	"time"
 
 	"ganigeorgiev.com/pocketbase/pocketbase/core"
@@ -34,4 +35,12 @@ func ExportAddHourly(app core.App, appID, hour string, c usage.Counts) error {
 
 func ExportScanPlatformIncidents(app core.App) {
 	scanPlatformIncidents(app)
+}
+
+func ExportInternalErrorKind(err error) string {
+	return internalErrorKind(err)
+}
+
+func ExportRetryBusyTransaction(ctx context.Context, backoffs []time.Duration, run func() error) error {
+	return retryBusyTransaction(ctx, backoffs, run)
 }

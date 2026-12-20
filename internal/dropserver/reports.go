@@ -1,6 +1,7 @@
 package dropserver
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -165,7 +166,13 @@ func serveReport(re *core.RequestEvent, state *agentState) error {
 	}
 	var acceptedCron []string
 	if len(report.CronReceipts) > 0 || memory != nil || writeNode || outcome.changes > 0 || len(report.Deleted) > 0 || len(probeAnswers) > 0 || resumed.changed {
-		err = re.App.RunInTransaction(func(tx core.App) error {
+		resumedInit := resumed
+		outcomeInit := outcome
+		err = runReportTransaction(re.Request.Context(), re.App, func(tx core.App) error {
+			resumed = resumedInit
+			outcome = outcomeInit
+			acceptedCron = nil
+			probesDone = nil
 			if resumed.changed {
 				fresh, err := tx.FindRecordById(dropapi.NodeCollection, node.Id)
 				if err != nil {
@@ -236,6 +243,34 @@ func serveReport(re *core.RequestEvent, state *agentState) error {
 
 func reportInvalid(field, message string) *dropapi.Error {
 	return Invalid(field, message)
+}
+
+var reportTxRetryBackoffs = []time.Duration{50 * time.Millisecond, 150 * time.Millisecond}
+
+// runReportTransaction executes fn inside a fresh SQLite transaction, retrying
+// bounded transient SQLITE_BUSY errors from a clean transaction boundary so
+// node reports ride out brief external writer locks (e.g. Litestream).
+func runReportTransaction(ctx context.Context, app core.App, fn func(tx core.App) error) error {
+	return retryBusyTransaction(ctx, reportTxRetryBackoffs, func() error {
+		return app.RunInTransaction(fn)
+	})
+}
+
+func retryBusyTransaction(ctx context.Context, backoffs []time.Duration, run func() error) error {
+	var err error
+	for attempt := 0; ; attempt++ {
+		err = run()
+		if err == nil || !isSQLiteBusyError(err) || attempt >= len(backoffs) {
+			return err
+		}
+		timer := time.NewTimer(backoffs[attempt])
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			return err
+		case <-timer.C:
+		}
+	}
 }
 
 // cleanMessage cuts a message to MaxReportMessage characters and replaces

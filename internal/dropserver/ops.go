@@ -2,6 +2,7 @@ package dropserver
 
 import (
 	"bytes"
+	"context"
 	"database/sql"
 	"encoding/json"
 	"errors"
@@ -9,11 +10,13 @@ import (
 	"io"
 	"net/http"
 	"reflect"
+	"strings"
 	"sync"
 	"time"
 
 	"ganigeorgiev.com/pocketbase/pocketbase/core"
 	"ganigeorgiev.com/pocketbase/pocketbase/tools/security"
+	sqlite3 "github.com/mattn/go-sqlite3"
 
 	"github.com/pocketcontext-labs/pocketcontext-drop/internal/dropapi"
 )
@@ -383,19 +386,55 @@ func writeResult(re *core.RequestEvent, result any, replayed bool) error {
 	return re.JSON(http.StatusOK, dropapi.Response{Result: raw, Replayed: replayed})
 }
 
+// isSQLiteBusyError reports whether err is a transient SQLite lock/busy failure
+// (including SQLITE_BUSY, SQLITE_LOCKED, and SQLITE_BUSY_SNAPSHOT).
+func isSQLiteBusyError(err error) bool {
+	if err == nil {
+		return false
+	}
+	var se sqlite3.Error
+	if errors.As(err, &se) && (se.Code == sqlite3.ErrBusy || se.Code == sqlite3.ErrLocked) {
+		return true
+	}
+	msg := strings.ToLower(err.Error())
+	return strings.Contains(msg, "database is locked") ||
+		strings.Contains(msg, "database table is locked") ||
+		strings.Contains(msg, "table is locked")
+}
+
+// internalErrorKind maps an unexpected server error to a fixed, non-sensitive
+// diagnostic label safe to store in op_internal incident details.
+func internalErrorKind(err error) string {
+	switch {
+	case err == nil:
+		return "internal"
+	case isSQLiteBusyError(err):
+		return "sqlite_busy"
+	case errors.Is(err, sql.ErrNoRows):
+		return "sql_no_rows"
+	case errors.Is(err, context.DeadlineExceeded):
+		return "timeout"
+	case errors.Is(err, context.Canceled):
+		return "canceled"
+	default:
+		return "internal"
+	}
+}
+
 // writeError answers a *dropapi.Error as is and anything else as a 500 whose
 // details stay in the server log (never the input, which may hold a secret).
 func writeError(re *core.RequestEvent, err error) error {
 	var e *dropapi.Error
 	if !errors.As(err, &e) {
 		reqID := "req_" + security.RandomStringWithAlphabet(12, "abcdefghijklmnopqrstuvwxyz0123456789")
-		re.App.Logger().Error("Drop operation failed", "request_id", reqID, "error", err.Error())
+		kind := internalErrorKind(err)
+		re.App.Logger().Error("Drop operation failed", "request_id", reqID, "path", re.Request.URL.Path, "error_kind", kind, "error", err.Error())
 		recordIncident(re.App, incidentInput{
 			DedupKey: "op_internal:" + re.Request.URL.Path,
 			Kind:     "op_internal",
 			Severity: dropapi.IncidentSeverityCritical,
 			Summary:  "Internal server error on " + re.Request.URL.Path,
-			Detail:   map[string]any{"request_id": reqID, "path": re.Request.URL.Path},
+			Detail:   map[string]any{"request_id": reqID, "path": re.Request.URL.Path, "error_kind": kind},
 		})
 		e = &dropapi.Error{
 			Status:  http.StatusInternalServerError,
