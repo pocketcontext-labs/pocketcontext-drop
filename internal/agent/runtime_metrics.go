@@ -102,6 +102,12 @@ func (c *runtimeMetricsCollector) Read(logsDir, appID, deploymentID string) *dro
 		cur.inode = inode
 		cur.offset = 0
 	}
+	if firstSeen && !c.startedAt.IsZero() && info.ModTime().Before(c.startedAt.Add(-2*time.Minute)) {
+		// Sleeping/idle app whose log file hasn't been written since before
+		// this agent started: advance to EOF without replaying historical errors.
+		cur.offset = size
+		return nil
+	}
 	if size > cur.offset {
 		start := cur.offset
 		if size-start > maxRuntimeMetricsReadBytes {
@@ -120,6 +126,7 @@ func (c *runtimeMetricsCollector) Read(logsDir, appID, deploymentID string) *dro
 						continue
 					}
 					var entry struct {
+						ObservedAt   string `json:"observedAt"`
 						At           string `json:"at"`
 						AppID        string `json:"appId"`
 						DeploymentID string `json:"deploymentId"`
@@ -133,8 +140,13 @@ func (c *runtimeMetricsCollector) Read(logsDir, appID, deploymentID string) *dro
 					if entry.Kind != "data" || (entry.Stream != "stdout" && entry.Stream != "stderr") {
 						continue
 					}
-					if firstSeen && !c.startedAt.IsZero() && entry.At != "" {
-						if ts, err := time.Parse(time.RFC3339Nano, entry.At); err == nil && ts.Before(c.startedAt.Add(-2*time.Minute)) {
+					if firstSeen && !c.startedAt.IsZero() {
+						rawTS := entry.ObservedAt
+						if rawTS == "" {
+							rawTS = entry.At
+						}
+						ts, err := time.Parse(time.RFC3339Nano, rawTS)
+						if err != nil || ts.Before(c.startedAt.Add(-2*time.Minute)) {
 							continue
 						}
 					}

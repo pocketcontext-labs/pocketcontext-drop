@@ -18,18 +18,22 @@ func TestRuntimeMetricsCollectorCountsAndPrivacy(t *testing.T) {
 
 	logPath := filepath.Join(dir, appID+".jsonl")
 	lines := "" +
-		// Historical line before agent start -> ignored on first scan.
+		// Historical line before agent start using NibRunner's observedAt -> ignored on first scan.
+		fmt.Sprintf(`{"observedAt":%q,"appId":%q,"deploymentId":%q,"kind":"data","stream":"stderr","text":"time=2026-12-18 level=ERROR msg=\"retention enforcement failed\" error=\"api error BadDigest\""}`+"\n", oldTs, appID, dep) +
+		// Historical line using legacy `at` -> ignored on first scan.
 		fmt.Sprintf(`{"at":%q,"appId":%q,"deploymentId":%q,"kind":"data","stream":"stderr","text":"time=2026-12-19 level=ERROR msg=\"litestream compaction failed\""}`+"\n", oldTs, appID, dep) +
+		// Line without timestamp on first scan -> ignored rather than replaying unknown history.
+		fmt.Sprintf(`{"appId":%q,"deploymentId":%q,"kind":"data","stream":"stderr","text":"time=2026-12-18 level=ERROR msg=\"litestream sync failed\""}`+"\n", appID, dep) +
 		// Different deployment -> ignored.
-		fmt.Sprintf(`{"at":%q,"appId":%q,"deploymentId":%q,"kind":"data","stream":"stderr","text":"panic: wrong deployment"}`+"\n", curTs, appID, appID+"-dep-99") +
+		fmt.Sprintf(`{"observedAt":%q,"appId":%q,"deploymentId":%q,"kind":"data","stream":"stderr","text":"panic: wrong deployment"}`+"\n", curTs, appID, appID+"-dep-99") +
 		// Current Litestream error -> counted.
-		fmt.Sprintf(`{"at":%q,"appId":%q,"deploymentId":%q,"kind":"data","stream":"stderr","text":"time=2026-12-19 level=ERROR msg=\"compaction failed\" err=\"BadDigest\""}`+"\n", curTs, appID, dep) +
+		fmt.Sprintf(`{"observedAt":%q,"appId":%q,"deploymentId":%q,"kind":"data","stream":"stderr","text":"time=2026-12-19 level=ERROR msg=\"compaction failed\" err=\"BadDigest\""}`+"\n", curTs, appID, dep) +
 		// Normal info log -> ignored.
-		fmt.Sprintf(`{"at":%q,"appId":%q,"deploymentId":%q,"kind":"data","stream":"stdout","text":"HTTP 200 GET /"}`+"\n", curTs, appID, dep) +
+		fmt.Sprintf(`{"observedAt":%q,"appId":%q,"deploymentId":%q,"kind":"data","stream":"stdout","text":"HTTP 200 GET /"}`+"\n", curTs, appID, dep) +
 		// SQLite corrupt error -> counted.
-		fmt.Sprintf(`{"at":%q,"appId":%q,"deploymentId":%q,"kind":"data","stream":"stderr","text":"SQLITE_CORRUPT: database disk image is malformed"}`+"\n", curTs, appID, dep) +
+		fmt.Sprintf(`{"observedAt":%q,"appId":%q,"deploymentId":%q,"kind":"data","stream":"stderr","text":"SQLITE_CORRUPT: database disk image is malformed"}`+"\n", curTs, appID, dep) +
 		// Panic -> counted.
-		fmt.Sprintf(`{"at":%q,"appId":%q,"deploymentId":%q,"kind":"data","stream":"stderr","text":"panic: runtime error: invalid memory address"}`+"\n", curTs, appID, dep)
+		fmt.Sprintf(`{"observedAt":%q,"appId":%q,"deploymentId":%q,"kind":"data","stream":"stderr","text":"panic: runtime error: invalid memory address"}`+"\n", curTs, appID, dep)
 
 	if err := os.WriteFile(logPath, []byte(lines), 0o600); err != nil {
 		t.Fatal(err)
@@ -55,12 +59,29 @@ func TestRuntimeMetricsCollectorCountsAndPrivacy(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, _ = fmt.Fprintf(f, `{"at":%q,"appId":%q,"deploymentId":%q,"kind":"data","stream":"stderr","text":"litestream: level=ERROR msg=\"ltx delete failed\""}`+"\n", curTs, appID, dep)
+	_, _ = fmt.Fprintf(f, `{"observedAt":%q,"appId":%q,"deploymentId":%q,"kind":"data","stream":"stderr","text":"litestream: level=ERROR msg=\"ltx delete failed\""}`+"\n", curTs, appID, dep)
 	_ = f.Close()
 
 	m3 := c.Read(dir, appID, dep)
 	if m3.Seq != 2 || m3.LitestreamErrors != 2 || m3.SQLiteErrors != 1 || m3.Panics != 1 {
 		t.Fatalf("unexpected incremental metrics: %+v", m3)
+	}
+
+	// Old file mtime fast-forwards to EOF without replaying historical errors.
+	staleApp := "d-fedcba987654321"
+	staleDep := staleApp + "-dep-1"
+	stalePath := filepath.Join(dir, staleApp+".jsonl")
+	staleLine := fmt.Sprintf(`{"observedAt":%q,"appId":%q,"deploymentId":%q,"kind":"data","stream":"stderr","text":"time=2026-12-18 level=ERROR msg=\"litestream compaction failed\""}`+"\n", oldTs, staleApp, staleDep)
+	if err := os.WriteFile(stalePath, []byte(staleLine), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	oldTime := now.Add(-1 * time.Hour)
+	if err := os.Chtimes(stalePath, oldTime, oldTime); err != nil {
+		t.Fatal(err)
+	}
+	staleCollector := newRuntimeMetricsCollector(now)
+	if got := staleCollector.Read(dir, staleApp, staleDep); got != nil {
+		t.Fatalf("expected nil for stale pre-start log file, got %+v", got)
 	}
 
 	// Symlink refusal.
