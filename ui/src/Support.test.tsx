@@ -160,6 +160,7 @@ describe("Support UI", () => {
 
     await waitFor(() => {
       expect(screen.getByText(/App my-forms returned 12 HTTP 5xx/i)).toBeTruthy();
+      expect(screen.getByRole("tab", { name: /^Incidents \(1\)$/i })).toBeTruthy();
     });
 
     fireEvent.click(screen.getByRole("tab", { name: /Agent Wake/i }));
@@ -238,6 +239,119 @@ describe("Support UI", () => {
       expect(screen.getByText(/App sites-demo S3 objects grew/i)).toBeTruthy();
       expect(screen.queryByText(/guest sign-in SMTP failed/i)).toBeNull();
     });
+  });
+
+  it("copies a structured agent analysis prompt for each incident entry", async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    vi.stubGlobal(
+      "navigator",
+      Object.assign(Object.create(navigator), { clipboard: { writeText } }),
+    );
+    vi.spyOn(dropApi, "listSupportTickets").mockResolvedValue({
+      tickets: [],
+      has_more: false,
+      counts: { open: 0, waiting_on_user: 0, resolved: 0, closed: 0 },
+    });
+    vi.spyOn(dropApi, "listIncidents").mockResolvedValue({
+      incidents: [
+        {
+          id: "inc000000000010",
+          dedup_key: "node_litestream_error:n1",
+          kind: "node_litestream_error",
+          severity: "critical",
+          status: "open",
+          node: "n1",
+          node_name: "drop-ax41",
+          summary: "Litestream errors across 5 apps on node drop-ax41 (20 this hour)",
+          detail: {
+            affected_apps: ["atlas-os5o2npnzeuw8us", "crew-f47b44b3v7st990"],
+            errors_this_hour: 20,
+          },
+          count: 4,
+          first_seen: "2026-12-20T06:00:00Z",
+          last_seen: "2026-12-20T06:30:00Z",
+        },
+        {
+          id: "inc000000000011",
+          dedup_key: "app_litestream_error:a2",
+          kind: "app_litestream_error",
+          severity: "warning",
+          status: "resolved",
+          app: "a2",
+          app_slug: "atlas-os5o2npnzeuw8us",
+          product: "atlas",
+          product_version: "0.29.1",
+          node: "n1",
+          node_name: "drop-ax41",
+          summary: "Litestream logged 4 errors for atlas-os5o2npnzeuw8us this hour",
+          count: 1,
+          first_seen: "2026-12-20T06:30:00Z",
+          last_seen: "2026-12-20T06:30:00Z",
+          resolved_by: "admin@example.test",
+          resolved_at: "2026-12-20T06:35:00Z",
+        },
+      ],
+      has_more: false,
+      summary: {
+        open: 1,
+        acknowledged: 0,
+        resolved: 1,
+        critical: 1,
+        offline_nodes: 0,
+        degraded_apps: 0,
+        recent_http_5xx: 0,
+        storage_alerts: 1,
+        platform_alerts: 0,
+      },
+    });
+
+    render(<AdminSupport hash="#/admin/incidents" initialTab="incidents" />);
+
+    await waitFor(() => {
+      expect(
+        screen.getByRole("button", {
+          name: /Copy prompt for Litestream errors across 5 apps on node drop-ax41/i,
+        }),
+      ).toBeTruthy();
+      expect(
+        screen.getByRole("button", {
+          name: /Copy prompt for Litestream logged 4 errors for atlas-os5o2npnzeuw8us/i,
+        }),
+      ).toBeTruthy();
+    });
+
+    fireEvent.click(
+      screen.getByRole("button", {
+        name: /Copy prompt for Litestream errors across 5 apps on node drop-ax41/i,
+      }),
+    );
+
+    await waitFor(() => {
+      expect(writeText).toHaveBeenCalledTimes(1);
+    });
+    const nodePrompt = writeText.mock.calls[0][0] as string;
+    expect(nodePrompt).toContain("ID: inc000000000010");
+    expect(nodePrompt).toContain("Kind: node_litestream_error (Node Litestream · Storage & S3)");
+    expect(nodePrompt).toContain("Node: drop-ax41 (n1)");
+    expect(nodePrompt).toContain("Dedup key: node_litestream_error:n1");
+    expect(nodePrompt).toContain('"errors_this_hour": 20');
+    expect(nodePrompt).toContain('`incidents` (node="drop-ax41")');
+    expect(nodePrompt).toContain("Do not run mutating or live-host actions until I confirm.");
+
+    fireEvent.click(
+      screen.getByRole("button", {
+        name: /Copy prompt for Litestream logged 4 errors for atlas-os5o2npnzeuw8us/i,
+      }),
+    );
+
+    await waitFor(() => {
+      expect(writeText).toHaveBeenCalledTimes(2);
+    });
+    const appPrompt = writeText.mock.calls[1][0] as string;
+    expect(appPrompt).toContain("App: atlas-os5o2npnzeuw8us (a2) — atlas 0.29.1");
+    expect(appPrompt).toContain("Resolved: admin@example.test at 2026-12-20T06:35:00Z");
+    expect(appPrompt).toContain('`incidents` (app="atlas-os5o2npnzeuw8us")');
+    expect(appPrompt).toContain("`support_diagnostics`");
   });
 
   it("prefills billing topic and subject when requesting a soft limit increase", async () => {
@@ -356,5 +470,214 @@ describe("Support UI", () => {
     await waitFor(() => {
       expect(updateSpy).toHaveBeenCalledWith({ ticket: ticket.id, status: "open" });
     });
+  });
+
+  it("renders a two-sided conversation thread with grouped turns and distinct internal notes", async () => {
+    const ticket = {
+      id: "tttttttttttttt2",
+      owner: "u1",
+      owner_email: "alice.rossi@example.test",
+      app: "aaaaaaaaaaaaaaa",
+      app_slug: "atlas-demo",
+      product: "atlas",
+      kind: "bug" as const,
+      status: "open" as const,
+      subject: "Sync question",
+      notify_email: true,
+      message_count: 4,
+      last_actor: "user" as const,
+      last_message_at: "2026-12-14T07:48:00Z",
+      created: "2026-12-14T07:45:00Z",
+      updated: "2026-12-14T07:48:00Z",
+    };
+    vi.spyOn(dropApi, "listSupportTickets").mockResolvedValue({
+      tickets: [ticket],
+      has_more: false,
+      counts: { open: 1, waiting_on_user: 0, resolved: 0, closed: 0 },
+    });
+    vi.spyOn(dropApi, "getSupportTicket").mockResolvedValue({
+      ticket,
+      messages: [
+        {
+          id: "m1",
+          ticket: ticket.id,
+          author: "u1",
+          author_email: "alice.rossi@example.test",
+          author_role: "user",
+          body: "First message",
+          internal_note: false,
+          created: "2026-12-14T07:45:00Z",
+        },
+        {
+          id: "m2",
+          ticket: ticket.id,
+          author: "admin1",
+          author_email: "support@pocketcontext.test",
+          author_role: "admin",
+          body: "Support reply",
+          internal_note: false,
+          created: "2026-12-14T07:47:00Z",
+        },
+        {
+          id: "m3",
+          ticket: ticket.id,
+          author: "admin1",
+          author_email: "support@pocketcontext.test",
+          author_role: "admin",
+          body: "Checking node logs privately",
+          internal_note: true,
+          created: "2026-12-14T07:47:30Z",
+        },
+        {
+          id: "m4",
+          ticket: ticket.id,
+          author: "u1",
+          author_email: "alice.rossi@example.test",
+          author_role: "user",
+          body: "Follow-up one",
+          internal_note: false,
+          created: "2026-12-14T07:48:00Z",
+        },
+        {
+          id: "m5",
+          ticket: ticket.id,
+          author: "u1",
+          author_email: "alice.rossi@example.test",
+          author_role: "user",
+          body: "Follow-up two",
+          internal_note: false,
+          created: "2026-12-14T07:48:00Z",
+        },
+      ],
+      live_context: { account_role: "developer" },
+    });
+
+    render(<AdminSupport hash={`#/admin/support/${ticket.id}`} initialTab="tickets" />);
+
+    await waitFor(() => {
+      expect(screen.getByText(/5 messages · 2 participants/i)).toBeTruthy();
+      expect(screen.getByText("First message")).toBeTruthy();
+      expect(screen.getByText("Support reply")).toBeTruthy();
+      expect(screen.getByText("Checking node logs privately")).toBeTruthy();
+      expect(screen.getByText("Hidden from customer")).toBeTruthy();
+      expect(screen.getByText("Follow-up one")).toBeTruthy();
+      expect(screen.getByText("Follow-up two")).toBeTruthy();
+    });
+
+    // Consecutive messages from u1 (m4 & m5) share one header, so u1's email appears twice in the thread (m1 and m4), not three times.
+    const customerEmailNodes = screen.getAllByText("alice.rossi@example.test");
+    // 1 in ticket header ("From:") + 2 in conversation thread (m1, m4) = 3 total.
+    expect(customerEmailNodes).toHaveLength(3);
+  });
+
+  it("copies a structured agent prompt from both the admin tickets list and ticket detail", async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    vi.stubGlobal(
+      "navigator",
+      Object.assign(Object.create(navigator), { clipboard: { writeText } }),
+    );
+    const ticket = {
+      id: "tttttttttttttt3",
+      owner: "u1",
+      owner_email: "alice.rossi@example.test",
+      app: "aaaaaaaaaaaaaaa",
+      app_slug: "atlas-demo",
+      product: "atlas",
+      kind: "billing" as const,
+      status: "open" as const,
+      subject: "Need higher app limit",
+      notify_email: true,
+      message_count: 2,
+      last_actor: "user" as const,
+      last_message_at: "2026-12-20T07:10:00Z",
+      created: "2026-12-20T07:00:00Z",
+      updated: "2026-12-20T07:10:00Z",
+    };
+    vi.spyOn(dropApi, "listSupportTickets").mockResolvedValue({
+      tickets: [ticket],
+      has_more: false,
+      counts: { open: 1, waiting_on_user: 0, resolved: 0, closed: 0 },
+    });
+    vi.spyOn(dropApi, "getSupportTicket").mockResolvedValue({
+      ticket,
+      messages: [
+        {
+          id: "m1",
+          ticket: ticket.id,
+          author: "u1",
+          author_email: "alice.rossi@example.test",
+          author_role: "user",
+          body: "Can I run 15 apps?",
+          internal_note: false,
+          created: "2026-12-20T07:00:00Z",
+        },
+        {
+          id: "m2",
+          ticket: ticket.id,
+          author: "admin1",
+          author_email: "support@pocketcontext.test",
+          author_role: "admin",
+          body: "Funded account, looks good to bump.",
+          internal_note: true,
+          created: "2026-12-20T07:05:00Z",
+        },
+      ],
+      live_context: {
+        account_role: "developer",
+        account_limits: {
+          apps_count: 10,
+          app_limit: 10,
+          unfunded_app_limit: 2,
+          funded_app_limit: 10,
+          app_limit_reached: true,
+          funded: true,
+        },
+        node_name: "drop-ax41",
+        installed_version: "0.30.1",
+      },
+    });
+
+    // 1. Copy prompt from the inbox list.
+    const { unmount } = render(<AdminSupport hash="#/admin/support" initialTab="tickets" />);
+    await waitFor(() => {
+      expect(
+        screen.getByRole("button", { name: /Copy prompt for ticket Need higher app limit/i }),
+      ).toBeTruthy();
+    });
+    fireEvent.click(
+      screen.getByRole("button", { name: /Copy prompt for ticket Need higher app limit/i }),
+    );
+    await waitFor(() => {
+      expect(writeText).toHaveBeenCalledTimes(1);
+    });
+    const listPrompt = writeText.mock.calls[0][0] as string;
+    expect(listPrompt).toContain("Ticket ID: tttttttttttttt3");
+    expect(listPrompt).toContain("Customer: alice.rossi@example.test (u1)");
+    expect(listPrompt).toContain("App: atlas-demo (aaaaaaaaaaaaaaa) — atlas");
+    expect(listPrompt).toContain('`support_ticket` (ticket="tttttttttttttt3")');
+    expect(listPrompt).toContain('`credits` (account="u1")');
+    expect(listPrompt).toContain("Do not send replies or run `drop_write`");
+    unmount();
+
+    // 2. Copy prompt from inside the conversation detail (includes messages + live context).
+    render(<AdminSupport hash={`#/admin/support/${ticket.id}`} initialTab="tickets" />);
+    await waitFor(() => {
+      expect(
+        screen.getByRole("button", { name: /Copy prompt for ticket Need higher app limit/i }),
+      ).toBeTruthy();
+    });
+    fireEvent.click(
+      screen.getByRole("button", { name: /Copy prompt for ticket Need higher app limit/i }),
+    );
+    await waitFor(() => {
+      expect(writeText).toHaveBeenCalledTimes(2);
+    });
+    const detailPrompt = writeText.mock.calls[1][0] as string;
+    expect(detailPrompt).toContain("## Live context");
+    expect(detailPrompt).toContain("App limit: 10 / 10");
+    expect(detailPrompt).toContain("## Conversation");
+    expect(detailPrompt).toContain("Can I run 15 apps?");
+    expect(detailPrompt).toContain("INTERNAL NOTE (hidden from customer)");
+    expect(detailPrompt).toContain("Funded account, looks good to bump.");
   });
 });

@@ -266,8 +266,8 @@ function Workspace({
     else if (defaultPage || view === "admin-waitlist" || view === "admin-users")
       page = <UserDirectory me={me} waiting={view === "admin-waitlist"} />;
     else if (view === "admin-nodes") page = <AdminNodes />;
-    else if (view === "admin-support") page = <AdminSupport hash={hash} initialTab="tickets" />;
-    else if (view === "admin-incidents") page = <AdminSupport hash={hash} initialTab="incidents" />;
+    else if (view === "admin-support") page = <AdminSupport hash={hash} initialTab="tickets" badges={me.badges} />;
+    else if (view === "admin-incidents") page = <AdminSupport hash={hash} initialTab="incidents" badges={me.badges} />;
     else if (view === "credits") page = <Credits admin legal={legal} />;
     else if (view === "connect") page = <Connect />;
     else if (view === "guide") page = <Guide hash={hash} />;

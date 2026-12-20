@@ -26,6 +26,7 @@ import {
 import { message } from "./errors";
 import { Button, Switch } from "./components/ui/primitives";
 import Help from "./Help";
+import SupportThread from "./SupportThread";
 import { helpIds, PageExplainer } from "./HideHelp";
 import {
   appHash,
@@ -537,31 +538,7 @@ function TicketThread({ ticketId }: { ticketId: string }) {
         </details>
       )}
 
-      <div className="flex flex-col gap-3">
-        {messages.map((m) => {
-          const isSupport = m.author_role === "admin";
-          return (
-            <article
-              key={m.id}
-              className={`rounded-xl border p-4 flex flex-col gap-2 ${
-                isSupport
-                  ? "border-[var(--pc-accent)]/35 bg-[var(--pc-accent-soft)]/40"
-                  : "border-[var(--pc-border)] bg-[var(--pc-surface)]"
-              }`}
-            >
-              <div className="flex items-center justify-between gap-2 text-xs">
-                <span className="font-semibold text-[var(--pc-text)]">
-                  {isSupport ? "PocketContext Drop Support" : "You"}
-                </span>
-                <span className="text-[var(--pc-text-muted)]">{formatDate(m.created)}</span>
-              </div>
-              <div className="text-sm text-[var(--pc-text)] whitespace-pre-wrap leading-relaxed">
-                {m.body}
-              </div>
-            </article>
-          );
-        })}
-      </div>
+      <SupportThread messages={messages} perspective="user" />
 
       <form className="flex flex-col gap-3 pt-3 border-t border-[var(--pc-border)]" onSubmit={sendReply}>
         <label>
