@@ -162,7 +162,7 @@ func maybeAutoScaleDisk(app core.App, nodeID string, a, p *core.Record, u *dropa
 	if a.GetString("official_product") == "" && !(a.GetBool("developer_private") && a.GetBool("private_tiered")) {
 		return false, nil
 	}
-	if a.GetBool("archived") || a.GetBool("deleting") || a.GetString("desired_state") == "stopped" {
+	if a.GetBool("archived") || a.GetBool("deleting") || a.GetBool("admin_suspended") || a.GetString("desired_state") == "stopped" {
 		return false, nil
 	}
 	if p == nil || p.GetString("node") != nodeID || moving(p) {

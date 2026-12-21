@@ -16,7 +16,6 @@ import {
   type App,
   type AppCreditSummary,
   type AppMemorySummary,
-  type AppS3Summary,
   type AppSettings,
   type AppStatus,
   type DesiredState,
@@ -28,6 +27,7 @@ import AppAddress from "./AppAddress";
 import Help from "./Help";
 import Releases from "./Releases";
 import UsagePanel from "./Usage";
+import { IncidentsPanel } from "./AdminSupport";
 import { appHash, viewHashes, type AppTab } from "./routes";
 
 const tabs: { tab: AppTab; label: string }[] = [
@@ -36,6 +36,7 @@ const tabs: { tab: AppTab; label: string }[] = [
   { tab: "settings", label: "Settings" },
   { tab: "env", label: "Env & secrets" },
   { tab: "usage", label: "Usage" },
+  { tab: "incidents", label: "Incidents" },
 ];
 
 /** Number fields of an app with their bounds (internal/appspec). */
@@ -781,7 +782,6 @@ function AppDetailPage({ id, tab, canDeployBinary }: { id: string; tab: AppTab; 
   const [app, setApp] = useState<App | null>(null);
   const [secrets, setSecrets] = useState<Secret[]>([]);
   const [credits, setCredits] = useState<AppCreditSummary | undefined>(undefined);
-  const [s3Summary, setS3Summary] = useState<AppS3Summary | undefined>(undefined);
   const [memory, setMemory] = useState<AppMemorySummary | undefined>(undefined);
   const [updating, setUpdating] = useState("");
   const [missing, setMissing] = useState(false);
@@ -813,7 +813,6 @@ function AppDetailPage({ id, tab, canDeployBinary }: { id: string; tab: AppTab; 
       setApp(detail.app);
       setSecrets(detail.secrets);
       setCredits(detail.credits);
-      setS3Summary(detail.s3_summary);
       setMemory(detail.memory);
       setError("");
     } catch (e) {
@@ -853,25 +852,25 @@ function AppDetailPage({ id, tab, canDeployBinary }: { id: string; tab: AppTab; 
     setVersion((v) => v + 1);
   };
   if (app && app.product && !canDeployBinary) {
-    return <OfficialWorkspace app={app} credits={credits} s3Summary={s3Summary} reload={() => void load()} showSettings={false} />;
+    return <OfficialWorkspace app={app} credits={credits} reload={() => void load()} showSettings={false} />;
   }
   if (app && app.developer_private && !canDeployBinary) {
-    return <WorkspaceDetail app={app} credits={credits} s3Summary={s3Summary} reload={() => void load()} showSettings={false} />;
+    return <WorkspaceDetail app={app} credits={credits} reload={() => void load()} showSettings={false} />;
   }
-  if (app?.product) return <OfficialWorkspace app={app} credits={credits} s3Summary={s3Summary} memory={memory} reload={() => void load()} />;
+  if (app?.product) return <OfficialWorkspace app={app} credits={credits} memory={memory} reload={() => void load()} />;
   if (app?.developer_private) {
     const devTabs = tabs.filter(
       (t) =>
         t.tab !== "overview" &&
         !(app.private_tiered && t.tab === "settings") &&
-        (canDeployBinary || t.tab !== "releases"),
+        (canDeployBinary || (t.tab !== "releases" && t.tab !== "incidents")),
     );
     const activeDevTab = devTabs.some((t) => t.tab === tab)
       ? tab
       : (devTabs[0]?.tab ?? "env");
     const stopped = app.desired_state === "stopped";
     return (
-      <WorkspaceDetail app={app} credits={credits} s3Summary={s3Summary} memory={memory} reload={() => void load()}>
+      <WorkspaceDetail app={app} credits={credits} memory={memory} reload={() => void load()}>
         <section className="panel workspace-tools" aria-labelledby="developer-tools-title">
           <div className="workspace-tools-header">
             <h2 id="developer-tools-title">Developer tools</h2>
@@ -879,7 +878,8 @@ function AppDetailPage({ id, tab, canDeployBinary }: { id: string; tab: AppTab; 
               <button
                 type="button"
                 className={stopped ? "primary" : "secondary workspace-tools-stop"}
-                disabled={updating === app.id}
+                disabled={updating === app.id || (stopped && !!app.admin_suspended)}
+                title={stopped && app.admin_suspended ? "Suspended by an administrator" : undefined}
                 onClick={async () => {
                   setUpdating(app.id);
                   setError("");
@@ -928,6 +928,9 @@ function AppDetailPage({ id, tab, canDeployBinary }: { id: string; tab: AppTab; 
               </>
             )}
             {activeDevTab === "usage" && <UsagePanel app={app} />}
+            {activeDevTab === "incidents" && canDeployBinary && (
+              <IncidentsPanel mode="developer" appId={app.id} compact />
+            )}
           </div>
         </section>
       </WorkspaceDetail>

@@ -283,35 +283,35 @@ func observeHostS3Errors(app core.App, node, appRec *core.Record, u *dropapi.Hos
 		strings.Contains(lastErr, "InvalidAccessKeyId") ||
 		strings.Contains(lastErr, "ExpiredToken")
 
-	// Never open admin per-app incidents for developer_private apps.
-	if !appRec.GetBool("developer_private") {
-		sev := dropapi.IncidentSeverityWarning
-		if severeCode || hourErrors >= 10 {
-			sev = dropapi.IncidentSeverityCritical
-		}
-		slug := appRec.GetString("slug")
-		recordIncident(app, incidentInput{
-			DedupKey:       "app_s3_upstream_error:" + appRec.Id,
-			Kind:           "app_s3_upstream_error",
-			Severity:       sev,
-			App:            appRec.Id,
-			AppSlug:        slug,
-			Product:        appRec.GetString("official_product"),
-			ProductVersion: appRec.GetString("official_version"),
-			Node:           node.Id,
-			NodeName:       node.GetString("name"),
-			Summary:        fmt.Sprintf("Host S3 proxy errors for %s (%d this hour; last %s)", slug, hourErrors, lastErr),
-			Detail: map[string]any{
-				"hour_errors":        hourErrors,
-				"delta_4xx":          d4,
-				"delta_5xx":          d5,
-				"delta_transport":    dTr,
-				"delta_sts":          dSTS,
-				"last_upstream_error": lastErr,
-				"deployment_id":      u.DeploymentID,
-			},
-		})
+	origin, owner := appIncidentOrigin(appRec)
+	sev := dropapi.IncidentSeverityWarning
+	if severeCode || hourErrors >= 10 {
+		sev = dropapi.IncidentSeverityCritical
 	}
+	slug := appRec.GetString("slug")
+	recordIncident(app, incidentInput{
+		DedupKey:       "app_s3_upstream_error:" + appRec.Id,
+		Origin:         origin,
+		Owner:          owner,
+		Kind:           "app_s3_upstream_error",
+		Severity:       sev,
+		App:            appRec.Id,
+		AppSlug:        slug,
+		Product:        appRec.GetString("official_product"),
+		ProductVersion: appRec.GetString("official_version"),
+		Node:           node.Id,
+		NodeName:       node.GetString("name"),
+		Summary:        fmt.Sprintf("Host S3 proxy errors for %s (%d this hour; last %s)", slug, hourErrors, lastErr),
+		Detail: map[string]any{
+			"hour_errors":         hourErrors,
+			"delta_4xx":           d4,
+			"delta_5xx":           d5,
+			"delta_transport":     dTr,
+			"delta_sts":           dSTS,
+			"last_upstream_error": lastErr,
+			"deployment_id":       u.DeploymentID,
+		},
+	})
 
 	if nodeAffected >= 2 {
 		recordIncident(app, incidentInput{
@@ -493,15 +493,17 @@ func observeRuntimeMetrics(app core.App, node, appRec *core.Record, m *dropapi.A
 	slug := appRec.GetString("slug")
 	product := appRec.GetString("official_product")
 	version := appRec.GetString("official_version")
-	isPrivate := appRec.GetBool("developer_private")
+	origin, owner := appIncidentOrigin(appRec)
 
-	if !isPrivate && dLS > 0 && hourLS >= 3 {
+	if dLS > 0 && hourLS >= 3 {
 		sev := dropapi.IncidentSeverityWarning
 		if hourLS >= 15 {
 			sev = dropapi.IncidentSeverityCritical
 		}
 		recordIncident(app, incidentInput{
 			DedupKey:       "app_litestream_error:" + appRec.Id,
+			Origin:         origin,
+			Owner:          owner,
 			Kind:           "app_litestream_error",
 			Severity:       sev,
 			App:            appRec.Id,
@@ -521,6 +523,7 @@ func observeRuntimeMetrics(app core.App, node, appRec *core.Record, m *dropapi.A
 	if nodeLSAffected >= 2 && nodeLSErrors >= 4 {
 		recordIncident(app, incidentInput{
 			DedupKey: "node_litestream_error:" + node.Id,
+			Origin:   dropapi.IncidentOriginPlatform,
 			Kind:     "node_litestream_error",
 			Severity: dropapi.IncidentSeverityCritical,
 			Node:     node.Id,
@@ -532,9 +535,11 @@ func observeRuntimeMetrics(app core.App, node, appRec *core.Record, m *dropapi.A
 			},
 		})
 	}
-	if !isPrivate && dSQL > 0 {
+	if dSQL > 0 {
 		recordIncident(app, incidentInput{
 			DedupKey:       "app_sqlite_error:" + appRec.Id,
+			Origin:         origin,
+			Owner:          owner,
 			Kind:           "app_sqlite_error",
 			Severity:       dropapi.IncidentSeverityCritical,
 			App:            appRec.Id,
@@ -551,13 +556,15 @@ func observeRuntimeMetrics(app core.App, node, appRec *core.Record, m *dropapi.A
 			},
 		})
 	}
-	if !isPrivate && dPanic > 0 {
+	if dPanic > 0 {
 		sev := dropapi.IncidentSeverityWarning
 		if hourPanics >= 3 {
 			sev = dropapi.IncidentSeverityCritical
 		}
 		recordIncident(app, incidentInput{
 			DedupKey:       "app_panic:" + appRec.Id,
+			Origin:         origin,
+			Owner:          owner,
 			Kind:           "app_panic",
 			Severity:       sev,
 			App:            appRec.Id,
@@ -617,7 +624,8 @@ func observeAccessLogBatch(app core.App, appsByNib map[string]string, errs map[u
 
 			if appID, ok := appsByNib[k.App]; ok {
 				appRec, err := app.FindRecordById("apps", appID)
-				if err == nil && !appRec.GetBool("developer_private") {
+				if err == nil {
+					origin, owner := appIncidentOrigin(appRec)
 					sev := dropapi.IncidentSeverityWarning
 					if isSevereS3Code(k.Code, k.Status) || n >= 10 {
 						sev = dropapi.IncidentSeverityCritical
@@ -625,6 +633,8 @@ func observeAccessLogBatch(app core.App, appsByNib map[string]string, errs map[u
 					slug := appRec.GetString("slug")
 					recordIncident(app, incidentInput{
 						DedupKey:       "s3_accesslog_error:" + appID + ":" + k.Code,
+						Origin:         origin,
+						Owner:          owner,
 						Kind:           "s3_accesslog_error",
 						Severity:       sev,
 						App:            appID,
@@ -761,12 +771,13 @@ func checkStorageAnomalies(app core.App, latestDay string, now time.Time) {
 	since24h := usage.HourOf(now.UTC().Add(-24 * time.Hour))
 	for _, appID := range appIDs {
 		appRec, err := app.FindRecordById("apps", appID)
-		if err != nil || appRec.GetBool("archived") || appRec.GetBool("deleting") || appRec.GetBool("developer_private") {
+		if err != nil || appRec.GetBool("archived") || appRec.GetBool("deleting") {
 			continue
 		}
 		slug := appRec.GetString("slug")
 		product := appRec.GetString("official_product")
 		version := appRec.GetString("official_version")
+		origin, owner := appIncidentOrigin(appRec)
 
 		var days []struct {
 			Day             string `db:"day"`
@@ -793,6 +804,8 @@ func checkStorageAnomalies(app core.App, latestDay string, now time.Time) {
 			}
 			recordIncident(app, incidentInput{
 				DedupKey:       "s3_object_growth:" + appID,
+				Origin:         origin,
+				Owner:          owner,
 				Kind:           "s3_object_growth",
 				Severity:       sev,
 				App:            appID,
@@ -819,6 +832,8 @@ func checkStorageAnomalies(app core.App, latestDay string, now time.Time) {
 		if versionRatioBloat || bytesRatioBloat {
 			recordIncident(app, incidentInput{
 				DedupKey:       "s3_version_bloat:" + appID,
+				Origin:         origin,
+				Owner:          owner,
 				Kind:           "s3_version_bloat",
 				Severity:       dropapi.IncidentSeverityWarning,
 				App:            appID,
@@ -850,6 +865,8 @@ func checkStorageAnomalies(app core.App, latestDay string, now time.Time) {
 			if h24.BytesOut >= egressAnomalyMinBytesOut && cur.CurrentBytes > 0 && cur.CurrentBytes < egressAnomalyMaxStored && h24.ClassA >= egressAnomalyMinClassA {
 				recordIncident(app, incidentInput{
 					DedupKey:       "s3_egress_anomaly:" + appID,
+					Origin:         origin,
+					Owner:          owner,
 					Kind:           "s3_egress_anomaly",
 					Severity:       dropapi.IncidentSeverityWarning,
 					App:            appID,
@@ -923,12 +940,15 @@ func checkUsageReconcileDrift(app core.App, now time.Time) {
 		diff := math.Abs(float64(proxyReqs-logReqs)) / float64(peak)
 		if diff > reconcileDriftMinRatio {
 			appRec, err := app.FindRecordById("apps", appID)
-			if err != nil || appRec.GetBool("developer_private") {
+			if err != nil {
 				continue
 			}
+			origin, owner := appIncidentOrigin(appRec)
 			slug := appRec.GetString("slug")
 			recordIncident(app, incidentInput{
 				DedupKey:       "usage_reconcile_drift:" + appID,
+				Origin:         origin,
+				Owner:          owner,
 				Kind:           "usage_reconcile_drift",
 				Severity:       dropapi.IncidentSeverityWarning,
 				App:            appID,
@@ -1033,7 +1053,7 @@ func scanExtendedPlatformIncidents(app core.App, now time.Time) {
 	}
 
 	// Repeatedly failing cron schedules (3 consecutive failed runs on enabled
-	// schedules of non-private, non-archived apps).
+	// schedules of non-archived, non-deleting apps).
 	var failingScheds []struct {
 		ID        string `db:"id"`
 		App       string `db:"app"`
@@ -1045,7 +1065,7 @@ func scanExtendedPlatformIncidents(app core.App, now time.Time) {
 		FROM drop_schedules s
 		JOIN apps a ON a.id = s.app
 		WHERE s.kind='cron' AND s.enabled=1 AND s.last_status='failed'
-		AND NOT a.archived AND NOT a.deleting AND NOT a.developer_private`).All(&failingScheds); err == nil {
+		AND NOT a.archived AND NOT a.deleting`).All(&failingScheds); err == nil {
 		for _, sc := range failingScheds {
 			var states []string
 			if err := app.DB().NewQuery(`SELECT state FROM drop_cron_jobs
@@ -1056,13 +1076,17 @@ func scanExtendedPlatformIncidents(app core.App, now time.Time) {
 				appRec, aerr := app.FindRecordById("apps", sc.App)
 				slug := sc.App
 				product, version := "", ""
+				origin, owner := "", ""
 				if aerr == nil {
 					slug = appRec.GetString("slug")
 					product = appRec.GetString("official_product")
 					version = appRec.GetString("official_version")
+					origin, owner = appIncidentOrigin(appRec)
 				}
 				recordIncident(app, incidentInput{
 					DedupKey:       "app_cron_failed:" + sc.ID,
+					Origin:         origin,
+					Owner:          owner,
 					Kind:           "app_cron_failed",
 					Severity:       dropapi.IncidentSeverityWarning,
 					App:            sc.App,

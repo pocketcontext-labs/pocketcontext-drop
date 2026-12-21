@@ -19,6 +19,7 @@ import SupportThread from "./SupportThread";
 import {
   dropApi,
   type Incident,
+  type IncidentOriginFilter,
   type IncidentStatus,
   type IncidentSummary,
   type SupportCounts,
@@ -639,14 +640,16 @@ function incidentMeta(kind: string): IncidentKindMeta {
 }
 
 /** Builds a self-contained agent investigation prompt for a single incident. */
-function buildIncidentAgentPrompt(inc: Incident, origin?: string): string {
+function buildIncidentAgentPrompt(inc: Incident, mode: "admin" | "developer" = "admin", origin?: string): string {
   const meta = incidentMeta(inc.kind);
   const categoryLabel = INCIDENT_CATEGORY_LABELS[meta.category];
   const rawOrigin = origin ?? (typeof window !== "undefined" ? window.location.origin : "");
   const controlPlane = rawOrigin && rawOrigin !== "null" ? rawOrigin.trim() : "";
 
   const lines: string[] = [
-    "Analyze this PocketContext Drop platform incident, identify the root cause, and recommend how to proceed before making any live changes.",
+    mode === "developer"
+      ? "Analyze this PocketContext Drop custom app incident, identify the root cause, and recommend how to proceed before making any live changes."
+      : "Analyze this PocketContext Drop platform incident, identify the root cause, and recommend how to proceed before making any live changes.",
     "",
     "## Incident",
   ];
@@ -660,6 +663,12 @@ function buildIncidentAgentPrompt(inc: Incident, origin?: string): string {
     `- Severity: ${inc.severity}`,
     `- Status: ${inc.status}`,
   );
+  if (inc.origin) {
+    lines.push(`- Origin: ${inc.origin}`);
+  }
+  if (mode === "admin" && (inc.owner_email || inc.owner)) {
+    lines.push(`- Owner: ${inc.owner_email || inc.owner}`);
+  }
   if (inc.app_slug || inc.app) {
     const appRef =
       inc.app_slug && inc.app && inc.app_slug !== inc.app
@@ -672,7 +681,7 @@ function buildIncidentAgentPrompt(inc: Incident, origin?: string): string {
   } else if (inc.product) {
     lines.push(`- Product: ${inc.product}${inc.product_version ? ` ${inc.product_version}` : ""}`);
   }
-  if (inc.node_name || inc.node) {
+  if (mode === "admin" && (inc.node_name || inc.node)) {
     const nodeRef =
       inc.node_name && inc.node && inc.node_name !== inc.node
         ? `${inc.node_name} (${inc.node})`
@@ -697,7 +706,7 @@ function buildIncidentAgentPrompt(inc: Incident, origin?: string): string {
   }
 
   const appTarget = inc.app_slug || inc.app;
-  const nodeTarget = inc.node_name || inc.node;
+  const nodeTarget = mode === "admin" ? (inc.node_name || inc.node) : "";
   const readHints: string[] = [];
   if (appTarget) {
     readHints.push(
@@ -705,6 +714,8 @@ function buildIncidentAgentPrompt(inc: Incident, origin?: string): string {
     );
   } else if (nodeTarget) {
     readHints.push(`\`incidents\` (node="${nodeTarget}"), \`nodes\`, and \`events\``);
+  } else if (mode === "developer") {
+    readHints.push(`\`incidents\` (kind="${inc.kind}"), \`apps\`, and \`events\``);
   } else {
     readHints.push(`\`incidents\` (kind="${inc.kind}"), \`nodes\`, and \`events\``);
   }
@@ -714,15 +725,19 @@ function buildIncidentAgentPrompt(inc: Incident, origin?: string): string {
 
   const categoryFocus =
     meta.category === "storage"
-      ? "Check node S3/STS proxy health, Litestream/SQLite replication errors, S3 usage or inventory freshness, and related storage incidents."
+      ? mode === "developer"
+        ? "Check Litestream/SQLite replication errors, S3 usage/storage anomalies, and recent app deployments."
+        : "Check node S3/STS proxy health, Litestream/SQLite replication errors, S3 usage or inventory freshness, and related storage incidents."
       : meta.category === "runtime"
-        ? "Check app phase/restarts, recent deployments/releases, memory or HTTP 5xx telemetry, cron schedules, and whether other instances of the same product are affected."
+        ? mode === "developer"
+          ? "Check app phase/restarts, log_tail from status, recent deployments/releases, memory or HTTP 5xx telemetry, and cron schedules."
+          : "Check app phase/restarts, recent deployments/releases, memory or HTTP 5xx telemetry, cron schedules, and whether other instances of the same product are affected."
         : "Check node health/reports, host services, SMTP/DNS/custom-domain sync, recent control-plane events, and related platform incidents.";
 
   lines.push(
     "",
     "## Investigation checklist",
-    `1. Inspect live read-only state via Drop admin MCP (\`drop_read\`: ${readHints.join("; plus ")}) and relevant code or logs. ${categoryFocus}`,
+    `1. Inspect live read-only state via ${mode === "developer" ? "Drop MCP" : "Drop admin MCP"} (\`drop_read\`: ${readHints.join("; plus ")}) and relevant code or logs. ${categoryFocus}`,
     "2. Explain the likely root cause, blast radius, and whether the issue is still active or self-healing.",
     `3. Recommend concrete next steps (verification checks, remediation, and whether to acknowledge or resolve incident \`${inc.id}\`). Do not run mutating or live-host actions until I confirm.`,
   );
@@ -774,13 +789,20 @@ const DEGRADED_INCIDENT_KINDS = new Set([
 
 const HTTP_5XX_INCIDENT_KINDS = new Set(["app_http_5xx", "product_http_5xx"]);
 
-function IncidentsPanel({
+export function IncidentsPanel({
+  mode = "admin",
+  appId = "",
+  compact = false,
   onSummaryChange,
 }: {
+  mode?: "admin" | "developer";
+  appId?: string;
+  compact?: boolean;
   onSummaryChange?: (summary: IncidentSummary) => void;
 }) {
   const [incidents, setIncidents] = useState<Incident[]>([]);
   const [summary, setSummary] = useState<IncidentSummary | null>(null);
+  const [originFilter, setOriginFilter] = useState<"managed" | "custom" | "all">("managed");
   const [statusFilter, setStatusFilter] = useState<string>("open");
   const [categoryFilter, setCategoryFilter] = useState<IncidentCategory>("all");
   const [quickFilter, setQuickFilter] = useState<IncidentQuickFilter>("all");
@@ -801,6 +823,8 @@ function IncidentsPanel({
     setError("");
     try {
       const res = await dropApi.listIncidents({
+        ...(mode === "admin" ? { origin: originFilter as IncidentOriginFilter } : {}),
+        ...(appId ? { app: appId } : {}),
         status: statusFilter || undefined,
         limit: 100,
       });
@@ -820,7 +844,7 @@ function IncidentsPanel({
         setRefreshing(false);
       }
     }
-  }, [statusFilter, onSummaryChange]);
+  }, [mode, originFilter, appId, statusFilter, onSummaryChange]);
 
   useEffect(() => {
     void load();
@@ -874,18 +898,43 @@ function IncidentsPanel({
   };
 
   const offlineOrDegraded = (summary?.offline_nodes ?? 0) + (summary?.degraded_apps ?? 0);
+  const tabOpenCount =
+    mode === "admin"
+      ? originFilter === "custom"
+        ? (summary?.custom_open ?? 0)
+        : originFilter === "all"
+          ? (summary?.open ?? 0) + (summary?.custom_open ?? 0)
+          : (summary?.open ?? 0)
+      : (summary?.open ?? 0);
+  const tabAckCount =
+    mode === "admin"
+      ? originFilter === "custom"
+        ? (summary?.custom_acknowledged ?? 0)
+        : originFilter === "all"
+          ? (summary?.acknowledged ?? 0) + (summary?.custom_acknowledged ?? 0)
+          : (summary?.acknowledged ?? 0)
+      : (summary?.acknowledged ?? 0);
+  const tabResolvedCount =
+    mode === "admin"
+      ? originFilter === "custom"
+        ? (summary?.custom_resolved ?? 0)
+        : originFilter === "all"
+          ? (summary?.resolved ?? 0) + (summary?.custom_resolved ?? 0)
+          : (summary?.resolved ?? 0)
+      : (summary?.resolved ?? 0);
 
   return (
     <div className="flex flex-col gap-4">
-      {summary && (
+      {!compact && summary && mode === "admin" && (
         <div className="credit-fleet-grid user-fleet-grid !my-0" role="group" aria-label="Platform incidents overview">
           {[
             {
               label: "Open incidents",
               value: summary.open,
               alert: summary.open > 0,
-              active: statusFilter === "open" && categoryFilter === "all" && quickFilter === "all",
+              active: originFilter === "managed" && statusFilter === "open" && categoryFilter === "all" && quickFilter === "all",
               onClick: () => {
+                setOriginFilter("managed");
                 setStatusFilter("open");
                 setCategoryFilter("all");
                 setQuickFilter("all");
@@ -943,13 +992,127 @@ function IncidentsPanel({
         </div>
       )}
 
+      {!compact && summary && mode === "developer" && (
+        <div className="credit-fleet-grid user-fleet-grid !my-0" role="group" aria-label="Custom app incidents overview">
+          {[
+            {
+              label: "Open incidents",
+              value: summary.open,
+              alert: summary.open > 0,
+              active: statusFilter === "open" && categoryFilter === "all" && quickFilter === "all",
+              onClick: () => {
+                setStatusFilter("open");
+                setCategoryFilter("all");
+                setQuickFilter("all");
+              },
+            },
+            {
+              label: "Critical",
+              value: summary.critical,
+              alert: summary.critical > 0,
+              active: quickFilter === "critical",
+              onClick: () => toggleQuick("critical"),
+            },
+            {
+              label: "Storage & S3",
+              value: summary.storage_alerts ?? 0,
+              alert: (summary.storage_alerts ?? 0) > 0,
+              active: categoryFilter === "storage",
+              onClick: () => toggleCategory("storage"),
+            },
+            {
+              label: "Degraded apps",
+              value: summary.degraded_apps,
+              alert: summary.degraded_apps > 0,
+              active: quickFilter === "degraded",
+              onClick: () => toggleQuick("degraded"),
+            },
+            {
+              label: "App HTTP 5xx (24h)",
+              value: summary.recent_http_5xx,
+              alert: summary.recent_http_5xx > 0,
+              active: quickFilter === "http_5xx",
+              onClick: () => toggleQuick("http_5xx"),
+            },
+          ].map((stat) => (
+            <button
+              key={stat.label}
+              type="button"
+              aria-pressed={stat.active}
+              onClick={stat.onClick}
+              className={`credit-fleet-card incident-card${stat.alert ? " incident-alert" : ""}${stat.active ? " active" : ""}`}
+            >
+              <span className="credit-stat-label">{stat.label}</span>
+              <strong>{stat.value.toLocaleString()}</strong>
+            </button>
+          ))}
+        </div>
+      )}
+
+      {mode === "admin" && (
+        <div className="flex items-center gap-1.5 flex-wrap" role="tablist" aria-label="Incident scope">
+          {(
+            [
+              {
+                value: "managed",
+                label: "Platform & Catalog",
+                count: summary?.open ?? 0,
+                alert: (summary?.open ?? 0) > 0,
+              },
+              {
+                value: "custom",
+                label: "Custom apps",
+                count: summary?.custom_open ?? 0,
+                alert: false,
+              },
+              {
+                value: "all",
+                label: "All",
+                count: (summary?.open ?? 0) + (summary?.custom_open ?? 0),
+                alert: false,
+              },
+            ] as const
+          ).map((tab) => (
+            <button
+              key={tab.value}
+              type="button"
+              role="tab"
+              aria-selected={originFilter === tab.value}
+              onClick={() => {
+                setOriginFilter(tab.value);
+                setQuickFilter("all");
+                setCategoryFilter("all");
+              }}
+              className={`px-3 py-1.5 rounded-lg text-xs font-medium border cursor-pointer transition-colors inline-flex items-center gap-1.5 ${
+                originFilter === tab.value
+                  ? "border-[var(--pc-accent)] bg-[var(--pc-accent-soft)] text-[var(--pc-accent)]"
+                  : "border-[var(--pc-border)] bg-[var(--pc-surface)] text-[var(--pc-text-muted)]"
+              }`}
+            >
+              <span>{tab.label}</span>
+              {summary && (
+                <span
+                  className={`px-1.5 py-0.5 rounded-full text-[10px] font-semibold ${
+                    tab.alert
+                      ? "bg-[var(--pc-danger)] text-white"
+                      : "bg-[var(--pc-surface-subtle)] text-[var(--pc-text-muted)]"
+                  }`}
+                >
+                  {tab.count}
+                </span>
+              )}
+            </button>
+          ))}
+        </div>
+      )}
+
       <div className="flex flex-col gap-2">
         <div className="flex items-center justify-between gap-2 flex-wrap">
           <div className="flex items-center gap-1.5 flex-wrap">
             {[
-              { value: "open", label: `Open${summary ? ` (${summary.open})` : ""}` },
-              { value: "acknowledged", label: `Acknowledged${summary ? ` (${summary.acknowledged})` : ""}` },
-              { value: "resolved", label: `Resolved${summary ? ` (${summary.resolved})` : ""}` },
+              { value: "open", label: `Open${summary && !appId ? ` (${tabOpenCount})` : ""}` },
+              { value: "acknowledged", label: `Acknowledged${summary && !appId ? ` (${tabAckCount})` : ""}` },
+              { value: "resolved", label: `Resolved${summary && !appId ? ` (${tabResolvedCount})` : ""}` },
               { value: "", label: "All" },
             ].map((f) => (
               <button
@@ -983,12 +1146,18 @@ function IncidentsPanel({
 
         <div className="flex items-center gap-1.5 flex-wrap">
           {(
-            [
-              { value: "all", label: `All categories (${categoryCounts.all})` },
-              { value: "storage", label: `Storage & S3 (${categoryCounts.storage})` },
-              { value: "platform", label: `Platform & Infra (${categoryCounts.platform})` },
-              { value: "runtime", label: `App Runtime (${categoryCounts.runtime})` },
-            ] as const
+            mode === "developer"
+              ? ([
+                  { value: "all", label: `All categories (${categoryCounts.all})` },
+                  { value: "runtime", label: `App Runtime (${categoryCounts.runtime})` },
+                  { value: "storage", label: `Storage & S3 (${categoryCounts.storage})` },
+                ] as const)
+              : ([
+                  { value: "all", label: `All categories (${categoryCounts.all})` },
+                  { value: "storage", label: `Storage & S3 (${categoryCounts.storage})` },
+                  { value: "platform", label: `Platform & Infra (${categoryCounts.platform})` },
+                  { value: "runtime", label: `App Runtime (${categoryCounts.runtime})` },
+                ] as const)
           ).map((c) => (
             <button
               key={c.value}
@@ -1022,7 +1191,9 @@ function IncidentsPanel({
           <CheckCircle2 size={24} className="text-[var(--pc-success)]" aria-hidden="true" />
           <div className="text-sm font-medium text-[var(--pc-text)]">No matching incidents</div>
           <p className="text-xs text-[var(--pc-text-muted)] m-0 max-w-lg">
-            Drop monitors host S3/STS proxy errors, S3 access logs & daily inventory anomalies, guest Litestream/SQLite/panic counters, node SMTP & host-services health, DNS/custom-domain sync, durability barriers, cron schedules, memory OOMs, and HTTP 5xx automatically.
+            {mode === "developer"
+              ? "Drop automatically monitors your custom apps for crashes, degraded phases, hook failures, memory OOMs & pressure, HTTP 5xx spikes, Litestream/SQLite/panic errors, S3 anomalies, backup failures, and failing cron schedules."
+              : "Drop monitors host S3/STS proxy errors, S3 access logs & daily inventory anomalies, guest Litestream/SQLite/panic counters, node SMTP & host-services health, DNS/custom-domain sync, durability barriers, cron schedules, memory OOMs, and HTTP 5xx automatically."}
           </p>
         </div>
       ) : (
@@ -1052,6 +1223,9 @@ function IncidentsPanel({
                     <div className="flex items-center gap-2 text-xs text-[var(--pc-text-muted)] flex-wrap pl-6">
                       <Badge label={inc.severity} tone={inc.severity} />
                       <span className="pc-chip pc-chip--neutral" title={inc.kind}>{meta.label}</span>
+                      {mode === "admin" && inc.origin === "custom" && (
+                        <span className="dashboard-tier">Custom</span>
+                      )}
                       {showStatusBadge && <Badge label={inc.status} tone={statusTone} />}
                       {inc.app_slug && (
                         <span>
@@ -1062,9 +1236,18 @@ function IncidentsPanel({
                       {!inc.app_slug && inc.product && (
                         <span>{inc.product} {inc.product_version}</span>
                       )}
-                      {inc.node_name && <span>Node <code>{inc.node_name}</code></span>}
+                      {mode === "admin" && inc.origin === "custom" && (inc.owner_email || inc.owner) && (
+                        <span>Owner: {inc.owner_email || inc.owner}</span>
+                      )}
+                      {mode === "admin" && inc.node_name && <span>Node <code>{inc.node_name}</code></span>}
                       <span>{inc.count}×</span>
                       <span>Last seen {formatDate(inc.last_seen)}</span>
+                      {inc.status === "acknowledged" && inc.ack_by && (
+                        <span>Ack by {inc.ack_by}</span>
+                      )}
+                      {inc.status === "resolved" && inc.resolved_by && (
+                        <span>Resolved by {inc.resolved_by}</span>
+                      )}
                     </div>
                     {highlights.length > 0 && (
                       <div className="flex items-center gap-1.5 flex-wrap pl-6 pt-0.5">
@@ -1081,7 +1264,7 @@ function IncidentsPanel({
                   </div>
                   <div className="flex items-center gap-1.5 shrink-0 flex-wrap">
                     <CopyButton
-                      text={buildIncidentAgentPrompt(inc)}
+                      text={buildIncidentAgentPrompt(inc, mode)}
                       label="Copy prompt"
                       ariaLabel={`Copy prompt for ${inc.summary}`}
                       title="Copy agent analysis prompt"

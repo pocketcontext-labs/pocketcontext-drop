@@ -118,6 +118,7 @@ var specs = []Spec{
 	{Name: "app.resize", Role: RoleDeveloper, Input: &AppResize{}, MCP: true, Summary: "Change app resources and resize the disk on a supported node."},
 	{Name: "app.upgrade", Role: RoleUser, Input: &AppUpgrade{}, MCP: true, Summary: "Upgrade an official app forward to the current release."},
 	{Name: "user.directory", Role: RoleAdmin, Input: &DirectoryInput{}, Read: true, Summary: "Search users and access requests with filters and pagination."},
+	{Name: "app.directory", Role: RoleAdmin, Input: &AppDirectoryInput{}, Read: true, Summary: "Search and paginate all catalog and custom apps across accounts with filters, live phase, node, incident counts, and fleet summary."},
 
 	{Name: "billing.accounts", Role: RoleAdmin, Read: true, Input: &CreditAccountListInput{}, Summary: "List account balances and simulated purchases for the administrator."},
 	{Name: "billing.get", Role: RoleUser, Read: true, Input: &CreditViewInput{}, Summary: "Read your balance and ledger. Administrators can select an account."},
@@ -165,6 +166,8 @@ var specs = []Spec{
 		Summary: "Start a stopped app in the state it had before it stopped (running or on-request)."},
 	{Name: "app.stop", Role: RoleUser, MCP: true, Input: &AppStopInput{},
 		Summary: "Stop an app; its data stays."},
+	{Name: "app.suspend", Role: RoleAdmin, MCP: true, Input: &AppSuspendInput{},
+		Summary: "Suspend (stop and lock) or unsuspend a single app without suspending its owner's account."},
 	{Name: "app.deletions", Role: RoleUser, Read: true, Input: &AppDeletionsInput{}, Summary: "List your deletion receipts or read a receipt by immutable app ID."},
 	{Name: "app.delete", Role: RoleUser, MCP: true, Input: &AppDeleteInput{}, Summary: "Permanently delete an app after confirming its slug."},
 	{Name: "app.archive", Role: RoleUser, Input: &AppArchiveInput{},
@@ -231,10 +234,10 @@ var specs = []Spec{
 		Summary: "Add a reply to a support ticket (admins can add private internal notes and queue transactional user email notifications)."},
 	{Name: "support.update", Role: RoleUser, MCP: true, Input: &SupportUpdateInput{},
 		Summary: "Update a support ticket's status or email notification preference."},
-	{Name: "incident.list", Role: RoleAdmin, Read: true, Input: &IncidentListInput{},
-		Summary: "List detected platform and runtime incidents (degraded apps, crash loops, offline nodes, failed jobs, HTTP 5xx spikes)."},
-	{Name: "incident.update", Role: RoleAdmin, MCP: true, Input: &IncidentUpdateInput{},
-		Summary: "Update a platform incident's status (open, acknowledged, resolved)."},
+	{Name: "incident.list", Role: RoleDeveloper, Read: true, Input: &IncidentListInput{},
+		Summary: "List detected incidents (admins see platform, catalog, and custom app incidents; developers see incidents for their own custom apps)."},
+	{Name: "incident.update", Role: RoleDeveloper, MCP: true, Input: &IncidentUpdateInput{},
+		Summary: "Update an incident's status (open, acknowledged, resolved). Admins can update any incident; developers can update incidents for their own custom apps."},
 	{Name: "wake.status", Role: RoleAdmin, Read: true, Input: &MeInput{},
 		Summary: "Read Drop's admin wake_stream_v1 SSE doorbell status and active subscriber counts."},
 	{Name: "wake.token", Role: RoleAdmin, OnceResult: true, Input: &WakeTokenInput{},
@@ -283,6 +286,9 @@ func (s Spec) Allows(role Role) bool {
 	}
 	if role == RoleAdmin && s.Role == RoleUser {
 		return s.Read || s.Name == "app.delete" || s.Name == "support.reply" || s.Name == "support.update" || s.Name == "prefs.set"
+	}
+	if role == RoleAdmin && (s.Name == "incident.list" || s.Name == "incident.update") {
+		return true
 	}
 	return role == s.Role
 }
@@ -359,6 +365,7 @@ const (
 	CodeSlugTaken             = "slug_taken"
 	CodeAppArchived           = "app_archived"
 	CodeAppNotArchived        = "app_not_archived"
+	CodeAppSuspended          = "app_suspended"
 	CodeDeploymentLimit       = "deployment_limit"
 	CodeSecretsUnavailable    = "secrets_unavailable"
 	CodeSecretStoreFailed     = "secret_store_failed"

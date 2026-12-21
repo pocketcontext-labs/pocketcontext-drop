@@ -73,7 +73,7 @@ func userDirectory(c *Ctx, in *dropapi.DirectoryInput) (any, error) {
 	UNION SELECT email FROM drop_waitlist WHERE verified_at!=''),
 	latest AS (SELECT id,email_lower,role,revoked_at,expires_at,created,
 	row_number() OVER(PARTITION BY email_lower ORDER BY created DESC,id DESC) AS n FROM invites),
-	workspaces AS (SELECT owner,COUNT(*) AS spaces FROM apps WHERE developer_private=0 OR owner={:viewer} GROUP BY owner),
+	workspaces AS (SELECT owner,COUNT(*) AS spaces FROM apps WHERE deleting=0 GROUP BY owner),
 	directory AS (SELECT e.email,COALESCE(u.id,'') account,COALESCE(w.id,'') entry,COALESCE(i.id,'') invite,
 	CASE WHEN u.suspended=1 THEN 'suspended' WHEN u.id IS NOT NULL THEN 'active' WHEN i.revoked_at!='' THEN 'revoked'
 	WHEN i.expires_at<=strftime('%Y-%m-%d %H:%M:%fZ','now') THEN 'expired' WHEN i.id IS NOT NULL THEN 'invited' ELSE 'waiting' END status,

@@ -38,6 +38,8 @@ func init() {
 
 type incidentInput struct {
 	DedupKey       string
+	Origin         string
+	Owner          string
 	Kind           string
 	Severity       string
 	App            string
@@ -50,9 +52,22 @@ type incidentInput struct {
 	Detail         map[string]any
 }
 
+func appIncidentOrigin(appRec *core.Record) (origin, owner string) {
+	if appRec == nil {
+		return dropapi.IncidentOriginPlatform, ""
+	}
+	owner = appRec.GetString("owner")
+	if appRec.GetBool("developer_private") {
+		return dropapi.IncidentOriginCustom, owner
+	}
+	return dropapi.IncidentOriginCatalog, owner
+}
+
 type incidentRow struct {
 	ID             string `db:"id"`
 	DedupKey       string `db:"dedup_key"`
+	Origin         string `db:"origin"`
+	Owner          string `db:"owner"`
 	Kind           string `db:"kind"`
 	Severity       string `db:"severity"`
 	Status         string `db:"status"`
@@ -79,9 +94,15 @@ func (r incidentRow) out() dropapi.Incident {
 	if strings.TrimSpace(r.DetailJSON) != "" && r.DetailJSON != "{}" {
 		_ = json.Unmarshal([]byte(r.DetailJSON), &detail)
 	}
+	origin := r.Origin
+	if origin == "" {
+		origin = dropapi.IncidentOriginPlatform
+	}
 	return dropapi.Incident{
 		ID:             r.ID,
 		DedupKey:       r.DedupKey,
+		Origin:         origin,
+		Owner:          r.Owner,
 		Kind:           r.Kind,
 		Severity:       r.Severity,
 		Status:         r.Status,
@@ -101,6 +122,23 @@ func (r incidentRow) out() dropapi.Incident {
 		ResolvedBy:     r.ResolvedBy,
 		ResolvedAt:     unixISO(r.ResolvedAt),
 	}
+}
+
+func sanitizeIncidentForDeveloper(inc dropapi.Incident) dropapi.Incident {
+	inc.Node = ""
+	inc.NodeName = ""
+	inc.OwnerEmail = ""
+	if len(inc.Detail) > 0 {
+		cleaned := make(map[string]any, len(inc.Detail))
+		for k, v := range inc.Detail {
+			if k == "node" || k == "node_name" {
+				continue
+			}
+			cleaned[k] = v
+		}
+		inc.Detail = cleaned
+	}
+	return inc
 }
 
 // recordIncident upserts an active incident by dedup_key and rings the admin
@@ -123,6 +161,36 @@ func recordIncident(app core.App, in incidentInput) {
 			detailJSON = string(raw)
 		}
 	}
+	origin := strings.TrimSpace(in.Origin)
+	owner := strings.TrimSpace(in.Owner)
+	if origin == "" && in.App != "" {
+		if appRec, err := app.FindRecordById("apps", in.App); err == nil {
+			origin, owner = appIncidentOrigin(appRec)
+		} else {
+			var del struct {
+				Owner   string `db:"owner"`
+				Private bool   `db:"developer_private"`
+			}
+			if derr := app.DB().NewQuery("SELECT owner, developer_private FROM drop_app_deletions WHERE app={:app}").
+				Bind(dbx.Params{"app": in.App}).One(&del); derr == nil {
+				owner = del.Owner
+				if del.Private {
+					origin = dropapi.IncidentOriginCustom
+				} else {
+					origin = dropapi.IncidentOriginCatalog
+				}
+			} else {
+				origin = dropapi.IncidentOriginCatalog
+			}
+		}
+	}
+	switch origin {
+	case dropapi.IncidentOriginPlatform, dropapi.IncidentOriginCatalog, dropapi.IncidentOriginCustom:
+	default:
+		origin = dropapi.IncidentOriginPlatform
+	}
+	shouldNotifyAdmin := origin != dropapi.IncidentOriginCustom
+
 	now := time.Now().UTC().Unix()
 	var wokeID string
 	var wokeEvent string
@@ -137,15 +205,21 @@ func recordIncident(app core.App, in incidentInput) {
 			Bind(dbx.Params{"key": in.DedupKey}).One(&existing)
 		if errors.Is(err, sql.ErrNoRows) {
 			id := newDropID()
+			initialWoke := int64(0)
+			if shouldNotifyAdmin {
+				initialWoke = now
+			}
 			if err := waitExec(tx, `INSERT INTO drop_incidents(
-				id, dedup_key, kind, severity, status, app, app_slug, product, product_version,
+				id, dedup_key, origin, owner, kind, severity, status, app, app_slug, product, product_version,
 				node, node_name, summary, detail_json, count, first_seen, last_seen, last_woke_at
 			) VALUES (
-				{:id}, {:key}, {:kind}, {:sev}, 'open', {:app}, {:slug}, {:product}, {:ver},
-				{:node}, {:node_name}, {:summary}, {:detail}, 1, {:now}, {:now}, {:now}
+				{:id}, {:key}, {:origin}, {:owner}, {:kind}, {:sev}, 'open', {:app}, {:slug}, {:product}, {:ver},
+				{:node}, {:node_name}, {:summary}, {:detail}, 1, {:now}, {:now}, {:woke}
 			)`, dbx.Params{
 				"id":        id,
 				"key":       in.DedupKey,
+				"origin":    origin,
+				"owner":     owner,
 				"kind":      in.Kind,
 				"sev":       severity,
 				"app":       in.App,
@@ -157,17 +231,20 @@ func recordIncident(app core.App, in incidentInput) {
 				"summary":   summary,
 				"detail":    detailJSON,
 				"now":       now,
+				"woke":      initialWoke,
 			}); err != nil {
 				return err
 			}
-			wokeID = id
-			wokeEvent = "incident.opened"
+			if shouldNotifyAdmin {
+				wokeID = id
+				wokeEvent = "incident.opened"
+			}
 			return nil
 		}
 		if err != nil {
 			return err
 		}
-		shouldWake := existing.Status == dropapi.IncidentStatusOpen && now-existing.LastWokeAt >= incidentWakeCooldownSeconds
+		shouldWake := shouldNotifyAdmin && existing.Status == dropapi.IncidentStatusOpen && now-existing.LastWokeAt >= incidentWakeCooldownSeconds
 		nextWoke := existing.LastWokeAt
 		if shouldWake {
 			nextWoke = now
@@ -176,9 +253,13 @@ func recordIncident(app core.App, in incidentInput) {
 		}
 		return waitExec(tx, `UPDATE drop_incidents
 			SET severity=CASE WHEN severity='critical' OR {:sev}='critical' THEN 'critical' ELSE 'warning' END,
+				origin={:origin},
+				owner=CASE WHEN {:owner} != '' THEN {:owner} ELSE owner END,
 				summary={:summary}, detail_json={:detail}, count=count+1, last_seen={:now}, last_woke_at={:woke}
 			WHERE id={:id}`, dbx.Params{
 			"sev":     severity,
+			"origin":  origin,
+			"owner":   owner,
 			"summary": summary,
 			"detail":  detailJSON,
 			"now":     now,
@@ -190,7 +271,7 @@ func recordIncident(app core.App, in incidentInput) {
 		app.Logger().Error("Failed to record incident", "kind", in.Kind, "error", err.Error())
 		return
 	}
-	if wokeID != "" {
+	if wokeID != "" && shouldNotifyAdmin {
 		notifyWakeIncident(app, wokeEvent, wokeID, in.Kind+": "+severity)
 	}
 }
@@ -218,8 +299,32 @@ func incidentList(c *Ctx, in *dropapi.IncidentListInput) (any, error) {
 	if status != "" && !slices.Contains(incidentStatuses, status) {
 		return nil, Invalid("status", "status must be open, acknowledged, or resolved.")
 	}
+	originFilter := strings.TrimSpace(in.Origin)
 	where := []string{}
 	params := dbx.Params{"limit": limit + 1, "offset": offset}
+	if c.Admin {
+		switch originFilter {
+		case "", dropapi.IncidentOriginFilterManaged:
+			where = append(where, "origin != 'custom'")
+		case dropapi.IncidentOriginFilterCustom:
+			where = append(where, "origin = 'custom'")
+		case dropapi.IncidentOriginFilterAll:
+		case dropapi.IncidentOriginPlatform, dropapi.IncidentOriginCatalog:
+			where = append(where, "origin = {:origin}")
+			params["origin"] = originFilter
+		default:
+			return nil, Invalid("origin", "origin must be managed, custom, all, platform, or catalog.")
+		}
+	} else {
+		if strings.TrimSpace(in.Node) != "" {
+			return nil, Forbidden("Only admins filter incidents by node.")
+		}
+		if originFilter != "" && originFilter != dropapi.IncidentOriginCustom {
+			return nil, Forbidden("Developers can only inspect incidents for their own custom apps.")
+		}
+		where = append(where, "origin = 'custom' AND owner = {:owner}")
+		params["owner"] = c.Auth.Id
+	}
 	if status != "" {
 		where = append(where, "status={:status}")
 		params["status"] = status
@@ -236,16 +341,18 @@ func incidentList(c *Ctx, in *dropapi.IncidentListInput) (any, error) {
 		where = append(where, "app={:app}")
 		params["app"] = appRec.Id
 	}
-	if nodeRef := strings.TrimSpace(in.Node); nodeRef != "" {
-		where = append(where, "(node={:node} OR node_name={:node})")
-		params["node"] = nodeRef
+	if c.Admin {
+		if nodeRef := strings.TrimSpace(in.Node); nodeRef != "" {
+			where = append(where, "(node={:node} OR node_name={:node})")
+			params["node"] = nodeRef
+		}
 	}
 	clause := ""
 	if len(where) > 0 {
 		clause = " WHERE " + strings.Join(where, " AND ")
 	}
 	var rows []incidentRow
-	q := `SELECT id, dedup_key, kind, severity, status, app, app_slug, product, product_version,
+	q := `SELECT id, dedup_key, origin, owner, kind, severity, status, app, app_slug, product, product_version,
 		node, node_name, summary, detail_json, count, first_seen, last_seen, last_woke_at,
 		ack_by, ack_at, resolved_by, resolved_at
 		FROM drop_incidents` + clause + " ORDER BY CASE status WHEN 'open' THEN 0 WHEN 'acknowledged' THEN 1 ELSE 2 END, last_seen DESC, id DESC LIMIT {:limit} OFFSET {:offset}"
@@ -256,56 +363,124 @@ func incidentList(c *Ctx, in *dropapi.IncidentListInput) (any, error) {
 	if hasMore {
 		rows = rows[:limit]
 	}
+	emails := map[string]string{}
 	out := make([]dropapi.Incident, 0, len(rows))
 	for _, r := range rows {
-		out = append(out, r.out())
+		inc := r.out()
+		if c.Admin && inc.Owner != "" {
+			email, known := emails[inc.Owner]
+			if !known {
+				if u, err := c.App.FindRecordById("users", inc.Owner); err == nil {
+					email = u.Email()
+				}
+				emails[inc.Owner] = email
+			}
+			inc.OwnerEmail = email
+		} else if !c.Admin {
+			inc = sanitizeIncidentForDeveloper(inc)
+		}
+		out = append(out, inc)
 	}
 
 	var summary dropapi.IncidentSummary
-	var statusCounts []struct {
-		Status   string `db:"status"`
-		Severity string `db:"severity"`
-		Kind     string `db:"kind"`
-		N        int    `db:"n"`
-	}
-	_ = c.App.DB().NewQuery("SELECT status, severity, kind, COUNT(*) AS n FROM drop_incidents GROUP BY status, severity, kind").All(&statusCounts)
-	for _, sc := range statusCounts {
-		switch sc.Status {
-		case dropapi.IncidentStatusOpen:
-			summary.Open += sc.N
-			if sc.Severity == dropapi.IncidentSeverityCritical {
-				summary.Critical += sc.N
-			}
-			if isStorageAlertKind(sc.Kind) {
-				summary.StorageAlerts += sc.N
-			}
-			if isPlatformAlertKind(sc.Kind) {
-				summary.PlatformAlerts += sc.N
-			}
-		case dropapi.IncidentStatusAcknowledged:
-			summary.Acknowledged += sc.N
-		case dropapi.IncidentStatusResolved:
-			summary.Resolved += sc.N
+	if c.Admin {
+		var statusCounts []struct {
+			Origin   string `db:"origin"`
+			Status   string `db:"status"`
+			Severity string `db:"severity"`
+			Kind     string `db:"kind"`
+			N        int    `db:"n"`
 		}
-	}
-	// Live counts of offline active/draining nodes and degraded apps.
-	state := agentStateOf(c.App)
-	now := state.clock()
-	if nodes, err := c.App.FindAllRecords(dropapi.NodeCollection); err == nil {
-		for _, n := range nodes {
-			if n.GetString("state") != dropapi.NodeDisabled && !online(state, n, now) {
-				summary.OfflineNodes++
+		_ = c.App.DB().NewQuery("SELECT origin, status, severity, kind, COUNT(*) AS n FROM drop_incidents GROUP BY origin, status, severity, kind").All(&statusCounts)
+		for _, sc := range statusCounts {
+			if sc.Origin == dropapi.IncidentOriginCustom {
+				switch sc.Status {
+				case dropapi.IncidentStatusOpen:
+					summary.CustomOpen += sc.N
+					if sc.Severity == dropapi.IncidentSeverityCritical {
+						summary.CustomCritical += sc.N
+					}
+				case dropapi.IncidentStatusAcknowledged:
+					summary.CustomAcknowledged += sc.N
+				case dropapi.IncidentStatusResolved:
+					summary.CustomResolved += sc.N
+				}
+				continue
+			}
+			switch sc.Status {
+			case dropapi.IncidentStatusOpen:
+				summary.Open += sc.N
+				if sc.Severity == dropapi.IncidentSeverityCritical {
+					summary.Critical += sc.N
+				}
+				if isStorageAlertKind(sc.Kind) {
+					summary.StorageAlerts += sc.N
+				}
+				if isPlatformAlertKind(sc.Kind) {
+					summary.PlatformAlerts += sc.N
+				}
+			case dropapi.IncidentStatusAcknowledged:
+				summary.Acknowledged += sc.N
+			case dropapi.IncidentStatusResolved:
+				summary.Resolved += sc.N
 			}
 		}
+		// Live counts of offline active/draining nodes and degraded catalog/managed apps.
+		state := agentStateOf(c.App)
+		now := state.clock()
+		if nodes, err := c.App.FindAllRecords(dropapi.NodeCollection); err == nil {
+			for _, n := range nodes {
+				if n.GetString("state") != dropapi.NodeDisabled && !online(state, n, now) {
+					summary.OfflineNodes++
+				}
+			}
+		}
+		_ = c.App.DB().NewQuery(`SELECT COUNT(*) FROM node_reports nr
+			JOIN apps a ON a.id = nr.app
+			WHERE nr.phase IN ('failed','unhealthy','staging_failed','secret_failed') AND NOT a.developer_private`).Row(&summary.DegradedApps)
+		since24h := time.Now().UTC().Add(-24 * time.Hour).Unix()
+		_ = c.App.DB().NewQuery(`SELECT COALESCE(SUM(m.status_5xx), 0) FROM drop_app_http_metrics m
+			JOIN apps a ON a.id = m.app
+			WHERE m.hour >= {:since} AND NOT a.developer_private`).
+			Bind(dbx.Params{"since": since24h}).Row(&summary.RecentHTTP5xx)
+	} else {
+		var statusCounts []struct {
+			Status   string `db:"status"`
+			Severity string `db:"severity"`
+			Kind     string `db:"kind"`
+			N        int    `db:"n"`
+		}
+		_ = c.App.DB().NewQuery("SELECT status, severity, kind, COUNT(*) AS n FROM drop_incidents WHERE origin='custom' AND owner={:owner} GROUP BY status, severity, kind").
+			Bind(dbx.Params{"owner": c.Auth.Id}).All(&statusCounts)
+		for _, sc := range statusCounts {
+			switch sc.Status {
+			case dropapi.IncidentStatusOpen:
+				summary.Open += sc.N
+				if sc.Severity == dropapi.IncidentSeverityCritical {
+					summary.Critical += sc.N
+				}
+				if isStorageAlertKind(sc.Kind) {
+					summary.StorageAlerts += sc.N
+				}
+				if isPlatformAlertKind(sc.Kind) {
+					summary.PlatformAlerts += sc.N
+				}
+			case dropapi.IncidentStatusAcknowledged:
+				summary.Acknowledged += sc.N
+			case dropapi.IncidentStatusResolved:
+				summary.Resolved += sc.N
+			}
+		}
+		_ = c.App.DB().NewQuery(`SELECT COUNT(*) FROM node_reports nr
+			JOIN apps a ON a.id = nr.app
+			WHERE nr.phase IN ('failed','unhealthy','staging_failed','secret_failed') AND a.developer_private = 1 AND a.owner = {:owner}`).
+			Bind(dbx.Params{"owner": c.Auth.Id}).Row(&summary.DegradedApps)
+		since24h := time.Now().UTC().Add(-24 * time.Hour).Unix()
+		_ = c.App.DB().NewQuery(`SELECT COALESCE(SUM(m.status_5xx), 0) FROM drop_app_http_metrics m
+			JOIN apps a ON a.id = m.app
+			WHERE m.hour >= {:since} AND a.developer_private = 1 AND a.owner = {:owner}`).
+			Bind(dbx.Params{"since": since24h, "owner": c.Auth.Id}).Row(&summary.RecentHTTP5xx)
 	}
-	_ = c.App.DB().NewQuery(`SELECT COUNT(*) FROM node_reports nr
-		JOIN apps a ON a.id = nr.app
-		WHERE nr.phase IN ('failed','unhealthy','staging_failed','secret_failed') AND NOT a.developer_private`).Row(&summary.DegradedApps)
-	since24h := time.Now().UTC().Add(-24 * time.Hour).Unix()
-	_ = c.App.DB().NewQuery(`SELECT COALESCE(SUM(m.status_5xx), 0) FROM drop_app_http_metrics m
-		JOIN apps a ON a.id = m.app
-		WHERE m.hour >= {:since} AND NOT a.developer_private`).
-		Bind(dbx.Params{"since": since24h}).Row(&summary.RecentHTTP5xx)
 
 	return dropapi.IncidentListResult{
 		Incidents: out,
@@ -324,7 +499,7 @@ func incidentUpdate(c *Ctx, in *dropapi.IncidentUpdateInput) (any, error) {
 		return nil, Invalid("status", "status must be open, acknowledged, or resolved.")
 	}
 	var row incidentRow
-	err := c.App.DB().NewQuery(`SELECT id, dedup_key, kind, severity, status, app, app_slug, product, product_version,
+	err := c.App.DB().NewQuery(`SELECT id, dedup_key, origin, owner, kind, severity, status, app, app_slug, product, product_version,
 		node, node_name, summary, detail_json, count, first_seen, last_seen, last_woke_at,
 		ack_by, ack_at, resolved_by, resolved_at
 		FROM drop_incidents WHERE id={:id}`).Bind(dbx.Params{"id": id}).One(&row)
@@ -333,6 +508,9 @@ func incidentUpdate(c *Ctx, in *dropapi.IncidentUpdateInput) (any, error) {
 	}
 	if err != nil {
 		return nil, err
+	}
+	if !c.Admin && (row.Origin != dropapi.IncidentOriginCustom || row.Owner != c.Auth.Id) {
+		return nil, NotFound("Incident")
 	}
 	now := time.Now().UTC().Unix()
 	ackBy, ackAt := row.AckBy, row.AckAt
@@ -370,7 +548,15 @@ func incidentUpdate(c *Ctx, in *dropapi.IncidentUpdateInput) (any, error) {
 		},
 	})
 	row.Status, row.AckBy, row.AckAt, row.ResolvedBy, row.ResolvedAt = status, ackBy, ackAt, resBy, resAt
-	return dropapi.IncidentResult{Incident: row.out()}, nil
+	out := row.out()
+	if c.Admin && out.Owner != "" {
+		if u, err := c.App.FindRecordById("users", out.Owner); err == nil {
+			out.OwnerEmail = u.Email()
+		}
+	} else if !c.Admin {
+		out = sanitizeIncidentForDeveloper(out)
+	}
+	return dropapi.IncidentResult{Incident: out}, nil
 }
 
 // httpMetricsTracker keeps monotonic per-app HTTP counters in memory so idle
@@ -504,7 +690,8 @@ func observeHTTPMetrics(app core.App, node *core.Record, appRec *core.Record, m 
 		"now":     now.UTC().Unix(),
 	})
 
-	if d5xx > 0 && !appRec.GetBool("developer_private") {
+	if d5xx > 0 {
+		origin, owner := appIncidentOrigin(appRec)
 		var hour5xx int64
 		_ = app.DB().NewQuery("SELECT COALESCE(status_5xx, 0) FROM drop_app_http_metrics WHERE app={:app} AND hour={:hour}").
 			Bind(dbx.Params{"app": appRec.Id, "hour": hour}).Row(&hour5xx)
@@ -514,6 +701,8 @@ func observeHTTPMetrics(app core.App, node *core.Record, appRec *core.Record, m 
 		}
 		recordIncident(app, incidentInput{
 			DedupKey:       "app_http_5xx:" + appRec.Id,
+			Origin:         origin,
+			Owner:          owner,
 			Kind:           "app_http_5xx",
 			Severity:       sev,
 			App:            appRec.Id,
@@ -530,8 +719,8 @@ func observeHTTPMetrics(app core.App, node *core.Record, appRec *core.Record, m 
 				"deployment_id":     m.DeploymentID,
 			},
 		})
-		// Check for catalog release regression (2+ distinct apps of the same product+version returning 5xx this hour).
-		if product != "" && version != "" {
+		// Check for catalog release regression (strictly catalog apps: 2+ distinct apps of the same product+version returning 5xx this hour).
+		if !appRec.GetBool("developer_private") && product != "" && version != "" {
 			var affectedApps int
 			var totalProduct5xx int64
 			_ = app.DB().NewQuery("SELECT COUNT(DISTINCT app), COALESCE(SUM(status_5xx),0) FROM drop_app_http_metrics WHERE product={:p} AND product_version={:v} AND hour={:h} AND status_5xx>0").
@@ -539,6 +728,7 @@ func observeHTTPMetrics(app core.App, node *core.Record, appRec *core.Record, m 
 			if affectedApps >= 2 {
 				recordIncident(app, incidentInput{
 					DedupKey:       "product_http_5xx:" + product + ":" + version,
+					Origin:         dropapi.IncidentOriginCatalog,
 					Kind:           "product_http_5xx",
 					Severity:       dropapi.IncidentSeverityCritical,
 					Product:        product,
@@ -599,15 +789,17 @@ func processReportIncidents(app core.App, node *core.Record, report *dropapi.Rep
 		slug := a.GetString("slug")
 		product := a.GetString("official_product")
 		version := a.GetString("official_version")
-		isPrivate := a.GetBool("developer_private")
+		origin, owner := appIncidentOrigin(a)
 
-		if !isPrivate && slices.Contains(degradedAppPhases, sig.phase) {
+		if slices.Contains(degradedAppPhases, sig.phase) {
 			sev := dropapi.IncidentSeverityWarning
 			if sig.phase == "failed" || sig.phase == "secret_failed" {
 				sev = dropapi.IncidentSeverityCritical
 			}
 			recordIncident(app, incidentInput{
 				DedupKey:       "app_phase:" + a.Id,
+				Origin:         origin,
+				Owner:          owner,
 				Kind:           "app_phase",
 				Severity:       sev,
 				App:            a.Id,
@@ -627,7 +819,7 @@ func processReportIncidents(app core.App, node *core.Record, report *dropapi.Rep
 			resolveIncidentByKey(app, "app_phase:"+a.Id, "system")
 		}
 
-		if !isPrivate && sig.restartCount > sig.prevRestarts && sig.restartCount > 0 {
+		if sig.restartCount > sig.prevRestarts && sig.restartCount > 0 {
 			exitVal := 0
 			hasExit := false
 			if sig.lastExitCode != nil {
@@ -647,6 +839,8 @@ func processReportIncidents(app core.App, node *core.Record, report *dropapi.Rep
 			}
 			recordIncident(app, incidentInput{
 				DedupKey:       "app_crash:" + a.Id,
+				Origin:         origin,
+				Owner:          owner,
 				Kind:           "app_crash",
 				Severity:       sev,
 				App:            a.Id,
@@ -664,9 +858,11 @@ func processReportIncidents(app core.App, node *core.Record, report *dropapi.Rep
 			if h.Outcome == "ok" {
 				markHookObserved(app, a.Id, sig.prevHook, h)
 				resolveIncidentByKey(app, "app_hook:"+a.Id+":"+h.Event, "system")
-			} else if markHookObserved(app, a.Id, sig.prevHook, h) && !isPrivate {
+			} else if markHookObserved(app, a.Id, sig.prevHook, h) {
 				recordIncident(app, incidentInput{
 					DedupKey:       "app_hook:" + a.Id + ":" + h.Event,
+					Origin:         origin,
+					Owner:          owner,
 					Kind:           "app_hook",
 					Severity:       dropapi.IncidentSeverityWarning,
 					App:            a.Id,
@@ -776,11 +972,15 @@ func scanPlatformIncidents(app core.App) {
 		Bind(dbx.Params{"since": since}).All(&failedBackups); err == nil {
 		for _, fb := range failedBackups {
 			slug := fb.App
+			origin, owner := "", ""
 			if a, err := app.FindRecordById("apps", fb.App); err == nil {
 				slug = a.GetString("slug")
+				origin, owner = appIncidentOrigin(a)
 			}
 			recordIncident(app, incidentInput{
 				DedupKey: "backup_failed:" + fb.App,
+				Origin:   origin,
+				Owner:    owner,
 				Kind:     "backup_failed",
 				Severity: dropapi.IncidentSeverityWarning,
 				App:      fb.App,

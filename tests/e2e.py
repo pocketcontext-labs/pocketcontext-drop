@@ -336,11 +336,10 @@ def hosted_scenario(binary, root):
             uploaded = user.upload(slug, hello, note='e2e build')
             check(not uploaded['deployed'] and uploaded['release']['sha256'] == hello_sha
                   and uploaded['release']['size_bytes'] == len(hello_bytes)
-                  and uploaded['release']['s3_key'].startswith('releases/')
-                  and uploaded['release']['s3_key'] != 'releases/' + hello_sha,
-                  f'the developer upload stores an encrypted release: {uploaded}')
+                  and uploaded['release']['s3_key'] == 'releases/' + hello_sha,
+                  f'the developer upload stores a plaintext release at releases/<sha256>: {uploaded}')
             blob = hosted / 'fake-aws' / 'blobs' / uploaded['release']['s3_key']
-            check(blob.is_file() and len(blob.read_bytes()) > len(hello_bytes), 'the encrypted release is in the fake store')
+            check(blob.is_file() and blob.read_bytes() == hello_bytes, 'the plaintext release is in the fake store')
             link = user.op('developer.upload_link', app=slug)
             check(link['url'] == f'https://{HOSTED_DOMAIN}' + link['path'] and link['method'] == 'PUT' and link['max_bytes'] == 90 << 20,
                   f'developer.upload_link returns a one-time URL on the hosted domain: {link["max_bytes"]}')

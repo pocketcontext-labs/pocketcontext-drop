@@ -61,7 +61,7 @@ func (c *Ctx) nodeOutWithCount(r *core.Record, counts map[string]int) (dropapi.N
 		placed = counts[r.Id]
 	} else {
 		err := c.App.DB().NewQuery(`SELECT COUNT(*) FROM placements p JOIN apps a ON a.id=p.app
- WHERE p.node={:node} AND (a.developer_private=0 OR a.owner={:viewer})`).Bind(dbx.Params{"node": r.Id, "viewer": c.Auth.Id}).Row(&placed)
+ WHERE p.node={:node} AND a.deleting=0`).Bind(dbx.Params{"node": r.Id}).Row(&placed)
 		if err != nil {
 			return dropapi.Node{}, err
 		}
@@ -121,7 +121,7 @@ func nodeList(c *Ctx, in *dropapi.NodeListInput) (any, error) {
 		Count int    `db:"c"`
 	}
 	if err := c.App.DB().NewQuery(`SELECT p.node AS node, COUNT(*) AS c FROM placements p JOIN apps a ON a.id=p.app
- WHERE a.developer_private=0 OR a.owner={:viewer} GROUP BY p.node`).Bind(dbx.Params{"viewer": c.Auth.Id}).All(&countRows); err != nil {
+ WHERE a.deleting=0 GROUP BY p.node`).All(&countRows); err != nil {
 		return nil, err
 	}
 	counts := make(map[string]int, len(countRows))

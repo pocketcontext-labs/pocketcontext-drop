@@ -118,7 +118,7 @@ interface Ledger {
   orders_has_more?: boolean;
   has_more: boolean;
   entries: { id: number; kind: string; delta: number; app: string; created: number }[];
-  apps: { id: string; name: string; awake?: boolean; rate: number; tier_rate?: number; compute: number; s3: number; live_s3?: number; backup_storage?: number; custom_domain?: number }[];
+  apps: { id: string; name: string; developer_private?: boolean; admin_suspended?: boolean; awake?: boolean; rate: number; tier_rate?: number; compute: number; s3: number; live_s3?: number; backup_storage?: number; custom_domain?: number }[];
 }
 const entryLabel = (kind: string) => ({
   compute: "App runtime",
@@ -1311,7 +1311,15 @@ export default function Credits({ admin, onPurchase, legal }: { admin: boolean; 
             {data.apps.map(a => {
               const hourly = a.tier_rate ?? a.rate;
               return <tr key={a.id}>
-                <td>{a.name}</td>
+                <td>
+                  <span className="inline-flex items-center gap-1.5 flex-wrap">
+                    <span>{a.name}</span>
+                    {a.developer_private && <span className="dashboard-tier">Custom</span>}
+                    {a.admin_suspended && (
+                      <span className="pc-chip pc-chip--danger">Suspended</span>
+                    )}
+                  </span>
+                </td>
                 <td data-label="Rate">
                   <span className="credit-cell-val">
                     {a.rate > 0

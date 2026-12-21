@@ -228,6 +228,9 @@ func (u *uploader) serve(re *core.RequestEvent) error {
 	if app.GetBool("archived") {
 		return writeError(re, Conflict(dropapi.CodeAppArchived, "This app is archived. Restore it first."))
 	}
+	if app.GetBool("admin_suspended") {
+		return writeError(re, appSuspendedError(app))
+	}
 	services := servicesOf(re.App)
 	if services.Releases == nil {
 		return writeError(re, releasesUnavailable())
@@ -284,14 +287,6 @@ func (u *uploader) serve(re *core.RequestEvent) error {
 			}
 			manifest = &parsed
 		}
-		// Encrypt from the verified bytes, without giving another node a
-		// usable copy even if it knows the object key or plaintext digest.
-		blob, storedHash, err = sealPrivateRelease(file, size, app.GetString("private_release_master"), sha)
-		if err != nil {
-			return writeError(re, err)
-		}
-		defer blob.Close()
-		storedSize = privateblob.StoredSize(size)
 	}
 	key, err := awsx.ReleaseKey(storedHash)
 	if err != nil {
@@ -302,6 +297,9 @@ func (u *uploader) serve(re *core.RequestEvent) error {
 	releaseBlobMu.Lock()
 	defer releaseBlobMu.Unlock()
 	put := func() error {
+		if _, err := blob.Seek(0, io.SeekStart); err != nil {
+			return err
+		}
 		_, err := services.Releases.PutIfAbsent(ctx, key, blob, storedSize, storedHash)
 		if err != nil {
 			re.App.Logger().Error("Drop release store failed", "key", key, "error", err.Error())
@@ -340,6 +338,9 @@ func (u *uploader) serve(re *core.RequestEvent) error {
 		}
 		if app.GetBool("archived") {
 			return Conflict(dropapi.CodeAppArchived, "This app is archived. Restore it first.")
+		}
+		if app.GetBool("admin_suspended") {
+			return appSuspendedError(app)
 		}
 		release, created, err := findOrCreateRelease(tx, app, sha, key, size, link.GetString("note"), creator.Id)
 		if err != nil {

@@ -133,7 +133,7 @@ function PlaceForm({
         const page = await op<{ apps: App[]; has_more: boolean }>("app.list", { all: true, limit: 500, offset });
         if (!active) return;
         for (const item of page.apps) {
-          if (!item.developer_private) apps.set(item.id, item);
+          apps.set(item.id, item);
         }
         if (!page.has_more || !page.apps.length) break;
       }
@@ -193,7 +193,11 @@ function PlaceForm({
             />
           </label>
           <datalist id="placement-app-ids">
-            {suggestions.map(item => <option key={item.id} value={item.id}>{item.slug} · {item.name}</option>)}
+            {suggestions.map(item => (
+              <option key={item.id} value={item.id}>
+                {item.slug} · {item.name}{item.developer_private ? " · Custom" : ""}
+              </option>
+            ))}
           </datalist>
           <label>
             Node

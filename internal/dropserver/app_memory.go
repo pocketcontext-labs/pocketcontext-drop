@@ -264,11 +264,7 @@ func observeAppMemory(app core.App, node, appRec *core.Record, m *dropapi.AppMem
 		persistMemoryCursor(app, appRec.Id, cursorSnap, nowUnix)
 	}
 
-	// Admin safety-net incidents apply strictly to non-private (catalog/managed)
-	// apps so developer_private apps remain invisible to admins.
-	if !appRec.GetBool("developer_private") {
-		maybeRecordMemoryIncidents(app, node, appRec, dOOM, dThrash, now)
-	}
+	maybeRecordMemoryIncidents(app, node, appRec, dOOM, dThrash, now)
 }
 
 type memoryFlushBatch struct {
@@ -403,6 +399,7 @@ func maybeRecordMemoryIncidents(app core.App, node, appRec *core.Record, dOOM, d
 	slug := appRec.GetString("slug")
 	product := appRec.GetString("official_product")
 	version := appRec.GetString("official_version")
+	origin, owner := appIncidentOrigin(appRec)
 	tier := appTierMultiplier(appRec)
 
 	summary := appMemorySummaryForApp(app, appRec, now, false)
@@ -415,6 +412,8 @@ func maybeRecordMemoryIncidents(app core.App, node, appRec *core.Record, dOOM, d
 		}
 		recordIncident(app, incidentInput{
 			DedupKey:       "app_memory_oom:" + appRec.Id,
+			Origin:         origin,
+			Owner:          owner,
 			Kind:           "app_memory_oom",
 			Severity:       sev,
 			App:            appRec.Id,
@@ -438,7 +437,7 @@ func maybeRecordMemoryIncidents(app core.App, node, appRec *core.Record, dOOM, d
 				"reason":           rec.Reason,
 			},
 		})
-		if product != "" && version != "" {
+		if !appRec.GetBool("developer_private") && product != "" && version != "" {
 			since24h := now.Add(-24 * time.Hour).UTC().Unix()
 			var affectedApps int
 			var totalKills int64
@@ -449,6 +448,7 @@ func maybeRecordMemoryIncidents(app core.App, node, appRec *core.Record, dOOM, d
 			if affectedApps >= 2 {
 				recordIncident(app, incidentInput{
 					DedupKey:       "product_memory_oom:" + product + ":" + version,
+					Origin:         dropapi.IncidentOriginCatalog,
 					Kind:           "product_memory_oom",
 					Severity:       dropapi.IncidentSeverityCritical,
 					Product:        product,
@@ -472,6 +472,8 @@ func maybeRecordMemoryIncidents(app core.App, node, appRec *core.Record, dOOM, d
 	if summary.OOMKills == 0 && summary.ThrashKills == 0 && rec.Status == dropapi.MemoryStatusUpsize {
 		recordIncident(app, incidentInput{
 			DedupKey:       "app_memory_pressure:" + appRec.Id,
+			Origin:         origin,
+			Owner:          owner,
 			Kind:           "app_memory_pressure",
 			Severity:       dropapi.IncidentSeverityWarning,
 			App:            appRec.Id,

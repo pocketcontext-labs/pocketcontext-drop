@@ -18,7 +18,6 @@ import (
 	"github.com/pocketcontext-labs/pocketcontext-drop/internal/appspec"
 	"github.com/pocketcontext-labs/pocketcontext-drop/internal/awsx"
 	"github.com/pocketcontext-labs/pocketcontext-drop/internal/dropapi"
-	"github.com/pocketcontext-labs/pocketcontext-drop/internal/privateblob"
 	"golang.org/x/sys/unix"
 )
 
@@ -215,10 +214,8 @@ func inspectPrivateBuild(ctx context.Context, app core.App, link buildLink, hash
 }
 
 type preparedPrivateBuild struct {
-	build      inspectedBuild
-	master     string
-	storedHash string
-	key        string
+	build inspectedBuild
+	key   string
 }
 
 func (p *preparedPrivateBuild) Close() {
@@ -249,25 +246,18 @@ func privateBuildCreatePre(c *Ctx, in *dropapi.PrivateBuildCreate) (any, error) 
 		_ = build.file.Close()
 		return nil, releasesUnavailable()
 	}
-	master := privateblob.NewMaster()
-	blob, storedHash, err := sealPrivateRelease(build.file, build.size, master, build.digest)
-	if err != nil {
-		_ = build.file.Close()
-		return nil, err
-	}
-	defer blob.Close()
-	key, err := awsx.ReleaseKey(storedHash)
+	key, err := awsx.ReleaseKey(build.digest)
 	if err != nil {
 		_ = build.file.Close()
 		return nil, err
 	}
 	ctx, cancel := context.WithTimeout(c.Request.Context(), uploadStoreTimeout)
 	defer cancel()
-	if _, err := services.Releases.PutIfAbsent(ctx, key, blob, privateblob.StoredSize(build.size), storedHash); err != nil {
+	if _, err := services.Releases.PutIfAbsent(ctx, key, io.NewSectionReader(build.file, 0, build.size), build.size, build.digest); err != nil {
 		_ = build.file.Close()
 		return nil, &dropapi.Error{Status: http.StatusServiceUnavailable, Code: "store_unavailable", Message: "The release store is unavailable. Retry creating the app."}
 	}
-	return &preparedPrivateBuild{build: build, master: master, storedHash: storedHash, key: key}, nil
+	return &preparedPrivateBuild{build: build, key: key}, nil
 }
 
 func privateBuildCreate(c *Ctx, in *dropapi.PrivateBuildCreate) (any, error) {
@@ -293,7 +283,6 @@ func privateBuildCreate(c *Ctx, in *dropapi.PrivateBuildCreate) (any, error) {
 		return nil, err
 	}
 	a.Set("private_tiered", true)
-	a.Set("private_release_master", prep.master)
 	if err := c.App.Save(a); err != nil {
 		return nil, err
 	}

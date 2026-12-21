@@ -26,6 +26,7 @@ import {
   OfficialCatalog,
   OfficialReleases,
 } from "./Catalog";
+import AdminApps from "./AdminApps";
 import AdminNodes from "./AdminNodes";
 import Waitlist, { isWaitlistLeave, waitlistHash } from "./Waitlist";
 import AppPage from "./AppPage";
@@ -39,7 +40,7 @@ import Schedules from "./Schedules";
 import Connect from "./Connect";
 import Guide from "./Guide";
 import Support from "./Support";
-import AdminSupport from "./AdminSupport";
+import AdminSupport, { IncidentsPanel } from "./AdminSupport";
 import { seedHelpPrefs } from "./helpPrefs";
 import { dropApi, type Me } from "./dropApi";
 import Login from "./Login";
@@ -263,6 +264,7 @@ function Workspace({
   const app = view === "app" ? appRouteFromHash(hash) : null;
   if (me.admin) {
     if (view === "admin-releases") page = <OfficialReleases />;
+    else if (view === "admin-apps") page = <AdminApps />;
     else if (defaultPage || view === "admin-waitlist" || view === "admin-users")
       page = <UserDirectory me={me} waiting={view === "admin-waitlist"} />;
     else if (view === "admin-nodes") page = <AdminNodes />;
@@ -273,6 +275,7 @@ function Workspace({
     else if (view === "guide") page = <Guide hash={hash} />;
     else page = <NotFound admin />;
   } else if (
+    view === "admin-apps" ||
     view === "admin-releases" ||
     view === "admin-waitlist" ||
     view === "admin-users" ||
@@ -281,6 +284,20 @@ function Workspace({
     view === "admin-incidents"
   ) {
     page = <NotFound />;
+  } else if (view === "incidents") {
+    page = developer ? (
+      <section className="flex flex-col gap-4" aria-labelledby="dev-incidents-title">
+        <div>
+          <h1 id="dev-incidents-title" className="m-0">Custom app incidents</h1>
+          <p className="quiet m-0 mt-1">
+            Runtime, memory, storage, and schedule incidents detected for your custom apps.
+          </p>
+        </div>
+        <IncidentsPanel mode="developer" />
+      </section>
+    ) : (
+      <NotFound />
+    );
   } else if (view === "support") {
     page = <Support hash={hash} />;
   } else if (view === "guide") {
@@ -365,6 +382,12 @@ function Workspace({
           icon: <Users size={16} aria-hidden="true" />,
         },
         {
+          href: viewHashes["admin-apps"],
+          label: "Apps",
+          active: view === "admin-apps",
+          icon: <LayoutGrid size={16} aria-hidden="true" />,
+        },
+        {
           href: viewHashes["admin-releases"],
           label: "Releases",
           active: view === "admin-releases",
@@ -447,6 +470,18 @@ function Workspace({
           active: view === "connect",
           icon: <Plug size={16} aria-hidden="true" />,
         },
+        ...(developer
+          ? [
+              {
+                href: viewHashes.incidents,
+                label: "Incidents",
+                active: view === "incidents",
+                icon: <Activity size={16} aria-hidden="true" />,
+                badge: me.badges?.incidents_open ?? 0,
+                badgeTone: "alert" as const,
+              },
+            ]
+          : []),
         {
           href: viewHashes.support,
           label: "Support",

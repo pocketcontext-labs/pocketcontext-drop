@@ -472,6 +472,11 @@ export default function UserDirectory({
             </p>
             <div className="row">
               {detail.account && <CopyButton text={detail.account} label="Copy ID" />}
+              {detail.account && detail.apps > 0 && (
+                <a className="button secondary" href={`#/admin/apps?owner=${encodeURIComponent(detail.account)}`}>
+                  View apps ({detail.apps}) →
+                </a>
+              )}
               {detail.account && detail.role !== "admin" && (
                 <a className="button secondary" href={`#/credits?account=${encodeURIComponent(detail.account)}`}>
                   View credits &amp; orders →

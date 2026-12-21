@@ -131,11 +131,12 @@ func TestObservabilityHostS3SMTPAndRuntimeIncidents(t *testing.T) {
 		},
 	}, now)
 
+	// Default admin list (origin="managed") excludes custom apps; origin="custom" shows them!
 	incList := decodeMap[dropapi.IncidentListResult](t, h.MustOp(ownerTok, "incident.list", map[string]any{"status": "open"}))
 	kinds := map[string]dropapi.Incident{}
 	for _, inc := range incList.Incidents {
 		if inc.App == app2ID {
-			t.Fatalf("developer_private app leaked into admin incidents: %+v", inc)
+			t.Fatalf("custom app should not appear in default managed admin incidents: %+v", inc)
 		}
 		kinds[inc.Kind] = inc
 	}
@@ -157,6 +158,29 @@ func TestObservabilityHostS3SMTPAndRuntimeIncidents(t *testing.T) {
 	if incList.Summary.StorageAlerts == 0 || incList.Summary.PlatformAlerts == 0 {
 		t.Fatalf("expected non-zero storage/platform summary alerts, got %+v", incList.Summary)
 	}
+	// Custom app incidents ARE recorded with origin="custom" and visible to admin under origin="custom" and to the owning developer.
+	customList := decodeMap[dropapi.IncidentListResult](t, h.MustOp(ownerTok, "incident.list", map[string]any{"origin": "custom", "status": "open"}))
+	customKinds := map[string]bool{}
+	for _, inc := range customList.Incidents {
+		if inc.App != app2ID || inc.Origin != dropapi.IncidentOriginCustom {
+			t.Fatalf("unexpected custom incident row: %+v", inc)
+		}
+		customKinds[inc.Kind] = true
+	}
+	for _, want := range []string{"app_s3_upstream_error", "app_litestream_error", "app_sqlite_error", "app_panic"} {
+		if !customKinds[want] {
+			t.Errorf("missing expected custom app incident kind %q", want)
+		}
+	}
+	devOwn := decodeMap[dropapi.IncidentListResult](t, h.MustOp(devTok, "incident.list", map[string]any{"status": "open"}))
+	if len(devOwn.Incidents) != len(customList.Incidents) {
+		t.Fatalf("developer saw %d custom incidents, admin saw %d", len(devOwn.Incidents), len(customList.Incidents))
+	}
+	for _, inc := range devOwn.Incidents {
+		if inc.Node != "" || inc.NodeName != "" || inc.Origin != dropapi.IncidentOriginCustom {
+			t.Fatalf("developer incident leaked node or wrong origin: %+v", inc)
+		}
+	}
 
 	// Socket recovery auto-resolves node_host_services_unhealthy.
 	postObsReport(t, h, nodeTok, "host-obs-1", &dropapi.HostServicesReport{
@@ -170,7 +194,7 @@ func TestObservabilityHostS3SMTPAndRuntimeIncidents(t *testing.T) {
 		t.Fatalf("expected node_host_services_unhealthy auto-resolved, got %+v", resList.Incidents)
 	}
 
-	// Leak scan over incident list JSON ensures private slug never appears.
+	// Leak scan over default managed incident list JSON ensures custom slug never appears in managed list.
 	raw, _ := json.Marshal(incList)
 	leakscan.Require(t, []leakscan.Sentinel{{Label: "private slug", Value: "obs-private"}}, leakscan.Bytes("incident.list", raw))
 }
@@ -336,10 +360,26 @@ func TestObservabilityHookDedupAndPrivateAppIsolation(t *testing.T) {
 
 	open := decodeMap[dropapi.IncidentListResult](t, h.MustOp(ownerTok, "incident.list", map[string]any{"status": "open"}))
 	if len(open.Incidents) != 1 || open.Incidents[0].Kind != "app_hook" || open.Incidents[0].Count != 1 {
-		t.Fatalf("expected exactly 1 app_hook incident with Count=1 (no private app leaks), got %+v", open.Incidents)
+		t.Fatalf("expected exactly 1 managed app_hook incident with Count=1, got %+v", open.Incidents)
 	}
 	if open.Summary.DegradedApps != 0 || open.Summary.RecentHTTP5xx != 0 {
-		t.Fatalf("expected private app excluded from admin summary counts, got %+v", open.Summary)
+		t.Fatalf("expected custom app excluded from managed admin summary counts, got %+v", open.Summary)
+	}
+	if open.Summary.CustomOpen < 4 {
+		t.Fatalf("expected custom app incidents tracked in custom_open (phase, crash, hook, http_5xx), got %+v", open.Summary)
+	}
+	devOpen := decodeMap[dropapi.IncidentListResult](t, h.MustOp(devTok, "incident.list", map[string]any{"status": "open"}))
+	devKinds := map[string]bool{}
+	for _, inc := range devOpen.Incidents {
+		if inc.App != privID || inc.Node != "" || inc.NodeName != "" {
+			t.Fatalf("unexpected developer incident: %+v", inc)
+		}
+		devKinds[inc.Kind] = true
+	}
+	for _, want := range []string{"app_phase", "app_crash", "app_hook", "app_http_5xx"} {
+		if !devKinds[want] {
+			t.Errorf("developer missing expected custom incident kind %q (got %v)", want, devKinds)
+		}
 	}
 
 	// Subsequent ok suspend hook auto-resolves app_hook.

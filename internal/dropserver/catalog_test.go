@@ -577,11 +577,11 @@ func TestCatalogAdminForceUpgrade(t *testing.T) {
 	// Publish Crew 0.46.1 declaring identity_login_v1.
 	vNew := stageAndPublish("crew", "0.46.1", 42, true)
 
-	// Isolation: non-admins and nodes get 403; admin targeting a private app gets 404.
+	// Isolation: non-admins and nodes get 403; admin targeting a custom app gets 400 invalid_input (not a catalog app).
 	wantError(t, h.Op(alice, "catalog.upgrade_app", map[string]any{"app": app1["id"]}), http.StatusForbidden, dropapi.CodeForbidden)
 	wantError(t, h.Op(dev, "catalog.upgrade_app", map[string]any{"app": app1["id"]}), http.StatusForbidden, dropapi.CodeForbidden)
 	wantError(t, h.Op(nodeToken, "catalog.upgrade_app", map[string]any{"app": app1["id"]}), http.StatusForbidden, dropapi.CodeForbidden)
-	wantError(t, h.Op(admin, "catalog.upgrade_app", map[string]any{"app": privApp["id"]}), http.StatusNotFound, dropapi.CodeNotFound)
+	wantError(t, h.Op(admin, "catalog.upgrade_app", map[string]any{"app": privApp["id"]}), http.StatusBadRequest, dropapi.CodeInvalidInput)
 
 	// Mismatched sha256 fails cleanly with 409 release_changed.
 	wantError(t, h.Op(admin, "catalog.upgrade_app", map[string]any{"app": app1["id"], "sha256": strings.Repeat("a", 64)}), http.StatusConflict, "release_changed")

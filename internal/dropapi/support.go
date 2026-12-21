@@ -19,6 +19,14 @@ const (
 	IncidentSeverityWarning  = "warning"
 	IncidentSeverityCritical = "critical"
 
+	IncidentOriginPlatform = "platform"
+	IncidentOriginCatalog  = "catalog"
+	IncidentOriginCustom   = "custom"
+
+	IncidentOriginFilterManaged = "managed"
+	IncidentOriginFilterCustom  = "custom"
+	IncidentOriginFilterAll     = "all"
+
 	// WakeRoute is the wake_stream_v1 SSE doorbell path on Drop's control plane.
 	WakeRoute = "/.well-known/drop/wake"
 
@@ -161,8 +169,9 @@ type SupportReplyResult struct {
 	EmailQueued bool           `json:"email_queued,omitempty"`
 }
 
-// Incident types (admin observability).
+// Incident types (unified Admin + Developer observability).
 type IncidentListInput struct {
+	Origin string `json:"origin,omitempty"`
 	Status string `json:"status,omitempty"`
 	Kind   string `json:"kind,omitempty"`
 	App    string `json:"app,omitempty"`
@@ -179,6 +188,9 @@ type IncidentUpdateInput struct {
 type Incident struct {
 	ID             string         `json:"id"`
 	DedupKey       string         `json:"dedup_key"`
+	Origin         string         `json:"origin,omitempty"`
+	Owner          string         `json:"owner,omitempty"`
+	OwnerEmail     string         `json:"owner_email,omitempty"`
 	Kind           string         `json:"kind"`
 	Severity       string         `json:"severity"`
 	Status         string         `json:"status"`
@@ -200,15 +212,19 @@ type Incident struct {
 }
 
 type IncidentSummary struct {
-	Open            int `json:"open"`
-	Acknowledged    int `json:"acknowledged"`
-	Resolved        int `json:"resolved"`
-	Critical        int `json:"critical"`
-	OfflineNodes    int `json:"offline_nodes"`
-	DegradedApps    int `json:"degraded_apps"`
-	RecentHTTP5xx   int `json:"recent_http_5xx"`
-	StorageAlerts   int `json:"storage_alerts,omitempty"`
-	PlatformAlerts  int `json:"platform_alerts,omitempty"`
+	Open               int `json:"open"`
+	Acknowledged       int `json:"acknowledged"`
+	Resolved           int `json:"resolved"`
+	Critical           int `json:"critical"`
+	OfflineNodes       int `json:"offline_nodes"`
+	DegradedApps       int `json:"degraded_apps"`
+	RecentHTTP5xx      int `json:"recent_http_5xx"`
+	StorageAlerts      int `json:"storage_alerts,omitempty"`
+	PlatformAlerts     int `json:"platform_alerts,omitempty"`
+	CustomOpen         int `json:"custom_open,omitempty"`
+	CustomAcknowledged int `json:"custom_acknowledged,omitempty"`
+	CustomResolved     int `json:"custom_resolved,omitempty"`
+	CustomCritical     int `json:"custom_critical,omitempty"`
 }
 
 type IncidentListResult struct {

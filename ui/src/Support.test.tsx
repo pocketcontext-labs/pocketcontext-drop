@@ -1,7 +1,7 @@
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import Support from "./Support";
-import AdminSupport from "./AdminSupport";
+import AdminSupport, { IncidentsPanel } from "./AdminSupport";
 import { dropApi } from "./dropApi";
 
 afterEach(() => {
@@ -679,5 +679,106 @@ describe("Support UI", () => {
     expect(detailPrompt).toContain("Can I run 15 apps?");
     expect(detailPrompt).toContain("INTERNAL NOTE (hidden from customer)");
     expect(detailPrompt).toContain("Funded account, looks good to bump.");
+  });
+
+  it("supports Platform & Catalog, Custom apps, and All tabs in Admin Incidents and self-service mode for Developers", async () => {
+    const listIncidents = vi.spyOn(dropApi, "listIncidents").mockImplementation(async (input) => {
+      if (input?.origin === "custom") {
+        return {
+          incidents: [
+            {
+              id: "inc000000000002",
+              dedup_key: "app_memory_oom:appcustom1",
+              origin: "custom",
+              owner: "dev1",
+              owner_email: "dev@example.test",
+              kind: "app_memory_oom",
+              severity: "critical",
+              status: "open",
+              app: "appcustom1",
+              app_slug: "dev-mytool",
+              node: "node1",
+              node_name: "ax41",
+              summary: "App dev-mytool hit memory limit on 1×",
+              count: 2,
+              first_seen: "2026-12-20T07:00:00Z",
+              last_seen: "2026-12-20T07:10:00Z",
+            },
+          ],
+          has_more: false,
+          summary: {
+            open: 0,
+            acknowledged: 0,
+            resolved: 0,
+            critical: 0,
+            offline_nodes: 0,
+            degraded_apps: 0,
+            recent_http_5xx: 0,
+            custom_open: 1,
+          },
+        };
+      }
+      return {
+        incidents: [],
+        has_more: false,
+        summary: {
+          open: 0,
+          acknowledged: 0,
+          resolved: 0,
+          critical: 0,
+          offline_nodes: 0,
+          degraded_apps: 0,
+          recent_http_5xx: 0,
+          custom_open: 1,
+        },
+      };
+    });
+
+    const { unmount } = render(<IncidentsPanel mode="admin" />);
+    await waitFor(() => {
+      expect(listIncidents).toHaveBeenCalledWith(expect.objectContaining({ origin: "managed" }));
+    });
+    expect(screen.getByRole("tab", { name: /Platform & Catalog/i })).toHaveAttribute("aria-selected", "true");
+    expect(screen.getByRole("tab", { name: /Custom apps/i })).toBeInTheDocument();
+    expect(screen.getByRole("tab", { name: /^All/i })).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("tab", { name: /Custom apps/i }));
+    await waitFor(() => {
+      expect(screen.getByText("App dev-mytool hit memory limit on 1×")).toBeInTheDocument();
+    });
+    expect(screen.getByText("Custom")).toBeInTheDocument();
+    expect(screen.getByText(/Owner: dev@example\.test/i)).toBeInTheDocument();
+    unmount();
+
+    // Developer mode omits origin tabs and never displays node topology.
+    listIncidents.mockResolvedValueOnce({
+      incidents: [
+        {
+          id: "inc000000000002",
+          dedup_key: "app_memory_oom:appcustom1",
+          origin: "custom",
+          owner: "dev1",
+          kind: "app_memory_oom",
+          severity: "critical",
+          status: "open",
+          app: "appcustom1",
+          app_slug: "dev-mytool",
+          summary: "App dev-mytool hit memory limit on 1×",
+          count: 2,
+          first_seen: "2026-12-20T07:00:00Z",
+          last_seen: "2026-12-20T07:10:00Z",
+        },
+      ],
+      has_more: false,
+      summary: { open: 1, acknowledged: 0, resolved: 0, critical: 1, offline_nodes: 0, degraded_apps: 0, recent_http_5xx: 0 },
+    });
+    render(<IncidentsPanel mode="developer" />);
+    await waitFor(() => {
+      expect(screen.getByText("App dev-mytool hit memory limit on 1×")).toBeInTheDocument();
+    });
+    expect(screen.queryByRole("tab", { name: /Platform & Catalog/i })).toBeNull();
+    expect(screen.queryByText(/Node /i)).toBeNull();
+    expect(screen.getByRole("button", { name: "Acknowledge" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Resolve" })).toBeInTheDocument();
   });
 });

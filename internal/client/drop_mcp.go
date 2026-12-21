@@ -59,6 +59,7 @@ var dropReads = []dropRead{
 	{"support_ticket", "support.get", dropapi.RoleUser, "one support ticket and its conversation thread (ticket: id; admins also see internal notes and live app context)"},
 	{"support_diagnostics", "support.diagnostics", dropapi.RoleUser, "metadata-only diagnostic snapshot for an app (optional app)"},
 	{"users", "user.list", dropapi.RoleAdmin, "every account with role, suspension, personal app limits and sign-in status"},
+	{"app_directory", "app.directory", dropapi.RoleAdmin, "search, filter, sort, and paginate all catalog and custom apps across accounts with live phase, node, open incident counts, and fleet summary (optional search, category, status, product, node, owner, sort, limit, offset)"},
 	{"invites", "invite.list", dropapi.RoleAdmin, "invites and their state (open, used, revoked, expired)"},
 	{"waitlist", "waitlist.list", dropapi.RoleAdmin, "verified waitlist entries with invite state (optional search, limit, offset)"},
 	{"nodes", "node.list", dropapi.RoleAdmin, "hosts and their state"},
@@ -66,7 +67,7 @@ var dropReads = []dropRead{
 	{"catalog_submissions", "catalog.submissions", dropapi.RoleAdmin, "pending developer GitHub commit submissions for catalog review (optional search, limit, offset)"},
 	{"billing_accounts", "billing.accounts", dropapi.RoleAdmin, "customer credit accounts, personal app limits, fleet summary, and credit settings including overdraft_limit and default app limits (optional search, status, sort, limit, offset)"},
 	{"waitlist_settings", "waitlist.settings", dropapi.RoleAdmin, "whether the waitlist is enabled (invite-only) or disabled (open email sign-in)"},
-	{"incidents", "incident.list", dropapi.RoleAdmin, "detected platform, storage, S3, SMTP, worker and runtime incidents (optional status, kind, app, node, limit, offset)"},
+	{"incidents", "incident.list", dropapi.RoleDeveloper, "detected incidents (admins: platform, catalog, and custom app incidents with optional origin, status, kind, app, node; developers: own custom app incidents with optional status, kind, app)"},
 	{"wake_status", "wake.status", dropapi.RoleAdmin, "admin wake_stream_v1 SSE doorbell status and active subscriber counts"},
 	{"wake_webhook", "wake_webhook.status", dropapi.RoleAdmin, "admin outbound wake webhook configuration status (never exposes secrets)"},
 }
@@ -81,8 +82,10 @@ func (r dropRead) readSpec() (dropapi.Spec, bool) {
 func dropReadsFor(role dropapi.Role) []dropRead {
 	var out []dropRead
 	for _, r := range dropReads {
-		if (role == dropapi.RoleAdmin || r.Role == dropapi.RoleUser) &&
-			(role != dropapi.RoleUser || userCanRead(r.What)) {
+		allowed := role == dropapi.RoleAdmin ||
+			r.Role == dropapi.RoleUser ||
+			(role == dropapi.RoleDeveloper && r.Role == dropapi.RoleDeveloper)
+		if allowed && (role != dropapi.RoleUser || userCanRead(r.What)) {
 			out = append(out, r)
 		}
 	}
@@ -203,6 +206,8 @@ func dropReadDescription(role dropapi.Role) string {
 		line := fmt.Sprintf("- %s: %s", r.What, r.Help)
 		if r.Role == dropapi.RoleAdmin {
 			line += " (admin)"
+		} else if r.Role == dropapi.RoleDeveloper {
+			line += " (developer/admin)"
 		}
 		if _, ok := r.readSpec(); !ok {
 			line += " (not available yet)"
@@ -220,11 +225,11 @@ func dropInstructions(role dropapi.Role) string {
 	}
 	admin := ""
 	if role == dropapi.RoleAdmin {
-		admin = " As an admin you also read accounts, invites and the waitlist (users, invites, waitlist), invite people (invite.create returns a sign-in URL and emails admin invitations; waitlist.invite/resend/revoke manage verified waitlist entries) and change accounts (role, suspension, or personal unfunded_app_limit/funded_app_limit) with user.set: do so only when the person asks, naming the address (including when fulfilling an approved soft-limit increase request from support_tickets). You also manage nodes (node.create and node.rotate_secret return the node's agent password once: pass it on only to whoever installs the agent; node.set_state, node.set_pool and node.delete manage node lifecycle), place apps on them (placement.set, placement.clear), read and adjust customer credits and billing settings (billing_accounts, credits with account, billing.adjust, billing.reconcile_polar, billing.configure for overdraft_limit and default app limits), toggle the waitlist between invite-only and open email sign-in (waitlist_settings, waitlist.configure), and manage official catalog releases (inspect catalog_apps, catalog_releases and catalog_submissions; call catalog.upload for a one-time PUT URL, keep executable bytes out of this conversation and upload with curl -fsS -T FILE URL, then call catalog.publish with the returned sha256, retire a published release with catalog.archive, approve or revoke a digest with catalog.approve/catalog.revoke, or force-upgrade an official app forward with catalog.upgrade_app), only on the person's request."
+		admin = " As an admin you also read accounts, invites and the waitlist (users, invites, waitlist), invite people (invite.create returns a sign-in URL and emails admin invitations; waitlist.invite/resend/revoke manage verified waitlist entries) and change accounts (role, suspension, or personal unfunded_app_limit/funded_app_limit) with user.set: do so only when the person asks, naming the address (including when fulfilling an approved soft-limit increase request from support_tickets). You also inspect all catalog and custom apps, suspend or resume a single app without suspending its owner (app.suspend), inspect and triage incidents (what=incidents with origin=managed|custom|all and incident.update), manage nodes (node.create and node.rotate_secret return the node's agent password once: pass it on only to whoever installs the agent; node.set_state, node.set_pool and node.delete manage node lifecycle), place apps on them (placement.set, placement.clear), read and adjust customer credits and billing settings (billing_accounts, credits with account, billing.adjust, billing.reconcile_polar, billing.configure for overdraft_limit and default app limits), toggle the waitlist between invite-only and open email sign-in (waitlist_settings, waitlist.configure), and manage official catalog releases (inspect catalog_apps, catalog_releases and catalog_submissions; call catalog.upload for a one-time PUT URL, keep executable bytes out of this conversation and upload with curl -fsS -T FILE URL, then call catalog.publish with the returned sha256, retire a published release with catalog.archive, approve or revoke a digest with catalog.approve/catalog.revoke, or force-upgrade an official app forward with catalog.upgrade_app), only on the person's request."
 	}
 	custom := ""
 	if role == dropapi.RoleDeveloper {
-		custom = " Before creating an app (catalog.install, developer.build_create, or restoring a backup as a new app), check me.credits.app_limit_reached; if true, share me.credits.app_limit_message and guide the person to add credits, delete an unused app, or open a billing support ticket (support.create, kind=billing) to request a higher limit. For a custom app, obtain a one-time PUT URL with developer.build_upload or import a public HTTPS executable with developer.build_import. Keep executable bytes out of this conversation. After inspection, use developer.build_create with the returned sha256, app name and multiplier. Open the HTTPS root of the returned hostname directly."
+		custom = " Before creating an app (catalog.install, developer.build_create, or restoring a backup as a new app), check me.credits.app_limit_reached; if true, share me.credits.app_limit_message and guide the person to add credits, delete an unused app, or open a billing support ticket (support.create, kind=billing) to request a higher limit. For a custom app, obtain a one-time PUT URL with developer.build_upload or import a public HTTPS executable with developer.build_import. Keep executable bytes out of this conversation. After inspection, use developer.build_create with the returned sha256, app name and multiplier. Open the HTTPS root of the returned hostname directly. You can inspect runtime, memory, and storage incidents for your own custom apps with drop_read (what=incidents) and acknowledge or resolve them with drop_write (op=incident.update)."
 	}
 	return "Drop runs people's apps (one Linux executable each) on PocketContext-managed hosts. Two tools, both with the account that approved this connection: drop_read reads (start with what=me, then apps), drop_write changes things through Drop's operations. Every call is checked on the server against your role and ownership." + admin + custom + customDomainGuide +
 		" A change to what an app runs with starts a new deployment, which restarts it. " + secretWarning +
@@ -236,11 +241,14 @@ type readArgs struct {
 	What     string `json:"what"`
 	App      string `json:"app,omitempty"`
 	Account  string `json:"account,omitempty"`
+	Owner    string `json:"owner,omitempty"`
+	Category string `json:"category,omitempty"`
 	Product  string `json:"product,omitempty"`
 	State    string `json:"state,omitempty"`
 	Search   string `json:"search,omitempty"`
 	Sort     string `json:"sort,omitempty"`
 	Kind     string `json:"kind,omitempty"`
+	Origin   string `json:"origin,omitempty"`
 	Node     string `json:"node,omitempty"`
 	Ticket   string `json:"ticket,omitempty"`
 	Status   string `json:"status,omitempty"`
@@ -266,14 +274,17 @@ func readSchema(role dropapi.Role) map[string]any {
 		"what":     map[string]any{"type": "string", "enum": whats, "description": "What to read; see the list in the description."},
 		"app":      map[string]any{"type": "string", "description": "An app's id or slug."},
 		"account":  map[string]any{"type": "string", "description": "Admins: customer account ID (for what=credits)."},
-		"product":  map[string]any{"type": "string", "description": "Optional catalog product filter (for catalog or catalog_releases)."},
+		"owner":    map[string]any{"type": "string", "description": "Admins: filter by owner account ID or email (for what=app_directory)."},
+		"category": map[string]any{"type": "string", "description": "Admins: filter app category (catalog or custom) for what=app_directory."},
+		"product":  map[string]any{"type": "string", "description": "Optional catalog product filter (for catalog, catalog_releases, or app_directory)."},
 		"state":    map[string]any{"type": "string", "description": "Optional state filter (for invites or catalog_releases)."},
-		"search":   map[string]any{"type": "string", "description": "Optional search query (for catalog, catalog_apps, catalog_releases, catalog_submissions, waitlist, credits or billing_accounts)."},
-		"sort":     map[string]any{"type": "string", "description": "Optional sort order (for catalog_apps or billing_accounts)."},
+		"search":   map[string]any{"type": "string", "description": "Optional search query (for catalog, catalog_apps, catalog_releases, catalog_submissions, app_directory, waitlist, credits or billing_accounts)."},
+		"sort":     map[string]any{"type": "string", "description": "Optional sort order (for app_directory, catalog_apps or billing_accounts)."},
 		"kind":     map[string]any{"type": "string", "description": "Optional kind filter (for support_tickets, incidents or credits)."},
-		"node":     map[string]any{"type": "string", "description": "Admins: optional node ID or name filter (for what=incidents)."},
+		"origin":   map[string]any{"type": "string", "description": "Admins: optional incident origin filter (managed, custom, all, platform, or catalog) for what=incidents."},
+		"node":     map[string]any{"type": "string", "description": "Admins: optional node ID or name filter (for what=incidents or app_directory)."},
 		"ticket":   map[string]any{"type": "string", "description": "A support ticket ID (for what=support_ticket)."},
-		"status":   map[string]any{"type": "string", "description": "Optional status filter (for support_tickets, incidents, catalog_apps or billing_accounts)."},
+		"status":   map[string]any{"type": "string", "description": "Optional status filter (for app_directory, support_tickets, incidents, catalog_apps or billing_accounts)."},
 		"all":      map[string]any{"type": "boolean", "description": "Admins: everyone's apps, support tickets, or every event."},
 		"archived": map[string]any{"type": "boolean", "description": "Apps: list archived apps instead of active ones."},
 		"limit":    map[string]any{"type": "integer", "minimum": 1, "maximum": dropapi.MaxListLimit, "description": "Page size of a list (default 100)."},
@@ -282,7 +293,11 @@ func readSchema(role dropapi.Role) map[string]any {
 	if role != dropapi.RoleAdmin {
 		delete(properties, "all")
 		delete(properties, "account")
+		delete(properties, "owner")
+		delete(properties, "category")
 		delete(properties, "state")
+		delete(properties, "origin")
+		delete(properties, "node")
 	}
 	if role == dropapi.RoleUser {
 		delete(properties, "archived")
@@ -322,7 +337,7 @@ func mcpWriteNames(role dropapi.Role) []string {
 	names = append(names, userCustomDomainWrites...)
 	names = append(names, userSupportWrites...)
 	for _, spec := range dropapi.Specs() {
-		if role == dropapi.RoleDeveloper && (strings.HasPrefix(spec.Name, "developer.") || spec.PrivateOwnerWrite()) && spec.MCP && spec.Allows(role) && !slices.Contains(names, spec.Name) {
+		if role == dropapi.RoleDeveloper && (strings.HasPrefix(spec.Name, "developer.") || spec.PrivateOwnerWrite() || spec.Name == "incident.update") && spec.MCP && spec.Allows(role) && !slices.Contains(names, spec.Name) {
 			names = append(names, spec.Name)
 		}
 	}
@@ -520,7 +535,7 @@ func runDropReadFor(c *Client, raw json.RawMessage, role dropapi.Role) (any, err
 	if !ok {
 		return nil, invalidArguments("Unknown what; see the tool's description for the values.")
 	}
-	if role == dropapi.RoleUser && (args.All || args.Account != "" || args.Node != "" || !userCanRead(args.What)) {
+	if role == dropapi.RoleUser && (args.All || args.Account != "" || args.Owner != "" || args.Category != "" || args.Node != "" || args.Origin != "" || !userCanRead(args.What)) {
 		return nil, mcpUserForbidden()
 	}
 	spec, ok := read.readSpec()
@@ -539,6 +554,12 @@ func runDropReadFor(c *Client, raw json.RawMessage, role dropapi.Role) (any, err
 	if args.Account != "" {
 		given["account"] = args.Account
 	}
+	if args.Owner != "" {
+		given["owner"] = args.Owner
+	}
+	if args.Category != "" {
+		given["category"] = args.Category
+	}
 	if args.Product != "" {
 		given["product"] = args.Product
 	}
@@ -553,6 +574,9 @@ func runDropReadFor(c *Client, raw json.RawMessage, role dropapi.Role) (any, err
 	}
 	if args.Kind != "" {
 		given["kind"] = args.Kind
+	}
+	if args.Origin != "" {
+		given["origin"] = args.Origin
 	}
 	if args.Node != "" {
 		given["node"] = args.Node

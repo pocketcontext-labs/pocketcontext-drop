@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/pocketcontext-labs/pocketcontext-core/wakestream"
 	"github.com/pocketcontext-labs/pocketcontext-drop/internal/dropapi"
 	"github.com/pocketcontext-labs/pocketcontext-drop/internal/dropserver"
 	"github.com/pocketcontext-labs/pocketcontext-drop/internal/droptest"
@@ -245,13 +246,18 @@ func TestAppMemoryTelemetryIsolationIncidentsAndLeakscan(t *testing.T) {
 		t.Fatalf("developer usage.get expected hourly series, got %+v", devUsage.Memory)
 	}
 
-	// Multi-tenant isolation: other developer AND admin get 404 on developer_private app.
-	for _, tok := range []string{otherDevTok, ownerTok, userTok} {
+	// Multi-tenant isolation: other developer and standard user get 404 on custom app;
+	// admin CAN read custom app telemetry cleanly.
+	for _, tok := range []string{otherDevTok, userTok} {
 		for _, op := range []string{"app.get", "app.status", "usage.get"} {
 			if r := h.Op(tok, op, map[string]any{"app": privAppID}); r.Status != http.StatusNotFound {
-				t.Fatalf("expected 404 for %s on private app, got %d (%s)", op, r.Status, r.Raw)
+				t.Fatalf("expected 404 for %s on custom app, got %d (%s)", op, r.Status, r.Raw)
 			}
 		}
+	}
+	adminPrivGet := decodeMap[dropapi.AppDetail](t, h.MustOp(ownerTok, "app.get", map[string]any{"app": privAppID}))
+	if adminPrivGet.Memory == nil || adminPrivGet.Memory.OOMKills != 1 {
+		t.Fatalf("admin app.get on custom app expected memory with oom_kills=1, got %+v", adminPrivGet.Memory)
 	}
 
 	// Subsequent steady-state report with no new OOM must NOT falsely open app_memory_pressure.
@@ -272,8 +278,8 @@ func TestAppMemoryTelemetryIsolationIncidentsAndLeakscan(t *testing.T) {
 		},
 	}}, nextAt)
 
-	// Admin incidents: app_memory_oom for managed apps + product_memory_oom for 2 affected forms instances,
-	// ZERO app_memory_pressure false positive on an already-OOM app, and ZERO incident for developer_private app.
+	// Admin default incidents (origin="managed"): catalog app_memory_oom + product_memory_oom,
+	// ZERO app_memory_pressure false positive on an already-OOM app, and ZERO custom app in managed list or KPIs!
 	incList := decodeMap[dropapi.IncidentListResult](t, h.MustOp(ownerTok, "incident.list", map[string]any{"status": "open"}))
 	var sawUserOOM, sawUserPressure, sawProductOOM, sawPrivIncident bool
 	for _, inc := range incList.Incidents {
@@ -291,13 +297,80 @@ func TestAppMemoryTelemetryIsolationIncidentsAndLeakscan(t *testing.T) {
 		}
 	}
 	if sawPrivIncident {
-		t.Fatalf("developer_private app leaked into admin incidents: %+v", incList.Incidents)
+		t.Fatalf("custom app should not appear in default managed admin incident list: %+v", incList.Incidents)
 	}
 	if sawUserPressure {
 		t.Fatalf("subsequent report after OOM falsely opened app_memory_pressure: %+v", incList.Incidents)
 	}
 	if !sawUserOOM || !sawProductOOM {
 		t.Fatalf("expected app_memory_oom and product_memory_oom incidents, got %+v", incList.Incidents)
+	}
+	if incList.Summary.CustomOpen != 1 {
+		t.Fatalf("expected summary.custom_open=1 for custom app OOM, got %+v", incList.Summary)
+	}
+
+	// Admin origin="custom" shows the custom app OOM with origin="custom" and owner_email.
+	adminCustom := decodeMap[dropapi.IncidentListResult](t, h.MustOp(ownerTok, "incident.list", map[string]any{"origin": "custom", "status": "open"}))
+	if len(adminCustom.Incidents) != 1 || adminCustom.Incidents[0].App != privAppID || adminCustom.Incidents[0].Origin != dropapi.IncidentOriginCustom || adminCustom.Incidents[0].OwnerEmail != "dev@example.test" {
+		t.Fatalf("unexpected admin custom incidents: %+v", adminCustom.Incidents)
+	}
+	privIncID := adminCustom.Incidents[0].ID
+
+	// Developer owner sees ONLY their own custom app incident, with node/node_name stripped, and can ack/resolve the shared record.
+	devInc := decodeMap[dropapi.IncidentListResult](t, h.MustOp(devTok, "incident.list", map[string]any{"status": "open"}))
+	if len(devInc.Incidents) != 1 || devInc.Incidents[0].ID != privIncID || devInc.Incidents[0].Node != "" || devInc.Incidents[0].NodeName != "" {
+		t.Fatalf("unexpected developer incident list: %+v", devInc.Incidents)
+	}
+	// Multi-tenant isolation on incidents:
+	// - Other developer sees 0 incidents and gets 404 trying to update dev's incident.
+	// - Standard user gets 403 on incident.list and incident.update.
+	// - Developer gets 404 trying to update a catalog/platform incident, and 403 on node/origin filters.
+	otherInc := decodeMap[dropapi.IncidentListResult](t, h.MustOp(otherDevTok, "incident.list", map[string]any{"status": "open"}))
+	if len(otherInc.Incidents) != 0 {
+		t.Fatalf("other developer saw incidents: %+v", otherInc.Incidents)
+	}
+	wantError(t, h.Op(otherDevTok, "incident.update", map[string]any{"incident": privIncID, "status": "acknowledged"}), http.StatusNotFound, dropapi.CodeNotFound)
+	wantError(t, h.Op(userTok, "incident.list", nil), http.StatusForbidden, dropapi.CodeForbidden)
+	wantError(t, h.Op(userTok, "incident.update", map[string]any{"incident": privIncID, "status": "acknowledged"}), http.StatusForbidden, dropapi.CodeForbidden)
+	wantError(t, h.Op(devTok, "incident.update", map[string]any{"incident": incList.Incidents[0].ID, "status": "acknowledged"}), http.StatusNotFound, dropapi.CodeNotFound)
+	wantError(t, h.Op(devTok, "incident.list", map[string]any{"node": "mem-node-1"}), http.StatusForbidden, dropapi.CodeForbidden)
+	wantError(t, h.Op(devTok, "incident.list", map[string]any{"origin": "all"}), http.StatusForbidden, dropapi.CodeForbidden)
+
+	// Developer acknowledges the shared incident; admin immediately sees ack_by on the same record.
+	ackRes := decodeMap[dropapi.IncidentResult](t, h.MustOp(devTok, "incident.update", map[string]any{"incident": privIncID, "status": "acknowledged"}))
+	if ackRes.Incident.Status != dropapi.IncidentStatusAcknowledged || ackRes.Incident.AckBy != "dev@example.test" || ackRes.Incident.Node != "" || ackRes.Incident.NodeName != "" {
+		t.Fatalf("unexpected developer ack result: %+v", ackRes.Incident)
+	}
+	adminAfterAck := decodeMap[dropapi.IncidentListResult](t, h.MustOp(ownerTok, "incident.list", map[string]any{"origin": "custom", "status": "acknowledged"}))
+	if len(adminAfterAck.Incidents) != 1 || adminAfterAck.Incidents[0].AckBy != "dev@example.test" {
+		t.Fatalf("admin did not see developer ack on shared record: %+v", adminAfterAck.Incidents)
+	}
+	// Verify a new custom app OOM does NOT ring admin wakestream.
+	var seqBefore uint64
+	if broker := wakestream.FromApp(h.App); broker != nil {
+		_, seqBefore, _ = broker.Stats(dropapi.WakeTopicIncidents)
+	}
+	h.MustOp(devTok, "incident.update", map[string]any{"incident": privIncID, "status": "resolved"})
+	postMemoryReport(t, h, n1Tok, "host-mem-1", []dropapi.AppReport{{
+		AppID:        "d-" + privAppID,
+		DeploymentID: "d-" + privAppID + "-dep-1",
+		Phase:        "running",
+		Memory: &dropapi.AppMemoryTelemetry{
+			DeploymentID:        "d-" + privAppID + "-dep-1",
+			Source:              dropapi.MemorySourceCgroupV2,
+			CurrentMiB:          210,
+			PeakMiB:             212,
+			LimitMiB:            213,
+			OOMKills:            2,
+			ActiveSampleSeconds: 960,
+			MeasuredAt:          nextAt.Add(30 * time.Second).Format(time.RFC3339),
+		},
+	}}, nextAt.Add(30*time.Second))
+	if broker := wakestream.FromApp(h.App); broker != nil {
+		_, seqAfter, _ := broker.Stats(dropapi.WakeTopicIncidents)
+		if seqAfter != seqBefore {
+			t.Fatalf("custom app incident rang admin wakestream: seq %d -> %d", seqBefore, seqAfter)
+		}
 	}
 
 	// Private tables must not be reachable on records API.

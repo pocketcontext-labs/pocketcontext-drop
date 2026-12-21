@@ -174,8 +174,8 @@ func accountBurnSummary(app core.App, owner string, now int64) (dailyCost, awake
 		dailyCost = recentSpend / days
 	}
 	err = app.DB().NewQuery(`SELECT
-	 COALESCE(SUM(CASE WHEN m.awake=1 AND a.archived=0 AND a.deleting=0 AND a.desired_state<>'stopped' THEN m.units ELSE 0 END), 0),
-	 COALESCE(SUM(CASE WHEN a.archived=0 AND a.deleting=0 AND a.desired_state<>'stopped' AND a.current_release<>'' THEN
+	 COALESCE(SUM(CASE WHEN m.awake=1 AND a.archived=0 AND a.deleting=0 AND a.admin_suspended=0 AND a.desired_state<>'stopped' THEN m.units ELSE 0 END), 0),
+	 COALESCE(SUM(CASE WHEN a.archived=0 AND a.deleting=0 AND a.admin_suspended=0 AND a.desired_state<>'stopped' AND a.current_release<>'' THEN
 	   COALESCE(e.units, CASE WHEN a.beta_digest<>'' OR a.private_tiered=1 THEN max(1, CAST(a.memory_mib/256 AS INTEGER)) ELSE a.vcpu END)
 	 ELSE 0 END), 0)
 	 FROM apps a
@@ -195,9 +195,11 @@ type creditEntry struct {
 }
 
 type creditApp struct {
-	ID           string `db:"id" json:"id"`
-	Name         string `db:"name" json:"name"`
-	Awake        bool   `db:"awake" json:"awake"`
+	ID               string `db:"id" json:"id"`
+	Name             string `db:"name" json:"name"`
+	DeveloperPrivate bool   `db:"developer_private" json:"developer_private,omitempty"`
+	AdminSuspended   bool   `db:"admin_suspended" json:"admin_suspended,omitempty"`
+	Awake            bool   `db:"awake" json:"awake"`
 	Rate         int64  `db:"rate" json:"rate"`
 	TierRate     int64  `db:"tier_rate" json:"tier_rate"`
 	Compute      int64  `db:"compute" json:"compute"`
@@ -258,11 +260,9 @@ func creditsGet(c *Ctx, in *dropapi.CreditViewInput) (any, error) {
 	if in.Before < 0 {
 		return nil, Invalid("before", "Choose a non-negative entry ID.")
 	}
-	params := dbx.Params{"o": owner, "before": in.Before, "self": owner == c.Auth.Id,
+	params := dbx.Params{"o": owner, "before": in.Before,
 		"kind": in.Kind, "q": strings.TrimSpace(strings.ToLower(in.Search)), "limit": limit + 1, "offset": offset}
-	err = c.App.DB().NewQuery(`WITH visible AS (SELECT id,kind,delta,
- CASE WHEN {:self} OR (NOT EXISTS(SELECT 1 FROM apps a WHERE a.id=l.app AND a.developer_private=1)
- AND NOT EXISTS(SELECT 1 FROM drop_app_deletions d WHERE d.app=l.app AND d.developer_private=1)) THEN l.app ELSE '' END AS app,
+	err = c.App.DB().NewQuery(`WITH visible AS (SELECT id,kind,delta,l.app AS app,
  created FROM drop_credit_ledger l WHERE owner={:o} AND ({:before}=0 OR id<{:before}) AND ({:kind}='' OR kind={:kind}))
  SELECT v.* FROM visible v LEFT JOIN apps a ON a.id=v.app
  WHERE {:q}='' OR instr(lower(v.app),{:q})>0 OR instr(lower(a.name),{:q})>0 OR instr(lower(a.slug),{:q})>0 OR instr(lower(v.kind),{:q})>0
@@ -276,10 +276,10 @@ func creditsGet(c *Ctx, in *dropapi.CreditViewInput) (any, error) {
 		entries = entries[:limit]
 	}
 	apps := []creditApp{}
-	err = c.App.DB().NewQuery(`SELECT a.id,a.name,
- CASE WHEN m.awake=1 AND a.archived=0 AND a.desired_state<>'stopped' THEN 1 ELSE 0 END AS awake,
- CASE WHEN m.awake=1 AND a.archived=0 AND a.desired_state<>'stopped' THEN m.units ELSE 0 END AS rate,
- CASE WHEN a.archived=0 AND a.desired_state<>'stopped' AND a.current_release<>'' THEN
+	err = c.App.DB().NewQuery(`SELECT a.id,a.name,a.developer_private,a.admin_suspended,
+ CASE WHEN m.awake=1 AND a.archived=0 AND a.admin_suspended=0 AND a.desired_state<>'stopped' THEN 1 ELSE 0 END AS awake,
+ CASE WHEN m.awake=1 AND a.archived=0 AND a.admin_suspended=0 AND a.desired_state<>'stopped' THEN m.units ELSE 0 END AS rate,
+ CASE WHEN a.archived=0 AND a.admin_suspended=0 AND a.desired_state<>'stopped' AND a.current_release<>'' THEN
    COALESCE(e.units, CASE WHEN a.beta_digest<>'' OR a.private_tiered=1 THEN max(1, CAST(a.memory_mib/256 AS INTEGER)) ELSE a.vcpu END)
  ELSE 0 END AS tier_rate,
  COALESCE(-SUM(CASE WHEN l.kind='compute' THEN l.delta END),0) AS compute,
@@ -291,7 +291,7 @@ func creditsGet(c *Ctx, in *dropapi.CreditViewInput) (any, error) {
  LEFT JOIN drop_credit_executions e ON e.app=a.id AND e.deployment=a.nib_app_id||'-dep-'||CAST(a.deployment_seq AS INTEGER)
  LEFT JOIN drop_credit_meter m ON m.app=a.id AND m.node=p.node AND m.deployment=a.nib_app_id||'-dep-'||CAST(a.deployment_seq AS INTEGER)
  LEFT JOIN drop_credit_ledger l ON l.app=a.id AND l.owner=a.owner
- WHERE a.owner={:o} AND a.deleting=0 AND ({:self} OR a.developer_private=0) GROUP BY a.id ORDER BY a.name,a.id`).Bind(dbx.Params{"o": owner, "self": owner == c.Auth.Id}).All(&apps)
+ WHERE a.owner={:o} AND a.deleting=0 GROUP BY a.id ORDER BY a.name,a.id`).Bind(dbx.Params{"o": owner}).All(&apps)
 	if err != nil {
 		return nil, err
 	}

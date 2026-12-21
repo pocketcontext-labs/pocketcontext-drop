@@ -169,11 +169,42 @@ it("keeps hosted admins on administration pages and never reads tenant apps for 
   expect(await screen.findByText("No matching users")).toBeInTheDocument();
   expect(directory).toHaveBeenCalledWith("user.directory", expect.objectContaining({offset:0, limit:25}));
   expect(screen.queryByRole("link", {name:"Waitlist"})).toBeNull();
-  expect(screen.queryByRole("link", {name:"Apps"})).toBeNull();
+  expect(screen.getByRole("link", {name:"Apps"})).toHaveAttribute("href", "#/admin/apps");
   expect(appReads).not.toHaveBeenCalled();
   act(() => { location.hash = "#/apps/new"; window.dispatchEvent(new HashChangeEvent("hashchange")); });
   expect(await screen.findByRole("heading", {name:"Not found"})).toBeInTheDocument();
   expect(screen.queryByLabelText("App name")).toBeNull();
+});
+
+it("shows Incidents in navigation for developers and hides it from standard users", async () => {
+  pb.authStore.save(token, user);
+  vi.spyOn(api, "refreshSession").mockResolvedValue();
+  vi.spyOn(dropApi, "listApps").mockResolvedValue(noApps);
+
+  // Standard user: no Incidents nav link, and #/incidents shows Not found.
+  vi.spyOn(dropApi, "me").mockResolvedValue({ ...member, role: "user", hosted: true });
+  history.replaceState(null, "", "/#/incidents");
+  const { unmount } = render(<App />);
+  expect(await screen.findByRole("heading", { name: "Not found" })).toBeInTheDocument();
+  expect(screen.queryByRole("link", { name: /Incidents/i })).toBeNull();
+  unmount();
+
+  // Developer: sees Incidents link with badge and loads developer-scoped incidents page.
+  vi.spyOn(dropApi, "me").mockResolvedValue({
+    ...member,
+    role: "developer",
+    hosted: true,
+    badges: { incidents_open: 2 },
+  });
+  vi.spyOn(dropApi, "listIncidents").mockResolvedValue({
+    incidents: [],
+    has_more: false,
+    summary: { open: 0, acknowledged: 0, resolved: 0, critical: 0, offline_nodes: 0, degraded_apps: 0, recent_http_5xx: 0 },
+  });
+  history.replaceState(null, "", "/#/incidents");
+  render(<App />);
+  expect(await screen.findByRole("heading", { name: "Custom app incidents" })).toBeInTheDocument();
+  expect(screen.getByRole("link", { name: /Incidents/i })).toHaveAttribute("href", "#/incidents");
 });
 
 it("hides the admin waitlist from a hosted member including direct navigation", async () => {

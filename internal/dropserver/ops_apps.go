@@ -19,7 +19,6 @@ import (
 	"github.com/pocketcontext-labs/pocketcontext-drop/internal/appspec"
 	"github.com/pocketcontext-labs/pocketcontext-drop/internal/dropapi"
 	"github.com/pocketcontext-labs/pocketcontext-drop/internal/droppolicy"
-	"github.com/pocketcontext-labs/pocketcontext-drop/internal/privateblob"
 	"github.com/pocketcontext-labs/pocketcontext-drop/internal/usage"
 )
 
@@ -46,6 +45,7 @@ func init() {
 	register("app.set", appSet)
 	register("app.start", appStart)
 	register("app.stop", appStop)
+	register("app.suspend", appSuspend)
 	register("app.archive", appArchive)
 	register("app.restore", appRestore)
 }
@@ -68,7 +68,7 @@ func normalizeAppRecordID(ref string) string {
 func (c *Ctx) findApp(ref string, write bool) (*core.Record, error) {
 	ref = strings.TrimSpace(ref)
 	visible := func(r *core.Record) bool {
-		return !r.GetBool("deleting") && (r.GetString("owner") == c.Auth.Id || (!write && c.Admin && !r.GetBool("developer_private")))
+		return !r.GetBool("deleting") && (r.GetString("owner") == c.Auth.Id || (!write && c.Admin))
 	}
 	if id := normalizeAppRecordID(ref); recordID.MatchString(id) {
 		if r, err := c.App.FindRecordById("apps", id); err == nil && visible(r) {
@@ -106,6 +106,9 @@ func (c *Ctx) writableApp(ref string) (*core.Record, error) {
 	}
 	if app.GetBool("archived") {
 		return nil, Conflict(dropapi.CodeAppArchived, "This app is archived. Restore it first.")
+	}
+	if app.GetBool("admin_suspended") && c.Spec.Name != "app.stop" && c.Spec.Name != "app.archive" {
+		return nil, appSuspendedError(app)
 	}
 	return app, nil
 }
@@ -226,7 +229,11 @@ func (c *Ctx) appOutWithRestoring(r *core.Record, emails map[string]string, rest
 		DeploymentSeq: r.GetInt("deployment_seq"), DeploymentID: deploymentID(r),
 		CurrentRelease: r.GetString("current_release"), DiskLocked: !r.GetDateTime("first_placed_at").IsZero(),
 		Archived: r.GetBool("archived"), ArchivedAt: dateString(r, "archived_at"),
-		Created: dateString(r, "created"), Updated: dateString(r, "updated"),
+		AdminSuspended:       r.GetBool("admin_suspended"),
+		AdminSuspendedReason: r.GetString("admin_suspended_reason"),
+		AdminSuspendedAt:     dateString(r, "admin_suspended_at"),
+		AdminSuspendedBy:     r.GetString("admin_suspended_by"),
+		Created:              dateString(r, "created"), Updated: dateString(r, "updated"),
 	}
 }
 
@@ -274,11 +281,9 @@ func appList(c *Ctx, in *dropapi.AppListInput) (any, error) {
 		filter += " && archived = {:archived}"
 		params["archived"] = in.Archived
 	}
-	params["owner"] = c.Auth.Id
-	if in.All {
-		filter += " && (developer_private = false || owner = {:owner})"
-	} else {
+	if !in.All {
 		filter += " && owner = {:owner}"
+		params["owner"] = c.Auth.Id
 	}
 	records, err := c.App.FindRecordsByFilter("apps", filter, "-created,-id", limit+1, offset, params)
 	if err != nil {
@@ -663,7 +668,6 @@ func createApp(c *Ctx, in *dropapi.AppCreateInput, features runtimeFeatures) (an
 	}
 	if private {
 		app.Set("developer_private", true)
-		app.Set("private_release_master", privateblob.NewMaster())
 	}
 	app.Set("owner", c.Auth.Id)
 	app.Set("name", name)
@@ -926,6 +930,49 @@ func stopApp(tx core.App, app *core.Record) error {
 func appStart(c *Ctx, in *dropapi.AppStartInput) (any, error) { return setState(c, in.App, true) }
 func appStop(c *Ctx, in *dropapi.AppStopInput) (any, error)   { return setState(c, in.App, false) }
 
+func appSuspendedError(app *core.Record) error {
+	if reason := strings.TrimSpace(app.GetString("admin_suspended_reason")); reason != "" {
+		return Conflict(dropapi.CodeAppSuspended, "This app is suspended by an administrator: "+reason)
+	}
+	return Conflict(dropapi.CodeAppSuspended, "This app is suspended by an administrator.")
+}
+
+func appSuspend(c *Ctx, in *dropapi.AppSuspendInput) (any, error) {
+	if in.Suspended == nil {
+		return nil, Invalid("suspended", "Set suspended to true or false.")
+	}
+	app, err := c.findApp(in.App, false)
+	if err != nil {
+		return nil, err
+	}
+	reason := cleanSingleLine(in.Reason, 300)
+	if *in.Suspended {
+		app.Set("admin_suspended", true)
+		app.Set("admin_suspended_reason", reason)
+		app.Set("admin_suspended_at", time.Now().UTC())
+		app.Set("admin_suspended_by", c.Auth.Id)
+	} else {
+		reason = ""
+		app.Set("admin_suspended", false)
+		app.Set("admin_suspended_reason", "")
+		app.Set("admin_suspended_at", "")
+		app.Set("admin_suspended_by", "")
+	}
+	if err := c.App.Save(app); err != nil {
+		return nil, err
+	}
+	c.Event(Event{
+		App:         app.Id,
+		SubjectUser: app.GetString("owner"),
+		Detail: map[string]any{
+			"suspended": *in.Suspended,
+			"reason":    reason,
+			"slug":      app.GetString("slug"),
+		},
+	})
+	return dropapi.AppResult{App: c.appOut(app, nil)}, nil
+}
+
 func appArchive(c *Ctx, in *dropapi.AppArchiveInput) (any, error) {
 	app, err := c.writableApp(in.App)
 	if err != nil {
@@ -977,6 +1024,9 @@ func appRestore(c *Ctx, in *dropapi.AppRestoreInput) (any, error) {
 	}
 	if !app.GetBool("archived") {
 		return nil, Conflict(dropapi.CodeAppNotArchived, "This app is not archived.")
+	}
+	if app.GetBool("admin_suspended") {
+		return nil, appSuspendedError(app)
 	}
 
 	if err := checkPlacedAppRoom(c.App, app); err != nil {

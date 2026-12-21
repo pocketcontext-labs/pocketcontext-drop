@@ -31,7 +31,7 @@ func appDeletions(c *Ctx, in *dropapi.AppDeletionsInput) (any, error) {
 	receipts := []dropapi.DeletionReceipt{}
 	err = c.App.DB().NewQuery(`SELECT d.app, d.slug, d.completed,
  (SELECT COUNT(*) FROM drop_volume_deletions v WHERE v.nib=d.nib) AS waiting_nodes
- FROM drop_app_deletions d WHERE (d.owner={:owner} OR ({:admin} AND d.developer_private=0 AND {:app}!=''))
+ FROM drop_app_deletions d WHERE (d.owner={:owner} OR ({:admin} AND {:app}!=''))
  AND ({:app}='' OR d.app={:app}) ORDER BY d.rowid DESC LIMIT {:limit} OFFSET {:offset}`).Bind(params).All(&receipts)
 	if err != nil {
 		return nil, err
@@ -57,7 +57,7 @@ func deleteApp(c *Ctx, in *dropapi.AppDeleteInput) (any, error) {
 	}
 	params := dbx.Params{"app": appID, "slug": in.ConfirmSlug, "owner": c.Auth.Id, "admin": c.Admin}
 	var replay bool
-	if err := c.App.DB().NewQuery("SELECT EXISTS(SELECT 1 FROM drop_app_deletions WHERE app={:app} AND slug={:slug} AND (owner={:owner} OR ({:admin} AND developer_private=0)))").Bind(params).Row(&replay); err != nil {
+	if err := c.App.DB().NewQuery("SELECT EXISTS(SELECT 1 FROM drop_app_deletions WHERE app={:app} AND slug={:slug} AND (owner={:owner} OR {:admin}))").Bind(params).Row(&replay); err != nil {
 		return nil, err
 	}
 	if replay {

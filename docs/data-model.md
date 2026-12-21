@@ -236,14 +236,9 @@ stored on that app release; executables without a manifest use the developer's
 declared runtime settings. Placement checks declared ports, resource minima
 and required services before installation.
 
-For a private release, `releases.sha256` and `size_bytes` describe the Linux
-executable, whereas `s3_key` addresses its encrypted representation. Each
-app derives a separate content key for each executable digest with
-HMAC-SHA-256. AES-256-GCM protects 1 MiB chunks, with an increasing chunk
-index as nonce under that content-specific key. The assigned node receives
-the content key in its authenticated desired document. App deletion purges the
-object by stored key. Identical binaries uploaded to different custom apps
-therefore have separate ciphertext, records, keys and deletion lifetimes.
+For new custom releases (Drop 0.46.0+), `releases.sha256` and `size_bytes` describe the Linux executable and `s3_key` addresses the plaintext executable at `releases/<sha256>` (matching catalog releases so admins can inspect running artifacts). Legacy custom releases encrypted with per-app AES-256-GCM `privateblob` keys remain read-compatible: when `s3_key != "releases/" + sha256` and `private_release_master` is set, the control plane derives and supplies the content key in the node's authenticated desired document as before.
+
+Migration `1820003200_admin_visibility_and_incidents.js` adds per-app admin kill-switch columns (`admin_suspended`, `admin_suspended_reason`, `admin_suspended_at`, `admin_suspended_by`) to `apps`, restores read-only admin visibility rules across both catalog and custom apps (`apps`, `releases`, `app_secret_names`, `app_usage_hourly`, `app_usage_daily`, `node_reports`, `placements`, `events`; secret values remain strictly write-only in SSM and all collection writes stay closed), and adds `origin` (`'platform' | 'catalog' | 'custom'`) and `owner` (backfilled from `apps` / `drop_app_deletions`) plus index `drop_incidents_origin_owner_status_seen` on `drop_incidents`. Migration `1820003300_app_directory_indexes.js` adds `idx_apps_directory_active` and `idx_apps_directory_owner` on `apps` to keep `app.directory` fast across thousands of users and apps.
 
 ### Migrating existing hosted roles
 

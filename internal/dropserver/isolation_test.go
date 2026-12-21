@@ -43,7 +43,13 @@ import (
 //	             and upload their build. catalog.releases is admin-only;     TestCatalogAppsAndReleasesScaleAndIsolation,
 //	             catalog.apps hides staged/retired apps and install counts   TestCatalogAdminForceUpgrade
 //	             from non-admins. catalog.upgrade_app is admin-only and
-//	             refuses developer-private apps (404). Customers see published current releases.
+//	             refuses custom apps (400). Customers see published current releases.
+//	Custom apps  Admins have read-only visibility across catalog and custom  TestAdminVisibilityKillSwitchAndLegacyPrivateBlob
+//	& kill-switch apps (never secret values), paginate via app.directory      (private_visibility_test.go), TestAppDirectoryScaleFiltersPaginationAndRBAC
+//	             (403 non-admin), and can suspend/resume a single app with    (app_directory_test.go), TestMCPIsolation
+//	             app.suspend (403 non-admin, 409 app_suspended for blocked    (internal/client/drop_mcp_test.go)
+//	             owner writes); new custom uploads store plaintext at
+//	             releases/<sha256> while legacy privateblob remains readable.
 //	Upload       a link is scoped to one app by its token; A cannot mint one  TestIsolationMatrix, TestUploadLink* (releases_test.go)
 //	             for B's app; per-address limiter                             TestUploadRateLimit (releases_test.go)
 //	Agent routes anonymous 401, users' tokens (owner included) 403            TestNodeIsolation
@@ -110,9 +116,12 @@ import (
 //	Custom       custom_domain.get/set/check/delete owner-scoped (404 other user,  TestAppAndSecretIsolation,
 //	domains      403 admin write); drop_custom_domains private table 404 on API    TestCustomDomainLifecycleBillingGraceAndProtocol (custom_domains_test.go)
 //	App memory   drop_app_memory_hourly/cursors private tables 404 on records API; TestAppMemoryTelemetryIsolationIncidentsAndLeakscan (app_memory_integration_test.go)
-//	telemetry    memory & rightsizing hidden from role=user on app.get/status/usage;
-//	             developer sees own apps (404 other/admin on developer_private);
-//	             N2 spoofing N1 ignored; tombstone memory 400; OOM incidents admin-only & non-private
+//	telemetry &  memory & rightsizing hidden from role=user on app.get/status/usage;
+//	incidents    admin reads catalog & custom apps (404 other user/dev); N2 spoofing N1 ignored;
+//	             unified drop_incidents queue: admin sees managed (platform+catalog) by default,
+//	             custom apps via origin=custom/all without wake/KPI noise; developer sees & updates
+//	             only own custom incidents (node/node_name stripped, 404 other dev/platform/catalog);
+//	             role=user receives 403 on incident.list and incident.update. TestObservabilityHostS3AndRuntimeMetrics (observability_test.go)
 //	Browser      #/apps/<not yours> and #/admin/users as a non-admin show      TestTenantReader (tests, CI)
 //	             Not found
 

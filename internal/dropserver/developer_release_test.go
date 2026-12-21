@@ -95,11 +95,11 @@ func testPrivateDeveloperRelease(t *testing.T, withManifest bool) {
 		t.Fatal(err)
 	}
 	rel := res.Result.Release
-	if rel.SHA256 != sha(raw) || rel.S3Key == "releases/"+sha(raw) {
+	if rel.SHA256 != sha(raw) || rel.S3Key != "releases/"+sha(raw) {
 		t.Fatal(rel)
 	}
-	if _, err := h.Releases.Head(t.Context(), "releases/"+sha(raw)); err == nil {
-		t.Fatal("developer executable is present in plaintext")
+	if _, err := h.Releases.Head(t.Context(), "releases/"+sha(raw)); err != nil {
+		t.Fatalf("custom developer executable missing plaintext object in S3: %v", err)
 	}
 	var global int
 	if err := h.App.DB().NewQuery("SELECT COUNT(*) FROM drop_beta_catalog").Row(&global); err != nil || global != 0 {
@@ -129,8 +129,8 @@ func testPrivateDeveloperRelease(t *testing.T, withManifest bool) {
 	}
 	d, _ := desired(t, h, node)
 	wantHost := app["hostname"].(string)
-	if len(d.Apps) != 1 || d.Apps[0].PrivateRoute != nil || d.Apps[0].Release.PrivateKey == "" || len(d.Apps[0].Hostnames) != 1 || d.Apps[0].Hostnames[0].Hostname != wantHost || d.Apps[0].Hostnames[0].Kind != "platform" {
-		t.Fatal("missing public hostname or encrypted release")
+	if len(d.Apps) != 1 || d.Apps[0].PrivateRoute != nil || d.Apps[0].Release.PrivateKey != "" || !d.Apps[0].DeveloperPrivate || d.Apps[0].Release.S3Key != "releases/"+sha(raw) || len(d.Apps[0].Hostnames) != 1 || d.Apps[0].Hostnames[0].Hostname != wantHost || d.Apps[0].Hostnames[0].Kind != "platform" {
+		t.Fatalf("unexpected desired app for plaintext custom release: %+v", d.Apps)
 	}
 	// Recreate the persisted state of an app placed before public custom
 	// routing. The upgraded agent's first capability report must switch
@@ -155,9 +155,9 @@ func testPrivateDeveloperRelease(t *testing.T, withManifest bool) {
 	if len(after.Apps) != 1 || after.DesiredSeq <= before.DesiredSeq || after.Apps[0].PrivateRoute != nil || len(after.Apps[0].Hostnames) != 1 || after.Apps[0].Hostnames[0].Hostname != wantHost || after.Apps[0].DeploymentID != before.Apps[0].DeploymentID || after.Apps[0].Volume.VolumeID != before.Apps[0].Volume.VolumeID {
 		t.Fatal("placed custom app did not reconcile to its public route")
 	}
-	inactive, doc := desired(t, h, oldNode)
-	if len(inactive.Apps) != 0 || strings.Contains(doc, d.Apps[0].Release.PrivateKey) {
-		t.Fatal("other node received private release")
+	inactive, _ := desired(t, h, oldNode)
+	if len(inactive.Apps) != 0 {
+		t.Fatal("other node received custom app")
 	}
 	stager := agent.Stager{Dir: filepath.Join(dir, "artifacts"), Blobs: h.Releases, Cache: map[string]agent.ArtifactInfo{}}
 	if err := stager.Stage(t.Context(), d.Apps[0].Release); err != nil {
@@ -231,12 +231,15 @@ func TestDeveloperUploadActivateAndLogTailIsolation(t *testing.T) {
 		t.Fatalf("report failed: %d %s", code, body)
 	}
 
-	// Owner sees log_tail in app.status; admin and other developers get 404 (private visibility).
+	// Owner sees log_tail in app.status; admin sees status metadata (never log_tail); other developers get 404.
 	devStatus := h.MustOp(devToken, "app.status", map[string]any{"app": appID})
 	if devStatus["log_tail"] != "stdout: server ready\nstderr: warning sample\n" {
 		t.Fatalf("developer owner missing log_tail: %v", devStatus)
 	}
-	wantError(t, h.Op(admin, "app.status", map[string]any{"app": appID}), 404, dropapi.CodeNotFound)
+	adminStatus := h.MustOp(admin, "app.status", map[string]any{"app": appID})
+	if adminStatus["phase"] != "running" || (adminStatus["log_tail"] != nil && adminStatus["log_tail"] != "") {
+		t.Fatalf("admin app.status unexpected: %v", adminStatus)
+	}
 	wantError(t, h.Op(otherToken, "app.status", map[string]any{"app": appID}), 404, dropapi.CodeNotFound)
 
 	// Stale deployment logTail is not surfaced.

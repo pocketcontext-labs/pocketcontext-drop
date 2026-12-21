@@ -256,16 +256,13 @@ func TestReleaseUploadAndDeploy(t *testing.T) {
 	first := droptest.ELF(4096, 1)
 	a := upload(t, h, path, first)
 	if a.Status != 200 || !a.Result.Created || a.Result.Deployed || a.Result.Release.SHA256 != sha(first) ||
-		a.Result.Release.S3Key == "releases/"+sha(first) || !strings.HasPrefix(a.Result.Release.S3Key, "releases/") ||
+		a.Result.Release.S3Key != "releases/"+sha(first) ||
 		a.Result.Release.SizeBytes != 4096 || a.Result.Release.Note != "first build" ||
 		a.Result.Release.App != app || a.Result.Release.CreatedBy != user.Id || a.Result.Release.Current || a.Result.DeploymentID != "d-"+app+"-dep-1" {
 		t.Fatalf("first upload %d %s", a.Status, a.Raw)
 	}
-	if _, err := h.Releases.Head(context.Background(), a.Result.Release.S3Key); err != nil {
-		t.Fatalf("encrypted object missing: %v", err)
-	}
-	if _, err := h.Releases.Head(context.Background(), "releases/"+sha(first)); err == nil {
-		t.Fatal("plaintext object should not be stored for private developer release")
+	if _, err := h.Releases.Head(context.Background(), "releases/"+sha(first)); err != nil {
+		t.Fatalf("plaintext release object missing: %v", err)
 	}
 	wantUploadError(t, upload(t, h, path, first), 404, dropapi.CodeUploadLinkInvalid)
 
@@ -274,10 +271,10 @@ func TestReleaseUploadAndDeploy(t *testing.T) {
 	if again.Status != 200 || again.Result.Created || again.Result.Release.ID != a.Result.Release.ID {
 		t.Fatalf("second upload %s", again.Raw)
 	}
-	// Another app of the same account with the same bytes gets its own row and its own encrypted object.
+	// Another app of the same account with the same bytes gets its own release row sharing the content-addressed plaintext object.
 	other := newDevApp(t, h, token, "dev-hello-two")
 	shared := upload(t, h, uploadLink(t, h, token, "dev-hello-two", nil), first)
-	if shared.Status != 200 || !shared.Result.Created || shared.Result.Release.App != other || shared.Result.Release.S3Key == a.Result.Release.S3Key {
+	if shared.Status != 200 || !shared.Result.Created || shared.Result.Release.App != other || shared.Result.Release.S3Key != "releases/"+sha(first) {
 		t.Fatalf("other app upload %s", shared.Raw)
 	}
 
@@ -474,7 +471,10 @@ func TestReleaseIsolation(t *testing.T) {
 	} {
 		wantError(t, h.Op(bob, c.op, c.input), 404, dropapi.CodeNotFound)
 	}
-	wantError(t, h.Op(admin, "release.list", map[string]any{"app": "dev-alice-app"}), 404, dropapi.CodeNotFound)
+	adminRels := h.MustOp(admin, "release.list", map[string]any{"app": "dev-alice-app"})["releases"].([]any)
+	if len(adminRels) != 1 {
+		t.Fatalf("admin should read custom app releases, got %v", adminRels)
+	}
 	wantError(t, h.Op(admin, "developer.upload_link", map[string]any{"app": "dev-alice-app"}), 403, dropapi.CodeForbidden)
 	wantError(t, h.Op(admin, "developer.deploy", map[string]any{"app": "dev-alice-app", "release": a.Result.Release.ID}), 403, dropapi.CodeForbidden)
 	// Bob cannot deploy Alice's release on his own app either.

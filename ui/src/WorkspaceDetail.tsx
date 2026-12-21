@@ -5,7 +5,7 @@ import { AppBackupSetting } from "./Backups";
 import { AppCustomDomainPanel } from "./CustomDomain";
 import { AppSchedulesPanel } from "./Schedules";
 import { formatApproxCredits, formatCredits, formatCreditsExact } from "./creditRunway";
-import { dropApi, op, type App, type AppCreditSummary, type AppMemorySummary, type AppS3Summary } from "./dropApi";
+import { dropApi, op, type App, type AppCreditSummary, type AppMemorySummary } from "./dropApi";
 import { message } from "./errors";
 import Help from "./Help";
 import { supportNewHash, viewHashes } from "./routes";
@@ -29,14 +29,12 @@ import { productName, Size, useCatalog, type Published } from "./Catalog";
 export function OfficialWorkspace({
   app,
   credits,
-  s3Summary,
   memory,
   reload,
   showSettings = true,
 }: {
   app: App;
   credits?: AppCreditSummary;
-  s3Summary?: AppS3Summary;
   memory?: AppMemorySummary;
   reload: () => void;
   showSettings?: boolean;
@@ -47,7 +45,6 @@ export function OfficialWorkspace({
     <WorkspaceDetail
       app={app}
       credits={credits}
-      s3Summary={s3Summary}
       memory={memory}
       reload={reload}
       latest={latest}
@@ -60,7 +57,6 @@ export function OfficialWorkspace({
 export function WorkspaceDetail({
   app,
   credits,
-  s3Summary,
   memory,
   reload,
   latest,
@@ -70,7 +66,6 @@ export function WorkspaceDetail({
 }: {
   app: App;
   credits?: AppCreditSummary;
-  s3Summary?: AppS3Summary;
   memory?: AppMemorySummary;
   reload: () => void;
   latest?: Published;
@@ -355,6 +350,7 @@ export function WorkspaceDetail({
             )}
             <RuntimeBadge status={status} />
             {app.developer_private && <span className="custom-app-label">Custom</span>}
+            {app.admin_suspended && <span className="pc-chip pc-chip--danger">Suspended by admin</span>}
           </div>
           {appURL(app.hostname) &&
             (openUnavailable ? (
@@ -389,6 +385,13 @@ export function WorkspaceDetail({
           <p role="alert" className="error app-rename-error">
             {renameError}
           </p>
+        )}
+        {app.admin_suspended && (
+          <div className="credit-note credit-banner-alert" role="alert" style={{ marginTop: "0.75rem", marginBottom: 0 }}>
+            <strong>Suspended by an administrator</strong>
+            {app.admin_suspended_reason ? ` — ${app.admin_suspended_reason}` : "."}{" "}
+            This app is stopped and cannot be started or redeployed until an administrator resumes it.
+          </div>
         )}
         {!app.archived &&
         app.custom_domain?.state === "active" &&
@@ -452,14 +455,12 @@ export function WorkspaceDetail({
           </p>
         )}
       </section>
-      {(app.volume_usage || s3Summary || credits || app.auto_resize || (app.disk_resize?.auto && resizing) || (showSettings && memory)) && (() => {
+      {(app.volume_usage || credits || app.auto_resize || (app.disk_resize?.auto && resizing) || (showSettings && memory)) && (() => {
         const tier = Math.max(1, Math.round(app.disk_mib / 2048), Math.round(app.memory_mib / 256));
         const vu = app.volume_usage;
         const diskPct = vu && vu.total_bytes > 0 ? Math.min(100, Math.round((vu.used_bytes / vu.total_bytes) * 100)) : null;
         const diskHigh = diskPct !== null && diskPct >= 80;
         const isTiered = Boolean(app.product || app.private_tiered);
-        const bytesIn = s3Summary ? Math.max(s3Summary.bytes_in, s3Summary.live_bytes_in_today ?? 0) : 0;
-        const bytesOut = s3Summary ? Math.max(s3Summary.bytes_out, s3Summary.live_bytes_out_today ?? 0) : 0;
         const visibleMemory = showSettings ? memory : undefined;
         const memRec = visibleMemory?.recommendation;
         const memHasSamples = Boolean(
@@ -588,27 +589,6 @@ export function WorkspaceDetail({
                 ) : (
                   <span className="quiet">{memRec?.reason ?? "Not enough usage data yet."}</span>
                 )}
-              </div>
-            )}
-            {s3Summary && (
-              <div className="workspace-metrics-grid" aria-label="S3 storage and transfer">
-                <div className="workspace-metric">
-                  <span className="workspace-metric-label">S3 stored</span>
-                  <strong>{formatBytes(s3Summary.stored_bytes)}</strong>
-                  <span className="quiet">
-                    {s3Summary.inventory_day ? `Inventory ${s3Summary.inventory_day}` : "Awaiting daily inventory"}
-                  </span>
-                </div>
-                <div className="workspace-metric">
-                  <span className="workspace-metric-label">S3 ingress (upload)</span>
-                  <strong>{formatBytes(bytesIn)}</strong>
-                  <span className="quiet">Free · {s3Summary.month}</span>
-                </div>
-                <div className="workspace-metric">
-                  <span className="workspace-metric-label">S3 egress (download)</span>
-                  <strong>{formatBytes(bytesOut)}</strong>
-                  <span className="quiet">Billed daily · {s3Summary.month}</span>
-                </div>
               </div>
             )}
             {credits && (

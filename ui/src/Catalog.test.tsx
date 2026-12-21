@@ -531,7 +531,7 @@ it("shows an empty catalog message when no official releases are published", asy
   ).toHaveLength(0);
 });
 
-it("shows local disk usage, S3 ingress/egress/storage, credits breakdown, and auto-scale banner on the app page", async () => {
+it("shows local disk usage, credits breakdown, and auto-scale banner on the app page without S3 byte tiles", async () => {
   vi.spyOn(api, "op").mockResolvedValue({ releases: [] });
   const totalBytes = 6 * 1024 ** 3;
   const usedBytes = 2 * 1024 ** 3;
@@ -554,11 +554,6 @@ it("shows local disk usage, S3 ingress/egress/storage, credits breakdown, and au
         compute: 25_000_000, s3: 1_200_000, live_s3_today: 500_000, backup_storage: 0,
         total: 26_200_000, euro_micros_per_credit: 10000,
       }}
-      s3Summary={{
-        month: "2026-12", stored_bytes: 512 * 1024 ** 2, current_bytes: 512 * 1024 ** 2, noncurrent_bytes: 0,
-        inventory_day: "2026-12-03", bytes_in: 171 * 1024 ** 2, bytes_out: 2 * 1024 ** 2,
-        class_a: 400, class_b: 10, metered: true,
-      }}
       reload={() => {}}
     />,
   );
@@ -566,9 +561,11 @@ it("shows local disk usage, S3 ingress/egress/storage, credits breakdown, and au
   expect(screen.getByRole("meter", { name: "Local disk" })).toBeInTheDocument();
   expect(screen.getByText(/Scaled automatically from 2× to 3× because local disk reached 82%/i)).toBeVisible();
   expect(screen.getByText(/Scales up one tier automatically at 80% disk usage/i)).toBeVisible();
-  expect(screen.getByText("512.0 MB")).toBeVisible();
-  expect(screen.getByText("171.0 MB")).toBeVisible();
-  expect(screen.getByText("2.0 MB")).toBeVisible();
+  expect(screen.queryByText("S3 stored")).toBeNull();
+  expect(screen.queryByText("S3 ingress (upload)")).toBeNull();
+  expect(screen.queryByText("S3 egress (download)")).toBeNull();
+  expect(screen.getByText("25 credits")).toBeVisible();
+  expect(screen.getByText("1.2 credits")).toBeVisible();
   expect(screen.getByText(/~0\.5 credits est\. today/i)).toBeVisible();
 });
 

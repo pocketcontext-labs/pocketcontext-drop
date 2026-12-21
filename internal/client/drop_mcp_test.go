@@ -39,9 +39,9 @@ import (
 // on their specs.
 var (
 	ticketUserWrites  = []string{"backup.configure", "backup.create", "backup.restore", "backup.job_cancel", "backup.delete", "backup.import_begin", "backup.import_apply", "schedule.create", "schedule.update", "schedule.delete", "schedule.run", "app.delete", "catalog.install", "app.rename", "app.upgrade", "app.set", "app.start", "app.stop", "secret.set", "secret.delete", "custom_domain.set", "custom_domain.check", "custom_domain.delete", "support.create", "support.reply", "support.update"}
-	ticketAdminWrites = []string{"app.delete", "billing.adjust", "billing.reconcile_polar", "billing.configure", "catalog.upload", "catalog.publish", "catalog.archive", "catalog.upgrade_app", "catalog.approve", "catalog.revoke", "invite.create", "invite.revoke", "user.set", "waitlist.configure", "waitlist.invite", "waitlist.resend", "waitlist.revoke", "node.create", "node.rotate_secret", "node.set_state", "node.set_pool", "node.delete", "placement.set", "placement.clear", "support.reply", "support.update", "incident.update"}
+	ticketAdminWrites = []string{"app.delete", "app.suspend", "billing.adjust", "billing.reconcile_polar", "billing.configure", "catalog.upload", "catalog.publish", "catalog.archive", "catalog.upgrade_app", "catalog.approve", "catalog.revoke", "invite.create", "invite.revoke", "user.set", "waitlist.configure", "waitlist.invite", "waitlist.resend", "waitlist.revoke", "node.create", "node.rotate_secret", "node.set_state", "node.set_pool", "node.delete", "placement.set", "placement.clear", "support.reply", "support.update", "incident.update"}
 	ticketUserReads   = []string{"me", "apps", "app", "releases", "secrets", "status", "deletions", "usage", "events", "backups", "custom_domain", "schedules", "credits", "catalog", "catalog_apps", "support_tickets", "support_ticket", "support_diagnostics"} // usage: owner decision 6 of S3 metering (Phase 1)
-	ticketAdminReads  = []string{"users", "invites", "waitlist", "nodes", "catalog_releases", "catalog_submissions", "billing_accounts", "waitlist_settings", "incidents", "wake_status", "wake_webhook"}
+	ticketAdminReads  = []string{"users", "app_directory", "invites", "waitlist", "nodes", "catalog_releases", "catalog_submissions", "billing_accounts", "waitlist_settings", "incidents", "wake_status", "wake_webhook"}
 )
 
 // mcpTool is one entry of tools/list.
@@ -622,7 +622,7 @@ func TestMCPIsolation(t *testing.T) {
 	mustTool(t, h, a, "drop_write", map[string]any{"op": "secret.set", "input": map[string]any{"app": appA, "name": "TOKEN", "value": "synthetic"}})
 	mustTool(t, h, b, "drop_write", map[string]any{"op": "secret.set", "input": map[string]any{"app": appB, "name": "TOKEN", "value": "synthetic"}})
 
-	// Lists: own apps and events only; private custom apps stay hidden from admins.
+	// Lists: own apps and events for each developer; admins see all apps and events (metadata only).
 	for bearer, want := range map[string]string{a: appA, b: appB} {
 		apps := mustTool(t, h, bearer, "drop_read", map[string]any{"what": "apps"})["apps"].([]any)
 		if len(apps) != 1 || dig(apps[0], "id") != want {
@@ -638,13 +638,17 @@ func TestMCPIsolation(t *testing.T) {
 			}
 		}
 	}
-	if all := mustTool(t, h, o, "drop_read", map[string]any{"what": "apps", "all": true})["apps"].([]any); len(all) != 0 {
-		t.Errorf("admin saw private apps %v", all)
+	if all := mustTool(t, h, o, "drop_read", map[string]any{"what": "apps", "all": true})["apps"].([]any); len(all) != 2 {
+		t.Errorf("admin should see both custom apps, got %v", all)
 	}
+	var sawAdminCustomEvent bool
 	for _, ev := range mustTool(t, h, o, "drop_read", map[string]any{"what": "events", "all": true})["events"].([]any) {
 		if appID := dig(ev, "app"); appID == appA || appID == appB {
-			t.Errorf("admin saw private app event %v", ev)
+			sawAdminCustomEvent = true
 		}
+	}
+	if !sawAdminCustomEvent {
+		t.Error("admin should see custom app events in all=true")
 	}
 
 	// Account archive ownership is independent of ordinary administrative app visibility.
@@ -672,12 +676,27 @@ func TestMCPIsolation(t *testing.T) {
 			wantToolError(t, callTool(t, h, a, "drop_write", map[string]any{"op": op, "input": input}), 404, "not_found")
 		}
 	}
-	// Usage: A reads its own; admins cannot read A's private app.
+	// Usage, app, secrets metadata: A reads its own; admins can read A's custom app (never secret values)
+	// while owner-only writes stay forbidden for admins.
 	if got := mustTool(t, h, a, "drop_read", map[string]any{"what": "usage", "app": slugA}); dig(got, "app") != appA {
 		t.Errorf("own usage %v", got)
 	}
-	for _, what := range []string{"usage", "app", "secrets"} {
-		wantToolError(t, callTool(t, h, o, "drop_read", map[string]any{"what": what, "app": appA}), 404, "not_found")
+	if got := mustTool(t, h, o, "drop_read", map[string]any{"what": "usage", "app": appA}); dig(got, "app") != appA {
+		t.Errorf("admin custom usage %v", got)
+	}
+	if got := mustTool(t, h, o, "drop_read", map[string]any{"what": "app", "app": appA}); dig(got, "app", "id") != appA {
+		t.Errorf("admin custom app %v", got)
+	}
+	secList := mustTool(t, h, o, "drop_read", map[string]any{"what": "secrets", "app": appA})["secrets"].([]any)
+	if len(secList) != 1 || dig(secList[0], "name") != "TOKEN" || dig(secList[0], "value") != nil {
+		t.Errorf("admin custom secrets metadata %v", secList)
+	}
+	wantToolError(t, callTool(t, h, a, "drop_write", map[string]any{"op": "app.suspend", "input": map[string]any{"app": appA, "suspended": true}}), 403, "forbidden")
+	mustTool(t, h, o, "drop_write", map[string]any{"op": "app.suspend", "input": map[string]any{"app": appA, "suspended": true, "reason": "abuse"}})
+	mustTool(t, h, o, "drop_write", map[string]any{"op": "app.suspend", "input": map[string]any{"app": appA, "suspended": false}})
+	// Developers can read their own custom incidents (and cannot pass admin-only origin/node filters).
+	if got := mustTool(t, h, a, "drop_read", map[string]any{"what": "incidents"}); got["incidents"] == nil {
+		t.Errorf("developer incidents %v", got)
 	}
 	wantToolError(t, callTool(t, h, o, "drop_write", map[string]any{"op": "app.rename", "input": map[string]any{"app": appA, "name": "Admin was here"}}), 403, "forbidden")
 	wantToolError(t, callTool(t, h, o, "drop_write", map[string]any{"op": "app.set", "input": map[string]any{"app": appA, "name": "Admin was here"}}), 403, "forbidden")
@@ -1693,13 +1712,29 @@ func TestMCPMemoryTelemetryRoleVisibility(t *testing.T) {
 		}
 	}
 
-	// Admin sees memory + upsize recommendation on the non-private user app,
-	// and gets 404 on the developer-private app.
+	// Admin sees memory + upsize recommendation on BOTH catalog and custom apps,
+	// and can also inspect custom app incidents via origin="custom" while user gets 403.
 	for _, what := range []string{"app", "status", "usage"} {
-		out := mustTool(t, h, adminTok, "drop_read", map[string]any{"what": what, "app": userAppID})
-		if dig(out, "memory", "recommendation", "status") != dropapi.MemoryStatusUpsize {
-			t.Fatalf("admin drop_read what=%s memory=%+v, want upsize", what, out["memory"])
+		for _, target := range []string{userAppID, devAppID} {
+			out := mustTool(t, h, adminTok, "drop_read", map[string]any{"what": what, "app": target})
+			if dig(out, "memory", "recommendation", "status") != dropapi.MemoryStatusUpsize {
+				t.Fatalf("admin drop_read what=%s app=%s memory=%+v, want upsize", what, target, out["memory"])
+			}
 		}
-		wantToolError(t, callTool(t, h, adminTok, "drop_read", map[string]any{"what": what, "app": devAppID}), http.StatusNotFound, "not_found")
+	}
+	// Standard user is forbidden from incidents; developer sees own custom incident (no node/node_name) and can update it.
+	wantToolError(t, callTool(t, h, userTok, "drop_read", map[string]any{"what": "incidents"}), http.StatusForbidden, "forbidden")
+	wantToolError(t, callTool(t, h, userTok, "drop_write", map[string]any{"op": "incident.update", "input": map[string]any{"incident": "000000000000000", "status": "resolved"}}), http.StatusForbidden, "forbidden")
+	devInc := mustTool(t, h, devTok, "drop_read", map[string]any{"what": "incidents", "status": "open"})
+	devIncList := devInc["incidents"].([]any)
+	if len(devIncList) != 1 || dig(devIncList[0], "app") != devAppID || dig(devIncList[0], "node") != nil || dig(devIncList[0], "node_name") != nil {
+		t.Fatalf("developer incidents via MCP: %+v", devInc)
+	}
+	incID := dig(devIncList[0], "id").(string)
+	mustTool(t, h, devTok, "drop_write", map[string]any{"op": "incident.update", "input": map[string]any{"incident": incID, "status": "acknowledged"}})
+	adminCustomInc := mustTool(t, h, adminTok, "drop_read", map[string]any{"what": "incidents", "origin": "custom", "status": "acknowledged"})
+	adminCustomList := adminCustomInc["incidents"].([]any)
+	if len(adminCustomList) != 1 || dig(adminCustomList[0], "id") != incID {
+		t.Fatalf("admin did not see developer-acknowledged custom incident: %+v", adminCustomInc)
 	}
 }

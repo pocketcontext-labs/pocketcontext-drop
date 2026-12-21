@@ -32,6 +32,7 @@ export const OPS = [
   "app.resize",
   "app.upgrade",
   "user.directory",
+  "app.directory",
 
   "billing.accounts",
   "billing.get",
@@ -66,6 +67,7 @@ export const OPS = [
   "app.set",
   "app.start",
   "app.stop",
+  "app.suspend",
   "app.deletions",
   "app.delete",
   "app.archive",
@@ -243,6 +245,10 @@ export interface App {
   disk_locked: boolean;
   archived: boolean;
   archived_at: string;
+  admin_suspended?: boolean;
+  admin_suspended_reason?: string;
+  admin_suspended_at?: string;
+  admin_suspended_by?: string;
   created: string;
   updated: string;
   /** A Crew app's Litestream sync interval, such as "1s". */
@@ -633,7 +639,7 @@ export interface AppMemorySummary {
 }
 
 export interface DeletionReceipt { app: string; slug: string; completed: boolean; waiting_nodes: number }
-interface AppDetail {
+export interface AppDetail {
   app: App;
   secrets: Secret[];
   credits?: AppCreditSummary;
@@ -897,6 +903,58 @@ export interface SupportAccountLimits {
   app_limit_reached: boolean;
   funded: boolean;
 }
+export interface AppDirectoryInput {
+  search?: string;
+  category?: "" | "catalog" | "custom";
+  status?: "" | "active" | "suspended" | "degraded" | "running" | "sleeping" | "stopped" | "unplaced" | "archived" | "incidents";
+  product?: string;
+  node?: string;
+  owner?: string;
+  sort?: "" | "newest" | "oldest" | "name" | "owner" | "size_desc" | "incidents_desc";
+  limit?: number;
+  offset?: number;
+}
+export interface AppDirectoryRow {
+  id: string;
+  name: string;
+  slug: string;
+  owner: string;
+  owner_email: string;
+  owner_suspended?: boolean;
+  developer_private: boolean;
+  product?: string;
+  installed_version?: string;
+  desired_state: DesiredState;
+  phase: string;
+  node?: string;
+  node_name?: string;
+  vcpu: number;
+  memory_mib: number;
+  disk_mib: number;
+  archived: boolean;
+  admin_suspended?: boolean;
+  admin_suspended_reason?: string;
+  admin_suspended_at?: string;
+  admin_suspended_by?: string;
+  open_incidents: number;
+  created: string;
+}
+export interface AppDirectorySummary {
+  total: number;
+  catalog: number;
+  custom: number;
+  suspended: number;
+  degraded: number;
+  with_incidents: number;
+  archived: number;
+  products?: string[];
+  nodes?: string[];
+}
+export interface AppDirectoryResult {
+  apps: AppDirectoryRow[];
+  total: number;
+  summary: AppDirectorySummary;
+}
 export interface SupportLiveContext {
   account_role?: string;
   account_suspended?: boolean;
@@ -924,9 +982,14 @@ export interface SupportDiagnosticsResult {
 }
 export type IncidentStatus = "open" | "acknowledged" | "resolved";
 export type IncidentSeverity = "warning" | "critical";
+export type IncidentOrigin = "platform" | "catalog" | "custom";
+export type IncidentOriginFilter = "managed" | "custom" | "all" | "platform" | "catalog";
 export interface Incident {
   id: string;
   dedup_key: string;
+  origin?: IncidentOrigin;
+  owner?: string;
+  owner_email?: string;
   kind: string;
   severity: IncidentSeverity;
   status: IncidentStatus;
@@ -956,6 +1019,10 @@ export interface IncidentSummary {
   recent_http_5xx: number;
   storage_alerts?: number;
   platform_alerts?: number;
+  custom_open?: number;
+  custom_acknowledged?: number;
+  custom_resolved?: number;
+  custom_critical?: number;
 }
 export interface IncidentListResult {
   incidents: Incident[];
@@ -1008,6 +1075,8 @@ export const dropApi = {
   createInvite,
   revokeInvite,
   listApps,
+  appDirectory: (input: AppDirectoryInput = {}) =>
+    op<AppDirectoryResult>("app.directory", input),
   getApp,
   renameApp,
   listDeletions: (app = "", offset = 0) =>
@@ -1021,6 +1090,12 @@ export const dropApi = {
   },
   setApp,
   appAction,
+  suspendApp: (app: string, suspended: boolean, reason = "") =>
+    op<{ app: App }>("app.suspend", {
+      app,
+      suspended,
+      ...(reason.trim() ? { reason: reason.trim() } : {}),
+    }),
   setSecret,
   deleteSecret,
   listReleases,
@@ -1083,6 +1158,7 @@ export const dropApi = {
     notify_email?: boolean;
   }) => op<SupportTicketResult>("support.update", input),
   listIncidents: (input: {
+    origin?: IncidentOriginFilter;
     status?: string;
     kind?: string;
     app?: string;

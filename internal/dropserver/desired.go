@@ -164,7 +164,9 @@ func desiredApp(app core.App, record *core.Record, services Services, publicCust
 	} else {
 		res.CPUQuarters = fractionalQuota(record)
 	}
-	a := dropapi.DesiredApp{App: render.App{
+	a := dropapi.DesiredApp{
+		DeveloperPrivate: record.GetBool("developer_private"),
+		App: render.App{
 		CrewOwnerEmail:     record.GetString("crew_owner_email"),
 		PrivateOwnerEmail:  record.GetBool("private_owner_email"),
 		SignInEmailEnabled: record.GetBool("sign_in_email_enabled"),
@@ -184,7 +186,10 @@ func desiredApp(app core.App, record *core.Record, services Services, publicCust
 		Hostnames:      []render.Hostname{},
 		Env:            appEnv(record),
 	}, Secrets: []dropapi.DesiredSecret{}}
-	if record.GetBool("developer_private") {
+	// Backward compatibility: legacy custom releases were sealed with privateblob
+	// (their s3_key holds the ciphertext digest rather than releases/<sha256>).
+	// New custom uploads store plaintext bytes at releases/<sha256> with no key.
+	if a.Release.S3Key != "releases/"+a.Release.SHA256 && record.GetString("private_release_master") != "" {
 		a.Release.PrivateKey, err = privateblob.Key(record.GetString("private_release_master"), a.Release.SHA256)
 		if err != nil {
 			return a, false, err
@@ -230,7 +235,7 @@ func desiredApp(app core.App, record *core.Record, services Services, publicCust
 	if err != nil {
 		return a, false, err
 	}
-	if owner.GetBool("suspended") || (record.GetBool("developer_private") && !isDeveloper(owner)) {
+	if record.GetBool("admin_suspended") || owner.GetBool("suspended") || (record.GetBool("developer_private") && !isDeveloper(owner)) {
 		a.DesiredState = appspec.StateStopped
 	}
 	host := appHostname(record, services.AppDomain)
@@ -331,6 +336,12 @@ func appEffectiveStopReason(app core.App, record *core.Record) (bool, string) {
 	}
 	if record.GetBool("archived") {
 		return true, "The app is archived."
+	}
+	if record.GetBool("admin_suspended") {
+		if reason := strings.TrimSpace(record.GetString("admin_suspended_reason")); reason != "" {
+			return true, "Suspended by an administrator: " + reason
+		}
+		return true, "Suspended by an administrator."
 	}
 	if owner, err := app.FindRecordById("users", record.GetString("owner")); err == nil {
 		if owner.GetBool("suspended") {

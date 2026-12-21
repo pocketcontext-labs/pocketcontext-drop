@@ -138,10 +138,10 @@ func testPrivateBuild(t *testing.T, archive bool) {
 		t.Fatal(err)
 	}
 	rel, err := h.App.FindRecordById("releases", r.GetString("current_release"))
-	if err != nil || rel.GetString("sha256") != digest || rel.GetString("s3_key") == "releases/"+digest || r.GetString("official_product") != "" {
+	if err != nil || rel.GetString("sha256") != digest || rel.GetString("s3_key") != "releases/"+digest || r.GetString("official_product") != "" {
 		t.Fatal(rel, err)
 	}
-	if _, err := h.Releases.Head(t.Context(), "releases/"+digest); err == nil {
-		t.Fatal("private build in public release store")
+	if _, err := h.Releases.Head(t.Context(), "releases/"+digest); err != nil {
+		t.Fatalf("custom build missing plaintext release in store: %v", err)
 	}
 }

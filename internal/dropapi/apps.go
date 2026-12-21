@@ -133,11 +133,15 @@ type App struct {
 	CurrentRelease string `json:"current_release"`
 	// DiskLocked is true once the app has been placed on a node: its disk
 	// size can no longer change.
-	DiskLocked bool   `json:"disk_locked"`
-	Archived   bool   `json:"archived"`
-	ArchivedAt string `json:"archived_at"`
-	Created    string `json:"created"`
-	Updated    string `json:"updated"`
+	DiskLocked           bool   `json:"disk_locked"`
+	Archived             bool   `json:"archived"`
+	ArchivedAt           string `json:"archived_at"`
+	AdminSuspended       bool   `json:"admin_suspended,omitempty"`
+	AdminSuspendedReason string `json:"admin_suspended_reason,omitempty"`
+	AdminSuspendedAt     string `json:"admin_suspended_at,omitempty"`
+	AdminSuspendedBy     string `json:"admin_suspended_by,omitempty"`
+	Created              string `json:"created"`
+	Updated              string `json:"updated"`
 }
 
 // AppRef names one app by id or slug.
@@ -173,6 +177,67 @@ type AppList struct {
 	Apps    []App `json:"apps"`
 	HasMore bool  `json:"has_more"`
 	Quota   Quota `json:"quota"`
+}
+
+// AppDirectoryInput searches, filters, sorts, and paginates all apps across
+// accounts for the high-cardinality admin Apps directory.
+type AppDirectoryInput struct {
+	Search   string `json:"search,omitempty"`
+	Category string `json:"category,omitempty"` // "", "catalog", "custom"
+	Status   string `json:"status,omitempty"`   // "", "active", "suspended", "degraded", "running", "sleeping", "stopped", "unplaced", "archived", "incidents"
+	Product  string `json:"product,omitempty"`
+	Node     string `json:"node,omitempty"`  // node ID, node name, or "unplaced"
+	Owner    string `json:"owner,omitempty"` // exact owner account ID or email
+	Sort     string `json:"sort,omitempty"`  // "", "newest", "oldest", "name", "owner", "size_desc", "incidents_desc"
+	Limit    int    `json:"limit,omitempty"`
+	Offset   int    `json:"offset,omitempty"`
+}
+
+// AppDirectoryRow is one compact row returned by app.directory.
+type AppDirectoryRow struct {
+	ID                   string `db:"id" json:"id"`
+	Name                 string `db:"name" json:"name"`
+	Slug                 string `db:"slug" json:"slug"`
+	Owner                string `db:"owner" json:"owner"`
+	OwnerEmail           string `db:"owner_email" json:"owner_email"`
+	OwnerSuspended       bool   `db:"owner_suspended" json:"owner_suspended,omitempty"`
+	DeveloperPrivate     bool   `db:"developer_private" json:"developer_private"`
+	Product              string `db:"product" json:"product,omitempty"`
+	InstalledVersion     string `db:"installed_version" json:"installed_version,omitempty"`
+	DesiredState         string `db:"desired_state" json:"desired_state"`
+	Phase                string `db:"phase" json:"phase"`
+	Node                 string `db:"node" json:"node,omitempty"`
+	NodeName             string `db:"node_name" json:"node_name,omitempty"`
+	VCPU                 int    `db:"vcpu" json:"vcpu"`
+	MemoryMiB            int    `db:"memory_mib" json:"memory_mib"`
+	DiskMiB              int    `db:"disk_mib" json:"disk_mib"`
+	Archived             bool   `db:"archived" json:"archived"`
+	AdminSuspended       bool   `db:"admin_suspended" json:"admin_suspended,omitempty"`
+	AdminSuspendedReason string `db:"admin_suspended_reason" json:"admin_suspended_reason,omitempty"`
+	AdminSuspendedAt     string `db:"admin_suspended_at" json:"admin_suspended_at,omitempty"`
+	AdminSuspendedBy     string `db:"admin_suspended_by" json:"admin_suspended_by,omitempty"`
+	OpenIncidents        int    `db:"open_incidents" json:"open_incidents"`
+	Created              string `db:"created" json:"created"`
+}
+
+// AppDirectorySummary aggregates fleet-wide app counts and filter facets.
+type AppDirectorySummary struct {
+	Total         int      `db:"total" json:"total"`
+	Catalog       int      `db:"catalog" json:"catalog"`
+	Custom        int      `db:"custom" json:"custom"`
+	Suspended     int      `db:"suspended" json:"suspended"`
+	Degraded      int      `db:"degraded" json:"degraded"`
+	WithIncidents int      `db:"with_incidents" json:"with_incidents"`
+	Archived      int      `db:"archived" json:"archived"`
+	Products      []string `json:"products,omitempty"`
+	Nodes         []string `json:"nodes,omitempty"`
+}
+
+// AppDirectoryResult is one page of the admin Apps directory.
+type AppDirectoryResult struct {
+	Apps    []AppDirectoryRow   `json:"apps"`
+	Total   int                 `json:"total"`
+	Summary AppDirectorySummary `json:"summary"`
 }
 
 // AppGetInput names the app to read.
@@ -279,6 +344,13 @@ type AppResult struct {
 type AppSetResult struct {
 	App              App  `json:"app"`
 	DeploymentBumped bool `json:"deployment_bumped"`
+}
+
+// AppSuspendInput suspends (stops and locks) or unsuspends a single app.
+type AppSuspendInput struct {
+	App       string `json:"app"`
+	Suspended *bool  `json:"suspended"`
+	Reason    string `json:"reason,omitempty"`
 }
 
 // Inputs of the operations that only name an app.

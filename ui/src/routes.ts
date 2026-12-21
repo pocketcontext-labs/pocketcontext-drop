@@ -18,10 +18,12 @@ export type View =
   | "schedules"
   | "credits"
   | "connect"
+  | "incidents"
   | "support"
   | "guide"
   | "admin-waitlist"
   | "admin-users"
+  | "admin-apps"
   | "admin-releases"
   | "admin-nodes"
   | "admin-support"
@@ -34,22 +36,24 @@ export const viewHashes: Record<Exclude<View, "app">, string> = {
   schedules: "#/schedules",
   credits: "#/credits",
   connect: "#/connect",
+  incidents: "#/incidents",
   support: "#/support",
   guide: "#/guide",
   "admin-waitlist": "#/admin/waitlist",
   "admin-users": "#/admin/users",
+  "admin-apps": "#/admin/apps",
   "admin-releases": "#/admin/releases",
   "admin-nodes": "#/admin/nodes",
   "admin-support": "#/admin/support",
   "admin-incidents": "#/admin/incidents",
 };
 
-export type AppTab = "overview" | "settings" | "env" | "releases" | "usage" | "deletion";
+export type AppTab = "overview" | "settings" | "env" | "releases" | "usage" | "incidents" | "deletion";
 export interface AppRoute {
   id: string;
   tab: AppTab;
 }
-const appPattern = /^#\/apps\/([a-z0-9]{15})(?:\/(settings|env|releases|usage|deletion))?(?:\?.*)?$/;
+const appPattern = /^#\/apps\/([a-z0-9]{15})(?:\/(settings|env|releases|usage|incidents|deletion))?(?:\?.*)?$/;
 /** The app and tab of `#/apps/<id>[/settings|/env|/releases|/usage]`, or null. */
 export function appRouteFromHash(hash: string): AppRoute | null {
   const match = appPattern.exec(hash);
@@ -152,12 +156,14 @@ export function viewFromHash(hash: string): View {
   if (hash === viewHashes.schedules || hash.startsWith(viewHashes.schedules + "?")) return "schedules";
   if (hash === viewHashes.credits || hash.startsWith(viewHashes.credits + "?")) return "credits";
   if (/^#\/connect(?:\?.*)?$/.test(hash)) return "connect";
+  if (/^#\/incidents(?:\?.*)?$/.test(hash)) return "incidents";
   if (/^#\/guide(?:\/[a-z0-9-]+)?(?:\?.*)?$/.test(hash)) return "guide";
   if (/^#\/support(?:\/(?:new|[a-z0-9]{15}))?(?:\?.*)?$/.test(hash)) return "support";
   if (/^#\/admin\/support(?:\/[a-z0-9]{15})?(?:\?.*)?$/.test(hash)) return "admin-support";
   if (/^#\/admin\/incidents(?:\?.*)?$/.test(hash)) return "admin-incidents";
   if (hash === viewHashes["admin-waitlist"]) return "admin-waitlist";
   if (/^#\/admin\/users(?:\?.*)?$/.test(hash)) return "admin-users";
+  if (/^#\/admin\/apps(?:\?.*)?$/.test(hash)) return "admin-apps";
   if (/^#\/admin\/nodes(?:\?.*)?$/.test(hash)) return "admin-nodes";
   if (
     hash === viewHashes.catalog ||
@@ -309,8 +315,10 @@ function isStoredReturn(hash: string): boolean {
     hash === viewHashes.schedules ||
     hash === viewHashes.credits ||
     hash === viewHashes.connect ||
+    hash === viewHashes.incidents ||
     hash === viewHashes.guide ||
     hash === viewHashes.support ||
+    hash === viewHashes["admin-apps"] ||
     hash === viewHashes["admin-releases"] ||
     hash === viewHashes["admin-waitlist"] ||
     hash === viewHashes["admin-users"] ||

@@ -48,12 +48,8 @@ func WriteEvent(app core.App, e EventRecord) error {
 	record.Set("actor_node", e.ActorNode)
 	record.Set("app", e.App)
 	if e.App != "" {
-		parent, err := app.FindRecordById("apps", e.App)
-		if err != nil {
+		if _, err := app.FindRecordById("apps", e.App); err != nil {
 			return err
-		}
-		if parent.GetBool("developer_private") {
-			record.Set("private_owner", parent.GetString("owner"))
 		}
 	}
 	record.Set("subject_user", e.SubjectUser)

@@ -622,8 +622,9 @@ func (a *Agent) reconcile(ctx context.Context) (wrote bool, err error) {
 		if app.DesiredState != appspec.StateStopped && ((app.HostS3 && !app.S3Blocked) || (app.SignInEmailEnabled && app.CrewOwnerEmail != "")) {
 			hostApps[id] = app
 		}
+		isCustom := app.DeveloperPrivate || app.Release.PrivateKey != ""
 		var secretVals []string
-		if app.Release.PrivateKey != "" {
+		if isCustom {
 			for _, v := range values {
 				if len(v) >= 4 {
 					secretVals = append(secretVals, v)
@@ -633,7 +634,7 @@ func (a *Agent) reconcile(ctx context.Context) (wrote bool, err error) {
 		intents = append(intents, appIntent{
 			AppID:            id,
 			DeploymentID:     app.DeploymentID,
-			DeveloperPrivate: app.Release.PrivateKey != "",
+			DeveloperPrivate: isCustom,
 			SecretValues:     secretVals,
 			Stopped:          app.DesiredState == appspec.StateStopped,
 			Handoff:          app.Handoff,

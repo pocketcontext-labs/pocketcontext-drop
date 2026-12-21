@@ -35,6 +35,7 @@ The table describes developer and admin results. Users see catalog product names
 | `support_ticket` | user | `support.get` | one support ticket and its conversation thread (`ticket`) |
 | `support_diagnostics` | user | `support.diagnostics` | metadata-only diagnostic snapshot for an app |
 | `users` | admin | `user.list` | every account with role, suspension and personal app limits |
+| `app_directory` | admin | `app.directory` | search, filter, sort, and paginate all catalog and custom apps across accounts with live phase, node, open incident counts, and fleet summary (`search`, `category`, `status`, `product`, `node`, `owner`, `sort`, `limit`, `offset`) |
 | `invites` | admin | `invite.list` | invites and their state |
 | `waitlist` | admin | `waitlist.list` | verified waitlist entries and their invite state |
 | `nodes` | admin | `node.list` | nodes (hosts): state, online, desired_seq, capacity and app count |
@@ -42,7 +43,7 @@ The table describes developer and admin results. Users see catalog product names
 | `catalog_submissions` | admin | `catalog.submissions` | pending developer GitHub commit submissions for catalog review |
 | `billing_accounts` | admin | `billing.accounts` | customer credit accounts, personal app limits, fleet summary, and credit settings including `overdraft_limit` and default app limits |
 | `waitlist_settings` | admin | `waitlist.settings` | whether the waitlist is enabled (invite-only) or disabled (open email sign-in) |
-| `incidents` | admin | `incident.list` | detected platform, storage/S3, and runtime incidents (optional `status`, `kind`, `app`, `node`, `limit` filters; summary includes `storage_alerts` and `platform_alerts`) |
+| `incidents` | developer / admin | `incident.list` | detected platform, storage/S3, and runtime incidents (developers see only their own `origin="custom"` incidents with `node`/`node_name` omitted; admins default to `origin="managed"` and may filter by `origin=managed|custom|all|platform|catalog` and `node`, with `custom_open`/`custom_critical` summary counts) |
 | `wake_status` | admin | `wake.status` | admin `wake_stream_v1` SSE doorbell status and active subscriber counts |
 | `wake_webhook` | admin | `wake_webhook.status` | admin outbound wake webhook status (never exposes secrets) |
 
@@ -55,8 +56,8 @@ A `what` whose operation is not registered yet stays listed, marked "(not availa
 The op enum and the op table in the tool description (name, role, input signature such as `{app, name?, env?: {set?, unset?}}` and summary) are generated from the registry in `internal/dropapi`: the operations whose `Spec` has `MCP: true`, filtered to the role and capabilities of the account. `TestMCPWriteTableMatchesRegistry` checks the enum and table against the registry, and `TestMCPWriteOpsFollowTicket` checks the set against decision 11's list:
 
 - users: create a catalog app with `catalog.install {product,name}`, rename an app with `app.rename {app,name}`, upgrade forward with `app.upgrade {app,sha256}`, permanently delete their own app with `app.delete {app,confirm_slug}` after explicit confirmation, manage backups with `backup.configure`, `backup.create`, `backup.restore`, `backup.job_cancel`, `backup.delete`, `backup.import_begin`, `backup.import_apply`, manage cron schedules with `schedule.create`, `schedule.update`, `schedule.delete`, `schedule.run`, manage custom domains with `custom_domain.set`, `custom_domain.check`, `custom_domain.delete`, and manage support tickets with `support.create`, `support.reply`, `support.update`;
-- developers: user operations, release selection, resizing, upgrades and custom apps, including build inspection, custom app creation and release submission;
-- admins: `app.delete`, `billing.adjust`, `billing.reconcile_polar`, `billing.configure`, `catalog.upload`, `catalog.publish`, `catalog.archive`, `catalog.upgrade_app`, `catalog.approve`, `catalog.revoke`, `invite.create`, `invite.revoke`, `user.set`, `waitlist.configure`, `waitlist.invite`, `waitlist.resend`, `waitlist.revoke`, `node.create`, `node.rotate_secret`, `node.set_state`, `node.set_pool`, `node.delete`, `placement.set`, `placement.clear`, `support.reply`, `support.update`, `incident.update`.
+- developers: user operations, release selection, resizing, upgrades, custom apps (including build inspection, custom app creation and release submission), and acknowledging/resolving their own custom-app incidents with `incident.update`;
+- admins: `app.delete`, `app.suspend`, `billing.adjust`, `billing.reconcile_polar`, `billing.configure`, `catalog.upload`, `catalog.publish`, `catalog.archive`, `catalog.upgrade_app`, `catalog.approve`, `catalog.revoke`, `invite.create`, `invite.revoke`, `user.set`, `waitlist.configure`, `waitlist.invite`, `waitlist.resend`, `waitlist.revoke`, `node.create`, `node.rotate_secret`, `node.set_state`, `node.set_pool`, `node.delete`, `placement.set`, `placement.clear`, `support.reply`, `support.update`, `incident.update`.
 
 Every operation on these lists is registered (`node.create` and `node.rotate_secret` return a node's agent password once: it passes through the conversation, so the instructions ask admins to hand it only to whoever installs the agent). Reads sent to `drop_write` are refused (use `drop_read`), and so are operations not offered through MCP (`app.archive`, `app.restore`).
 
