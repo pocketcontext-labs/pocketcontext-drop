@@ -5,7 +5,7 @@ import { AppBackupSetting } from "./Backups";
 import { AppCustomDomainPanel } from "./CustomDomain";
 import { AppSchedulesPanel } from "./Schedules";
 import { formatApproxCredits, formatCredits, formatCreditsExact } from "./creditRunway";
-import { dropApi, op, type App, type AppCreditSummary, type AppMemorySummary } from "./dropApi";
+import { dropApi, op, type App, type AppCreditSummary, type AppMemorySummary, type BillingMode } from "./dropApi";
 import { message } from "./errors";
 import Help from "./Help";
 import { supportNewHash, viewHashes } from "./routes";
@@ -32,12 +32,14 @@ export function OfficialWorkspace({
   memory,
   reload,
   showSettings = true,
+  billingMode,
 }: {
   app: App;
   credits?: AppCreditSummary;
   memory?: AppMemorySummary;
   reload: () => void;
   showSettings?: boolean;
+  billingMode?: BillingMode;
 }) {
   const { catalog, error: loadError } = useCatalog(false, app.product || "");
   const latest = catalog?.releases.find((r) => r.product === app.product && !r.archived);
@@ -50,6 +52,7 @@ export function OfficialWorkspace({
       latest={latest}
       loadError={loadError}
       showSettings={showSettings}
+      billingMode={billingMode}
     />
   );
 }
@@ -63,6 +66,7 @@ export function WorkspaceDetail({
   loadError,
   children,
   showSettings = true,
+  billingMode,
 }: {
   app: App;
   credits?: AppCreditSummary;
@@ -72,7 +76,9 @@ export function WorkspaceDetail({
   loadError?: string;
   children?: React.ReactNode;
   showSettings?: boolean;
+  billingMode?: BillingMode;
 }) {
+  const metered = billingMode === "metered";
   const [size, setSize] = useState(app.memory_mib / 256),
     [error, setError] = useState(""),
     [busy, setBusy] = useState(false),
@@ -624,7 +630,7 @@ export function WorkspaceDetail({
                     <strong title={`${formatCreditsExact(credits.custom_domain ?? 0)} credits`}>
                       {formatCredits(credits.custom_domain ?? 0)} credits
                     </strong>
-                    <span className="quiet">Prepaid daily</span>
+                    <span className="quiet">{metered ? "Metered daily" : "Prepaid daily"}</span>
                   </div>
                 )}
               </div>
@@ -640,7 +646,7 @@ export function WorkspaceDetail({
       )}
       {!app.archived && (app.custom_domain_supported || app.custom_domain) && (
         <section className="panel">
-          <AppCustomDomainPanel app={app} onChanged={reload} />
+          <AppCustomDomainPanel app={app} onChanged={reload} billingMode={billingMode} />
         </section>
       )}
       {showSettings ? (

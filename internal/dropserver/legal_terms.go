@@ -4,6 +4,7 @@ import (
 	"net/http"
 	"net/url"
 	"regexp"
+	"strings"
 
 	"ganigeorgiev.com/pocketbase/pocketbase/core"
 	"ganigeorgiev.com/pocketbase/pocketbase/tools/types"
@@ -49,6 +50,16 @@ func registerLegalHeaders(e *core.ServeEvent) {
 					h.Set("X-Drop-Waitlist-Enabled", "false")
 				}
 			}
+			if isEnterpriseEdition(re.App) {
+				svc := servicesOf(re.App)
+				h.Set("X-Drop-Edition", string(svc.Edition))
+				if len(svc.EnterpriseDemo.JITDomains) > 0 {
+					h.Set("X-Drop-Enterprise-Domains", strings.Join(svc.EnterpriseDemo.JITDomains, ","))
+				}
+				if svc.EnterpriseDemo.OrgName != "" {
+					h.Set("X-Drop-Enterprise-Org", svc.EnterpriseDemo.OrgName)
+				}
+			}
 		}
 		return re.Next()
 	})
@@ -61,7 +72,7 @@ func legalEnrollmentEnabled(app core.App) (bool, error) {
 }
 
 func markBetaEnrollment(app core.App, r *core.Record) error {
-	if adminAddress(app, lowerASCII(r.Email())) || r.GetString("beta_terms_version") != "" {
+	if isEnterpriseEdition(app) || adminAddress(app, lowerASCII(r.Email())) || r.GetString("beta_terms_version") != "" {
 		return nil
 	}
 	enabled, err := legalEnrollmentEnabled(app)

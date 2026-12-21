@@ -663,7 +663,7 @@ var notFoundTemplate = template.Must(template.New("notfound").Parse(`<!doctype h
   });
 
   var apps = {
-    crew: { label: "Crew", mem: "512 MiB", rate: "2 credits/h", port: 8080 },
+    crew: { label: "Crew", mem: "256 MiB", rate: "1 credit/h", port: 8080 },
     atlas: { label: "Atlas", mem: "256 MiB", rate: "1 credit/h", port: 8080 },
     binary: { label: "Custom ELF", mem: "256 MiB", rate: "1 credit/h", port: 8080 }
   };

@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/pocketcontext-labs/pocketcontext-drop/internal/awsx"
+	"github.com/pocketcontext-labs/pocketcontext-drop/internal/dropapi"
 )
 
 func TestServeFakeAWSNeedsLoopback(t *testing.T) {
@@ -134,5 +135,78 @@ func TestHostedConfigWithoutSMTP(t *testing.T) {
 	env["DROP_OWNER_EMAIL"] = "Owner <owner@example.test>"
 	if hostedConfigWithoutSMTP(read) != nil {
 		t.Fatal("a malformed owner address was not left to core's refusal")
+	}
+}
+
+func TestServeEnterpriseDemoConfig(t *testing.T) {
+	a, _ := parseArgs([]string{"--fake-aws", t.TempDir()}, []string{"fake-aws"}, nil)
+	// Default: standard edition, prepaid billing.
+	if s, err := serveServices(a, "127.0.0.1:0", func(string) string { return "" }); err != nil || s.Edition != dropapi.EditionStandard || s.BillingMode != dropapi.BillingModePrepaid || s.EnterpriseDemo.Enabled {
+		t.Fatalf("default: edition=%q billing=%q demo=%+v err=%v", s.Edition, s.BillingMode, s.EnterpriseDemo, err)
+	}
+	// Enterprise Demo edition.
+	env := map[string]string{
+		"DROP_EDITION":                "enterprise_demo",
+		"DROP_ENTERPRISE_JIT_DOMAINS": "Zalando.DE, zalando.com, zalando.de",
+		"DROP_ENTERPRISE_APP_LIMIT":   "30",
+		"DROP_ENTERPRISE_ORG_NAME":    "Zalando",
+	}
+	s, err := serveServices(a, "127.0.0.1:0", func(k string) string { return env[k] })
+	if err != nil {
+		t.Fatalf("valid enterprise_demo env: %v", err)
+	}
+	if s.Edition != dropapi.EditionEnterpriseDemo ||
+		!s.EnterpriseDemo.Enabled ||
+		s.BillingMode != dropapi.BillingModeMetered ||
+		len(s.EnterpriseDemo.JITDomains) != 2 ||
+		s.EnterpriseDemo.JITDomains[0] != "zalando.de" ||
+		s.EnterpriseDemo.JITDomains[1] != "zalando.com" ||
+		s.EnterpriseDemo.AppLimit != 30 ||
+		s.EnterpriseDemo.OrgName != "Zalando" {
+		t.Fatalf("unexpected enterprise_demo config: %+v (edition=%q billing_mode=%q)", s.EnterpriseDemo, s.Edition, s.BillingMode)
+	}
+	// Production Enterprise edition (post-contract: metered, no demo switcher).
+	entEnv := map[string]string{
+		"DROP_EDITION":                "enterprise",
+		"DROP_ENTERPRISE_ORG_NAME":    "Zalando",
+		"DROP_ENTERPRISE_JIT_DOMAINS": "zalando.de",
+	}
+	sEnt, err := serveServices(a, "127.0.0.1:0", func(k string) string { return entEnv[k] })
+	if err != nil {
+		t.Fatalf("valid enterprise env: %v", err)
+	}
+	if sEnt.Edition != dropapi.EditionEnterprise ||
+		sEnt.BillingMode != dropapi.BillingModeMetered ||
+		sEnt.EnterpriseDemo.Enabled ||
+		sEnt.EnterpriseDemo.OrgName != "Zalando" ||
+		len(sEnt.EnterpriseDemo.JITDomains) != 1 {
+		t.Fatalf("unexpected enterprise config: %+v (edition=%q billing_mode=%q)", sEnt.EnterpriseDemo, sEnt.Edition, sEnt.BillingMode)
+	}
+	// Standalone metered billing override on standard edition.
+	sMetered, err := serveServices(a, "127.0.0.1:0", func(k string) string {
+		if k == "DROP_BILLING_MODE" {
+			return "metered"
+		}
+		return ""
+	})
+	if err != nil || sMetered.BillingMode != dropapi.BillingModeMetered || sMetered.EnterpriseDemo.Enabled {
+		t.Fatalf("standalone metered mode = %+v, err=%v", sMetered, err)
+	}
+	// Fail-closed invalid configurations.
+	for _, bad := range []map[string]string{
+		{"DROP_EDITION": "sandbox"},
+		{"DROP_BILLING_MODE": "chargeback"},
+		{"DROP_EDITION": "enterprise_demo"},
+		{"DROP_ENTERPRISE_JIT_DOMAINS": "zalando.de"},
+		{"DROP_ENTERPRISE_ORG_NAME": "Zalando"},
+		{"DROP_EDITION": "enterprise_demo", "DROP_ENTERPRISE_JIT_DOMAINS": "@zalando.de"},
+		{"DROP_EDITION": "enterprise_demo", "DROP_ENTERPRISE_JIT_DOMAINS": "*.zalando.de"},
+		{"DROP_EDITION": "enterprise_demo", "DROP_ENTERPRISE_JIT_DOMAINS": "localhost"},
+		{"DROP_EDITION": "enterprise_demo", "DROP_ENTERPRISE_JIT_DOMAINS": "zalando.de", "DROP_ENTERPRISE_APP_LIMIT": "0"},
+		{"DROP_EDITION": "enterprise_demo", "DROP_ENTERPRISE_JIT_DOMAINS": "zalando.de", "DROP_ENTERPRISE_ORG_NAME": "Bad\nOrg"},
+	} {
+		if _, err := serveServices(a, "127.0.0.1:0", func(k string) string { return bad[k] }); err == nil {
+			t.Fatalf("accepted invalid edition env %v", bad)
+		}
 	}
 }

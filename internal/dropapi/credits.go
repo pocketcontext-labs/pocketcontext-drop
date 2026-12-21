@@ -74,6 +74,9 @@ type MeCredits struct {
 	DailyCost           int64 `json:"daily_cost"`
 	AwakeRate           int64 `json:"awake_rate"`
 	ActiveRate          int64 `json:"active_rate"`
+	UsageToday          int64 `json:"usage_today,omitempty"`
+	Usage30d            int64 `json:"usage_30d,omitempty"`
+	UsageTotal          int64 `json:"usage_total,omitempty"`
 	Blocked             bool   `json:"blocked,omitempty"`
 	AppsCount           int    `json:"apps_count"`
 	AppLimit            int    `json:"app_limit"`

@@ -37,6 +37,7 @@ import (
 
 	"github.com/pocketcontext-labs/pocketcontext-drop/internal/appconfig"
 	"github.com/pocketcontext-labs/pocketcontext-drop/internal/awsx"
+	"github.com/pocketcontext-labs/pocketcontext-drop/internal/dropapi"
 	"github.com/pocketcontext-labs/pocketcontext-drop/internal/dropserver"
 	"github.com/pocketcontext-labs/pocketcontext-drop/internal/polarx"
 )
@@ -86,6 +87,12 @@ type Options struct {
 	// Polar enables Polar billing on the test server with an optional fake client.
 	Polar       *polarx.Config
 	PolarClient polarx.Client
+	// Edition selects standard (default), enterprise, or enterprise_demo.
+	Edition dropapi.Edition
+	// BillingMode selects prepaid (default) vs metered Enterprise mode.
+	BillingMode dropapi.BillingMode
+	// EnterpriseDemo configures Enterprise / Enterprise Demo settings on the test server.
+	EnterpriseDemo dropserver.EnterpriseDemoConfig
 }
 
 // UsageConfig is the synthetic metering configuration of Options.Usage.
@@ -298,6 +305,15 @@ func NewHosted(t *testing.T, opts Options) *Hosted {
 		}
 	} else {
 		services.AllowSimulatedCredits = true
+	}
+	if opts.Edition != "" {
+		services.Edition = opts.Edition
+	}
+	if opts.BillingMode != "" {
+		services.BillingMode = opts.BillingMode
+	}
+	if opts.EnterpriseDemo.Enabled || len(opts.EnterpriseDemo.JITDomains) > 0 || opts.EnterpriseDemo.OrgName != "" || opts.EnterpriseDemo.AppLimit > 0 {
+		services.EnterpriseDemo = opts.EnterpriseDemo
 	}
 	if existing, ok := app.Store().Get("dropServices").(dropserver.Services); ok && existing.GuestIdentity != nil {
 		services.GuestIdentity = existing.GuestIdentity

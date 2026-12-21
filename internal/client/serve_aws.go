@@ -213,6 +213,23 @@ func serveServices(a *args, listenAddr string, getenv func(string) string) (drop
 		s.PolarClient = polarx.NewHTTPClient(polarCfg)
 		log.Printf("drop: Polar billing on (environment %s, api version %s, %d credit pack(s))", polarCfg.Environment, polarCfg.APIVersion, len(polarCfg.Packs()))
 	}
+	edition, billingMode, demoCfg, err := dropserver.ParseEditionConfig(getenv)
+	if err != nil {
+		return s, fail(2, "%v", err)
+	}
+	s.Edition = edition
+	s.BillingMode = billingMode
+	s.EnterpriseDemo = demoCfg
+	switch edition {
+	case dropapi.EditionEnterpriseDemo:
+		log.Printf("drop: edition=%s billing_mode=%s org=%q domains=%v app_limit=%d", edition, billingMode, demoCfg.OrgName, demoCfg.JITDomains, demoCfg.AppLimit)
+	case dropapi.EditionEnterprise:
+		log.Printf("drop: edition=%s billing_mode=%s org=%q domains=%v", edition, billingMode, demoCfg.OrgName, demoCfg.JITDomains)
+	default:
+		if billingMode == dropapi.BillingModeMetered {
+			log.Printf("drop: billing_mode=metered")
+		}
+	}
 	return s, nil
 }
 

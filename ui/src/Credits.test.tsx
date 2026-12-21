@@ -464,3 +464,99 @@ it("lets an admin configure default app limits and per-account personal app limi
   );
   expect(await screen.findByText(/Saved personal app limits: up to 5 without credits, up to 20 with credits/i)).toBeVisible();
 });
+
+it("renders metered Usage view without balance, checkout, chargeback, or euro prices", async () => {
+  vi.mocked(op).mockResolvedValue({
+    account: "self",
+    billing_mode: "metered",
+    state: {
+      balance: -120_000_000,
+      available: 0,
+      overdraft_limit: 0,
+      daily_cost: 4_000_000,
+      awake_rate: 1,
+      active_rate: 1,
+      usage_today: 2_500_000,
+      usage_30d: 120_000_000,
+      usage_total: 120_000_000,
+      apps_count: 1,
+      app_limit: 20,
+      unfunded_app_limit: 20,
+      funded_app_limit: 20,
+    },
+    settings: { pack: 500, euro_micros_per_credit: 10000, overdraft_limit: 50 },
+    entries: [
+      { id: 10, kind: "compute", delta: -2_500_000, app: "app-1", created: 1_800_000_000 },
+    ],
+    apps: [
+      { id: "app-1", name: "Team Crew", awake: true, rate: 1, tier_rate: 1, compute: 100_000_000, s3: 20_000_000, backup_storage: 0 },
+    ],
+    has_more: false,
+  });
+
+  render(
+    <Credits
+      admin={false}
+      billingMode="metered"
+      enterpriseDemo={{ enabled: true, can_switch_role: true, domains: ["zalando.de"], org_name: "Zalando" }}
+    />,
+  );
+  expect(await screen.findByText("Credits used (last 30 days)")).toBeVisible();
+  expect(screen.getByRole("heading", { name: "Usage" })).toBeVisible();
+  expect(screen.getAllByText("120 credits").length).toBeGreaterThanOrEqual(1);
+  expect(screen.getByText("1 credit/h awake")).toBeVisible();
+  expect(screen.getByText("1 of 20")).toBeVisible();
+  expect(screen.getByText("Usage by app")).toBeVisible();
+  expect(screen.getByText("Metering activity")).toBeVisible();
+  expect(screen.queryByText(/Current balance/i)).toBeNull();
+  expect(screen.queryByText(/Negative balance/i)).toBeNull();
+  expect(screen.queryByText(/chargeback/i)).toBeNull();
+  expect(screen.queryByText(/Buy 500 credits/i)).toBeNull();
+  expect(screen.queryByText(/€/)).toBeNull();
+});
+
+it("renders metered Fleet usage overview for admins without overdraft or adjustment controls", async () => {
+  vi.mocked(op).mockResolvedValue({
+    billing_mode: "metered",
+    accounts: [
+      {
+        id: "u1",
+        email: "alice@zalando.de",
+        balance: -42_000_000,
+        purchases: 0,
+        apps_count: 2,
+        unfunded_app_limit: 20,
+        funded_app_limit: 20,
+        usage_today: 5_000_000,
+        usage_30d: 42_000_000,
+        usage_total: 42_000_000,
+      },
+    ],
+    total: 1,
+    has_more: false,
+    summary: {
+      total_accounts: 1,
+      blocked_accounts: 0,
+      overdraft_accounts: 0,
+      disputed_accounts: 0,
+      total_apps: 2,
+      usage_today: 5_000_000,
+      usage_30d: 42_000_000,
+      usage_total: 42_000_000,
+      compute_30d: 35_000_000,
+      s3_30d: 7_000_000,
+      backup_30d: 0,
+      custom_domain_30d: 0,
+    },
+    settings: { pack: 500, euro_micros_per_credit: 10000, overdraft_limit: 50 },
+  });
+
+  render(<Credits admin={true} billingMode="metered" />);
+  expect(await screen.findByText("Usage (last 30 days)")).toBeVisible();
+  expect(screen.getByRole("heading", { name: "Fleet usage" })).toBeVisible();
+  expect(screen.getAllByText("42 credits").length).toBeGreaterThanOrEqual(1);
+  expect(screen.getByText("alice@zalando.de")).toBeVisible();
+  expect(screen.queryByText(/In overdraft/i)).toBeNull();
+  expect(screen.queryByText(/Disputed refunds/i)).toBeNull();
+  expect(screen.queryByText(/Negative credit allowance/i)).toBeNull();
+});

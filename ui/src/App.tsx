@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import {
   Activity,
+  BarChart3,
   BookOpen,
   Clock,
   CreditCard,
@@ -33,6 +34,7 @@ import AppPage from "./AppPage";
 import Apps from "./Apps";
 import AccountMenu from "./AccountMenu";
 import Brand from "./Brand";
+import CopyButton from "./CopyButton";
 import Credits from "./Credits";
 import { computeRunway, formatCredits } from "./creditRunway";
 import Backups from "./Backups";
@@ -42,7 +44,8 @@ import Guide from "./Guide";
 import Support from "./Support";
 import AdminSupport, { IncidentsPanel } from "./AdminSupport";
 import { seedHelpPrefs } from "./helpPrefs";
-import { dropApi, type Me } from "./dropApi";
+import { dropApi, type EnterpriseDemoInfo, type Me, type Role } from "./dropApi";
+import { message } from "./errors";
 import Login from "./Login";
 import WorkspaceSignIn, { workspaceSignInRequest } from "./WorkspaceSignIn";
 import { LegalDocument, publishedLegalDocument } from "./LegalDocument";
@@ -141,6 +144,10 @@ function SignInGate({
     <Login
       documents={options.legal}
       waitlistEnabled={options.waitlistEnabled ?? true}
+      edition={options.edition}
+      enterpriseOrg={options.enterpriseOrg}
+      enterpriseDomains={options.enterpriseDomains}
+      enterpriseDemo={options.enterpriseDemo}
       initialEmail={inviteEmailFromHash(hash)}
       betaEnrollment={!!inviteEmailFromHash(hash)}
       targetProduct={targetProduct}
@@ -163,6 +170,150 @@ function NotFound({ admin = false }: { admin?: boolean }) {
   );
 }
 
+const DEMO_ROLE_OPTIONS: { value: Role; label: string }[] = [
+  { value: "user", label: "User" },
+  { value: "developer", label: "Developer" },
+  { value: "admin", label: "Admin" },
+];
+
+const ADMIN_ONLY_VIEWS = new Set<View>([
+  "admin-apps",
+  "admin-releases",
+  "admin-waitlist",
+  "admin-users",
+  "admin-nodes",
+  "admin-support",
+  "admin-incidents",
+]);
+
+const CUSTOMER_ONLY_VIEWS = new Set<View>([
+  "apps",
+  "app",
+  "catalog",
+  "custom-new",
+  "backups",
+  "schedules",
+  "support",
+  "incidents",
+]);
+
+function DemoRoleBar({
+  me,
+  demo,
+  switching,
+  switchError,
+  onSwitchRole,
+}: {
+  me: Me;
+  demo: EnterpriseDemoInfo;
+  switching: boolean;
+  switchError: string;
+  onSwitchRole: (role: Role) => void;
+}) {
+  const domainList = (demo.domains ?? []).map((d) => `@${d}`).join(", ");
+  const label = demo.org_name
+    ? `${demo.org_name}${domainList ? ` · ${domainList}` : ""}`
+    : domainList || "Demo";
+  return (
+    <div className="demo-topbar" role="region" aria-label="Enterprise Demo controls">
+      <div className="demo-topbar-meta">
+        <span className="demo-badge">Enterprise Demo</span>
+        <span className="demo-topbar-org">{label}</span>
+      </div>
+      <div className="demo-topbar-actions">
+        {demo.can_switch_role && (
+          <div
+            className="demo-role-switcher"
+            role="group"
+            aria-label="Switch demo role"
+          >
+            {DEMO_ROLE_OPTIONS.map((item) => {
+              const active = me.role === item.value;
+              return (
+                <button
+                  key={item.value}
+                  type="button"
+                  className={`demo-role-btn${active ? " is-active" : ""}`}
+                  aria-pressed={active}
+                  disabled={switching || active}
+                  onClick={() => onSwitchRole(item.value)}
+                >
+                  {item.label}
+                </button>
+              );
+            })}
+          </div>
+        )}
+        {switchError && (
+          <span role="alert" className="demo-switch-error">
+            {switchError}
+          </span>
+        )}
+      </div>
+    </div>
+  );
+}
+
+function DemoOnboardingBanner({
+  me,
+  demo,
+  dismissed,
+  onDismiss,
+}: {
+  me: Me;
+  demo: EnterpriseDemoInfo;
+  dismissed: boolean;
+  onDismiss: () => void;
+}) {
+  const domainList = (demo.domains ?? []).map((d) => `@${d}`).join(", ");
+  const demoUrl = typeof window !== "undefined" ? window.location.origin : "";
+  return (
+    <div className="demo-banners">
+      {me.admin && demo.can_switch_role && (
+        <div className="panel demo-admin-notice" role="status">
+          <strong>Admin view</strong>
+          <span>
+            {" · "}
+            Admins inspect and govern the fleet rather than creating new apps. Your existing apps keep running and appear in Apps below — switch to <strong>Developer</strong> or <strong>User</strong> above to create or manage your own apps.
+          </span>
+        </div>
+      )}
+      {!dismissed && (
+        <div className="panel demo-onboarding-banner" role="region" aria-label="Enterprise Demo guide">
+          <div className="demo-onboarding-copy">
+            <div className="demo-onboarding-header">
+              <strong>
+                {demo.org_name ? `${demo.org_name} · Drop Enterprise Demo` : "Drop Enterprise Demo"}
+              </strong>
+              {domainList && (
+                <span className="quiet">
+                  Colleagues with <code>{domainList}</code> can sign in instantly with a 6-digit code. Evaluation demo — not for production data.
+                </span>
+              )}
+            </div>
+            <div className="demo-onboarding-roles">
+              <span><strong>User:</strong> install catalog apps</span>
+              <span><strong>Developer:</strong> deploy custom binaries &amp; MCP</span>
+              <span><strong>Admin:</strong> inspect fleet, suspend apps, triage incidents &amp; review fleet usage</span>
+            </div>
+          </div>
+          <div className="demo-onboarding-actions">
+            {demoUrl && <CopyButton text={demoUrl} label="Copy demo link" />}
+            <button
+              type="button"
+              className="secondary demo-dismiss-btn"
+              aria-label="Dismiss Enterprise Demo guide"
+              onClick={onDismiss}
+            >
+              Hide
+            </button>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
 function Workspace({
   fromSignIn,
   view,
@@ -182,6 +333,9 @@ function Workspace({
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [me, setMe] = useState<Me | null>(null);
   const [meFailed, setMeFailed] = useState(false);
+  const [switchingRole, setSwitchingRole] = useState(false);
+  const [switchRoleError, setSwitchRoleError] = useState("");
+  const [demoBannerDismissed, setDemoBannerDismissed] = useState(false);
   const drawerCloseRef = useRef<HTMLButtonElement>(null);
 
   useEffect(() => {
@@ -240,6 +394,28 @@ function Workspace({
     };
   }, [me?.id, me?.admin]);
 
+  const handleSwitchDemoRole = async (nextRole: Role) => {
+    if (!me?.enterprise_demo?.can_switch_role || switchingRole || me.role === nextRole) return;
+    setSwitchingRole(true);
+    setSwitchRoleError("");
+    try {
+      const res = await dropApi.demoSetRole(nextRole);
+      setMe(res.me);
+      void api.refreshSession(true).catch(() => {});
+      if (nextRole === "admin" && CUSTOMER_ONLY_VIEWS.has(view)) {
+        location.hash = viewHashes["admin-apps"];
+      } else if (nextRole !== "admin" && ADMIN_ONLY_VIEWS.has(view)) {
+        location.hash = viewHashes.apps;
+      } else if (nextRole === "user" && (view === "custom-new" || view === "incidents")) {
+        location.hash = viewHashes.apps;
+      }
+    } catch (e) {
+      setSwitchRoleError(message(e));
+    } finally {
+      setSwitchingRole(false);
+    }
+  };
+
   if (!me) {
     return (
       <Status>
@@ -261,18 +437,21 @@ function Workspace({
     hash.startsWith("#/invite?");
   let page;
   const developer = me.role === "developer";
+  const metered = me.billing_mode === "metered";
   const app = view === "app" ? appRouteFromHash(hash) : null;
   if (me.admin) {
     if (view === "admin-releases") page = <OfficialReleases />;
     else if (view === "admin-apps") page = <AdminApps />;
     else if (defaultPage || view === "admin-waitlist" || view === "admin-users")
       page = <UserDirectory me={me} waiting={view === "admin-waitlist"} />;
-    else if (view === "admin-nodes") page = <AdminNodes />;
+    else if (view === "admin-nodes")
+      page = <AdminNodes demoAdmin={Boolean(me.enterprise_demo?.demo_admin)} />;
     else if (view === "admin-support") page = <AdminSupport hash={hash} initialTab="tickets" badges={me.badges} />;
     else if (view === "admin-incidents") page = <AdminSupport hash={hash} initialTab="incidents" badges={me.badges} />;
-    else if (view === "credits") page = <Credits admin legal={legal} />;
+    else if (view === "credits")
+      page = <Credits admin legal={legal} enterpriseDemo={me.enterprise_demo} billingMode={me.billing_mode} />;
     else if (view === "connect") page = <Connect />;
-    else if (view === "guide") page = <Guide hash={hash} />;
+    else if (view === "guide") page = <Guide hash={hash} billingMode={me.billing_mode} />;
     else page = <NotFound admin />;
   } else if (
     view === "admin-apps" ||
@@ -299,9 +478,9 @@ function Workspace({
       <NotFound />
     );
   } else if (view === "support") {
-    page = <Support hash={hash} />;
+    page = <Support hash={hash} billingMode={me.billing_mode} />;
   } else if (view === "guide") {
-    page = <Guide hash={hash} />;
+    page = <Guide hash={hash} billingMode={me.billing_mode} />;
   } else if (view === "custom-new") {
     page = developer ? (
       <CreateWorkspace privateBuild credits={me.credits} />
@@ -324,7 +503,7 @@ function Workspace({
       />
     );
   } else if (view === "credits") {
-    page = <Credits admin={false} legal={legal} />;
+    page = <Credits admin={false} legal={legal} enterpriseDemo={me.enterprise_demo} billingMode={me.billing_mode} />;
   } else if (view === "connect") {
     page = <Connect />;
   } else if (view === "catalog") {
@@ -359,10 +538,18 @@ function Workspace({
         id={app.id}
         tab={app.tab}
         canDeployBinary={developer}
+        billingMode={me.billing_mode}
       />
     );
   } else {
-    page = <Apps developer={developer} credits={me.credits} />;
+    page = (
+      <Apps
+        developer={developer}
+        credits={me.credits}
+        enterpriseDemo={me.enterprise_demo}
+        billingMode={me.billing_mode}
+      />
+    );
   }
 
   const navItems: {
@@ -416,9 +603,13 @@ function Workspace({
         },
         {
           href: viewHashes.credits,
-          label: "Credits",
+          label: metered ? "Usage" : "Credits",
           active: view === "credits",
-          icon: <CreditCard size={16} aria-hidden="true" />,
+          icon: metered ? (
+            <BarChart3 size={16} aria-hidden="true" />
+          ) : (
+            <CreditCard size={16} aria-hidden="true" />
+          ),
         },
         {
           href: viewHashes.connect,
@@ -448,9 +639,13 @@ function Workspace({
         },
         {
           href: viewHashes.credits,
-          label: "Credits",
+          label: metered ? "Usage" : "Credits",
           active: view === "credits",
-          icon: <CreditCard size={16} aria-hidden="true" />,
+          icon: metered ? (
+            <BarChart3 size={16} aria-hidden="true" />
+          ) : (
+            <CreditCard size={16} aria-hidden="true" />
+          ),
         },
         {
           href: viewHashes.backups,
@@ -540,7 +735,13 @@ function Workspace({
         <div className="flex-1 overflow-y-auto p-3">{renderNav()}</div>
         <div className="p-3 border-t border-[var(--pc-border)] space-y-1.5">
           <ThemeButton scheme={scheme} onToggle={onToggleScheme} />
-          <AccountMenu email={resolvedEmail} role={me.role} />
+          <AccountMenu
+            email={resolvedEmail}
+            role={me.role}
+            enterpriseDemo={me.enterprise_demo}
+            switchingRole={switchingRole}
+            onSwitchRole={(nextRole) => void handleSwitchDemoRole(nextRole)}
+          />
         </div>
       </aside>
 
@@ -628,10 +829,30 @@ function Workspace({
           </div>
         </header>
 
+        {me.enterprise_demo?.enabled && (
+          <DemoRoleBar
+            me={me}
+            demo={me.enterprise_demo}
+            switching={switchingRole}
+            switchError={switchRoleError}
+            onSwitchRole={(nextRole) => void handleSwitchDemoRole(nextRole)}
+          />
+        )}
+
         <main className="content">
+          {me.enterprise_demo?.enabled && (
+            <DemoOnboardingBanner
+              me={me}
+              demo={me.enterprise_demo}
+              dismissed={demoBannerDismissed}
+              onDismiss={() => setDemoBannerDismissed(true)}
+            />
+          )}
           {view !== "credits" &&
             !me.admin &&
+            !metered &&
             me.credits &&
+            (!me.enterprise_demo?.enabled || me.credits.blocked || me.credits.balance < 0) &&
             (() => {
               const c = me.credits;
               const runway = computeRunway(c);

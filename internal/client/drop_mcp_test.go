@@ -38,8 +38,8 @@ import (
 // expected once they are: TestMCPWriteOpsFollowTicket then asks for MCP: true
 // on their specs.
 var (
-	ticketUserWrites  = []string{"backup.configure", "backup.create", "backup.restore", "backup.job_cancel", "backup.delete", "backup.import_begin", "backup.import_apply", "schedule.create", "schedule.update", "schedule.delete", "schedule.run", "app.delete", "catalog.install", "app.rename", "app.upgrade", "app.set", "app.start", "app.stop", "secret.set", "secret.delete", "custom_domain.set", "custom_domain.check", "custom_domain.delete", "support.create", "support.reply", "support.update"}
-	ticketAdminWrites = []string{"app.delete", "app.suspend", "billing.adjust", "billing.reconcile_polar", "billing.configure", "catalog.upload", "catalog.publish", "catalog.archive", "catalog.upgrade_app", "catalog.approve", "catalog.revoke", "invite.create", "invite.revoke", "user.set", "waitlist.configure", "waitlist.invite", "waitlist.resend", "waitlist.revoke", "node.create", "node.rotate_secret", "node.set_state", "node.set_pool", "node.delete", "placement.set", "placement.clear", "support.reply", "support.update", "incident.update"}
+	ticketUserWrites  = []string{"backup.configure", "backup.create", "backup.restore", "backup.job_cancel", "backup.delete", "backup.import_begin", "backup.import_apply", "schedule.create", "schedule.update", "schedule.delete", "schedule.run", "app.delete", "catalog.install", "app.rename", "app.upgrade", "app.set", "app.start", "app.stop", "secret.set", "secret.delete", "custom_domain.set", "custom_domain.check", "custom_domain.delete", "support.create", "support.reply", "support.update", "demo.set_role"}
+	ticketAdminWrites = []string{"app.delete", "app.suspend", "billing.adjust", "billing.reconcile_polar", "billing.configure", "catalog.upload", "catalog.publish", "catalog.archive", "catalog.upgrade_app", "catalog.approve", "catalog.revoke", "invite.create", "invite.revoke", "user.set", "waitlist.configure", "waitlist.invite", "waitlist.resend", "waitlist.revoke", "node.create", "node.rotate_secret", "node.set_state", "node.set_pool", "node.delete", "placement.set", "placement.clear", "support.reply", "support.update", "incident.update", "demo.set_role"}
 	ticketUserReads   = []string{"me", "apps", "app", "releases", "secrets", "status", "deletions", "usage", "events", "backups", "custom_domain", "schedules", "credits", "catalog", "catalog_apps", "support_tickets", "support_ticket", "support_diagnostics"} // usage: owner decision 6 of S3 metering (Phase 1)
 	ticketAdminReads  = []string{"users", "app_directory", "invites", "waitlist", "nodes", "catalog_releases", "catalog_submissions", "billing_accounts", "waitlist_settings", "incidents", "wake_status", "wake_webhook"}
 )
@@ -1736,5 +1736,99 @@ func TestMCPMemoryTelemetryRoleVisibility(t *testing.T) {
 	adminCustomList := adminCustomInc["incidents"].([]any)
 	if len(adminCustomList) != 1 || dig(adminCustomList[0], "id") != incID {
 		t.Fatalf("admin did not see developer-acknowledged custom incident: %+v", adminCustomInc)
+	}
+}
+
+func TestMCPEnterpriseDemoRoleSwitchAndGuardrails(t *testing.T) {
+	// 1. Demo Mode OFF: demo.set_role is NOT advertised in MCP tools/list and is refused.
+	hOff := hostedMCP(t)
+	_, devSessionOff := hOff.User("alice@zalando.de", "developer")
+	devTokOff := hOff.OAuthToken(devSessionOff)
+	for _, tool := range listTools(t, hOff, devTokOff) {
+		if tool.Name == "drop_write" && slices.Contains(tool.InputSchema.Properties["op"].Enum, "demo.set_role") {
+			t.Fatal("demo.set_role should not appear in MCP drop_write enum when Demo Mode is off")
+		}
+	}
+	wantToolError(t, callTool(t, hOff, devTokOff, "drop_write", map[string]any{
+		"op":    "demo.set_role",
+		"input": map[string]any{"role": "admin"},
+	}), http.StatusForbidden, "forbidden")
+
+	// 2. Demo Mode ON: JIT corporate user gets demo.set_role across user/developer/admin,
+	// demo_admin hides and blocks owner-only infra ops, and owner stays full admin.
+	h := droptest.NewHosted(t, droptest.Options{
+		MCPHandler: newMCPHandler,
+		EnterpriseDemo: dropserver.EnterpriseDemoConfig{
+			Enabled:         true,
+			JITDomains:      []string{"zalando.de"},
+			StartingCredits: 5000,
+			AppLimit:        20,
+			OrgName:         "Zalando",
+		},
+	})
+	aliceSession := h.SignIn("alice@zalando.de").Token
+	aliceTok := h.OAuthToken(aliceSession)
+	ownerTok := h.OAuthToken(h.Token(h.Owner()))
+
+	writeEnum := func(tok string) []string {
+		for _, tool := range listTools(t, h, tok) {
+			if tool.Name == "drop_write" {
+				return tool.InputSchema.Properties["op"].Enum
+			}
+		}
+		t.Fatal("drop_write tool missing")
+		return nil
+	}
+
+	// Initially developer: demo.set_role is listed.
+	if !slices.Contains(writeEnum(aliceTok), "demo.set_role") {
+		t.Fatalf("developer MCP enum missing demo.set_role: %v", writeEnum(aliceTok))
+	}
+
+	// Switch developer -> admin over MCP without invalidating OAuth token.
+	swAdmin := mustTool(t, h, aliceTok, "drop_write", map[string]any{
+		"op":    "demo.set_role",
+		"input": map[string]any{"role": "admin"},
+	})
+	if dig(swAdmin, "result", "role") != "admin" {
+		t.Fatalf("demo.set_role admin result = %+v", swAdmin)
+	}
+	demoAdminOps := writeEnum(aliceTok)
+	if !slices.Contains(demoAdminOps, "demo.set_role") || !slices.Contains(demoAdminOps, "app.suspend") {
+		t.Fatalf("demo_admin MCP enum missing expected governance ops: %v", demoAdminOps)
+	}
+	for _, blocked := range []string{"node.create", "node.delete", "node.rotate_secret", "node.set_state", "node.set_pool", "waitlist.configure", "billing.configure", "billing.reconcile_polar", "billing.adjust"} {
+		if slices.Contains(demoAdminOps, blocked) {
+			t.Errorf("demo_admin MCP enum should hide blocked op %s", blocked)
+		}
+	}
+	// Direct MCP call to blocked op returns 403 forbidden.
+	wantToolError(t, callTool(t, h, aliceTok, "drop_write", map[string]any{
+		"op":    "node.create",
+		"input": map[string]any{"name": "rogue", "host_id": "rogue-1"},
+	}), http.StatusForbidden, "forbidden")
+
+	// Switch admin -> user over MCP: same token still works and exposes user ops + demo.set_role.
+	swUser := mustTool(t, h, aliceTok, "drop_write", map[string]any{
+		"op":    "demo.set_role",
+		"input": map[string]any{"role": "user"},
+	})
+	if dig(swUser, "result", "role") != "user" {
+		t.Fatalf("demo.set_role user result = %+v", swUser)
+	}
+	userOps := writeEnum(aliceTok)
+	if !slices.Contains(userOps, "demo.set_role") || slices.Contains(userOps, "app.suspend") {
+		t.Fatalf("demo user MCP enum unexpected: %v", userOps)
+	}
+	meOut := mustTool(t, h, aliceTok, "drop_read", map[string]any{"what": "me"})
+	if meOut["role"] != "user" || meOut["billing_mode"] != "metered" || dig(meOut, "credits", "app_limit") != float64(20) {
+		t.Fatalf("demo user me after switch = %+v", meOut)
+	}
+
+	// Owner retains full admin MCP enum (including node.create), never sees demo.set_role,
+	// and hides prepaid wallet ops in metered Enterprise mode.
+	ownerOps := writeEnum(ownerTok)
+	if !slices.Contains(ownerOps, "node.create") || slices.Contains(ownerOps, "demo.set_role") || slices.Contains(ownerOps, "billing.adjust") {
+		t.Fatalf("owner MCP enum unexpected: %v", ownerOps)
 	}
 }

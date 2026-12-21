@@ -124,6 +124,12 @@ import (
 //	             role=user receives 403 on incident.list and incident.update. TestObservabilityHostS3AndRuntimeMetrics (observability_test.go)
 //	Browser      #/apps/<not yours> and #/admin/users as a non-admin show      TestTenantReader (tests, CI)
 //	             Not found
+//	Enterprise   Off by default (demo.set_role 403, no headers/me fields);     TestEnterpriseDemoModeDisabledByDefault,
+//	Demo Mode    when on: JIT corporate domains only (external silently        TestEnterpriseDemoJITSignInAndSilentRejection,
+//	             rejected even if waitlist off), demo.set_role switches        TestEnterpriseDemoRoleSwitchingPreservesAppsWalletAndSession,
+//	             user/developer/admin without revoking sessions or dropping    TestEnterpriseDemoAdminGuardrailsAndOwnerProtection,
+//	             apps/wallets, demo_admin blocked from infra/creds/waitlist/   TestMCPEnterpriseDemoRoleSwitchAndGuardrails (internal/client)
+//	             webhooks/owner mutations across HTTP API, UI and MCP.
 
 // listCount reads a collection list through the unfiltered PocketBase router
 // to test collection rules directly (public record routes are closed at the

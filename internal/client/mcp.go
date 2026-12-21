@@ -41,21 +41,46 @@ type mcpCaller struct {
 	token string
 }
 
+type mcpServerVariant struct {
+	role       dropapi.Role
+	demoSwitch bool
+	demoAdmin  bool
+	metered    bool
+}
+
 func newMCPHandler(api http.Handler) http.Handler {
-	servers := make(map[dropapi.Role]*mcp.Server)
-	for _, role := range []dropapi.Role{dropapi.RoleUser, dropapi.RoleDeveloper, dropapi.RoleAdmin} {
-		servers[role] = makeDropMCPServer(api, role)
+	baseVariants := []mcpServerVariant{
+		{role: dropapi.RoleUser},
+		{role: dropapi.RoleDeveloper},
+		{role: dropapi.RoleAdmin},
+		{role: dropapi.RoleUser, demoSwitch: true},
+		{role: dropapi.RoleDeveloper, demoSwitch: true},
+		{role: dropapi.RoleAdmin, demoSwitch: true, demoAdmin: true},
+		{role: dropapi.RoleAdmin, demoSwitch: false, demoAdmin: true},
+	}
+	servers := make(map[mcpServerVariant]*mcp.Server, len(baseVariants)*2)
+	for _, metered := range []bool{false, true} {
+		for _, v := range baseVariants {
+			v.metered = metered
+			servers[v] = makeDropMCPServerVariant(api, v.role, v.demoSwitch, v.demoAdmin, v.metered)
+		}
 	}
 	handler := mcp.NewStreamableHTTPHandler(func(r *http.Request) *mcp.Server {
 		caller, _ := r.Context().Value(mcpRequestContextKey{}).(*mcpCaller)
 		me := mcpAccount(api, caller)
+		role := dropapi.RoleUser
 		if me.Admin {
-			return servers[dropapi.RoleAdmin]
+			role = dropapi.RoleAdmin
+		} else if me.Role == dropapi.RoleDeveloper {
+			role = dropapi.RoleDeveloper
 		}
-		if me.Role == dropapi.RoleDeveloper {
-			return servers[dropapi.RoleDeveloper]
+		demoSwitch := me.EnterpriseDemo != nil && me.EnterpriseDemo.CanSwitchRole
+		demoAdmin := me.EnterpriseDemo != nil && me.EnterpriseDemo.DemoAdmin
+		metered := me.BillingMode == dropapi.BillingModeMetered
+		if srv := servers[mcpServerVariant{role: role, demoSwitch: demoSwitch, demoAdmin: demoAdmin, metered: metered}]; srv != nil {
+			return srv
 		}
-		return servers[dropapi.RoleUser]
+		return servers[mcpServerVariant{role: role, metered: metered}]
 	}, &mcp.StreamableHTTPOptions{
 		Stateless: true, JSONResponse: true, MaxRequestBodyBytes: mcpInputLimit, PropagateRequestCancellation: true,
 		// The wrapper below requires the stronger exact-origin boundary and OAuth.

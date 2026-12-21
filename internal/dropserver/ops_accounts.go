@@ -46,10 +46,30 @@ func me(c *Ctx) (dropapi.Me, error) {
 	if domain := servicesOf(c.App).AppDomain; isDeveloper(c.Auth) && ValidAppDomain(domain) {
 		out.AppDomain = domain
 	}
+	if isEnterpriseEdition(c.App) {
+		svc := servicesOf(c.App)
+		out.Edition = svc.Edition
+		out.OrgName = svc.EnterpriseDemo.OrgName
+	}
+	if isMeteredBilling(c.App) {
+		out.BillingMode = dropapi.BillingModeMetered
+	}
+	if isEnterpriseDemoEnabled(c.App) {
+		demoCfg := servicesOf(c.App).EnterpriseDemo
+		out.EnterpriseDemo = &dropapi.EnterpriseDemoInfo{
+			Enabled:       true,
+			CanSwitchRole: isDemoRoleSwitchEligible(c.App, c.Auth),
+			DemoAdmin:     isDemoAdmin(c.App, c.Auth),
+			Domains:       append([]string(nil), demoCfg.JITDomains...),
+			OrgName:       demoCfg.OrgName,
+		}
+	}
 	if !out.Admin {
 		now := agentStateOf(c.App).clock().Unix()
-		if err := expireOwnerCredits(c.App, c.Auth.Id, now); err != nil {
-			return out, err
+		if !isMeteredBilling(c.App) {
+			if err := expireOwnerCredits(c.App, c.Auth.Id, now); err != nil {
+				return out, err
+			}
 		}
 		state, err := balanceOf(c.App, c.Auth.Id)
 		if err != nil {
@@ -63,6 +83,10 @@ func me(c *Ctx) (dropapi.Me, error) {
 		if err != nil {
 			return out, err
 		}
+		usageToday, usage30d, usageTotal, err := accountUsageSummary(c.App, c.Auth.Id, now)
+		if err != nil {
+			return out, err
+		}
 		out.Credits = &dropapi.MeCredits{
 			Balance:             state.Balance,
 			Available:           state.Available,
@@ -71,6 +95,9 @@ func me(c *Ctx) (dropapi.Me, error) {
 			DailyCost:           dailyCost,
 			AwakeRate:           awakeRate,
 			ActiveRate:          activeRate,
+			UsageToday:          usageToday,
+			Usage30d:            usage30d,
+			UsageTotal:          usageTotal,
 			Blocked:             state.Blocked,
 			AppsCount:           state.AppsCount,
 			AppLimit:            state.AppLimit,
@@ -106,7 +133,7 @@ func userOut(app core.App, r *core.Record) dropapi.User {
 		Suspended: r.GetBool("suspended"), Owner: isOwner(app, r), SignedIn: r.Verified(),
 		InvitedBy: r.GetString("invited_by"), Created: r.GetDateTime("created").String(),
 	}
-	if !hostedAdmin(app, r) {
+	if !accountIsWalletlessAdmin(app, r) {
 		var limits struct {
 			Unfunded int `db:"unfunded_app_limit"`
 			Funded   int `db:"funded_app_limit"`
@@ -244,6 +271,9 @@ func userSet(c *Ctx, in *dropapi.UserSetInput) (any, error) {
 		if owner {
 			return nil, Forbidden("The owner cannot be suspended.")
 		}
+		if isDemoAdmin(c.App, c.Auth) && hostedAdmin(c.App, target) {
+			return nil, Forbidden("Demo administrators cannot suspend administrator accounts.")
+		}
 		// A code or link issued before or during suspension must never
 		// become usable when the account is restored.
 		if err := c.App.DeleteAllOTPsByRecord(target); err != nil {
@@ -260,7 +290,7 @@ func userSet(c *Ctx, in *dropapi.UserSetInput) (any, error) {
 		recordChanged = true
 	}
 	if in.UnfundedAppLimit != nil || in.FundedAppLimit != nil {
-		if hostedAdmin(c.App, target) {
+		if accountIsWalletlessAdmin(c.App, target) {
 			return nil, Invalid("unfunded_app_limit", "App limits apply only to customer accounts.")
 		}
 		var cur struct {
@@ -375,6 +405,9 @@ func createInvitation(c *Ctx, in *dropapi.InviteCreateInput, direct bool) (any, 
 	email, err := canonicalEmail(in.Email)
 	if err != nil {
 		return nil, err
+	}
+	if isDemoAdmin(c.App, c.Auth) && !isDemoJITEmail(c.App, email) {
+		return nil, Forbidden("Demo administrators can only invite addresses within the configured enterprise domains.")
 	}
 	role := in.Role
 	if role == "" {

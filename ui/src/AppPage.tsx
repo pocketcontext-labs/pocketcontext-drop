@@ -18,6 +18,7 @@ import {
   type AppMemorySummary,
   type AppSettings,
   type AppStatus,
+  type BillingMode,
   type DesiredState,
   type HealthKind,
   type Secret,
@@ -773,12 +774,32 @@ function Secrets({
 }
 
 /** `#/apps/<id>`: one app with its Overview, Releases, Settings, Env & secrets and Usage tabs. */
-export default function AppPage({ id, tab, canDeployBinary = false }: { id: string; tab: AppTab; canDeployBinary?: boolean }) {
+export default function AppPage({
+  id,
+  tab,
+  canDeployBinary = false,
+  billingMode,
+}: {
+  id: string;
+  tab: AppTab;
+  canDeployBinary?: boolean;
+  billingMode?: BillingMode;
+}) {
   if (tab === "deletion") return <DeletionStatus key={id} id={id} />;
-  return <AppDetailPage id={id} tab={tab} canDeployBinary={canDeployBinary} />;
+  return <AppDetailPage id={id} tab={tab} canDeployBinary={canDeployBinary} billingMode={billingMode} />;
 }
 
-function AppDetailPage({ id, tab, canDeployBinary }: { id: string; tab: AppTab; canDeployBinary: boolean }) {
+function AppDetailPage({
+  id,
+  tab,
+  canDeployBinary,
+  billingMode,
+}: {
+  id: string;
+  tab: AppTab;
+  canDeployBinary: boolean;
+  billingMode?: BillingMode;
+}) {
   const [app, setApp] = useState<App | null>(null);
   const [secrets, setSecrets] = useState<Secret[]>([]);
   const [credits, setCredits] = useState<AppCreditSummary | undefined>(undefined);
@@ -852,12 +873,12 @@ function AppDetailPage({ id, tab, canDeployBinary }: { id: string; tab: AppTab; 
     setVersion((v) => v + 1);
   };
   if (app && app.product && !canDeployBinary) {
-    return <OfficialWorkspace app={app} credits={credits} reload={() => void load()} showSettings={false} />;
+    return <OfficialWorkspace app={app} credits={credits} reload={() => void load()} showSettings={false} billingMode={billingMode} />;
   }
   if (app && app.developer_private && !canDeployBinary) {
-    return <WorkspaceDetail app={app} credits={credits} reload={() => void load()} showSettings={false} />;
+    return <WorkspaceDetail app={app} credits={credits} reload={() => void load()} showSettings={false} billingMode={billingMode} />;
   }
-  if (app?.product) return <OfficialWorkspace app={app} credits={credits} memory={memory} reload={() => void load()} />;
+  if (app?.product) return <OfficialWorkspace app={app} credits={credits} memory={memory} reload={() => void load()} billingMode={billingMode} />;
   if (app?.developer_private) {
     const devTabs = tabs.filter(
       (t) =>
@@ -870,7 +891,7 @@ function AppDetailPage({ id, tab, canDeployBinary }: { id: string; tab: AppTab; 
       : (devTabs[0]?.tab ?? "env");
     const stopped = app.desired_state === "stopped";
     return (
-      <WorkspaceDetail app={app} credits={credits} memory={memory} reload={() => void load()}>
+      <WorkspaceDetail app={app} credits={credits} memory={memory} reload={() => void load()} billingMode={billingMode}>
         <section className="panel workspace-tools" aria-labelledby="developer-tools-title">
           <div className="workspace-tools-header">
             <h2 id="developer-tools-title">Developer tools</h2>

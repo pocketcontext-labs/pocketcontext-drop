@@ -1,6 +1,6 @@
 import { useRef, useState, type ClipboardEvent, type FormEvent } from "react";
 import { Moon, Sun } from "lucide-react";
-import { api, type PublishedLegal } from "./api";
+import { api, type EnterpriseDemoSignIn, type PublishedLegal } from "./api";
 import Waitlist, {
   legalBase,
   submitWaitlist,
@@ -53,6 +53,10 @@ export default function Login({
   betaEnrollment = false,
   deployAccess = false,
   waitlistEnabled = true,
+  edition,
+  enterpriseOrg,
+  enterpriseDomains,
+  enterpriseDemo,
   documents,
   targetProduct = null,
 }: {
@@ -63,14 +67,24 @@ export default function Login({
   betaEnrollment?: boolean;
   deployAccess?: boolean;
   waitlistEnabled?: boolean;
+  edition?: "standard" | "enterprise" | "enterprise_demo";
+  enterpriseOrg?: string;
+  enterpriseDomains?: string[];
+  enterpriseDemo?: EnterpriseDemoSignIn;
   documents?: PublishedLegal;
   /** Known official catalog app the browser will open after sign-in. */
   targetProduct?: KnownCatalogProduct | null;
 }) {
+  const demoMode = edition === "enterprise_demo" || Boolean(enterpriseDemo?.enabled);
+  const enterpriseMode = edition === "enterprise" || demoMode;
+  const orgName = enterpriseOrg || enterpriseDemo?.orgName;
+  const jitDomains = enterpriseDomains ?? enterpriseDemo?.domains ?? [];
+  const hasJITDomains = enterpriseMode && jitDomains.length > 0;
+  const jitDomainsLabel = jitDomains.map((d) => `@${d}`).join(", ");
   const [scheme, setScheme] = useColorScheme();
   const [access, setAccess] = useState<"unknown" | "admitted" | "uninvited" | "join">("unknown");
   const [accepted, setAccepted] = useState(false);
-  const waitlist = !deployAccess && access === "uninvited";
+  const waitlist = !hasJITDomains && !deployAccess && access === "uninvited";
   const [needsConsent, setNeedsConsent] = useState(false);
   const [validEmail, setValidEmail] = useState(() => {
     const input = document.createElement("input");
@@ -121,6 +135,10 @@ export default function Login({
     if (busy || !validEmail) return;
     const value = address.trim();
     void run(async () => {
+      if (hasJITDomains) {
+        await sendCode(value, false);
+        return;
+      }
       if (access === "unknown") {
         const reply = await fetch("/api/drop/waitlist/request", {
           method: "POST", credentials: "omit", redirect: "error",
@@ -422,7 +440,48 @@ export default function Login({
   } else {
     body = (
       <>
-        <h1 id="sign-in-title">{deployAccess ? "Deploy your app" : "Log in to Drop"}</h1>
+        {demoMode && (
+          <div className="demo-login-banner" role="note">
+            <span className="demo-badge">Enterprise Demo</span>
+            <p className="demo-login-copy">
+              {orgName
+                ? `${orgName} Demo: sign in with your work email`
+                : "Sign in with your work email"}
+              {jitDomainsLabel ? (
+                <>
+                  {" "}
+                  (<strong>{jitDomainsLabel}</strong>)
+                </>
+              ) : null}{" "}
+              using a 6-digit email code. Evaluation demo — not for production data.
+            </p>
+          </div>
+        )}
+        {!demoMode && enterpriseMode && (orgName || jitDomainsLabel) && (
+          <div className="demo-login-banner" role="note">
+            <p className="demo-login-copy">
+              {orgName
+                ? `${orgName}: sign in with your work email`
+                : "Sign in with your work email"}
+              {jitDomainsLabel ? (
+                <>
+                  {" "}
+                  (<strong>{jitDomainsLabel}</strong>)
+                </>
+              ) : null}{" "}
+              using a 6-digit email code.
+            </p>
+          </div>
+        )}
+        <h1 id="sign-in-title">
+          {demoMode
+            ? "Sign in to Drop Enterprise Demo"
+            : enterpriseMode
+              ? "Sign in to Drop Enterprise"
+              : deployAccess
+                ? "Deploy your app"
+                : "Log in to Drop"}
+        </h1>
         {intentBanner(
           `Sign in with your email and you’ll go straight to creating your ${targetProduct?.shortName} app.`,
         )}
@@ -430,7 +489,7 @@ export default function Login({
         {waitlist && <p role="status">This email doesn’t have access yet.</p>}
         <form className="stack" onSubmit={email}>
           <label>
-            Email
+            {enterpriseMode ? "Work email" : "Email"}
             <input
               required
               autoFocus
@@ -438,6 +497,7 @@ export default function Login({
               type="email"
               autoComplete="email"
               maxLength={254}
+              placeholder={demoMode && enterpriseDemo?.domains?.[0] ? `you@${enterpriseDemo.domains[0]}` : undefined}
               readOnly={busy || (deployAccess && access === "admitted")}
               value={address}
               onChange={event => {
@@ -486,7 +546,7 @@ export default function Login({
               : "Email me a sign-in code"}
           </button>
         </form>
-        {deployAccess && waitlistEnabled && <p className="hint">
+        {!demoMode && deployAccess && waitlistEnabled && <p className="hint">
           Drop is invite-only. <a href="#/waitlist">Join waitlist</a>
         </p>}
       </>

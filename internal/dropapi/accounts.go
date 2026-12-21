@@ -27,18 +27,70 @@ type MeBadges struct {
 	IncidentsOpen        int `json:"incidents_open,omitempty"`
 }
 
+// EnterpriseDemoInfo describes active Drop Enterprise Demo settings for the
+// signed-in account. Omitted completely on standard and production Enterprise
+// instances.
+type EnterpriseDemoInfo struct {
+	Enabled       bool     `json:"enabled"`
+	CanSwitchRole bool     `json:"can_switch_role"`
+	DemoAdmin     bool     `json:"demo_admin,omitempty"`
+	Domains       []string `json:"domains,omitempty"`
+	OrgName       string   `json:"org_name,omitempty"`
+}
+
+// DemoSetRoleInput switches an Enterprise Demo account's active role without
+// revoking its session or deleting its existing apps/credit account.
+type DemoSetRoleInput struct {
+	Role Role `json:"role"`
+}
+
+// DemoSetRoleResult returns the updated account view after demo.set_role.
+type DemoSetRoleResult struct {
+	Role         Role `json:"role"`
+	PreviousRole Role `json:"previous_role"`
+	Me           Me   `json:"me"`
+}
+
+// Edition identifies which of Drop's three product editions this server runs:
+// standard (self-serve drop.pocketcontext.com), enterprise (production
+// post-contract Drop Enterprise), or enterprise_demo (pre-contract evaluation
+// demo with instant role switching).
+type Edition string
+
+const (
+	EditionStandard       Edition = "standard"
+	EditionEnterprise     Edition = "enterprise"
+	EditionEnterpriseDemo Edition = "enterprise_demo"
+)
+
+// BillingMode selects how an instance accounts for resource usage.
+// Prepaid is the default self-serve wallet model (balances, overdraft, Polar
+// checkout, and automatic pauses). Metered is the Enterprise model (pure
+// consumption measurement in credits under an organization agreement, with no
+// wallet balance, overdraft, checkout, or credit holds).
+type BillingMode string
+
+const (
+	BillingModePrepaid BillingMode = "prepaid"
+	BillingModeMetered BillingMode = "metered"
+)
+
 // Me is the signed-in account. Admin is true for role admin.
 type Me struct {
-	AppDomain  string     `json:"app_domain,omitempty"`
-	Credits    *MeCredits `json:"credits,omitempty"`
-	Badges     *MeBadges  `json:"badges,omitempty"`
-	HiddenHelp []string   `json:"hidden_help,omitempty"`
-	Hosted     bool       `json:"hosted"`
-	ID         string     `json:"id"`
-	Email      string     `json:"email"`
-	Role       Role       `json:"role"`
-	Admin      bool       `json:"admin"`
-	Owner      bool       `json:"owner"`
+	AppDomain      string              `json:"app_domain,omitempty"`
+	Edition        Edition             `json:"edition,omitempty"`
+	OrgName        string              `json:"org_name,omitempty"`
+	BillingMode    BillingMode         `json:"billing_mode,omitempty"`
+	Credits        *MeCredits          `json:"credits,omitempty"`
+	Badges         *MeBadges           `json:"badges,omitempty"`
+	HiddenHelp     []string            `json:"hidden_help,omitempty"`
+	EnterpriseDemo *EnterpriseDemoInfo `json:"enterprise_demo,omitempty"`
+	Hosted         bool                `json:"hosted"`
+	ID             string              `json:"id"`
+	Email          string              `json:"email"`
+	Role           Role                `json:"role"`
+	Admin          bool                `json:"admin"`
+	Owner          bool                `json:"owner"`
 }
 
 // UserPrefsSetInput replaces the signed-in user's dismissed help IDs.

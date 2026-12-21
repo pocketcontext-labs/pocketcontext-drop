@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"net/http"
 	"strings"
+	"time"
 
 	"ganigeorgiev.com/pocketbase/dbx"
 	"ganigeorgiev.com/pocketbase/pocketbase/core"
@@ -49,6 +50,9 @@ type creditAccount struct {
 	DailyCost              int64 `db:"-" json:"daily_cost"`
 	AwakeRate              int64 `db:"-" json:"awake_rate"`
 	ActiveRate             int64 `db:"-" json:"active_rate"`
+	UsageToday             int64 `db:"-" json:"usage_today,omitempty"`
+	Usage30d               int64 `db:"-" json:"usage_30d,omitempty"`
+	UsageTotal             int64 `db:"-" json:"usage_total,omitempty"`
 	LiveS3Today            int64 `db:"-" json:"live_s3_today,omitempty"`
 	LiveS3Updated          int64 `db:"-" json:"live_s3_updated,omitempty"`
 	NextExpiryAt           int64 `db:"-" json:"next_expiry_at,omitempty"`
@@ -76,6 +80,18 @@ func balanceOf(app core.App, owner string) (creditAccount, error) {
 	}
 	if err := app.DB().NewQuery("SELECT COUNT(*) FROM apps WHERE owner={:o} AND deleting=0").Bind(dbx.Params{"o": owner}).Row(&a.AppsCount); err != nil {
 		return a, err
+	}
+	if isMeteredBilling(app) {
+		a.Paid = true
+		a.Blocked = false
+		a.OverdraftLimit = 0
+		a.Available = 0
+		a.AppLimit = max(a.FundedAppLimit, a.UnfundedAppLimit)
+		if a.AppLimit <= 0 {
+			a.AppLimit = max(s.DefaultFundedAppLimit, s.DefaultUnfundedAppLimit)
+		}
+		a.AppLimitReached, a.AppLimitMessage, a.AppLimitNextStep, a.MinTopUpLabel = appLimitGuidance(app, a, s)
+		return a, nil
 	}
 	if a.Balance <= 0 {
 		a.AppLimit = a.UnfundedAppLimit
@@ -120,6 +136,16 @@ func minTopUpLabel(app core.App, s dropapi.CreditSettings) string {
 }
 
 func appLimitGuidance(app core.App, state creditAccount, s dropapi.CreditSettings) (reached bool, msg, nextStep, minTopUp string) {
+	if isMeteredBilling(app) {
+		limit := state.AppLimit
+		if limit <= 0 {
+			limit = max(state.FundedAppLimit, state.UnfundedAppLimit)
+		}
+		if state.AppsCount >= limit {
+			return true, fmt.Sprintf("You've reached your account limit of %d %s. Delete an unused app or contact support to increase your limit.", limit, pluralApps(limit)), "delete_app", ""
+		}
+		return false, "", "", ""
+	}
 	minTopUp = minTopUpLabel(app, s)
 	if state.Balance <= 0 {
 		if state.AppsCount >= state.UnfundedAppLimit {
@@ -154,6 +180,20 @@ func allowAppCreation(app core.App, owner string) error {
 		return Conflict(dropapi.CodeAppLimitReached, state.AppLimitMessage)
 	}
 	return nil
+}
+
+func accountUsageSummary(app core.App, owner string, now int64) (today, days30, total int64, err error) {
+	utcNow := time.Unix(now, 0).UTC()
+	startOfDay := time.Date(utcNow.Year(), utcNow.Month(), utcNow.Day(), 0, 0, 0, 0, time.UTC).Unix()
+	since30d := now - 30*86400
+	err = app.DB().NewQuery(`SELECT
+	 COALESCE(SUM(CASE WHEN created>={:today} THEN -delta ELSE 0 END), 0),
+	 COALESCE(SUM(CASE WHEN created>={:since30d} THEN -delta ELSE 0 END), 0),
+	 COALESCE(SUM(-delta), 0)
+	 FROM drop_credit_ledger
+	 WHERE owner={:o} AND delta<0 AND kind IN ('compute','s3','backup_storage','custom_domain')`).
+		Bind(dbx.Params{"o": owner, "today": startOfDay, "since30d": since30d}).Row(&today, &days30, &total)
+	return today, days30, total, err
 }
 
 func accountBurnSummary(app core.App, owner string, now int64) (dailyCost, awakeRate, activeRate int64, err error) {
@@ -217,34 +257,52 @@ func creditsGet(c *Ctx, in *dropapi.CreditViewInput) (any, error) {
 	if owner != c.Auth.Id && !c.Admin {
 		return nil, NotFound("Account")
 	}
-	if account, err := c.App.FindRecordById("users", owner); err != nil || hostedAdmin(c.App, account) {
+	account, err := c.App.FindRecordById("users", owner)
+	if err != nil {
+		return nil, NotFound("Account")
+	}
+	if in.Account == "" {
+		if hostedAdmin(c.App, account) {
+			return nil, NotFound("Account")
+		}
+	} else if accountIsWalletlessAdmin(c.App, account) {
 		return nil, NotFound("Account")
 	}
 	now := agentStateOf(c.App).clock().Unix()
-	if err := expireOwnerCredits(c.App, owner, now); err != nil {
-		return nil, err
+	metered := isMeteredBilling(c.App)
+	if !metered {
+		if err := expireOwnerCredits(c.App, owner, now); err != nil {
+			return nil, err
+		}
 	}
 	state, err := balanceOf(c.App, owner)
 	if err != nil {
 		return nil, err
 	}
-	lots, err := openCreditLots(c.App, owner)
+	lots := []CreditLot{}
+	if !metered {
+		lots, err = openCreditLots(c.App, owner)
+		if err != nil {
+			return nil, err
+		}
+		if len(lots) > 0 {
+			nextExp := lots[0].ExpiresAt
+			var expiringSum int64
+			for _, lot := range lots {
+				if lot.ExpiresAt != nextExp {
+					break
+				}
+				expiringSum += lot.RemainingMicrocredits
+			}
+			state.NextExpiryAt = nextExp
+			state.NextExpiryMicrocredits = expiringSum
+		}
+	}
+	state.DailyCost, state.AwakeRate, state.ActiveRate, err = accountBurnSummary(c.App, owner, now)
 	if err != nil {
 		return nil, err
 	}
-	if len(lots) > 0 {
-		nextExp := lots[0].ExpiresAt
-		var expiringSum int64
-		for _, lot := range lots {
-			if lot.ExpiresAt != nextExp {
-				break
-			}
-			expiringSum += lot.RemainingMicrocredits
-		}
-		state.NextExpiryAt = nextExp
-		state.NextExpiryMicrocredits = expiringSum
-	}
-	state.DailyCost, state.AwakeRate, state.ActiveRate, err = accountBurnSummary(c.App, owner, now)
+	state.UsageToday, state.Usage30d, state.UsageTotal, err = accountUsageSummary(c.App, owner, now)
 	if err != nil {
 		return nil, err
 	}
@@ -260,10 +318,14 @@ func creditsGet(c *Ctx, in *dropapi.CreditViewInput) (any, error) {
 	if in.Before < 0 {
 		return nil, Invalid("before", "Choose a non-negative entry ID.")
 	}
+	kindGuard := "1=1"
+	if metered {
+		kindGuard = "kind IN ('compute','s3','backup_storage','custom_domain')"
+	}
 	params := dbx.Params{"o": owner, "before": in.Before,
 		"kind": in.Kind, "q": strings.TrimSpace(strings.ToLower(in.Search)), "limit": limit + 1, "offset": offset}
 	err = c.App.DB().NewQuery(`WITH visible AS (SELECT id,kind,delta,l.app AS app,
- created FROM drop_credit_ledger l WHERE owner={:o} AND ({:before}=0 OR id<{:before}) AND ({:kind}='' OR kind={:kind}))
+ created FROM drop_credit_ledger l WHERE owner={:o} AND ` + kindGuard + ` AND ({:before}=0 OR id<{:before}) AND ({:kind}='' OR kind={:kind}))
  SELECT v.* FROM visible v LEFT JOIN apps a ON a.id=v.app
  WHERE {:q}='' OR instr(lower(v.app),{:q})>0 OR instr(lower(a.name),{:q})>0 OR instr(lower(a.slug),{:q})>0 OR instr(lower(v.kind),{:q})>0
  OR instr(CASE v.kind WHEN 's3' THEN 's3 & egress storage' WHEN 'backup_storage' THEN 'backup storage' WHEN 'custom_domain' THEN 'custom domain' WHEN 'compute' THEN 'app runtime' WHEN 'expiry' THEN 'expired credits' WHEN 'refund' THEN 'refund' ELSE '' END,{:q})>0
@@ -325,9 +387,14 @@ func creditsGet(c *Ctx, in *dropapi.CreditViewInput) (any, error) {
 	if in.OrdersOffset < 0 || in.OrdersOffset > 100_000 {
 		return nil, Invalid("orders_offset", "Choose a non-negative orders offset.")
 	}
-	orders, ordersTotal, ordersHasMore, err := customerPolarOrdersPage(c.App, owner, now, s, ordersLimit, in.OrdersOffset)
-	if err != nil {
-		return nil, err
+	orders := []polarOrderView{}
+	var ordersTotal int
+	var ordersHasMore bool
+	if !metered {
+		orders, ordersTotal, ordersHasMore, err = customerPolarOrdersPage(c.App, owner, now, s, ordersLimit, in.OrdersOffset)
+		if err != nil {
+			return nil, err
+		}
 	}
 	resp := map[string]any{
 		"account":         owner,
@@ -341,7 +408,10 @@ func creditsGet(c *Ctx, in *dropapi.CreditViewInput) (any, error) {
 		"orders_has_more": ordersHasMore,
 		"has_more":        hasMore,
 	}
-	if polarCfg := servicesOf(c.App).Polar; polarCfg != nil {
+	if metered {
+		resp["billing_mode"] = dropapi.BillingModeMetered
+	}
+	if polarCfg := servicesOf(c.App).Polar; polarCfg != nil && !metered && !isEnterpriseDemoEnabled(c.App) {
 		type billingPack struct {
 			Pack        string `json:"pack"`
 			AmountCents int64  `json:"amount_cents"`
@@ -525,6 +595,12 @@ func creditsConfigure(c *Ctx, in *dropapi.CreditConfigureInput) (any, error) {
 }
 
 func creditsBuy(c *Ctx, _ *dropapi.MeInput) (any, error) {
+	if isMeteredBilling(c.App) {
+		return nil, Conflict("metered_billing", "Credit purchases are disabled in metered Enterprise mode.")
+	}
+	if isEnterpriseDemoEnabled(c.App) {
+		return nil, Conflict("enterprise_demo_mode", "Credit purchases are disabled in Enterprise Demo mode.")
+	}
 	svc := servicesOf(c.App)
 	if svc.Polar != nil {
 		return nil, Conflict("polar_billing_enabled", "Simulated credit purchases are disabled while Polar billing is active. Use billing.checkout.")
@@ -544,7 +620,10 @@ func creditsBuy(c *Ctx, _ *dropapi.MeInput) (any, error) {
 }
 
 func creditsAdjust(c *Ctx, in *dropapi.CreditAdjustment) (any, error) {
-	if account, err := c.App.FindRecordById("users", in.Account); err != nil || hostedAdmin(c.App, account) {
+	if isMeteredBilling(c.App) {
+		return nil, Conflict("metered_billing", "Credit balance adjustments are disabled in metered Enterprise mode.")
+	}
+	if account, err := c.App.FindRecordById("users", in.Account); err != nil || accountIsWalletlessAdmin(c.App, account) {
 		return nil, NotFound("Account")
 	}
 	s, err := creditSettings(c.App)
@@ -629,15 +708,26 @@ func creditsAccounts(c *Ctx, in *dropapi.CreditAccountListInput) (any, error) {
 		Disputed         int    `db:"disputed" json:"disputed,omitempty"`
 		Purchases        int64  `db:"purchases" json:"purchases"`
 		S3Spend30        int64  `db:"s3_30d" json:"s3_30d,omitempty"`
+		UsageToday       int64  `db:"usage_today" json:"usage_today,omitempty"`
+		Usage30d         int64  `db:"usage_30d" json:"usage_30d,omitempty"`
+		UsageTotal       int64  `db:"usage_total" json:"usage_total,omitempty"`
 		AppsCount        int    `db:"apps_count" json:"apps_count"`
 		UnfundedAppLimit int    `db:"unfunded_app_limit" json:"unfunded_app_limit"`
 		FundedAppLimit   int    `db:"funded_app_limit" json:"funded_app_limit"`
 	}
 	type fleetSummary struct {
-		TotalAccounts     int `db:"total_accounts" json:"total_accounts"`
-		BlockedAccounts   int `db:"blocked_accounts" json:"blocked_accounts"`
-		OverdraftAccounts int `db:"overdraft_accounts" json:"overdraft_accounts"`
-		DisputedAccounts  int `db:"disputed_accounts" json:"disputed_accounts"`
+		TotalAccounts     int   `db:"total_accounts" json:"total_accounts"`
+		BlockedAccounts   int   `db:"blocked_accounts" json:"blocked_accounts"`
+		OverdraftAccounts int   `db:"overdraft_accounts" json:"overdraft_accounts"`
+		DisputedAccounts  int   `db:"disputed_accounts" json:"disputed_accounts"`
+		TotalApps         int   `db:"total_apps" json:"total_apps,omitempty"`
+		UsageToday        int64 `db:"usage_today" json:"usage_today,omitempty"`
+		Usage30d          int64 `db:"usage_30d" json:"usage_30d,omitempty"`
+		UsageTotal        int64 `db:"usage_total" json:"usage_total,omitempty"`
+		Compute30d        int64 `db:"compute_30d" json:"compute_30d,omitempty"`
+		S330d             int64 `db:"s3_30d" json:"s3_30d,omitempty"`
+		Backup30d         int64 `db:"backup_30d" json:"backup_30d,omitempty"`
+		CustomDomain30d   int64 `db:"custom_domain_30d" json:"custom_domain_30d,omitempty"`
 	}
 	rows := []summary{}
 	query := strings.ToLower(strings.TrimSpace(in.Search))
@@ -674,32 +764,58 @@ func creditsAccounts(c *Ctx, in *dropapi.CreditAccountListInput) (any, error) {
 		orderBy = "s3_30d DESC, c.balance ASC, u.email, u.id"
 	case "purchases_desc":
 		orderBy = "purchases DESC, u.email, u.id"
+	case "usage_30d_desc":
+		orderBy = "usage_30d DESC, u.email, u.id"
+	case "usage_total_desc":
+		orderBy = "usage_total DESC, u.email, u.id"
+	case "apps_desc":
+		orderBy = "apps_count DESC, u.email, u.id"
 	default:
-		return nil, Invalid("sort", "Choose email, balance_asc, blocked, s3_30d, or purchases_desc.")
+		return nil, Invalid("sort", "Choose email, balance_asc, blocked, s3_30d, purchases_desc, usage_30d_desc, usage_total_desc, or apps_desc.")
 	}
 	now := agentStateOf(c.App).clock().Unix()
-	if err := ExpireAllCredits(c.App, now); err != nil {
-		return nil, err
+	metered := isMeteredBilling(c.App)
+	if !metered {
+		if err := ExpireAllCredits(c.App, now); err != nil {
+			return nil, err
+		}
 	}
+	utcNow := time.Unix(now, 0).UTC()
+	startOfDay := time.Date(utcNow.Year(), utcNow.Month(), utcNow.Day(), 0, 0, 0, 0, time.UTC).Unix()
 	since30d := now - 30*86400
+
+	demoOn := isEnterpriseDemoEnabled(c.App)
+	ownerEmail := accountsOf(c.App).owner
+	roleGuard := `u.role!='admin'`
+	if demoOn {
+		roleGuard = `lower(u.email)!={:ownerEmail}`
+	}
 
 	var fleet fleetSummary
 	err = c.App.DB().NewQuery(`SELECT
 	 COUNT(*) AS total_accounts,
 	 COALESCE(SUM(CASE WHEN c.blocked=1 OR c.balance<=-(SELECT overdraft_limit*1000000 FROM drop_credit_settings WHERE id=1) THEN 1 ELSE 0 END), 0) AS blocked_accounts,
 	 COALESCE(SUM(CASE WHEN c.balance<0 THEN 1 ELSE 0 END), 0) AS overdraft_accounts,
-	 COALESCE(SUM(CASE WHEN EXISTS(SELECT 1 FROM credit_transactions ct WHERE ct.owner=u.id AND ct.disputed=1) THEN 1 ELSE 0 END), 0) AS disputed_accounts
+	 COALESCE(SUM(CASE WHEN EXISTS(SELECT 1 FROM credit_transactions ct WHERE ct.owner=u.id AND ct.disputed=1) THEN 1 ELSE 0 END), 0) AS disputed_accounts,
+	 COALESCE((SELECT COUNT(*) FROM apps a JOIN users au ON au.id=a.owner WHERE a.deleting=0 AND ` + strings.ReplaceAll(roleGuard, "u.", "au.") + `), 0) AS total_apps,
+	 COALESCE((SELECT -SUM(l.delta) FROM drop_credit_ledger l JOIN users lu ON lu.id=l.owner WHERE l.delta<0 AND l.kind IN ('compute','s3','backup_storage','custom_domain') AND l.created>={:today} AND ` + strings.ReplaceAll(roleGuard, "u.", "lu.") + `), 0) AS usage_today,
+	 COALESCE((SELECT -SUM(l.delta) FROM drop_credit_ledger l JOIN users lu ON lu.id=l.owner WHERE l.delta<0 AND l.kind IN ('compute','s3','backup_storage','custom_domain') AND l.created>={:since} AND ` + strings.ReplaceAll(roleGuard, "u.", "lu.") + `), 0) AS usage_30d,
+	 COALESCE((SELECT -SUM(l.delta) FROM drop_credit_ledger l JOIN users lu ON lu.id=l.owner WHERE l.delta<0 AND l.kind IN ('compute','s3','backup_storage','custom_domain') AND ` + strings.ReplaceAll(roleGuard, "u.", "lu.") + `), 0) AS usage_total,
+	 COALESCE((SELECT -SUM(l.delta) FROM drop_credit_ledger l JOIN users lu ON lu.id=l.owner WHERE l.delta<0 AND l.kind='compute' AND l.created>={:since} AND ` + strings.ReplaceAll(roleGuard, "u.", "lu.") + `), 0) AS compute_30d,
+	 COALESCE((SELECT -SUM(l.delta) FROM drop_credit_ledger l JOIN users lu ON lu.id=l.owner WHERE l.delta<0 AND l.kind='s3' AND l.created>={:since} AND ` + strings.ReplaceAll(roleGuard, "u.", "lu.") + `), 0) AS s3_30d,
+	 COALESCE((SELECT -SUM(l.delta) FROM drop_credit_ledger l JOIN users lu ON lu.id=l.owner WHERE l.delta<0 AND l.kind='backup_storage' AND l.created>={:since} AND ` + strings.ReplaceAll(roleGuard, "u.", "lu.") + `), 0) AS backup_30d,
+	 COALESCE((SELECT -SUM(l.delta) FROM drop_credit_ledger l JOIN users lu ON lu.id=l.owner WHERE l.delta<0 AND l.kind='custom_domain' AND l.created>={:since} AND ` + strings.ReplaceAll(roleGuard, "u.", "lu.") + `), 0) AS custom_domain_30d
 	 FROM users u JOIN drop_credit_accounts c ON c.owner=u.id
-	 WHERE u.role!='admin'`).One(&fleet)
+	 WHERE ` + roleGuard).Bind(dbx.Params{"ownerEmail": ownerEmail, "today": startOfDay, "since": since30d}).One(&fleet)
 	if err != nil {
 		return nil, err
 	}
 
-	whereClause := `u.role!='admin' AND ` + statusClause + ` AND ({:q}='' OR instr(lower(u.email),{:q})>0 OR instr(lower(u.id),{:q})>0 OR EXISTS(SELECT 1 FROM credit_transactions ct WHERE ct.owner=u.id AND instr(lower(ct.order_id),{:q})>0))`
+	whereClause := roleGuard + ` AND ` + statusClause + ` AND ({:q}='' OR instr(lower(u.email),{:q})>0 OR instr(lower(u.id),{:q})>0 OR EXISTS(SELECT 1 FROM credit_transactions ct WHERE ct.owner=u.id AND instr(lower(ct.order_id),{:q})>0))`
 
 	var total int
 	if err := c.App.DB().NewQuery(`SELECT COUNT(*) FROM users u JOIN drop_credit_accounts c ON c.owner=u.id WHERE ` + whereClause).
-		Bind(dbx.Params{"q": query}).Row(&total); err != nil {
+		Bind(dbx.Params{"q": query, "ownerEmail": ownerEmail}).Row(&total); err != nil {
 		return nil, err
 	}
 
@@ -709,12 +825,15 @@ func creditsAccounts(c *Ctx, in *dropapi.CreditAccountListInput) (any, error) {
 	 (SELECT COUNT(*) FROM credit_transactions ct WHERE ct.owner=u.id AND ct.disputed=1) AS disputed,
 	 COALESCE((SELECT sum(l.delta) FROM drop_credit_ledger l WHERE l.owner=u.id AND l.kind='purchase'),0) AS purchases,
 	 COALESCE((SELECT -sum(l.delta) FROM drop_credit_ledger l WHERE l.owner=u.id AND l.kind='s3' AND l.delta<0 AND l.created>={:since}),0) AS s3_30d,
+	 COALESCE((SELECT -sum(l.delta) FROM drop_credit_ledger l WHERE l.owner=u.id AND l.delta<0 AND l.kind IN ('compute','s3','backup_storage','custom_domain') AND l.created>={:today}),0) AS usage_today,
+	 COALESCE((SELECT -sum(l.delta) FROM drop_credit_ledger l WHERE l.owner=u.id AND l.delta<0 AND l.kind IN ('compute','s3','backup_storage','custom_domain') AND l.created>={:since}),0) AS usage_30d,
+	 COALESCE((SELECT -sum(l.delta) FROM drop_credit_ledger l WHERE l.owner=u.id AND l.delta<0 AND l.kind IN ('compute','s3','backup_storage','custom_domain')),0) AS usage_total,
 	 (SELECT COUNT(*) FROM apps a WHERE a.owner=u.id AND a.deleting=0) AS apps_count,
 	 c.unfunded_app_limit, c.funded_app_limit
 	 FROM users u JOIN drop_credit_accounts c ON c.owner=u.id
 	 WHERE ` + whereClause + `
 	 ORDER BY `+orderBy+` LIMIT {:l} OFFSET {:o}`).
-		Bind(dbx.Params{"l": limit + 1, "o": offset, "q": query, "since": since30d}).All(&rows)
+		Bind(dbx.Params{"l": limit + 1, "o": offset, "q": query, "today": startOfDay, "since": since30d, "ownerEmail": ownerEmail}).All(&rows)
 	if err != nil {
 		return nil, err
 	}
@@ -722,13 +841,17 @@ func creditsAccounts(c *Ctx, in *dropapi.CreditAccountListInput) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	return map[string]any{
+	out := map[string]any{
 		"accounts": rows[:min(limit, len(rows))],
 		"total":    total,
 		"has_more": len(rows) > limit,
 		"summary":  fleet,
 		"settings": s,
-	}, nil
+	}
+	if metered {
+		out["billing_mode"] = dropapi.BillingModeMetered
+	}
+	return out, nil
 }
 
 func settleWalletChange(tx core.App, owner string, before creditAccount) error {

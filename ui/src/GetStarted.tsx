@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { ArrowRight, BookOpen, Check, Sparkles } from "lucide-react";
 import { api } from "./api";
-import type { App, MeCredits } from "./dropApi";
+import type { App, BillingMode, EnterpriseDemoInfo, MeCredits } from "./dropApi";
 import Help from "./Help";
 import HideHelp, { helpIds, useHelpShown } from "./HideHelp";
 import { appHash, viewHashes } from "./routes";
@@ -13,9 +13,13 @@ import { appHash, viewHashes } from "./routes";
 export default function GetStarted({
   apps,
   credits,
+  enterpriseDemo,
+  billingMode,
 }: {
   apps: App[];
   credits?: MeCredits;
+  enterpriseDemo?: EnterpriseDemoInfo;
+  billingMode?: BillingMode;
 }) {
   const shown = useHelpShown(helpIds.getStarted);
   const [connectedCount, setConnectedCount] = useState<number>(0);
@@ -36,11 +40,12 @@ export default function GetStarted({
 
   if (!shown) return null;
 
+  const metered = billingMode === "metered" || Boolean(enterpriseDemo?.enabled);
   const activeApps = apps.filter((a) => !a.archived);
   const firstApp = activeApps[0];
   const hasApp = activeApps.length > 0;
   const hasConnectedAI = connectedCount > 0;
-  const hasCredits = (credits?.balance ?? 0) > 0;
+  const hasCredits = !metered && (credits?.balance ?? 0) > 0;
 
   const steps = [
     {
@@ -64,14 +69,13 @@ export default function GetStarted({
       primary: hasApp && !hasConnectedAI,
     },
     {
-      title: "Know how credits & backups work",
+      title: metered ? "Track usage & backups" : "Know how credits & backups work",
       done: hasCredits,
-      summary:
-        "Sleeping apps use zero compute credits — you only pay while an app is awake. Turn on automatic backups anytime to keep your data safe.",
-      ctaLabel: "Read the Guide",
-      ctaHref: viewHashes.guide,
-      secondaryLabel: "Check Credits",
-      secondaryHref: viewHashes.credits,
+      summary: metered
+        ? "Apps consume compute credits only while awake — sleeping apps use zero compute. Monitor per-app usage and turn on automatic backups anytime."
+        : "Sleeping apps use zero compute credits — you only pay while an app is awake. Turn on automatic backups anytime to keep your data safe.",
+      ctaLabel: metered ? "View Usage" : "Check Credits",
+      ctaHref: viewHashes.credits,
       primary: false,
     },
   ];
@@ -109,17 +113,15 @@ export default function GetStarted({
         {steps.map((step, index) => (
           <li
             key={step.title}
-            className={`rounded-xl border p-3.5 flex flex-col justify-between gap-3 ${
-              step.done
-                ? "border-[var(--pc-accent)]/35 bg-[var(--pc-accent-soft)]/30"
-                : "border-[var(--pc-border)] bg-[var(--pc-surface-subtle)]"
+            className={`get-started-step rounded-xl border p-3.5 flex flex-col justify-between gap-3 ${
+              step.done ? "get-started-step--done" : ""
             }`}
           >
             <div className="flex flex-col gap-1.5">
-              <div className="flex items-center gap-2">
+              <div className="flex items-start gap-2.5">
                 <span
                   aria-hidden="true"
-                  className={`w-6 h-6 rounded-full text-xs font-bold grid place-items-center shrink-0 ${
+                  className={`w-6 h-6 rounded-full text-xs font-bold grid place-items-center shrink-0 mt-0.5 ${
                     step.done
                       ? "bg-[var(--pc-accent)] text-[var(--pc-accent-text)]"
                       : "bg-[var(--pc-surface)] border border-[var(--pc-border-strong)] text-[var(--pc-text)]"
@@ -127,7 +129,7 @@ export default function GetStarted({
                 >
                   {step.done ? <Check size={13} /> : index + 1}
                 </span>
-                <strong className="text-sm font-semibold text-[var(--pc-text)]">
+                <strong className="text-sm font-semibold leading-snug text-[var(--pc-text)]">
                   {step.title}
                 </strong>
               </div>
@@ -135,7 +137,7 @@ export default function GetStarted({
                 {step.summary}
               </p>
             </div>
-            <div className="flex items-center gap-2 flex-wrap">
+            <div className="flex items-center gap-2">
               <a
                 href={step.ctaHref}
                 className={`pc-btn pc-btn--sm no-underline ${
@@ -145,14 +147,6 @@ export default function GetStarted({
                 {step.ctaLabel}
                 <ArrowRight size={13} aria-hidden="true" />
               </a>
-              {step.secondaryHref && step.secondaryLabel && (
-                <a
-                  href={step.secondaryHref}
-                  className="text-xs font-medium text-[var(--pc-accent)] hover:underline px-1"
-                >
-                  {step.secondaryLabel}
-                </a>
-              )}
             </div>
           </li>
         ))}

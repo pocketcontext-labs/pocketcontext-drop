@@ -12,7 +12,7 @@ import {
   formatSignedCredits,
 } from "./creditRunway";
 import type { PublishedLegal } from "./api";
-import { createBillingCheckout, op } from "./dropApi";
+import { createBillingCheckout, op, type BillingMode, type EnterpriseDemoInfo } from "./dropApi";
 import { message } from "./errors";
 import { browserNavigation, supportNewHash } from "./routes";
 
@@ -25,6 +25,9 @@ interface Account {
   disputed?: number;
   purchases: number;
   s3_30d?: number;
+  usage_today?: number;
+  usage_30d?: number;
+  usage_total?: number;
   apps_count?: number;
   unfunded_app_limit?: number;
   funded_app_limit?: number;
@@ -34,6 +37,14 @@ interface FleetSummary {
   blocked_accounts: number;
   overdraft_accounts: number;
   disputed_accounts: number;
+  total_apps?: number;
+  usage_today?: number;
+  usage_30d?: number;
+  usage_total?: number;
+  compute_30d?: number;
+  s3_30d?: number;
+  backup_30d?: number;
+  custom_domain_30d?: number;
 }
 interface AdminCreditSettings {
   pack: number;
@@ -57,6 +68,7 @@ interface AccountsPage {
   has_more: boolean;
   summary?: FleetSummary;
   settings?: AdminCreditSettings;
+  billing_mode?: BillingMode;
   offset: number;
   query: string;
   sort: string;
@@ -88,6 +100,7 @@ interface WithdrawalReceipt {
 }
 interface Ledger {
   account: string;
+  billing_mode?: BillingMode;
   state: {
     balance: number;
     available?: number;
@@ -95,6 +108,9 @@ interface Ledger {
     daily_cost?: number;
     awake_rate?: number;
     active_rate?: number;
+    usage_today?: number;
+    usage_30d?: number;
+    usage_total?: number;
     live_s3_today?: number;
     live_s3_updated?: number;
     next_expiry_at?: number;
@@ -174,7 +190,21 @@ function accountStatusBadge(a: Account): { label: string; cls: string } {
   return { label: "Active", cls: "active" };
 }
 
-export default function Credits({ admin, onPurchase, legal }: { admin: boolean; onPurchase?: () => void; legal?: PublishedLegal }) {
+export default function Credits({
+  admin,
+  onPurchase,
+  legal,
+  enterpriseDemo,
+  billingMode,
+}: {
+  admin: boolean;
+  onPurchase?: () => void;
+  legal?: PublishedLegal;
+  enterpriseDemo?: EnterpriseDemoInfo;
+  billingMode?: BillingMode;
+}) {
+  const demoMode = Boolean(enterpriseDemo?.enabled);
+  const demoAdmin = Boolean(enterpriseDemo?.demo_admin);
   const [page, setPage] = useState<AccountsPage | null>(null);
   const [selected, setSelected] = useState<Account | null>(() => {
     if (!admin) return null;
@@ -184,7 +214,7 @@ export default function Credits({ admin, onPurchase, legal }: { admin: boolean; 
   const account = selected?.id ?? "";
   const [query, setQuery] = useState("");
   const [statusFilter, setStatusFilter] = useState("");
-  const [sort, setSort] = useState("email");
+  const [sort, setSort] = useState(() => (billingMode === "metered" ? "usage_30d_desc" : "email"));
   const [offset, setOffset] = useState(0);
   const currentPage =
     page?.offset === offset && page.query === query && page.sort === sort && page.status === statusFilter
@@ -612,12 +642,50 @@ export default function Credits({ admin, onPurchase, legal }: { admin: boolean; 
   const totalAccounts = currentPage?.total ?? accounts.length;
   const pageCount = Math.max(1, Math.ceil(totalAccounts / pageSize));
   const currentPageNum = Math.floor(offset / pageSize) + 1;
-  const hasFilters = Boolean(query || statusFilter || sort !== "email");
+  const metered =
+    billingMode === "metered" ||
+    data?.billing_mode === "metered" ||
+    page?.billing_mode === "metered";
+  const defaultSort = metered ? "usage_30d_desc" : "email";
+  const hasFilters = Boolean(query || (!metered && statusFilter) || sort !== defaultSort);
+
+  async function saveMeteredAccountLimit(e: React.FormEvent) {
+    e.preventDefault();
+    if (!data || accountLimitsBusy) return;
+    const raw = accountFundedInput.trim();
+    if (!/^\d+$/.test(raw)) {
+      setError("Enter a whole number for the app quota (1 to 10,000).");
+      return;
+    }
+    const nextLimit = Number(raw);
+    if (nextLimit < 1 || nextLimit > 10_000) {
+      setError("Choose an app quota between 1 and 10,000.");
+      return;
+    }
+    setAccountLimitsBusy(true);
+    setError("");
+    setAccountLimitsNotice("");
+    try {
+      await op("user.set", {
+        user: data.account,
+        unfunded_app_limit: nextLimit,
+        funded_app_limit: nextLimit,
+      });
+      setAccountUnfundedInput(String(nextLimit));
+      setAccountFundedInput(String(nextLimit));
+      setAccountLimitsNotice(`Saved app quota: up to ${nextLimit} ${nextLimit === 1 ? "app" : "apps"}.`);
+      refresh();
+    } catch (err) {
+      setError(message(err));
+    } finally {
+      setAccountLimitsBusy(false);
+    }
+  }
 
   return <section className="panel wide credits-page official-page">
     <div className="row heading">
-      <h2>Credits</h2>
-      {admin && !selected && (
+      <h2>{metered ? (admin && !selected ? "Fleet usage" : "Usage") : "Credits"}</h2>
+      {admin && !selected && !demoMode && !metered && (
         <button
           type="button"
           className="secondary"
@@ -654,7 +722,141 @@ export default function Credits({ admin, onPurchase, legal }: { admin: boolean; 
           : " Your credit balance will update automatically once Polar completes the refund."}
       </div>
     )}
-    {admin && !selected && <>
+    {admin && !selected && metered && <>
+      {fleet && (
+        <>
+          <div className="credit-fleet-grid" role="group" aria-label="Organization credit usage overview">
+            <div className="credit-fleet-card">
+              <span className="credit-stat-label">Active accounts</span>
+              <strong>{fleet.total_accounts.toLocaleString()}</strong>
+              <span className="quiet">{(fleet.total_apps ?? 0).toLocaleString()} {fleet.total_apps === 1 ? "app" : "apps"}</span>
+            </div>
+            <div className="credit-fleet-card">
+              <span className="credit-stat-label">Usage (last 30 days)</span>
+              <strong title={`${formatCreditsExact(fleet.usage_30d ?? 0)} credits`}>
+                {formatCredits(fleet.usage_30d ?? 0)} credits
+              </strong>
+            </div>
+            <div className="credit-fleet-card">
+              <span className="credit-stat-label">Usage today</span>
+              <strong title={`${formatCreditsExact(fleet.usage_today ?? 0)} credits`}>
+                {formatCredits(fleet.usage_today ?? 0)} credits
+              </strong>
+            </div>
+            <div className="credit-fleet-card">
+              <span className="credit-stat-label">All-time usage</span>
+              <strong title={`${formatCreditsExact(fleet.usage_total ?? 0)} credits`}>
+                {formatCredits(fleet.usage_total ?? 0)} credits
+              </strong>
+            </div>
+          </div>
+          {(fleet.usage_30d ?? 0) > 0 && (
+            <div className="credit-note" role="note">
+              <strong>30-day breakdown:</strong>{" "}
+              Compute {formatCredits(fleet.compute_30d ?? 0)} credits · S3 &amp; egress {formatCredits(fleet.s3_30d ?? 0)} credits · Backups {formatCredits(fleet.backup_30d ?? 0)} credits
+              {(fleet.custom_domain_30d ?? 0) > 0 ? ` · Custom domains ${formatCredits(fleet.custom_domain_30d ?? 0)} credits` : ""}
+            </div>
+          )}
+        </>
+      )}
+      <div className="directory-filters">
+        <label>
+          Find an account
+          <input
+            type="search"
+            value={query}
+            placeholder="Email or user ID"
+            onChange={e => { setQuery(e.target.value); setOffset(0); }}
+          />
+        </label>
+        <label>
+          Sort by
+          <select value={sort} onChange={e => { setSort(e.target.value); setOffset(0); }}>
+            <option value="usage_30d_desc">Highest 30-day usage</option>
+            <option value="usage_total_desc">Highest all-time usage</option>
+            <option value="apps_desc">Most apps</option>
+            <option value="email">Email (A–Z)</option>
+          </select>
+        </label>
+        {hasFilters && (
+          <button className="secondary" onClick={() => { setQuery(""); setStatusFilter(""); setSort(defaultSort); setOffset(0); }}>
+            Clear filters
+          </button>
+        )}
+      </div>
+      <div className="directory-scroll">
+        <table>
+          <caption>
+            {!currentPage
+              ? "Loading accounts…"
+              : accounts.length
+                ? currentPage.total !== undefined
+                  ? `Showing ${(offset + 1).toLocaleString()}–${(offset + accounts.length).toLocaleString()} of ${currentPage.total.toLocaleString()} accounts`
+                  : `Showing ${(offset + 1).toLocaleString()}–${(offset + accounts.length).toLocaleString()}`
+                : "No matching accounts"}
+          </caption>
+          <thead>
+            <tr>
+              <th>Account</th>
+              <th className="num">Apps</th>
+              <th className="num">Today</th>
+              <th className="num">Last 30d</th>
+              <th className="num">All-time</th>
+              <th></th>
+            </tr>
+          </thead>
+          <tbody>
+            {accounts.map(a => (
+              <tr key={a.id} className="credit-account-row" onClick={() => inspectAccount(a)}>
+                <td>
+                  <span className="credit-account-email">{a.email}</span>
+                  <small><code>{a.id}</code></small>
+                </td>
+                <td className="num">
+                  {a.apps_count ?? 0} / {Math.max(a.funded_app_limit ?? 0, a.unfunded_app_limit ?? 0) || "—"}
+                </td>
+                <td className="num" title={`${formatCreditsExact(a.usage_today ?? 0)} credits`}>
+                  {(a.usage_today ?? 0) > 0 ? `${formatCredits(a.usage_today!)} cr` : "0 cr"}
+                </td>
+                <td className="num" title={`${formatCreditsExact(a.usage_30d ?? 0)} credits`}>
+                  {(a.usage_30d ?? 0) > 0 ? `${formatCredits(a.usage_30d!)} cr` : "0 cr"}
+                </td>
+                <td className="num" title={`${formatCreditsExact(a.usage_total ?? 0)} credits`}>
+                  {(a.usage_total ?? 0) > 0 ? `${formatCredits(a.usage_total!)} cr` : "0 cr"}
+                </td>
+                <td className="num">
+                  <button
+                    type="button"
+                    className="secondary"
+                    onClick={e => { e.stopPropagation(); inspectAccount(a); }}
+                  >
+                    Inspect
+                  </button>
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+      <div className="row credit-pager">
+        <button className="secondary" disabled={offset === 0} onClick={() => setOffset(n => Math.max(0, n - pageSize))}>
+          Previous
+        </button>
+        <button className="secondary" disabled={!currentPage?.has_more} onClick={() => setOffset(n => n + pageSize)}>
+          Next
+        </button>
+        <span className="quiet">
+          {!currentPage
+            ? "Loading accounts…"
+            : accounts.length
+              ? currentPage.total !== undefined
+                ? `Page ${currentPageNum.toLocaleString()} of ${pageCount.toLocaleString()} · ${(offset + 1).toLocaleString()}–${(offset + accounts.length).toLocaleString()} of ${currentPage.total.toLocaleString()}`
+                : `${(offset + 1).toLocaleString()}–${(offset + accounts.length).toLocaleString()}`
+              : "No accounts found"}
+        </span>
+      </div>
+    </>}
+    {admin && !selected && !metered && <>
       {fleet && (
         <div className="credit-fleet-grid" role="group" aria-label="Account credit overview">
           <button
@@ -691,7 +893,7 @@ export default function Credits({ admin, onPurchase, legal }: { admin: boolean; 
           </button>
         </div>
       )}
-      {adminSettings && (
+      {adminSettings && !demoAdmin && (
         <div className="credit-admin-grid">
           {(() => {
             const parsed = /^\d+$/.test(overdraftInput.trim()) ? Number(overdraftInput.trim()) : NaN;
@@ -942,17 +1144,237 @@ export default function Credits({ admin, onPurchase, legal }: { admin: boolean; 
         </div>
         <div className="row">
           <CopyButton text={selected.id} label="Copy ID" />
-          <span className={`directory-state ${accountStatusBadge(selected).cls}`}>{accountStatusBadge(selected).label}</span>
+          {!metered && (
+            <span className={`directory-state ${accountStatusBadge(selected).cls}`}>{accountStatusBadge(selected).label}</span>
+          )}
         </div>
       </div>
     )}
-    {admin && selected && !data && <p role="status">Loading account balance…</p>}
+    {admin && selected && !data && <p role="status">{metered ? "Loading account usage…" : "Loading account balance…"}</p>}
     {!admin && (
       <div className="mb-4">
-        <PageExplainer id={helpIds.page("credits")} topic="credits" />
+        <PageExplainer
+          id={helpIds.page(metered ? "usage" : "credits")}
+          topic={metered ? "usage" : "credits"}
+        />
       </div>
     )}
-    {data && runway && <>
+    {data && runway && metered && <>
+      <div className="credit-summary-grid">
+        <div className="credit-stat">
+          <span className="credit-stat-label inline-flex items-center">
+            Credits used (last 30 days)
+          </span>
+          <strong title={`${formatCreditsExact(data.state.usage_30d ?? 0)} credits`}>
+            {formatCredits(data.state.usage_30d ?? 0)} credits
+          </strong>
+          <dl className="credit-breakdown">
+            <div className="credit-breakdown-row">
+              <dt>Today</dt>
+              <dd title={`${formatCreditsExact(data.state.usage_today ?? 0)} credits`}>
+                <strong>{formatCredits(data.state.usage_today ?? 0)} credits</strong>
+                {liveS3Today > 0 && (
+                  <>{" "}<span className="credit-breakdown-hint">(+{formatApproxCredits(liveS3Today)} live S3 est.)</span></>
+                )}
+              </dd>
+            </div>
+            <div className="credit-breakdown-row">
+              <dt>All-time</dt>
+              <dd title={`${formatCreditsExact(data.state.usage_total ?? 0)} credits`}>
+                <strong>{formatCredits(data.state.usage_total ?? 0)} credits</strong>
+              </dd>
+            </div>
+            {data.state.app_limit !== undefined && data.state.apps_count !== undefined && (
+              <div className="credit-breakdown-row">
+                <dt className="inline-flex items-center">
+                  App quota <Help topic="app-limit" />
+                </dt>
+                <dd>
+                  <strong>{data.state.apps_count} of {data.state.app_limit}</strong>
+                  {!admin && (
+                    <>
+                      {" · "}
+                      <a
+                        href={supportNewHash({
+                          kind: "billing",
+                          subject: "Request app limit increase",
+                          source: "usage",
+                        })}
+                        className="font-medium underline underline-offset-2 whitespace-nowrap"
+                      >
+                        Request increase
+                      </a>
+                    </>
+                  )}
+                </dd>
+              </div>
+            )}
+          </dl>
+        </div>
+        <div className="credit-stat">
+          <span className="credit-stat-label inline-flex items-center">
+            Current usage rate <Help topic="usage-rate" />
+          </span>
+          <strong>
+            {awakeRate > 0
+              ? `${awakeRate} ${awakeRate === 1 ? "credit" : "credits"}/h awake`
+              : activeRate > 0
+                ? "0 credits/h · sleeping"
+                : "No active usage yet"}
+          </strong>
+          <span className="quiet">
+            {awakeRate > 0
+              ? (data.state.daily_cost ?? 0) > 0
+                ? `Observed ~${formatApproxCredits(data.state.daily_cost!)} credits/day · sleeping apps use zero compute.`
+                : "Apps consume compute credits only while awake; sleeping apps use zero compute."
+              : activeRate > 0
+                ? `All apps are sleeping (up to ${activeRate} ${activeRate === 1 ? "credit" : "credits"}/h while awake).`
+                : "Deploy an app from the Catalog to start measuring credit consumption."}
+          </span>
+          <span className="quiet">
+            Metered under your organization’s Drop Enterprise agreement — no balance, checkout, or credit pauses apply.
+          </span>
+        </div>
+      </div>
+
+      {admin && data.state.funded_app_limit !== undefined && (() => {
+        const parsedLimit = /^\d+$/.test(accountFundedInput.trim()) ? Number(accountFundedInput.trim()) : NaN;
+        const valid = Number.isInteger(parsedLimit) && parsedLimit >= 1 && parsedLimit <= 10_000;
+        const currentLimit = Math.max(data.state.funded_app_limit ?? 0, data.state.unfunded_app_limit ?? 0);
+        const unchanged = valid && parsedLimit === currentLimit;
+        return (
+          <div className="credit-admin-grid">
+            <form className="overdraft-config" onSubmit={e => void saveMeteredAccountLimit(e)}>
+              <div className="overdraft-config-copy">
+                <strong>Personal app quota</strong>
+                <span className="quiet">
+                  Using {data.state.apps_count ?? 0} of {currentLimit} allowed apps.
+                </span>
+              </div>
+              <div className="overdraft-config-controls">
+                <label>
+                  Max apps
+                  <input
+                    type="number"
+                    min={1}
+                    max={10000}
+                    step={1}
+                    value={accountFundedInput}
+                    disabled={accountLimitsBusy}
+                    onChange={e => { setAccountFundedInput(e.target.value); setAccountLimitsNotice(""); }}
+                  />
+                </label>
+                <button className="primary" type="submit" disabled={accountLimitsBusy || !valid || unchanged}>
+                  {accountLimitsBusy ? "Saving…" : "Save quota"}
+                </button>
+              </div>
+              {accountLimitsNotice && <p className="quiet overdraft-notice" role="status">{accountLimitsNotice}</p>}
+            </form>
+          </div>
+        );
+      })()}
+
+      {data.apps.length > 0 && (() => {
+        const hasDomainSpend = data.apps.some(a => (a.custom_domain ?? 0) > 0);
+        return <>
+          <div className="flex items-center gap-1">
+            <h3>Usage by app</h3>
+            <Help topic="app-usage" />
+          </div>
+          <div className="credit-table credit-usage"><table><thead><tr>
+            <th>App</th>
+            <th>Rate</th>
+            <th>App runtime</th>
+            <th>S3 &amp; egress</th>
+            <th>Backups</th>
+            {hasDomainSpend && <th>Custom domain</th>}
+            <th>Total</th>
+          </tr></thead><tbody>
+            {data.apps.map(a => {
+              const hourly = a.tier_rate ?? a.rate;
+              const appTotal = (a.compute ?? 0) + (a.s3 ?? 0) + (a.backup_storage ?? 0) + (a.custom_domain ?? 0);
+              return <tr key={a.id}>
+                <td>
+                  <span className="inline-flex items-center gap-1.5 flex-wrap">
+                    <span>{a.name}</span>
+                    {a.developer_private && <span className="dashboard-tier">Custom</span>}
+                    {a.admin_suspended && (
+                      <span className="pc-chip pc-chip--danger">Suspended</span>
+                    )}
+                  </span>
+                </td>
+                <td data-label="Rate">
+                  <span className="credit-cell-val">
+                    {a.rate > 0
+                      ? <>{a.rate} credits/h <small>· awake</small></>
+                      : hourly > 0
+                        ? <>0/h <small>({hourly} credits/h when awake)</small></>
+                        : <>0/h</>}
+                  </span>
+                </td>
+                <td data-label="App runtime">
+                  <span className="credit-cell-val" title={`${formatCreditsExact(a.compute)} credits`}>
+                    {formatCredits(a.compute)} credits
+                  </span>
+                </td>
+                <td data-label="S3 &amp; egress">
+                  <span className="credit-cell-val" title={`${formatCreditsExact(a.s3)} credits settled${(a.live_s3 ?? 0) > 0 ? ` · ~${formatCreditsExact(a.live_s3!)} estimated today` : ""}`}>
+                    {formatCredits(a.s3)} credits
+                    {(a.live_s3 ?? 0) > 0 && <small> · {formatApproxCredits(a.live_s3!)} est. today</small>}
+                  </span>
+                </td>
+                <td data-label="Backups">
+                  <span className="credit-cell-val" title={`${formatCreditsExact(a.backup_storage ?? 0)} credits`}>
+                    {formatCredits(a.backup_storage ?? 0)} credits
+                  </span>
+                </td>
+                {hasDomainSpend && (
+                  <td data-label="Custom domain">
+                    <span className="credit-cell-val" title={`${formatCreditsExact(a.custom_domain ?? 0)} credits`}>
+                      {formatCredits(a.custom_domain ?? 0)} credits
+                    </span>
+                  </td>
+                )}
+                <td data-label="Total">
+                  <span className="credit-cell-val" title={`${formatCreditsExact(appTotal)} credits`}>
+                    <strong>{formatCredits(appTotal)} credits</strong>
+                  </span>
+                </td>
+              </tr>;
+            })}
+          </tbody></table></div>
+        </>;
+      })()}
+      <details className="credit-history"><summary>Metering activity</summary>
+      <div className="row">
+        <label>Find activity <input type="search" placeholder="App name or resource type" value={historyQuery} onChange={e => {
+          setHistoryLoading(true); setHistoryQuery(e.target.value); setCursors([0]);
+        }} /></label>
+        <label>Resource type <select value={kind} onChange={e => {
+          setHistoryLoading(true); setKind(e.target.value); setCursors([0]);
+        }}><option value="">All types</option><option value="compute">App runtime</option><option value="s3">S3 &amp; egress</option><option value="backup_storage">Backup storage</option><option value="custom_domain">Custom domain</option></select></label>
+      </div>
+      {historyLoading ? <p role="status">Loading activity…</p> : data.entries.length ? <div className="credit-table credit-history-table"><table><thead><tr><th>Time</th><th>App</th><th>Resource</th><th>Credits used</th></tr></thead><tbody>{data.entries.map(e => {
+        const appLabel = e.app ? (appNames.get(e.app) || "Deleted app") : "Account";
+        const consumed = Math.abs(e.delta);
+        return <tr key={e.id}>
+          <td className="credit-hist-time" title={new Date(e.created * 1000).toLocaleString()}>{formatEntryTime(e.created)}</td>
+          <td className="credit-hist-app" title={e.app || undefined}>{appLabel}</td>
+          <td className="credit-hist-kind">{entryLabel(e.kind)}</td>
+          <td className="credit-hist-amount" title={`${formatCreditsExact(consumed)} credits`}>
+            {formatCredits(consumed)} credits
+          </td>
+        </tr>;
+      })}</tbody></table></div> : <p>No metered activity yet.</p>}
+      {data.has_more && <button className="secondary" disabled={historyLoading} onClick={() => {
+        setHistoryLoading(true); setCursors([...cursors, data.entries[data.entries.length - 1].id]);
+      }}>Older activity</button>}
+      {before > 0 && <button className="secondary" disabled={historyLoading} onClick={() => {
+        setHistoryLoading(true); setCursors(cursors.slice(0, -1));
+      }}>Newer activity</button>}
+      </details>
+    </>}
+    {data && runway && !metered && <>
       <div className="credit-summary-grid">
         <div className="credit-stat">
           <span className="credit-stat-label inline-flex items-center">
@@ -1128,6 +1550,13 @@ export default function Credits({ admin, onPurchase, legal }: { admin: boolean; 
               </form>
             );
           })()}
+        </div>
+      ) : demoMode ? (
+        <div className="credit-note demo-credits-note" role="note">
+          <strong>Enterprise Demo · Internal Cost Allocation &amp; Chargeback</strong>
+          <p className="quiet m-0 mt-1">
+            Real checkout and Polar billing are disabled in this sandbox. Demo credits track per-app compute, S3 storage, and backup usage to illustrate internal team chargeback and budget visibility.
+          </p>
         </div>
       ) : data.billing?.provider === "polar" && data.billing.packs.length > 0 ? (
         <div className="credit-buy-section">

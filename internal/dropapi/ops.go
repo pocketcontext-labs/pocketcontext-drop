@@ -254,6 +254,8 @@ var specs = []Spec{
 		Summary: "Read your saved reader preferences (dismissed help tips)."},
 	{Name: "prefs.set", Role: RoleUser, Input: &UserPrefsSetInput{},
 		Summary: "Save your reader preferences (dismissed help tips)."},
+	{Name: "demo.set_role", Role: RoleUser, MCP: true, Input: &DemoSetRoleInput{},
+		Summary: "Switch your Enterprise Demo sandbox role between user, developer and admin without ending your session."},
 }
 
 func init() {
@@ -285,12 +287,55 @@ func (s Spec) Allows(role Role) bool {
 		return true
 	}
 	if role == RoleAdmin && s.Role == RoleUser {
-		return s.Read || s.Name == "app.delete" || s.Name == "support.reply" || s.Name == "support.update" || s.Name == "prefs.set"
+		return s.Read || s.Name == "app.delete" || s.Name == "support.reply" || s.Name == "support.update" || s.Name == "prefs.set" || s.Name == "demo.set_role"
 	}
 	if role == RoleAdmin && (s.Name == "incident.list" || s.Name == "incident.update") {
 		return true
 	}
 	return role == s.Role
+}
+
+// DemoAdminBlockedOp reports whether an operation is blocked for non-owner
+// demo_admin accounts in Enterprise Demo Mode (infrastructure, credentials,
+// global auth boundary, webhooks, and global billing settings remain owner-only).
+func DemoAdminBlockedOp(op string) bool {
+	switch op {
+	case "node.create",
+		"node.delete",
+		"node.rotate_secret",
+		"node.set_state",
+		"node.set_pool",
+		"platform_credential.list",
+		"platform_credential.set",
+		"platform_credential.delete",
+		"waitlist.configure",
+		"wake.token",
+		"wake_webhook.set",
+		"wake_webhook.test",
+		"billing.reconcile_polar",
+		"billing.configure",
+		"usage.collect":
+		return true
+	default:
+		return false
+	}
+}
+
+// MeteredBlockedOp reports whether an operation belongs exclusively to prepaid
+// customer wallets / Polar checkout and is therefore disabled in metered
+// Enterprise mode.
+func MeteredBlockedOp(op string) bool {
+	switch op {
+	case "billing.buy",
+		"billing.checkout",
+		"billing.withdraw",
+		"billing.portal",
+		"billing.adjust",
+		"billing.reconcile_polar":
+		return true
+	default:
+		return false
+	}
 }
 
 // PrivateOwnerWrite identifies shared lifecycle handlers available to a

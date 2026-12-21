@@ -35,7 +35,7 @@ const authorizedBackupJobs = `SELECT j.id,j.kind,a.nib_app_id AS app_id,b.source
 	WHERE j.node={:node} AND j.state='pending' AND p.moving_to='' AND NOT a.deleting AND NOT a.archived AND NOT u.suspended
 	AND a.desired_state!='stopped' AND (j.kind='restore' OR j.instance_id=a.nib_app_id||'-dep-'||CAST(a.deployment_seq AS INTEGER))
 	AND NOT EXISTS(SELECT 1 FROM drop_credit_holds h WHERE h.app=a.id)
-	AND (j.kind='restore' OR EXISTS(SELECT 1 FROM drop_credit_accounts
+	AND (j.kind='restore' OR {:metered}=1 OR EXISTS(SELECT 1 FROM drop_credit_accounts
 		WHERE drop_credit_accounts.owner=a.owner AND drop_credit_accounts.blocked=0
 		AND drop_credit_accounts.balance>-(SELECT overdraft_limit*1000000 FROM drop_credit_settings WHERE id=1)))`
 
@@ -62,7 +62,7 @@ func registerBackupRoutes(e *core.ServeEvent) {
 			return writeError(re, err)
 		}
 		jobs := []dropapi.BackupJob{}
-		if err := re.App.DB().NewQuery(authorizedBackupJobs + " ORDER BY j.created,j.id LIMIT 32").Bind(dbx.Params{"node": node.Id}).All(&jobs); err != nil {
+		if err := re.App.DB().NewQuery(authorizedBackupJobs + " ORDER BY j.created,j.id LIMIT 32").Bind(dbx.Params{"node": node.Id, "metered": meteredSQLFlag(re.App)}).All(&jobs); err != nil {
 			return writeError(re, err)
 		}
 		if len(jobs) > 0 {
@@ -113,7 +113,7 @@ func listAgentJobs(re *core.RequestEvent) error {
 	if err != nil {
 		return writeError(re, err)
 	}
-	p := dbx.Params{"node": node.Id}
+	p := dbx.Params{"node": node.Id, "metered": meteredSQLFlag(re.App)}
 	bjobs := []dropapi.BackupJob{}
 	if err := re.App.DB().NewQuery(authorizedBackupJobs + " ORDER BY j.created,j.id LIMIT 32").Bind(p).All(&bjobs); err != nil {
 		return writeError(re, err)
@@ -379,7 +379,7 @@ func nodeBackupJob(re *core.RequestEvent, app core.App) (dropapi.BackupJob, stri
 
 func readBackupJob(app core.App, node, id string) (dropapi.BackupJob, string, error) {
 	var job dropapi.BackupJob
-	err := app.DB().NewQuery(authorizedBackupJobs + " AND j.id={:id}").Bind(dbx.Params{"node": node, "id": id}).One(&job)
+	err := app.DB().NewQuery(authorizedBackupJobs + " AND j.id={:id}").Bind(dbx.Params{"node": node, "id": id, "metered": meteredSQLFlag(app)}).One(&job)
 	if errors.Is(err, sql.ErrNoRows) {
 		return job, "", NotFound("Backup operation")
 	}

@@ -35,6 +35,9 @@ func backupPricing(app core.App, owner string) (backupQuote, error) {
 }
 
 func requireBackupFunds(app core.App, owner string) error {
+	if isMeteredBilling(app) {
+		return nil
+	}
 	state, err := balanceOf(app, owner)
 	if err != nil {
 		return err
@@ -90,8 +93,9 @@ func billBackup(tx core.App, id string, at int64) error {
 	if err = waitExec(tx, "UPDATE drop_backup_meter SET through={:t} WHERE backup={:b}", dbx.Params{"t": b.End, "b": id}); err != nil {
 		return err
 	}
+	metered := isMeteredBilling(tx)
 	spendable := state.Available
-	if spendable <= 0 {
+	if !metered && spendable <= 0 {
 		return nil
 	}
 	cost := backupByteCost(b.Bytes, b.Through, b.End, b.MicrocreditsPerGiBMonth)
@@ -109,7 +113,7 @@ func billBackup(tx core.App, id string, at int64) error {
 	}
 	whole := new(big.Int).Quo(cost.Num(), cost.Denom())
 	cost.Sub(cost, new(big.Rat).SetInt(whole))
-	if whole.Cmp(big.NewInt(spendable)) >= 0 {
+	if !metered && whole.Cmp(big.NewInt(spendable)) >= 0 {
 		whole.SetInt64(spendable)
 		cost.SetInt64(0)
 	}
@@ -122,6 +126,9 @@ func billBackup(tx core.App, id string, at int64) error {
 	key := fmt.Sprintf("backup:%s:%d", id, b.End)
 	if err = appendCredit(tx, b.Owner, b.App, "backup_storage", key, -whole.Int64()); err != nil {
 		return err
+	}
+	if metered {
+		return nil
 	}
 	return settleWalletChange(tx, b.Owner, state)
 }

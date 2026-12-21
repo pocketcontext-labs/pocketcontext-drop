@@ -571,3 +571,110 @@ it("navigates between #/catalog/sites and #/catalog when signed in", async () =>
   await waitFor(() => expect(location.hash).toBe("#/catalog"));
   expect(await screen.findByRole("heading", { name: "Catalog" })).toBeVisible();
 });
+
+it("shows Enterprise Demo sign-in copy and skips waitlist check_access", async () => {
+  vi.spyOn(api, "loginMode").mockResolvedValue({
+    mode: "email",
+    edition: "enterprise_demo",
+    enterpriseOrg: "Zalando",
+    enterpriseDomains: ["zalando.de", "zalando.com"],
+    enterpriseDemo: { enabled: true, domains: ["zalando.de", "zalando.com"], orgName: "Zalando" },
+  });
+  const fetchSpy = vi.spyOn(globalThis, "fetch");
+  const request = vi.spyOn(api, "requestEmailLogin").mockResolvedValue("otp000000000099");
+
+  render(<App />);
+  expect(await screen.findByRole("heading", { name: "Sign in to Drop Enterprise Demo" })).toBeVisible();
+  expect(screen.getByText("Enterprise Demo")).toBeVisible();
+  expect(screen.getByText(/@zalando\.de, @zalando\.com/)).toBeVisible();
+  expect(screen.queryByText(/sandbox/i)).toBeNull();
+
+  const field = screen.getByLabelText("Work email");
+  fireEvent.change(field, { target: { value: "alice@zalando.de" } });
+  fireEvent.click(screen.getByRole("button", { name: "Email me a sign-in code" }));
+  expect(await screen.findByRole("heading", { name: "Check your inbox" })).toBeVisible();
+  expect(request).toHaveBeenCalledWith("alice@zalando.de");
+  expect(fetchSpy).not.toHaveBeenCalled();
+});
+
+it("renders the Enterprise Demo role switcher, banner, and switches roles smoothly", async () => {
+  const demoInfo = {
+    enabled: true,
+    can_switch_role: true,
+    demo_admin: false,
+    domains: ["zalando.de"],
+    org_name: "Zalando",
+  };
+  const devMe: Me = {
+    id: user.id,
+    email: "alice@zalando.de",
+    role: "developer",
+    admin: false,
+    owner: false,
+    billing_mode: "metered",
+    enterprise_demo: demoInfo,
+    credits: {
+      balance: 0,
+      available: 0,
+      overdraft_limit: 0,
+      euro_micros_per_credit: 10000,
+      daily_cost: 0,
+      awake_rate: 0,
+      active_rate: 0,
+      usage_today: 0,
+      usage_30d: 0,
+      usage_total: 0,
+    },
+  };
+  const adminMe: Me = {
+    id: user.id,
+    email: "alice@zalando.de",
+    role: "admin",
+    admin: true,
+    owner: false,
+    billing_mode: "metered",
+    enterprise_demo: { ...demoInfo, demo_admin: true },
+  };
+  vi.spyOn(dropApi, "me").mockResolvedValue(devMe);
+  vi.spyOn(dropApi, "listApps").mockResolvedValue(noApps);
+  vi.spyOn(dropApi, "appDirectory").mockResolvedValue({
+    apps: [],
+    total: 0,
+    summary: {
+      total: 0,
+      catalog: 0,
+      custom: 0,
+      suspended: 0,
+      degraded: 0,
+      with_incidents: 0,
+      archived: 0,
+      products: [],
+      nodes: [],
+    },
+  });
+  vi.spyOn(api, "watchApps").mockResolvedValue(() => {});
+  const refresh = vi.spyOn(api, "refreshSession").mockResolvedValue();
+  const switchSpy = vi.spyOn(dropApi, "demoSetRole").mockResolvedValue({
+    role: "admin",
+    previous_role: "developer",
+    me: adminMe,
+  });
+
+  pb.authStore.save(token, { ...user, email: "alice@zalando.de" });
+  render(<App />);
+  expect(await screen.findByText("Enterprise Demo")).toBeVisible();
+  expect(screen.getByRole("button", { name: "Copy demo link" })).toBeVisible();
+  expect(screen.queryByText(/sandbox/i)).toBeNull();
+  expect(screen.getByRole("link", { name: "Usage" })).toBeVisible();
+  expect(screen.queryByRole("link", { name: "Credits" })).toBeNull();
+
+  const switcher = screen.getByRole("group", { name: "Switch demo role" });
+  expect(switcher).toBeVisible();
+  const adminBtn = screen.getByRole("button", { name: "Admin" });
+  fireEvent.click(adminBtn);
+
+  await waitFor(() => expect(switchSpy).toHaveBeenCalledWith("admin"));
+  expect(await screen.findByText(/Admin view/i)).toBeVisible();
+  expect(location.hash).toBe("#/admin/apps");
+  expect(refresh).toHaveBeenCalledWith(true);
+});

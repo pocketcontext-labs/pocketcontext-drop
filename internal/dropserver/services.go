@@ -86,6 +86,15 @@ type Services struct {
 	// AllowSimulatedCredits explicitly permits simulated credits.buy when Polar
 	// is unconfigured (only enabled in --fake-aws / test mode; production fails closed).
 	AllowSimulatedCredits bool
+	// Edition selects standard (default), enterprise (production post-contract),
+	// or enterprise_demo (pre-contract evaluation demo with role switching).
+	Edition dropapi.Edition
+	// BillingMode selects prepaid (default for standard) vs metered (default
+	// for enterprise and enterprise_demo).
+	BillingMode dropapi.BillingMode
+	// EnterpriseDemo holds Enterprise / Enterprise Demo settings (OrgName,
+	// JITDomains, AppLimit, and Enabled=true when Edition==enterprise_demo).
+	EnterpriseDemo EnterpriseDemoConfig
 }
 
 func (s Services) polarClient() polarx.Client {
@@ -140,6 +149,18 @@ func (s Services) withDefaults() Services {
 	}
 	if s.ReleaseMaxBytes <= 0 || s.ReleaseMaxBytes > dropapi.MaxReleaseBytes {
 		s.ReleaseMaxBytes = dropapi.MaxReleaseBytes
+	}
+	if s.EnterpriseDemo.Enabled && s.Edition == "" {
+		s.Edition = dropapi.EditionEnterpriseDemo
+	}
+	if s.Edition == dropapi.EditionEnterpriseDemo {
+		s.EnterpriseDemo.Enabled = true
+	}
+	if s.Edition == dropapi.EditionEnterprise || s.Edition == dropapi.EditionEnterpriseDemo {
+		s.EnterpriseDemo = s.EnterpriseDemo.Normalized()
+		if s.BillingMode == "" {
+			s.BillingMode = dropapi.BillingModeMetered
+		}
 	}
 	return s
 }

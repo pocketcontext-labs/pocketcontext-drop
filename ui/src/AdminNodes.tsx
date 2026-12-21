@@ -281,10 +281,12 @@ function capacityText(node: DropNode): string {
 
 function Nodes({
   nodes,
+  demoAdmin = false,
   onChanged,
   onSecret,
 }: {
   nodes: DropNode[];
+  demoAdmin?: boolean;
   onChanged: () => void;
   onSecret: (s: NodeSecret) => void;
 }) {
@@ -329,6 +331,7 @@ function Nodes({
                   {node.last_heartbeat && ` · seen ${formatDate(node.last_heartbeat)}`}
                 </small>
               </div>
+              {!demoAdmin && (
               <div className="node-actions">
               <label>
                 State
@@ -406,6 +409,7 @@ function Nodes({
                 </button>
               )}
               </div>
+              )}
               <MemoryHistory node={node} />
             </li>
           ))}
@@ -416,7 +420,7 @@ function Nodes({
 }
 
 /** Admins: nodes (hosts) and app placements. */
-export default function AdminNodes() {
+export default function AdminNodes({ demoAdmin = false }: { demoAdmin?: boolean }) {
   const [nodes, setNodes] = useState<DropNode[] | null>(null);
   const [secret, setSecret] = useState<NodeSecret | null>(null);
   const [error, setError] = useState("");
@@ -445,6 +449,11 @@ export default function AdminNodes() {
   return (
     <section className="nodes-page" aria-labelledby="admin-nodes-title">
       <h2 id="admin-nodes-title">Nodes</h2>
+      {demoAdmin && (
+        <p className="quiet" role="status">
+          Node infrastructure changes (create, rotate secret, disable, pool, delete) are restricted to the instance owner in Enterprise Demo mode. You can inspect live node health and manage app placements below.
+        </p>
+      )}
       {secret && <SecretNotice secret={secret} />}
       {error && (
         <p role="alert" className="error">
@@ -454,6 +463,7 @@ export default function AdminNodes() {
       {nodes ? (
           <Nodes
             nodes={nodes}
+            demoAdmin={demoAdmin}
             onChanged={() => void load()}
             onSecret={showSecret}
           />
@@ -461,7 +471,7 @@ export default function AdminNodes() {
       ) : (
         !error && <p className="quiet">Loading nodes…</p>
       )}
-      <NodeForm onCreated={showSecret} />
+      {!demoAdmin && <NodeForm onCreated={showSecret} />}
       {nodes && <PlaceForm nodes={nodes} onPlaced={() => void load()} />}
     </section>
   );

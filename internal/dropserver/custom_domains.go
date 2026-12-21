@@ -467,6 +467,9 @@ func hasCustomDomainDayCredits(state creditAccount, needed int64) bool {
 }
 
 func requireCustomDomainDayFunds(app core.App, owner string, dailyMicrocredits, now int64, action string) error {
+	if isMeteredBilling(app) {
+		return nil
+	}
 	if err := reconcileAndExpireCreditsTx(app, owner, now); err != nil {
 		return err
 	}
@@ -490,6 +493,22 @@ func requireCustomDomainDayFunds(app core.App, owner string, dailyMicrocredits, 
 // chargeCustomDomainPrepaidDayTx debits one 24-hour prepaid period [periodStart, periodStart+86400)
 // from real positive credits (never overdraft). Returns ok=false if the owner cannot afford a full day.
 func chargeCustomDomainPrepaidDayTx(tx core.App, owner, appID, domainID string, dailyMicrocredits, periodStart int64) (paidUntil int64, ok bool, err error) {
+	if isMeteredBilling(tx) {
+		if dailyMicrocredits < 0 {
+			settings, err := creditSettings(tx)
+			if err != nil {
+				return 0, false, err
+			}
+			dailyMicrocredits = settings.CustomDomainDailyMicrocredits
+		}
+		if dailyMicrocredits > 0 {
+			key := fmt.Sprintf("custom_domain:prepaid:%s:%d", domainID, periodStart)
+			if err := appendCreditAt(tx, owner, appID, "custom_domain", key, -dailyMicrocredits, periodStart); err != nil {
+				return 0, false, err
+			}
+		}
+		return periodStart + 86400, true, nil
+	}
 	if err := reconcileAndExpireCreditsTx(tx, owner, periodStart); err != nil {
 		return 0, false, err
 	}
@@ -996,6 +1015,9 @@ func pauseAppCustomDomain(ctx context.Context, app core.App, workspace *core.Rec
 }
 
 func canAffordCustomDomainRow(app core.App, row *customDomainRow, now int64) (bool, error) {
+	if isMeteredBilling(app) {
+		return true, nil
+	}
 	if err := reconcileAndExpireCreditsTx(app, row.Owner, now); err != nil {
 		return false, err
 	}

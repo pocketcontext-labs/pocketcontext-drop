@@ -68,4 +68,14 @@ describe("Help, Guide & GetStarted onboarding", () => {
       expect(screen.getByText(/All tips, walkthroughs, and page guides will appear again/i)).toBeTruthy();
     });
   });
+
+  it("replaces prepaid pay-only-for-use copy with metered Enterprise copy in Guide", () => {
+    render(<Guide hash="#/guide" billingMode="metered" />);
+    expect(screen.getByText("Transparent usage & backups")).toBeTruthy();
+    expect(screen.getByText("Covered by your organization.")).toBeTruthy();
+    expect(screen.getByRole("link", { name: /Open Usage/i })).toBeTruthy();
+    expect(screen.queryByText("Pay only for use")).toBeNull();
+    expect(screen.queryByText(/No card required to try/i)).toBeNull();
+    expect(screen.queryByText(/Negative balance allowance/i)).toBeNull();
+  });
 });

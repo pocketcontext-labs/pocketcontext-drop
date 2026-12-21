@@ -18,7 +18,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { api } from "./api";
 import { appOpenURL, appURL } from "./AppAddress";
 import CopyButton from "./CopyButton";
-import { op, dropApi, type App, type MeCredits } from "./dropApi";
+import { op, dropApi, type App, type BillingMode, type EnterpriseDemoInfo, type MeCredits } from "./dropApi";
 import { message } from "./errors";
 import { appHash, viewHashes } from "./routes";
 
@@ -199,9 +199,13 @@ function AppRow({ app, developer }: { app: App; developer: boolean }) {
 export default function Apps({
   developer = false,
   credits,
+  enterpriseDemo,
+  billingMode,
 }: {
   developer?: boolean;
   credits?: MeCredits;
+  enterpriseDemo?: EnterpriseDemoInfo;
+  billingMode?: BillingMode;
 }) {
   const [apps, setApps] = useState<App[] | null>(null);
   const [error, setError] = useState("");
@@ -261,7 +265,14 @@ export default function Apps({
         </div>
       </div>
       <PageExplainer id={helpIds.page("apps")} topic="apps" />
-      {apps !== null && <GetStarted apps={apps} credits={credits} />}
+      {apps !== null && (
+        <GetStarted
+          apps={apps}
+          credits={credits}
+          enterpriseDemo={enterpriseDemo}
+          billingMode={billingMode}
+        />
+      )}
       <AppLimitBanner credits={credits} appsCount={appsCount} context="apps" />
       {developer && (
         <form

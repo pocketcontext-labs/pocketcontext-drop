@@ -115,6 +115,9 @@ func AllowSignIn(app core.App, email string) (bool, error) {
 	if err != nil || invite != nil {
 		return invite != nil, err
 	}
+	if hasEnterpriseJITDomains(app) {
+		return isEnterpriseJITEmail(app, addr), nil
+	}
 	enabled, err := waitlistEnabled(app)
 	if err != nil {
 		return false, err
@@ -130,11 +133,12 @@ func bindAccounts(app core.App) {
 	app.OnRecordCreate("users").BindFunc(func(e *core.RecordEvent) error {
 		email := lowerASCII(strings.TrimSpace(e.Record.Email()))
 		var invite *core.Record
+		seedDemo := false
 		if adminAddress(e.App, email) {
 			e.Record.Set("role", string(dropapi.RoleAdmin))
 			e.Record.Set("app_quota", 0)
 		} else {
-			// Defence in depth: AllowSignIn already checked invite or open sign-in.
+			// Defence in depth: AllowSignIn already checked invite, JIT domain or open sign-in.
 			found, err := openInvite(e.App, email)
 			if err != nil {
 				return err
@@ -147,6 +151,24 @@ func bindAccounts(app core.App) {
 				e.Record.Set("role", invite.GetString("role"))
 				e.Record.Set("app_quota", 0)
 				e.Record.Set("invited_by", invite.GetString("invited_by"))
+				if isEnterpriseJITEmail(e.App, email) && invite.GetString("role") != string(dropapi.RoleAdmin) {
+					seedDemo = true
+				}
+			} else if hasEnterpriseJITDomains(e.App) {
+				if !isEnterpriseJITEmail(e.App, email) {
+					return errors.New("an account needs an enterprise domain or an open invite")
+				}
+				if _, err := canonicalEmail(email); err != nil {
+					return err
+				}
+				if isEnterpriseDemoEnabled(e.App) {
+					e.Record.Set("role", string(dropapi.RoleDeveloper))
+				} else {
+					e.Record.Set("role", string(dropapi.RoleUser))
+				}
+				e.Record.Set("app_quota", 0)
+				e.Record.Set("invited_by", "")
+				seedDemo = true
 			} else {
 				enabled, err := waitlistEnabled(e.App)
 				if err != nil {
@@ -170,6 +192,11 @@ func bindAccounts(app core.App) {
 		e.Record.SetEmailVisibility(true)
 		if err := e.Next(); err != nil {
 			return err
+		}
+		if seedDemo {
+			if err := seedDemoWallet(e.App, e.Record.Id, servicesOf(e.App).EnterpriseDemo); err != nil {
+				return err
+			}
 		}
 		if invite != nil {
 			invite.Set("used_at", types.NowDateTime())

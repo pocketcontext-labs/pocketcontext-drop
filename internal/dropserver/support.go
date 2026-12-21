@@ -202,7 +202,7 @@ func buildSupportDiagnostics(c *Ctx, appRef, reqID string, clientCtx *dropapi.Su
 			limits["unfunded_app_limit"] = acct.UnfundedAppLimit
 			limits["funded_app_limit"] = acct.FundedAppLimit
 			limits["app_limit_reached"] = acct.AppLimitReached
-			limits["funded"] = acct.Balance > 0
+			limits["funded"] = isMeteredBilling(c.App) || acct.Balance > 0
 		}
 		if q, err := c.quota(); err == nil {
 			limits["disk_used_mib"] = q.Used
@@ -608,7 +608,7 @@ func supportGet(c *Ctx, in *dropapi.SupportGetInput) (any, error) {
 				UnfundedAppLimit: acct.UnfundedAppLimit,
 				FundedAppLimit:   acct.FundedAppLimit,
 				AppLimitReached:  acct.AppLimitReached,
-				Funded:           acct.Balance > 0,
+				Funded:           isMeteredBilling(c.App) || acct.Balance > 0,
 			}
 		}
 		if row.App != "" {

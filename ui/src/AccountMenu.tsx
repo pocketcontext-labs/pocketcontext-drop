@@ -1,14 +1,27 @@
 import { useEffect, useRef, useState } from "react";
 import { ChevronUp, LogOut } from "lucide-react";
 import { api } from "./api";
+import type { EnterpriseDemoInfo, Role } from "./dropApi";
 import { Button } from "./components/ui/primitives";
+
+const DEMO_ROLES: { value: Role; label: string }[] = [
+  { value: "user", label: "User" },
+  { value: "developer", label: "Developer" },
+  { value: "admin", label: "Admin" },
+];
 
 export default function AccountMenu({
   email,
   role,
+  enterpriseDemo,
+  switchingRole = false,
+  onSwitchRole,
 }: {
   email: string;
   role?: string;
+  enterpriseDemo?: EnterpriseDemoInfo;
+  switchingRole?: boolean;
+  onSwitchRole?: (role: Role) => void;
 }) {
   const [open, setOpen] = useState(false);
   const container = useRef<HTMLDivElement>(null);
@@ -71,6 +84,7 @@ export default function AccountMenu({
           {role && (
             <span className="block text-[11px] text-[var(--pc-text-muted)] capitalize">
               {role}
+              {enterpriseDemo?.enabled ? " · Demo" : ""}
             </span>
           )}
         </span>
@@ -82,9 +96,36 @@ export default function AccountMenu({
       </button>
       {open && (
         <div className="account-dropdown absolute left-0 right-0 bottom-full mb-1.5 z-40 rounded-xl border border-[var(--pc-border)] bg-[var(--pc-surface)] p-3 shadow-lg space-y-2.5">
-          <div className="text-xs text-[var(--pc-text-muted)] break-all">
+          <div className="text-[11px] text-[var(--pc-text-muted)] truncate" title={email}>
             {email}
           </div>
+          {enterpriseDemo?.can_switch_role && onSwitchRole && (
+            <div className="space-y-1.5 border-t border-[var(--pc-border)] pt-2">
+              <div className="text-[11px] font-medium text-[var(--pc-text-muted)]">
+                Enterprise Demo role
+              </div>
+              <div className="demo-role-switcher demo-role-switcher--menu" role="group" aria-label="Switch demo role in account menu">
+                {DEMO_ROLES.map((item) => {
+                  const active = role === item.value;
+                  return (
+                    <button
+                      key={item.value}
+                      type="button"
+                      className={`demo-role-btn${active ? " is-active" : ""}`}
+                      aria-pressed={active}
+                      disabled={switchingRole || active}
+                      onClick={() => {
+                        setOpen(false);
+                        onSwitchRole(item.value);
+                      }}
+                    >
+                      {item.label}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          )}
           <Button
             variant="secondary"
             size="sm"

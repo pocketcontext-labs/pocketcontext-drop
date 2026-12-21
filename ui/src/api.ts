@@ -259,10 +259,19 @@ export interface PublishedLegal {
   privacyURL: string;
   termsVersion: string;
 }
+export interface EnterpriseDemoSignIn {
+  enabled: boolean;
+  domains: string[];
+  orgName?: string;
+}
 export interface SignInOptions {
   mode: "email";
   legal?: PublishedLegal;
   waitlistEnabled?: boolean;
+  edition?: "standard" | "enterprise" | "enterprise_demo";
+  enterpriseOrg?: string;
+  enterpriseDomains?: string[];
+  enterpriseDemo?: EnterpriseDemoSignIn;
 }
 
 function publishedLegal(headers: Headers): PublishedLegal | undefined {
@@ -292,6 +301,21 @@ export async function loginMode(): Promise<SignInOptions> {
   const waitlistHeader = response.headers.get("X-Drop-Waitlist-Enabled");
   if (waitlistHeader === "true" || waitlistHeader === "false") {
     out.waitlistEnabled = waitlistHeader === "true";
+  }
+  const editionHeader = response.headers.get("X-Drop-Edition");
+  if (editionHeader === "enterprise" || editionHeader === "enterprise_demo") {
+    out.edition = editionHeader;
+    const rawDomains = response.headers.get("X-Drop-Enterprise-Domains") || "";
+    const domains = rawDomains
+      .split(",")
+      .map((d) => d.trim().toLowerCase())
+      .filter(Boolean);
+    const orgName = (response.headers.get("X-Drop-Enterprise-Org") || "").trim() || undefined;
+    if (orgName) out.enterpriseOrg = orgName;
+    if (domains.length > 0) out.enterpriseDomains = domains;
+    if (editionHeader === "enterprise_demo") {
+      out.enterpriseDemo = { enabled: true, domains, orgName };
+    }
   }
   return out;
 }

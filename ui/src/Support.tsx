@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState, type FormEvent } from "react";
 import {
   ArrowLeft,
+  BarChart3,
   Bug,
   CheckCircle2,
   HelpCircle,
@@ -17,6 +18,7 @@ import { formatDate } from "./Apps";
 import {
   dropApi,
   type App,
+  type BillingMode,
   type SupportCounts,
   type SupportKind,
   type SupportMessage,
@@ -43,6 +45,13 @@ const kindMeta: Record<SupportKind, { label: string; short: string }> = {
   feature: { label: "Feature request", short: "Feature" },
 };
 
+function kindMetaFor(kind: SupportKind, metered: boolean): { label: string; short: string } {
+  if (metered && kind === "billing") {
+    return { label: "Quota & usage", short: "Quota & usage" };
+  }
+  return kindMeta[kind] || { label: kind, short: kind };
+}
+
 const statusLabels: Record<SupportStatus, string> = {
   open: "Open",
   waiting_on_user: "Waiting on you",
@@ -62,12 +71,16 @@ function StatusBadge({ status }: { status: SupportStatus }) {
   return <span className={`pc-chip ${tone}`}>{statusLabels[status] || status}</span>;
 }
 
-function KindIcon({ kind }: { kind: SupportKind }) {
+function KindIcon({ kind, metered = false }: { kind: SupportKind; metered?: boolean }) {
   switch (kind) {
     case "bug":
       return <Bug size={15} className="shrink-0" aria-hidden="true" />;
     case "billing":
-      return <Wallet size={15} className="shrink-0" aria-hidden="true" />;
+      return metered ? (
+        <BarChart3 size={15} className="shrink-0" aria-hidden="true" />
+      ) : (
+        <Wallet size={15} className="shrink-0" aria-hidden="true" />
+      );
     case "feature":
       return <Sparkles size={15} className="shrink-0" aria-hidden="true" />;
     default:
@@ -81,6 +94,7 @@ function NewTicketForm({
   initialRequestId,
   initialSource,
   initialSubject,
+  metered = false,
   onCreated,
 }: {
   initialApp: string;
@@ -88,6 +102,7 @@ function NewTicketForm({
   initialRequestId: string;
   initialSource: string;
   initialSubject: string;
+  metered?: boolean;
   onCreated: (id: string) => void;
 }) {
   const [apps, setApps] = useState<App[]>([]);
@@ -224,8 +239,8 @@ function NewTicketForm({
                       : "border-[var(--pc-border)] bg-[var(--pc-surface)] text-[var(--pc-text)] hover:bg-[var(--pc-surface-subtle)]"
                   }`}
                 >
-                  <KindIcon kind={k} />
-                  <span>{kindMeta[k].short}</span>
+                  <KindIcon kind={k} metered={metered} />
+                  <span>{kindMetaFor(k, metered).short}</span>
                 </button>
               );
             })}
@@ -384,7 +399,7 @@ function NewTicketForm({
   );
 }
 
-function TicketThread({ ticketId }: { ticketId: string }) {
+function TicketThread({ ticketId, metered = false }: { ticketId: string; metered?: boolean }) {
   const [ticket, setTicket] = useState<SupportTicket | null>(null);
   const [messages, setMessages] = useState<SupportMessage[]>([]);
   const [loading, setLoading] = useState(true);
@@ -499,8 +514,8 @@ function TicketThread({ ticketId }: { ticketId: string }) {
           </div>
           <div className="flex items-center gap-3 text-xs text-[var(--pc-text-muted)] flex-wrap">
             <span className="inline-flex items-center gap-1">
-              <KindIcon kind={ticket.kind} />
-              {kindMeta[ticket.kind]?.label || ticket.kind}
+              <KindIcon kind={ticket.kind} metered={metered} />
+              {kindMetaFor(ticket.kind, metered).label}
             </span>
             {ticket.app && (
               <a href={appHash(ticket.app)} className="text-[var(--pc-accent)]">
@@ -568,7 +583,14 @@ function TicketThread({ ticketId }: { ticketId: string }) {
   );
 }
 
-export default function Support({ hash }: { hash: string }) {
+export default function Support({
+  hash,
+  billingMode,
+}: {
+  hash: string;
+  billingMode?: BillingMode;
+}) {
+  const metered = billingMode === "metered";
   const route = supportRouteFromHash(hash);
   const [tickets, setTickets] = useState<SupportTicket[]>([]);
   const [counts, setCounts] = useState<SupportCounts>({
@@ -612,6 +634,7 @@ export default function Support({ hash }: { hash: string }) {
         initialRequestId={route.requestId || ""}
         initialSource={route.source || ""}
         initialSubject={route.subject || ""}
+        metered={metered}
         onCreated={(id) => {
           location.hash = supportTicketHash(id);
         }}
@@ -620,7 +643,7 @@ export default function Support({ hash }: { hash: string }) {
   }
 
   if (route.mode === "ticket" && route.ticketId) {
-    return <TicketThread ticketId={route.ticketId} />;
+    return <TicketThread ticketId={route.ticketId} metered={metered} />;
   }
 
   const totalCount = counts.open + counts.waiting_on_user + counts.resolved + counts.closed;
@@ -708,8 +731,8 @@ export default function Support({ hash }: { hash: string }) {
                 </div>
                 <div className="flex items-center gap-3 text-xs text-[var(--pc-text-muted)] flex-wrap">
                   <span className="inline-flex items-center gap-1">
-                    <KindIcon kind={t.kind} />
-                    {kindMeta[t.kind]?.label || t.kind}
+                    <KindIcon kind={t.kind} metered={metered} />
+                    {kindMetaFor(t.kind, metered).label}
                   </span>
                   {t.app_slug && <span>App: {t.app_slug}</span>}
                   {t.product && !t.app_slug && <span>{t.product}</span>}

@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import CopyButton from "./CopyButton";
 import { formatCredits } from "./creditRunway";
-import { dropApi, type App, type CustomDomainDetail, type CustomDomainView } from "./dropApi";
+import { dropApi, type App, type BillingMode, type CustomDomainDetail, type CustomDomainView } from "./dropApi";
 import { message } from "./errors";
 import Help from "./Help";
 import { helpIds, PageExplainer } from "./HideHelp";
@@ -94,10 +94,13 @@ const AUTO_POLL_MS = 12_000;
 export function AppCustomDomainPanel({
   app,
   onChanged,
+  billingMode,
 }: {
   app: App;
   onChanged?: () => void;
+  billingMode?: BillingMode;
 }) {
+  const metered = billingMode === "metered";
   const [view, setView] = useState<CustomDomainView | null>(null);
   const [hostname, setHostname] = useState("");
   const [loading, setLoading] = useState(true);
@@ -220,7 +223,11 @@ export function AppCustomDomainPanel({
       setConfirmRemove(false);
       setShowRecordsWhenActive(false);
       await load();
-      setNotice("Custom domain removed. Daily billing stopped.");
+      setNotice(
+        metered
+          ? "Custom domain removed. Daily metering stopped."
+          : "Custom domain removed. Daily billing stopped.",
+      );
       onChanged?.();
     } catch (err) {
       setError(message(err));
@@ -248,7 +255,9 @@ export function AppCustomDomainPanel({
           <Help topic="custom-domain" />
         </div>
         <span className="cd-price">
-          {priceLabel} · prepaid daily (non-refundable) · auto-pauses when credits run out
+          {metered
+            ? `${priceLabel} · metered daily`
+            : `${priceLabel} · prepaid daily (non-refundable) · auto-pauses when credits run out`}
         </span>
       </div>
       {!domain && (

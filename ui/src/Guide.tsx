@@ -11,19 +11,21 @@ import {
 } from "./helpContent";
 import { showAllHelp, useHelpPrefs } from "./helpPrefs";
 import { Button } from "./components/ui/primitives";
+import type { BillingMode } from "./dropApi";
 import { viewHashes, type View } from "./routes";
 
 const pageViews: Record<HelpPageTopic, Exclude<View, "app">> = {
   apps: "apps",
   catalog: "catalog",
   credits: "credits",
+  usage: "credits",
   backups: "backups",
   schedules: "schedules",
   connect: "connect",
   support: "support",
 };
 
-const flowSteps = [
+const prepaidFlowSteps = [
   {
     title: "Pick an app",
     detail:
@@ -46,16 +48,48 @@ const flowSteps = [
   },
 ];
 
+const meteredFlowSteps = [
+  prepaidFlowSteps[0],
+  prepaidFlowSteps[1],
+  prepaidFlowSteps[2],
+  {
+    title: "Transparent usage & backups",
+    detail:
+      "Resource usage is metered in credits under your organization’s agreement — no personal balance or checkout. Keep automatic backups anytime.",
+  },
+];
+
+const prepaidOnlyGlossary = new Set<HelpTopic>([
+  "credits-balance",
+  "negative-balance",
+  "estimated-time",
+]);
+
+const meteredEntryOverrides: Partial<Record<HelpTopic, { what: string; action: string }>> = {
+  "app-limit": {
+    what: "A soft safety cap on how many apps your account can create at once.",
+    action: "Need to run more apps? Click “Request increase” on the Usage page to open a quick support request and tell your admins what you need.",
+  },
+  "custom-domain": {
+    what: "Your own web address (like forms.yourcompany.com or www.yoursite.com) pointed to one of your Drop apps, with automatic HTTPS certificates.",
+    action: "Open an app’s Settings, enter your domain, and copy the two DNS records shown into your domain registrar. Metered daily in credits under your organization’s agreement.",
+  },
+};
+
 function Entry({
   topic,
   current,
+  metered = false,
   children,
 }: {
   topic: HelpTopic;
   current: HelpTopic | null;
+  metered?: boolean;
   children?: ReactNode;
 }) {
-  const entry = helpContent[topic];
+  const base = helpContent[topic];
+  const override = metered ? meteredEntryOverrides[topic] : undefined;
+  const entry = override ? { ...base, ...override } : base;
   return (
     <div
       id={guideAnchor(topic)}
@@ -79,7 +113,21 @@ function Entry({
   );
 }
 
-export default function Guide({ hash }: { hash: string }) {
+export default function Guide({
+  hash,
+  billingMode,
+}: {
+  hash: string;
+  billingMode?: BillingMode;
+}) {
+  const metered = billingMode === "metered";
+  const flowSteps = metered ? meteredFlowSteps : prepaidFlowSteps;
+  const visiblePageTopics = pageTopics.filter((t) =>
+    metered ? t !== "credits" : t !== "usage",
+  );
+  const visibleGlossaryTopics = glossaryTopics.filter((t) =>
+    metered ? !prepaidOnlyGlossary.has(t) : t !== "usage-rate",
+  );
   const [topic, setTopic] = useState<HelpTopic | null>(() =>
     guideTopicFromHash(hash),
   );
@@ -126,7 +174,9 @@ export default function Guide({ hash }: { hash: string }) {
             </h2>
           </div>
           <p className="text-sm text-[var(--pc-text-muted)] m-0">
-            Drop hosts private PocketContext apps for you without servers, terminals, or monthly subscriptions.
+            {metered
+              ? "Drop Enterprise hosts private PocketContext apps for your organization without servers or infrastructure setup."
+              : "Drop hosts private PocketContext apps for you without servers, terminals, or monthly subscriptions."}
           </p>
         </div>
 
@@ -171,10 +221,21 @@ export default function Guide({ hash }: { hash: string }) {
             Each app has its own isolated disk and sign-in protection. Nothing is public unless you explicitly attach a custom domain or share a link.
           </li>
           <li>
-            <strong className="text-[var(--pc-text)]">
-              No card required to try.
-            </strong>{" "}
-            Your account starts with a small negative balance allowance so you can test apps first; anything used is settled from your first credit purchase.
+            {metered ? (
+              <>
+                <strong className="text-[var(--pc-text)]">
+                  Covered by your organization.
+                </strong>{" "}
+                No personal credit balance, checkout, or credit pauses apply. Credits simply measure compute, storage, and backup usage across your apps.
+              </>
+            ) : (
+              <>
+                <strong className="text-[var(--pc-text)]">
+                  No card required to try.
+                </strong>{" "}
+                Your account starts with a small negative balance allowance so you can test apps first; anything used is settled from your first credit purchase.
+              </>
+            )}
           </li>
           <li>
             <strong className="text-[var(--pc-text)]">
@@ -194,11 +255,11 @@ export default function Guide({ hash }: { hash: string }) {
           id="guide-pages"
           className="text-base font-semibold cursor-pointer select-none text-[var(--pc-text)]"
         >
-          Pages ({pageTopics.length})
+          Pages ({visiblePageTopics.length})
         </summary>
         <div className="grid grid-cols-1 md:grid-cols-2 gap-3 pt-3">
-          {pageTopics.map((item) => (
-            <Entry key={item} topic={item} current={topic}>
+          {visiblePageTopics.map((item) => (
+            <Entry key={item} topic={item} current={topic} metered={metered}>
               <a
                 href={viewHashes[pageViews[item]]}
                 className="inline-flex items-center gap-1 text-xs font-medium text-[var(--pc-accent)] hover:underline pt-1 no-underline w-fit"
@@ -216,11 +277,11 @@ export default function Guide({ hash }: { hash: string }) {
           id="guide-words"
           className="text-base font-semibold cursor-pointer select-none text-[var(--pc-text)]"
         >
-          Words Drop uses ({glossaryTopics.length})
+          Words Drop uses ({visibleGlossaryTopics.length})
         </summary>
         <div className="grid grid-cols-1 md:grid-cols-2 gap-3 pt-3">
-          {glossaryTopics.map((item) => (
-            <Entry key={item} topic={item} current={topic} />
+          {visibleGlossaryTopics.map((item) => (
+            <Entry key={item} topic={item} current={topic} metered={metered} />
           ))}
         </div>
       </details>

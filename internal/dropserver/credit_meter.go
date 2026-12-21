@@ -16,6 +16,9 @@ func creditBlocked(state creditAccount) bool {
 }
 
 func allowCreditDeployment(app core.App, owner string) error {
+	if isMeteredBilling(app) {
+		return nil
+	}
 	if err := reconcileAndExpireCreditsTx(app, owner, agentStateOf(app).clock().Unix()); err != nil {
 		return err
 	}
@@ -32,7 +35,7 @@ func allowCreditDeployment(app core.App, owner string) error {
 // A billing hold owns only the stop it created. A voluntarily archived or
 // stopped application stays that way when the account is topped up.
 func enforceCredits(tx core.App, owner string, state creditAccount) error {
-	if !creditBlocked(state) {
+	if isMeteredBilling(tx) || !creditBlocked(state) {
 		return nil
 	}
 	apps, err := tx.FindRecordsByFilter("apps", "owner={:o} && archived=false", "", 0, 0, dbx.Params{"o": owner})
@@ -180,7 +183,7 @@ func meterReport(tx core.App, node string, app *core.Record, r dropapi.AppReport
 	terminal := r.Phase == "stopped" || r.Phase == "failed" || r.DeploymentID != deploymentID(app)
 	hasCounter := counter != nil && (!exists || prev.Measured >= 0)
 	flush := !exists || terminal || at-prev.At >= computeFlushSeconds || (!hasCounter && awake != prev.Awake) || (counter != nil && exists && prev.Measured < 0)
-	if !flush && seconds > 0 {
+	if !flush && seconds > 0 && !isMeteredBilling(tx) {
 		state, err := balanceOf(tx, app.GetString("owner"))
 		if err != nil {
 			return false, err
@@ -238,6 +241,9 @@ func settleCompute(tx core.App, app *core.Record, node, deployment string, at, s
 		if err := appendCredit(tx, owner, app.Id, "compute", source, -amount); err != nil {
 			return false, err
 		}
+	}
+	if isMeteredBilling(tx) {
+		return false, nil
 	}
 	after, err := balanceOf(tx, owner)
 	if err != nil {

@@ -50,6 +50,12 @@ func billingCheckout(c *Ctx, in *dropapi.BillingCheckoutInput) (any, error) {
 	if hostedAdmin(c.App, c.Auth) {
 		return nil, Forbidden("Administrator accounts do not hold customer credit wallets.")
 	}
+	if isMeteredBilling(c.App) {
+		return nil, Conflict("metered_billing", "Polar checkout is disabled in metered Enterprise mode.")
+	}
+	if isEnterpriseDemoEnabled(c.App) {
+		return nil, Conflict("enterprise_demo_mode", "Polar checkout is disabled in Enterprise Demo mode.")
+	}
 	svc := servicesOf(c.App)
 	if svc.Polar == nil || svc.polarClient() == nil {
 		return nil, &dropapi.Error{
@@ -753,6 +759,9 @@ func reconcilePolarOrders(ctx context.Context, app core.App, orderID string, lim
 }
 
 func billingReconcilePolar(c *Ctx, in *dropapi.BillingReconcilePolarInput) (any, error) {
+	if isMeteredBilling(c.App) {
+		return nil, Conflict("metered_billing", "Polar billing is disabled in metered Enterprise mode.")
+	}
 	ctx, cancel := context.WithTimeout(c.Request.Context(), 30*time.Second)
 	defer cancel()
 
@@ -968,6 +977,12 @@ func microcreditsToCentsFloor(micros int64, settings dropapi.CreditSettings) int
 func billingWithdraw(c *Ctx, in *dropapi.BillingWithdrawInput) (any, error) {
 	if hostedAdmin(c.App, c.Auth) {
 		return nil, Forbidden("Administrator accounts do not hold customer credit wallets.")
+	}
+	if isMeteredBilling(c.App) {
+		return nil, Conflict("metered_billing", "Polar billing is disabled in metered Enterprise mode.")
+	}
+	if isEnterpriseDemoEnabled(c.App) {
+		return nil, Conflict("enterprise_demo_mode", "Polar billing is disabled in Enterprise Demo mode.")
 	}
 	orderID := strings.TrimSpace(in.OrderID)
 	if orderID == "" || len(orderID) > 128 {
@@ -1235,6 +1250,12 @@ func sendWithdrawalConfirmationEmail(app core.App, recipient, orderID, refundID 
 func billingPortal(c *Ctx, _ *dropapi.MeInput) (any, error) {
 	if hostedAdmin(c.App, c.Auth) {
 		return nil, Forbidden("Administrator accounts do not hold customer credit wallets.")
+	}
+	if isMeteredBilling(c.App) {
+		return nil, Conflict("metered_billing", "Polar Customer Portal is disabled in metered Enterprise mode.")
+	}
+	if isEnterpriseDemoEnabled(c.App) {
+		return nil, Conflict("enterprise_demo_mode", "Polar Customer Portal is disabled in Enterprise Demo mode.")
 	}
 	svc := servicesOf(c.App)
 	if svc.Polar == nil || svc.polarClient() == nil {

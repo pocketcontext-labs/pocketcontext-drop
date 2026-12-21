@@ -85,6 +85,18 @@ func registerWaitlist(e *core.ServeEvent) {
 			}
 			// The login and deploy flows disclose admission before collecting waitlist
 			// consent. This lookup neither queues mail nor creates a waitlist entry.
+			if hasEnterpriseJITDomains(re.App) {
+				if action == "request" && in.CheckAccess {
+					if _, err := canonicalEmail(in.Email); err != nil {
+						return writeError(re, err)
+					}
+					if in.LoginFlow {
+						return re.JSON(http.StatusOK, map[string]bool{"admitted": true, "needs_consent": false})
+					}
+					return re.JSON(http.StatusOK, map[string]bool{"admitted": true})
+				}
+				return writeError(re, Forbidden("Waitlist signup is disabled in Enterprise Demo mode."))
+			}
 			if action == "request" && in.CheckAccess {
 				email, err := canonicalEmail(in.Email)
 				if err != nil {

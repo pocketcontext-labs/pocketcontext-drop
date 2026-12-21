@@ -168,6 +168,9 @@ func (c *Ctx) checkRole(spec dropapi.Spec) error {
 	if !spec.Allows(role) {
 		return Forbidden("This operation needs a " + string(spec.Role) + " account.")
 	}
+	if c.Admin && !c.Owner && isEnterpriseDemoEnabled(c.App) && dropapi.DemoAdminBlockedOp(spec.Name) {
+		return Forbidden("This infrastructure operation is restricted to the instance owner in Enterprise Demo mode.")
+	}
 	return nil
 }
 

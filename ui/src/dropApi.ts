@@ -113,10 +113,13 @@ export const OPS = [
   "wake_webhook.test",
   "prefs.get",
   "prefs.set",
+  "demo.set_role",
 ] as const;
 export type Op = (typeof OPS)[number];
 
 export type Role = "admin" | "developer" | "user";
+export type Edition = "standard" | "enterprise" | "enterprise_demo";
+export type BillingMode = "prepaid" | "metered";
 export interface MeCredits {
   balance: number;
   available: number;
@@ -125,6 +128,9 @@ export interface MeCredits {
   daily_cost: number;
   awake_rate: number;
   active_rate: number;
+  usage_today?: number;
+  usage_30d?: number;
+  usage_total?: number;
   blocked?: boolean;
   apps_count?: number;
   app_limit?: number;
@@ -140,11 +146,27 @@ export interface MeBadges {
   support_waiting_on_user?: number;
   incidents_open?: number;
 }
+export interface EnterpriseDemoInfo {
+  enabled: boolean;
+  can_switch_role: boolean;
+  demo_admin?: boolean;
+  domains?: string[];
+  org_name?: string;
+}
+export interface DemoSetRoleResult {
+  role: Role;
+  previous_role: Role;
+  me: Me;
+}
 export interface Me {
   app_domain?: string;
+  edition?: Edition;
+  org_name?: string;
+  billing_mode?: BillingMode;
   credits?: MeCredits;
   badges?: MeBadges;
   hidden_help?: string[];
+  enterprise_demo?: EnterpriseDemoInfo;
   hosted?: boolean;
   id: string;
   email: string;
@@ -1187,4 +1209,6 @@ export const dropApi = {
   getPrefs: () => op<{ hidden_help: string[] }>("prefs.get"),
   setPrefs: (hidden_help: string[]) =>
     op<{ hidden_help: string[] }>("prefs.set", { hidden_help }),
+  demoSetRole: (role: Role) =>
+    op<DemoSetRoleResult>("demo.set_role", { role }),
 };

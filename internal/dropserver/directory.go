@@ -21,6 +21,7 @@ type directoryRow struct {
 	Role             string `db:"role" json:"role"`
 	Spaces           int    `db:"spaces" json:"apps"`
 	Credits          int64  `db:"credits" json:"microcredits"`
+	Usage30d         int64  `db:"usage_30d" json:"usage_30d,omitempty"`
 	UnfundedAppLimit *int   `db:"unfunded_app_limit" json:"unfunded_app_limit,omitempty"`
 	FundedAppLimit   *int   `db:"funded_app_limit" json:"funded_app_limit,omitempty"`
 	Joined           string `db:"joined" json:"joined"`
@@ -63,8 +64,10 @@ func userDirectory(c *Ctx, in *dropapi.DirectoryInput) (any, error) {
 		orderBy = "credits ASC, email ASC"
 	case "credits_desc":
 		orderBy = "credits DESC, email ASC"
+	case "usage_desc":
+		orderBy = "usage_30d DESC, email ASC"
 	default:
-		return nil, Invalid("sort", "Choose newest, oldest, email, apps_desc, credits_asc, or credits_desc.")
+		return nil, Invalid("sort", "Choose newest, oldest, email, apps_desc, credits_asc, credits_desc, or usage_desc.")
 	}
 	// Include direct invites, established accounts without waitlist records,
 	// and verified applicants. Unverified mailbox challenges stay private.
@@ -78,17 +81,24 @@ func userDirectory(c *Ctx, in *dropapi.DirectoryInput) (any, error) {
 	CASE WHEN u.suspended=1 THEN 'suspended' WHEN u.id IS NOT NULL THEN 'active' WHEN i.revoked_at!='' THEN 'revoked'
 	WHEN i.expires_at<=strftime('%Y-%m-%d %H:%M:%fZ','now') THEN 'expired' WHEN i.id IS NOT NULL THEN 'invited' ELSE 'waiting' END status,
 	COALESCE(u.role,i.role,'user') role,COALESCE(u.role,i.role,'user')='developer' developer,COALESCE(s.spaces,0) spaces,COALESCE(wallet.balance,0) credits,
+	COALESCE((SELECT -SUM(l.delta) FROM drop_credit_ledger l WHERE l.owner=u.id AND l.delta<0 AND l.kind IN ('compute','s3','backup_storage','custom_domain') AND l.created>={:since30d}),0) usage_30d,
 	wallet.unfunded_app_limit,wallet.funded_app_limit,
 	COALESCE(w.verified_at,u.created,i.created) joined FROM emails e
 	LEFT JOIN users u ON u.email=e.email COLLATE NOCASE AND u.verified=1
 	LEFT JOIN drop_waitlist w ON w.email=e.email AND w.verified_at!=''
 	LEFT JOIN latest i ON i.email_lower=e.email AND i.n=1
-	LEFT JOIN workspaces s ON s.owner=u.id LEFT JOIN drop_credit_accounts wallet ON wallet.owner=u.id AND u.role!='admin')`
+	LEFT JOIN workspaces s ON s.owner=u.id LEFT JOIN drop_credit_accounts wallet ON wallet.owner=u.id AND (u.role!='admin' OR ({:demoMode}=1 AND lower(u.email)!={:ownerEmail})))`
 
 	const whereClause = `WHERE (instr(email,{:search}) OR instr(account,{:search}))
 	AND (status={:status} OR {:status}='') AND (role={:role} OR {:role}='')
 	AND ({:spaces}='' OR (spaces>0)=({:spaces}='yes'))
 	AND ({:funds}='' OR ({:funds}='yes' AND credits>0) OR ({:funds}='no' AND credits<=0) OR ({:funds}='negative' AND credits<0))`
+
+	demoModeInt := 0
+	if isEnterpriseDemoEnabled(c.App) {
+		demoModeInt = 1
+	}
+	since30d := agentStateOf(c.App).clock().Unix() - 30*86400
 
 	var summary directorySummary
 	if err := c.App.DB().NewQuery(directoryCTE + `
@@ -99,13 +109,15 @@ func userDirectory(c *Ctx, in *dropapi.DirectoryInput) (any, error) {
 	 COALESCE(SUM(CASE WHEN status='suspended' THEN 1 ELSE 0 END), 0) AS suspended,
 	 COALESCE(SUM(CASE WHEN status='revoked' THEN 1 ELSE 0 END), 0) AS revoked,
 	 COALESCE(SUM(CASE WHEN status='expired' THEN 1 ELSE 0 END), 0) AS expired
-	 FROM directory`).Bind(dbx.Params{"viewer": c.Auth.Id}).One(&summary); err != nil {
+	 FROM directory`).Bind(dbx.Params{"viewer": c.Auth.Id, "demoMode": demoModeInt, "ownerEmail": accountsOf(c.App).owner, "since30d": since30d}).One(&summary); err != nil {
 		return nil, err
 	}
 
 	params := dbx.Params{
 		"viewer":     c.Auth.Id,
+		"demoMode":   demoModeInt,
 		"ownerEmail": accountsOf(c.App).owner,
+		"since30d":   since30d,
 		"search":     strings.ToLower(strings.TrimSpace(in.Search)),
 		"status":     in.Status,
 		"role":       in.Role,

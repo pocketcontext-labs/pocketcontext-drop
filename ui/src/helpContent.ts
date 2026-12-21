@@ -34,6 +34,12 @@ const pageEntries = {
     what: "Pay-as-you-go balance with no monthly subscription. You only spend compute credits while an app is awake; sleeping apps cost zero compute.",
     action: "Check your balance and estimated days left here, buy a credit pack when you are ready, or request a higher app limit.",
   },
+  usage: {
+    name: "Usage",
+    question: "How does Usage work?",
+    what: "Measures compute, S3 storage, backup, and custom domain consumption in credits across your apps. Sleeping apps consume zero compute credits.",
+    action: "Review per-app credit consumption, current awake rate, and your app quota here — covered under your organization’s Drop Enterprise agreement with no personal balance or top-ups required.",
+  },
   backups: {
     name: "Backups",
     question: "What are Backups?",
@@ -90,6 +96,12 @@ const glossaryEntries = {
     question: "How is Estimated time left calculated?",
     what: "An estimate of how many days your available credits (including your negative balance allowance) will last based on recent daily usage.",
     action: "Because sleeping apps use zero compute credits, apps you use occasionally last much longer than a 24/7 awake estimate.",
+  },
+  "usage-rate": {
+    name: "Current usage rate",
+    question: "How is usage metered in credits?",
+    what: "Apps consume compute credits only while awake (for example 1 credit/hour at 1×). Sleeping apps consume zero compute. S3 storage, backups, and custom domains are metered daily.",
+    action: "Metered under your organization’s Drop Enterprise agreement — no balance, checkout, or automatic credit pauses apply.",
   },
   "app-limit": {
     name: "App limit",

@@ -2,6 +2,7 @@ import { accountRoles, RoleOptions, WaitlistInvitation } from "./AccountRoles";
 import { useEffect, useState } from "react";
 import CopyButton from "./CopyButton";
 import { dropApi, op, type Me, type Role } from "./dropApi";
+import { formatCredits } from "./creditRunway";
 import { message } from "./errors";
 import { formatDate } from "./Apps";
 
@@ -15,6 +16,7 @@ type DirectoryUser = {
   status: string;
   apps: number;
   microcredits: number;
+  usage_30d?: number;
   unfunded_app_limit?: number;
   funded_app_limit?: number;
   joined: string;
@@ -45,13 +47,29 @@ const statuses = [
   "revoked",
   "expired",
 ];
-function CreditCell({ user, editable, refresh }: { user: DirectoryUser; editable: boolean; refresh: () => void }) {
+function CreditCell({
+  user,
+  editable,
+  demoMode,
+  metered,
+  refresh,
+}: {
+  user: DirectoryUser;
+  editable: boolean;
+  demoMode?: boolean;
+  metered?: boolean;
+  refresh: () => void;
+}) {
   const [draft, setDraft] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [key, setKey] = useState("");
   const balance = user.microcredits / 1e6;
-  if (!user.account || user.role === "admin") return <>—</>;
+  if (!user.account || user.owner || (!demoMode && user.role === "admin")) return <>—</>;
+  if (metered) {
+    const used = user.usage_30d ?? 0;
+    return <>{used > 0 ? `${formatCredits(used)} cr` : "0 cr"}</>;
+  }
   if (!editable) return <>{balance.toLocaleString(undefined, { maximumFractionDigits: 2 })}</>;
   if (draft === null) return <button className="link" aria-label={`Edit credits for ${user.email}: ${balance}`}
     onClick={() => { setDraft(String(balance)); setError(""); setKey(crypto.randomUUID()); }}>
@@ -208,6 +226,42 @@ export default function UserDirectory({
   async function saveUserLimits(e: React.FormEvent) {
     e.preventDefault();
     if (!detail?.account || busy) return;
+    if (metered) {
+      const fRaw = limitFunded.trim();
+      if (!/^\d+$/.test(fRaw)) {
+        setError("Enter a whole number for the app quota (1 to 10,000).");
+        return;
+      }
+      const nextLimit = Number(fRaw);
+      if (nextLimit < 1 || nextLimit > 10_000) {
+        setError("Choose an app quota between 1 and 10,000.");
+        return;
+      }
+      setBusy(true);
+      setError("");
+      setLimitNotice("");
+      try {
+        await op("user.set", {
+          user: detail.account,
+          unfunded_app_limit: nextLimit,
+          funded_app_limit: nextLimit,
+        });
+        setDetail((prev) =>
+          prev
+            ? { ...prev, unfunded_app_limit: nextLimit, funded_app_limit: nextLimit }
+            : prev,
+        );
+        setLimitUnfunded(String(nextLimit));
+        setLimitFunded(String(nextLimit));
+        setLimitNotice(`Saved app quota: up to ${nextLimit} ${nextLimit === 1 ? "app" : "apps"}.`);
+        setRevision((r) => r + 1);
+      } catch (err) {
+        setError(message(err));
+      } finally {
+        setBusy(false);
+      }
+      return;
+    }
     const uRaw = limitUnfunded.trim();
     const fRaw = limitFunded.trim();
     if (!/^\d+$/.test(uRaw) || !/^\d+$/.test(fRaw)) {
@@ -248,6 +302,7 @@ export default function UserDirectory({
       setBusy(false);
     }
   }
+  const metered = me.billing_mode === "metered";
   const canManage =
     detail?.account && detail.account !== me.id && !detail.owner;
   return (
@@ -348,7 +403,7 @@ export default function UserDirectory({
           </button>
         </div>
       )}
-      {waitlistEnabled !== null && (
+      {waitlistEnabled !== null && !me.enterprise_demo?.demo_admin && (
         <div className="overdraft-config waitlist-config" role="region" aria-label="Waiting list access">
           <div className="overdraft-config-copy">
             <strong>Waiting list</strong>
@@ -414,18 +469,20 @@ export default function UserDirectory({
             </select>
           </label>
         ))}
-        <label>
-          Has credits
-          <select
-            value={filters.credits}
-            onChange={(e) => filter("credits", e.target.value)}
-          >
-            <option value="">All</option>
-            <option value="yes">Positive (&gt; 0)</option>
-            <option value="no">Zero or negative</option>
-            <option value="negative">In overdraft (&lt; 0)</option>
-          </select>
-        </label>
+        {!metered && (
+          <label>
+            Has credits
+            <select
+              value={filters.credits}
+              onChange={(e) => filter("credits", e.target.value)}
+            >
+              <option value="">All</option>
+              <option value="yes">Positive (&gt; 0)</option>
+              <option value="no">Zero or negative</option>
+              <option value="negative">In overdraft (&lt; 0)</option>
+            </select>
+          </label>
+        )}
         <label>
           Sort by
           <select
@@ -436,8 +493,14 @@ export default function UserDirectory({
             <option value="oldest">Oldest first</option>
             <option value="email">Email (A–Z)</option>
             <option value="apps_desc">Most apps</option>
-            <option value="credits_asc">Lowest credits</option>
-            <option value="credits_desc">Highest credits</option>
+            {metered ? (
+              <option value="usage_desc">Highest 30d usage</option>
+            ) : (
+              <>
+                <option value="credits_asc">Lowest credits</option>
+                <option value="credits_desc">Highest credits</option>
+              </>
+            )}
           </select>
         </label>
         <button
@@ -477,9 +540,9 @@ export default function UserDirectory({
                   View apps ({detail.apps}) →
                 </a>
               )}
-              {detail.account && detail.role !== "admin" && (
+              {detail.account && (detail.role !== "admin" || (Boolean(me.enterprise_demo?.enabled) && !detail.owner)) && (
                 <a className="button secondary" href={`#/credits?account=${encodeURIComponent(detail.account)}`}>
-                  View credits &amp; orders →
+                  {metered ? "View usage →" : "View credits & orders →"}
                 </a>
               )}
             </div>
@@ -559,9 +622,43 @@ export default function UserDirectory({
             </div>
           )}
           {detail.account &&
-            detail.role !== "admin" &&
+            (detail.role !== "admin" || (Boolean(me.enterprise_demo?.enabled) && !detail.owner)) &&
             detail.unfunded_app_limit !== undefined &&
             detail.funded_app_limit !== undefined && (() => {
+              if (metered) {
+                const parsedLimit = /^\d+$/.test(limitFunded.trim()) ? Number(limitFunded.trim()) : NaN;
+                const currentLimit = Math.max(detail.funded_app_limit ?? 0, detail.unfunded_app_limit ?? 0);
+                const valid = Number.isInteger(parsedLimit) && parsedLimit >= 1 && parsedLimit <= 10_000;
+                const unchanged = valid && parsedLimit === currentLimit;
+                return (
+                  <form className="overdraft-config" onSubmit={(e) => void saveUserLimits(e)}>
+                    <div className="overdraft-config-copy">
+                      <strong>Personal app quota</strong>
+                      <span className="quiet">
+                        Currently {detail.apps} {detail.apps === 1 ? "app" : "apps"} · quota {currentLimit} {currentLimit === 1 ? "app" : "apps"}.
+                      </span>
+                    </div>
+                    <div className="overdraft-config-controls">
+                      <label>
+                        Max apps
+                        <input
+                          type="number"
+                          min={1}
+                          max={10000}
+                          step={1}
+                          value={limitFunded}
+                          disabled={busy}
+                          onChange={(e) => { setLimitFunded(e.target.value); setLimitNotice(""); }}
+                        />
+                      </label>
+                      <button className="primary" type="submit" disabled={busy || !valid || unchanged}>
+                        {busy ? "Saving…" : "Save quota"}
+                      </button>
+                    </div>
+                    {limitNotice && <p className="quiet overdraft-notice" role="status">{limitNotice}</p>}
+                  </form>
+                );
+              }
               const parsedU = /^\d+$/.test(limitUnfunded.trim()) ? Number(limitUnfunded.trim()) : NaN;
               const parsedF = /^\d+$/.test(limitFunded.trim()) ? Number(limitFunded.trim()) : NaN;
               const valid =
@@ -714,7 +811,7 @@ export default function UserDirectory({
                       "Status",
                       "Role",
                       "Apps",
-                      "Credits",
+                      metered ? "Usage (30d)" : "Credits",
                       "Joined",
                     ].map((h) => (
                       <th key={h}>{h}</th>
@@ -738,7 +835,13 @@ export default function UserDirectory({
                       <td>{r.role}</td>
                       <td>{r.apps}</td>
                       <td>
-                        <CreditCell user={r} editable={me.admin} refresh={() => setRevision(n => n + 1)} />
+                        <CreditCell
+                          user={r}
+                          editable={me.admin && !metered}
+                          demoMode={Boolean(me.enterprise_demo?.enabled)}
+                          metered={metered}
+                          refresh={() => setRevision(n => n + 1)}
+                        />
                       </td>
                       <td>{formatDate(r.joined)}</td>
                     </tr>
