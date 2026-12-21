@@ -560,3 +560,98 @@ it("renders metered Fleet usage overview for admins without overdraft or adjustm
   expect(screen.queryByText(/Disputed refunds/i)).toBeNull();
   expect(screen.queryByText(/Negative credit allowance/i)).toBeNull();
 });
+
+it("lets an admin view and update the maximum credit balance cap", async () => {
+  let currentCap = 10000;
+  vi.mocked(op).mockImplementation(async (name, input) => {
+    if (name === "billing.accounts") {
+      return {
+        accounts: [],
+        total: 0,
+        has_more: false,
+        summary: { total_accounts: 1, blocked_accounts: 0, overdraft_accounts: 0, disputed_accounts: 0 },
+        settings: {
+          pack: 500,
+          cap: currentCap,
+          starting: 0,
+          overdraft_limit: 50,
+          euro_micros_per_credit: 10000,
+        },
+      };
+    }
+    if (name === "billing.configure") {
+      const cfg = input as { cap?: number };
+      if (cfg.cap !== undefined) currentCap = cfg.cap;
+      return {
+        pack: 500,
+        cap: currentCap,
+        starting: 0,
+        overdraft_limit: 50,
+        euro_micros_per_credit: 10000,
+      };
+    }
+    throw new Error("unexpected op " + name);
+  });
+
+  render(<Credits admin={true} />);
+  const capField = await screen.findByLabelText("Balance cap (credits)");
+  expect(capField).toHaveValue(10000);
+  expect(screen.getByText(/currently 10,000 credits\)/i)).toBeVisible();
+  expect(screen.getByRole("button", { name: "Save cap" })).toBeDisabled();
+
+  fireEvent.change(capField, { target: { value: "25000" } });
+  fireEvent.click(screen.getByRole("button", { name: "Save cap" }));
+  await waitFor(() => expect(op).toHaveBeenCalledWith("billing.configure", { cap: 25000 }));
+  expect(await screen.findByText(/Saved: customer accounts can now hold up to 25,000 credits\./i)).toBeVisible();
+});
+
+it("disables packs that exceed the balance cap and shows an inline explanation", async () => {
+  vi.mocked(op).mockResolvedValue({
+    account: "self",
+    state: { balance: 10_000_000_000, available: 10_050_000_000, overdraft_limit: 50 },
+    apps: [],
+    settings: { pack: 500, cap: 10000, euro_micros_per_credit: 10000, overdraft_limit: 50 },
+    billing: {
+      provider: "polar",
+      environment: "production",
+      packs: [{ pack: "5eur", amount_cents: 500, credits: 500 }],
+    },
+    orders: [],
+    has_more: false,
+    entries: [],
+  });
+
+  render(<Credits admin={false} />);
+  const buyButton = await screen.findByRole("button", { name: /Buy 500 credits/i });
+  expect(buyButton).toBeDisabled();
+  expect(screen.getByText(/^Up to 10,000 credits$/)).toBeVisible();
+  expect(screen.getByText(/Balance cap reached \(10,000 credits max\)\./i)).toBeVisible();
+});
+
+it("displays Polar checkout errors visibly inline near the Buy credits button", async () => {
+  vi.mocked(op).mockResolvedValue({
+    account: "self",
+    state: { balance: 9_000_000_000, available: 9_050_000_000, overdraft_limit: 50 },
+    apps: [],
+    settings: { pack: 500, cap: 10000, euro_micros_per_credit: 10000, overdraft_limit: 50 },
+    billing: {
+      provider: "polar",
+      environment: "production",
+      packs: [{ pack: "5eur", amount_cents: 500, credits: 500 }],
+    },
+    orders: [],
+    has_more: false,
+    entries: [],
+  });
+  vi.mocked(createBillingCheckout).mockRejectedValue(
+    new Error("This pack would exceed the balance cap of 10000 credits."),
+  );
+
+  render(<Credits admin={false} />);
+  const buyButton = await screen.findByRole("button", { name: /Buy 500 credits/i });
+  expect(buyButton).toBeEnabled();
+  fireEvent.click(buyButton);
+  const alert = await screen.findByRole("alert");
+  expect(alert).toHaveTextContent("This pack would exceed the balance cap of 10000 credits.");
+  expect(alert).toHaveClass("credit-note-alert");
+});

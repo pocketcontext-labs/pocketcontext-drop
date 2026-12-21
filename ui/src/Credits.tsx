@@ -124,6 +124,7 @@ interface Ledger {
   };
   settings: {
     pack: number;
+    cap?: number;
     euro_micros_per_credit: number;
     overdraft_limit?: number;
     custom_domain_daily_microcredits?: number;
@@ -227,6 +228,10 @@ export default function Credits({
   const [overdraftBusy, setOverdraftBusy] = useState(false);
   const [overdraftNotice, setOverdraftNotice] = useState("");
   const overdraftLoaded = useRef(false);
+  const [capInput, setCapInput] = useState("");
+  const [capBusy, setCapBusy] = useState(false);
+  const [capNotice, setCapNotice] = useState("");
+  const capLoaded = useRef(false);
   const [domainDailyInput, setDomainDailyInput] = useState("");
   const [domainDailyBusy, setDomainDailyBusy] = useState(false);
   const [domainDailyNotice, setDomainDailyNotice] = useState("");
@@ -249,6 +254,7 @@ export default function Credits({
   const [kind, setKind] = useState("");
   const [historyLoading, setHistoryLoading] = useState(true);
   const [error, setError] = useState("");
+  const [checkoutError, setCheckoutError] = useState("");
   const [checkoutNotice, setCheckoutNotice] = useState("");
   const [withdrawalOrder, setWithdrawalOrder] = useState<BillingOrder | null>(null);
   const [withdrawalReceipt, setWithdrawalReceipt] = useState<WithdrawalReceipt | null>(null);
@@ -296,6 +302,10 @@ export default function Credits({
               overdraftLoaded.current = true;
               setOverdraftInput(String(result.settings.overdraft_limit));
             }
+            if (result.settings && !capLoaded.current && result.settings.cap !== undefined) {
+              capLoaded.current = true;
+              setCapInput(String(result.settings.cap));
+            }
             if (
               result.settings &&
               !domainDailyLoaded.current &&
@@ -339,7 +349,6 @@ export default function Credits({
       if (active) {
         setData(result);
         setHistoryLoading(false);
-        setError("");
         if (
           admin &&
           result.account &&
@@ -365,13 +374,19 @@ export default function Credits({
     const intent = admin ? `adjust:${data.account}:${amount}` : "buy";
     if (pending.current?.intent !== intent) pending.current = { intent, key: crypto.randomUUID() };
     setBusy(true);
+    setError("");
+    if (!admin) setCheckoutError("");
     try {
       if (admin) await op("billing.adjust", { account: data.account, microcredits: amount }, pending.current.key);
       else await op("billing.buy", {}, pending.current.key);
       window.dispatchEvent(new Event("drop-credits-changed"));
       pending.current = null; setDelta(""); setCursors([0]); refresh();
       if (!admin) onPurchase?.();
-    } catch (e) { setError(message(e)); }
+    } catch (e) {
+      const msg = message(e);
+      if (admin) setError(msg);
+      else setCheckoutError(msg);
+    }
     finally { setBusy(false); }
   }
 
@@ -380,11 +395,12 @@ export default function Credits({
     setBusy(true);
     setBuyingPack(pack);
     setError("");
+    setCheckoutError("");
     try {
       const checkout = await createBillingCheckout(pack);
       browserNavigation.assign(checkout.checkout_url);
     } catch (e) {
-      setError(message(e));
+      setCheckoutError(message(e));
       setBusy(false);
       setBuyingPack("");
     }
@@ -456,6 +472,7 @@ export default function Credits({
     setHistoryLoading(true);
     setDelta("");
     setError("");
+    setCheckoutError("");
     setSelected(a);
   }
 
@@ -525,6 +542,39 @@ export default function Credits({
       setError(message(err));
     } finally {
       setOverdraftBusy(false);
+    }
+  }
+
+  async function saveCreditCap(e: React.FormEvent) {
+    e.preventDefault();
+    if (!adminSettings || capBusy) return;
+    const minCap = Math.max(1, adminSettings.pack || 1, adminSettings.starting || 0);
+    const trimmed = capInput.trim();
+    if (!/^\d+$/.test(trimmed)) {
+      setError(`Enter a whole number of credits (${minCap.toLocaleString()} to 1,000,000).`);
+      return;
+    }
+    const nextCap = Number(trimmed);
+    if (!Number.isSafeInteger(nextCap) || nextCap < minCap || nextCap > 1_000_000) {
+      setError(`Enter a balance cap between ${minCap.toLocaleString()} and 1,000,000 credits.`);
+      return;
+    }
+    setCapBusy(true);
+    setError("");
+    setCapNotice("");
+    try {
+      const updated = await op<AdminCreditSettings>("billing.configure", {
+        cap: nextCap,
+      });
+      setCapInput(String(updated.cap));
+      setCapNotice(
+        `Saved: customer accounts can now hold up to ${updated.cap.toLocaleString()} credits.`,
+      );
+      refresh();
+    } catch (err) {
+      setError(message(err));
+    } finally {
+      setCapBusy(false);
     }
   }
 
@@ -711,7 +761,7 @@ export default function Credits({
         </button>
       )}
     </div>
-    {error && <p role="alert">{error}</p>}
+    {error && <p className="credit-note credit-note-alert" role="alert">{error}</p>}
     {reconcileNotice && <p className="credit-note" role="status">{reconcileNotice}</p>}
     {checkoutNotice && <p className="credit-note" role="status">{checkoutNotice}</p>}
     {withdrawalReceipt && (
@@ -925,6 +975,40 @@ export default function Credits({
                   </button>
                 </div>
                 {overdraftNotice && <p className="quiet overdraft-notice" role="status">{overdraftNotice}</p>}
+              </form>
+            );
+          })()}
+          {adminSettings.cap !== undefined && (() => {
+            const minCap = Math.max(1, adminSettings.pack || 1, adminSettings.starting || 0);
+            const parsed = /^\d+$/.test(capInput.trim()) ? Number(capInput.trim()) : NaN;
+            const valid = Number.isInteger(parsed) && parsed >= minCap && parsed <= 1_000_000;
+            const unchanged = valid && parsed === adminSettings.cap;
+            return (
+              <form className="overdraft-config" onSubmit={e => void saveCreditCap(e)}>
+                <div className="overdraft-config-copy">
+                  <strong>Maximum credit balance cap</strong>
+                  <span className="quiet">
+                    Maximum credits a customer account can hold via purchases or positive adjustments (currently {adminSettings.cap.toLocaleString()} credits).
+                  </span>
+                </div>
+                <div className="overdraft-config-controls">
+                  <label>
+                    Balance cap (credits)
+                    <input
+                      type="number"
+                      min={minCap}
+                      max={1000000}
+                      step={1}
+                      value={capInput}
+                      disabled={capBusy}
+                      onChange={e => { setCapInput(e.target.value); setCapNotice(""); }}
+                    />
+                  </label>
+                  <button className="primary" type="submit" disabled={capBusy || !valid || unchanged}>
+                    {capBusy ? "Saving…" : "Save cap"}
+                  </button>
+                </div>
+                {capNotice && <p className="quiet overdraft-notice" role="status">{capNotice}</p>}
               </form>
             );
           })()}
@@ -1392,6 +1476,12 @@ export default function Credits({
                 <dd>Down to −{overdraftLimit.toLocaleString()} credits</dd>
               </div>
             )}
+            {(data.settings.cap ?? 0) > 0 && (
+              <div className="credit-breakdown-row">
+                <dt>Maximum balance</dt>
+                <dd>Up to {data.settings.cap!.toLocaleString()} credits</dd>
+              </div>
+            )}
             <div className="credit-breakdown-row">
               <dt>Usable before pause</dt>
               <dd title={`${formatCreditsExact(runway.availableMicrocredits)} credits`}>
@@ -1474,7 +1564,8 @@ export default function Credits({
             <div className="overdraft-config-copy">
               <strong>Credit adjustment</strong>
               <span className="quiet">
-                Add or subtract credits from this account’s balance.
+                Add or subtract credits from this account’s balance
+                {(data.settings.cap ?? 0) > 0 ? ` (up to ${data.settings.cap!.toLocaleString()} credits max)` : ""}.
               </span>
             </div>
             <div className="overdraft-config-controls">
@@ -1558,47 +1649,93 @@ export default function Credits({
             Real checkout and Polar billing are disabled in this sandbox. Demo credits track per-app compute, S3 storage, and backup usage to illustrate internal team chargeback and budget visibility.
           </p>
         </div>
-      ) : data.billing?.provider === "polar" && data.billing.packs.length > 0 ? (
-        <div className="credit-buy-section">
-          <div className="credit-buy-bar">
-            {data.billing.packs.map((p, index) => (
+      ) : data.billing?.provider === "polar" && data.billing.packs.length > 0 ? (() => {
+        const creditCap = data.settings.cap ?? 0;
+        const capMicros = creditCap > 0 ? creditCap * 1_000_000 : 0;
+        const packExceedsCap = (credits: number) => capMicros > 0 && data.state.balance + credits * 1_000_000 > capMicros;
+        const allExceedCap = capMicros > 0 && data.billing!.packs.every(p => packExceedsCap(p.credits));
+        const someExceedCap = capMicros > 0 && data.billing!.packs.some(p => packExceedsCap(p.credits));
+        const minPackCredits = Math.min(...data.billing!.packs.map(p => p.credits));
+        return (
+          <div className="credit-buy-section">
+            <div className="credit-buy-bar">
+              {data.billing!.packs.map((p, index) => {
+                const blockedByCap = packExceedsCap(p.credits);
+                return (
+                  <button
+                    key={p.pack}
+                    className={index === 0 ? "primary" : "secondary"}
+                    disabled={busy || portalBusy || blockedByCap}
+                    title={blockedByCap ? `Buying ${p.credits.toLocaleString()} credits would exceed the ${creditCap.toLocaleString()}-credit balance cap.` : undefined}
+                    onClick={() => void startPolarCheckout(p.pack)}
+                  >
+                    {buyingPack === p.pack
+                      ? "Redirecting…"
+                      : `Buy ${p.credits} credits (${formatCents(p.amount_cents)})`}
+                  </button>
+                );
+              })}
+              {(data.orders?.length ?? 0) > 0 && (
+                <button
+                  className="secondary"
+                  disabled={busy || portalBusy}
+                  onClick={() => void openBillingPortal()}
+                >
+                  {portalBusy ? "Opening portal…" : "Invoices & receipts"}
+                </button>
+              )}
+            </div>
+            {checkoutError && (
+              <p className="credit-note credit-note-alert" role="alert">{checkoutError}</p>
+            )}
+            {allExceedCap ? (
+              <p className="credit-note" role="status">
+                <strong>Balance cap reached ({creditCap.toLocaleString()} credits max).</strong>{" "}
+                Your current balance of {formatCredits(data.state.balance)} credits cannot fit another {minPackCredits.toLocaleString()}-credit pack — purchases reopen once your balance is at or below {(creditCap - minPackCredits).toLocaleString()} credits.
+              </p>
+            ) : someExceedCap ? (
+              <p className="quiet credit-legal-note" role="status">
+                Maximum balance is {creditCap.toLocaleString()} credits. Packs that would exceed the cap are temporarily unavailable.
+              </p>
+            ) : null}
+            <p className="quiet credit-legal-note">
+              {data.billing!.environment === "sandbox" ? "Polar Sandbox checkout (Merchant of Record)." : "Checkout via Polar (Merchant of Record)."}{" "}
+              Purchased credits remain valid through Dec 31 of the 3rd calendar year after purchase (§ 195 BGB). Consumers have a 14-day statutory right of withdrawal for unused credits (§ 355 BGB).{" "}
+              <a href={legal?.termsURL || "#/legal/2026-12-05/terms"} target="_blank" rel="noreferrer">Terms &amp; withdrawal policy</a>
+              {" · "}
+              <a href={legal?.privacyURL || "#/legal/2026-12-05/privacy"} target="_blank" rel="noreferrer">Privacy Policy</a>
+            </p>
+          </div>
+        );
+      })() : (() => {
+        const creditCap = data.settings.cap ?? 0;
+        const capMicros = creditCap > 0 ? creditCap * 1_000_000 : 0;
+        const blockedByCap = capMicros > 0 && data.state.balance + data.settings.pack * 1_000_000 > capMicros;
+        return (
+          <div className="credit-buy-section">
+            <div className="credit-buy-bar">
               <button
-                key={p.pack}
-                className={index === 0 ? "primary" : "secondary"}
-                disabled={busy || portalBusy}
-                onClick={() => void startPolarCheckout(p.pack)}
+                className="primary"
+                disabled={busy || blockedByCap}
+                title={blockedByCap ? `Buying ${data.settings.pack.toLocaleString()} credits would exceed the ${creditCap.toLocaleString()}-credit balance cap.` : undefined}
+                onClick={() => void submit()}
               >
-                {buyingPack === p.pack
-                  ? "Redirecting…"
-                  : `Buy ${p.credits} credits (${formatCents(p.amount_cents)})`}
+                Buy {data.settings.pack} credits ({euro(data.settings.pack * 1_000_000)})
               </button>
-            ))}
-            {(data.orders?.length ?? 0) > 0 && (
-              <button
-                className="secondary"
-                disabled={busy || portalBusy}
-                onClick={() => void openBillingPortal()}
-              >
-                {portalBusy ? "Opening portal…" : "Invoices & receipts"}
-              </button>
+              <span className="quiet">Simulated purchase · no payment collected.</span>
+            </div>
+            {checkoutError && (
+              <p className="credit-note credit-note-alert" role="alert">{checkoutError}</p>
+            )}
+            {blockedByCap && (
+              <p className="credit-note" role="status">
+                <strong>Balance cap reached ({creditCap.toLocaleString()} credits max).</strong>{" "}
+                Your current balance of {formatCredits(data.state.balance)} credits cannot fit another {data.settings.pack.toLocaleString()}-credit pack.
+              </p>
             )}
           </div>
-          <p className="quiet credit-legal-note">
-            {data.billing.environment === "sandbox" ? "Polar Sandbox checkout (Merchant of Record)." : "Checkout via Polar (Merchant of Record)."}{" "}
-            Purchased credits remain valid through Dec 31 of the 3rd calendar year after purchase (§ 195 BGB). Consumers have a 14-day statutory right of withdrawal for unused credits (§ 355 BGB).{" "}
-            <a href={legal?.termsURL || "#/legal/2026-12-05/terms"} target="_blank" rel="noreferrer">Terms &amp; withdrawal policy</a>
-            {" · "}
-            <a href={legal?.privacyURL || "#/legal/2026-12-05/privacy"} target="_blank" rel="noreferrer">Privacy Policy</a>
-          </p>
-        </div>
-      ) : (
-        <div className="credit-buy-bar">
-          <button className="primary" disabled={busy} onClick={() => void submit()}>
-            Buy {data.settings.pack} credits ({euro(data.settings.pack * 1_000_000)})
-          </button>
-          <span className="quiet">Simulated purchase · no payment collected.</span>
-        </div>
-      )}
+        );
+      })()}
 
       {!admin && (
         <div className="credit-rules" aria-label="How credits and negative balance work">
@@ -1622,6 +1759,11 @@ export default function Credits({
                   <strong>When −{overdraftLimit.toLocaleString()} credits is reached:</strong> Running apps are paused and new deploys or backups are blocked until you top up strictly above 0 credits. Your app data, volumes, and backups stay saved while paused (daily storage continues to accrue).
                 </li>
               </>
+            )}
+            {(data.settings.cap ?? 0) > 0 && (
+              <li>
+                <strong>Maximum credit balance ({data.settings.cap!.toLocaleString()} credits):</strong> Accounts can hold up to {data.settings.cap!.toLocaleString()} credits at a time.
+              </li>
             )}
             {data.state.unfunded_app_limit !== undefined && data.state.funded_app_limit !== undefined && (
               <li>
