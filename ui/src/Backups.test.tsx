@@ -640,3 +640,20 @@ it("requires sliding all the way right to replace an existing app during backup 
     ),
   );
 });
+
+it("enables backups without prepaid credits in metered mode", async () => {
+  vi.spyOn(operations, "op").mockResolvedValue({
+    ...snapshot(),
+    pricing: {
+      microcredits_per_gib_month: 2_875_000,
+      available_microcredits: 0,
+      metered: true,
+    },
+  });
+
+  render(<Backups developer={false} billingMode="metered" />);
+  const backupBtn = await screen.findByRole("button", { name: "Back up now" });
+  expect(backupBtn).toBeEnabled();
+  expect(screen.getByRole("switch")).toBeEnabled();
+  expect(screen.queryByText(/Add credits/i)).not.toBeInTheDocument();
+});

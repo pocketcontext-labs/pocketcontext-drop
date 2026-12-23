@@ -10,6 +10,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/http/httptest"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -496,5 +497,120 @@ func TestNodeDelegatedCronSchedulingAndIsolation(t *testing.T) {
 	acked, _ = repBody["acceptedCronReceipts"].([]any)
 	if len(acked) != 1 || acked[0] != "localrun0000002" {
 		t.Fatalf("expected late receipt ack after delete, got %+v", repBody["acceptedCronReceipts"])
+	}
+}
+
+func TestLocalBackupPresignOnlyStreamsBrowserDownloads(t *testing.T) {
+	presigned, err := awsx.StartPresignedFakeBackupStore(awsx.NewMemBlobStore())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer presigned.Close()
+
+	sock := filepath.Join(t.TempDir(), "probe.sock")
+	ln, err := net.Listen("unix", sock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln.Close()
+
+	h := droptest.NewHosted(t, droptest.Options{ProbeSocket: sock})
+	dropserver.SetServices(h.App, dropserver.Services{
+		Releases:               h.Releases,
+		Secrets:                h.Secrets,
+		Backups:                presigned,
+		LocalBackupPresignOnly: true,
+		ProbeSocket:            sock,
+		AppDomain:              droptest.AppDomain,
+		BillingMode:            dropapi.BillingModeMetered,
+	})
+	admin := h.Token(h.Owner())
+	_, alice := h.User("localbackup@example.test", "user")
+	_, _, nodeToken := h.Node("local-backup-node", hostA)
+	h.MustOp(admin, "node.set_pool", map[string]any{"node": "local-backup-node", "pool": "shared"})
+	hb := reportOf(hostA)
+	hb["nibrunner"].(map[string]any)["versions"].(map[string]any)["cpuQuarterQuota"] = true
+	if code, reply := report(t, h, nodeToken, hb); code != 200 {
+		t.Fatal(code, reply)
+	}
+
+	rawManifest, _ := json.Marshal(map[string]any{
+		"schema": "drop.manifest/v1", "app": "forms", "version": "0.5.7",
+		"http_port": 8080, "hook_port": 8081, "health": "tcp",
+		"hooks":    []string{"suspend", "resume", "terminate"},
+		"requires": []string{"persistent_volume", "verified_owner_email", "sign_in_email"},
+		"optional": []string{"s3_replica", "platform_backup_v1"},
+		"minimum":  map[string]any{"cpu_quarters": 1, "memory_mib": 256, "disk_mib": 2048},
+	})
+	digest := stageOfficialManifest(t, h, ln, admin, "forms", "0.5.7", droptest.ELF(4096, 81), rawManifest)
+	h.MustOp(admin, "catalog.publish", map[string]any{"sha256": digest, "prefix": "forms"})
+
+	app := appOf(t, h.MustOp(alice, "catalog.install", map[string]any{"product": "forms", "name": "Local Forms"}))
+	if _, err := h.App.DB().NewQuery("UPDATE apps SET official_installed={:d} WHERE id={:a}").
+		Bind(dbx.Params{"d": digest, "a": app["id"]}).Execute(); err != nil {
+		t.Fatal(err)
+	}
+
+	// Metered backup.list must advertise pricing.metered=true so UIs do not gate on available_microcredits.
+	blist := h.MustOp(alice, "backup.list", nil)
+	pricing, _ := blist["pricing"].(map[string]any)
+	if pricing["metered"] != true {
+		t.Fatalf("expected backup.list pricing.metered=true in metered mode, got %+v", pricing)
+	}
+
+	// Node agent capture still uses loopback presigned PUT URL.
+	created := h.MustOp(alice, "backup.create", map[string]any{"app": app["id"]})
+	backupID := created["backup"].(string)
+	w := h.Request("GET", dropapi.AgentJobsRoute, nodeToken, "")
+	var jobs dropapi.AgentJobsResult
+	if err := json.Unmarshal(w.Body.Bytes(), &jobs); err != nil || len(jobs.Jobs) != 1 {
+		t.Fatalf("agent jobs: %d %s", w.Code, w.Body.String())
+	}
+	jobID := jobs.Jobs[0].ID
+	archiveBytes := syntheticPortableZip(t, "forms")
+	archiveSHA := sha(archiveBytes)
+	urlBody, _ := json.Marshal(dropapi.AgentJobUploadURLInput{Bytes: int64(len(archiveBytes)), SHA256: archiveSHA})
+	w = h.Request("POST", dropapi.AgentJobsRoute+"/"+jobID+"/upload-url", nodeToken, string(urlBody))
+	if w.Code != 200 {
+		t.Fatalf("agent upload-url failed: %d %s", w.Code, w.Body.String())
+	}
+	var signed dropapi.AgentJobURLResult
+	if err := json.Unmarshal(w.Body.Bytes(), &signed); err != nil || signed.URL == "" {
+		t.Fatalf("bad upload-url: %v %s", err, w.Body.String())
+	}
+	putReq, _ := http.NewRequest(signed.Method, signed.URL, bytes.NewReader(archiveBytes))
+	for k, v := range signed.Headers {
+		putReq.Header.Set(k, v)
+	}
+	putResp, err := http.DefaultClient.Do(putReq)
+	if err != nil || putResp.StatusCode != 200 {
+		t.Fatalf("agent loopback PUT failed: err=%v resp=%v", err, putResp)
+	}
+	putResp.Body.Close()
+	resBody, _ := json.Marshal(dropapi.AgentJobResult{Success: true, Bytes: int64(len(archiveBytes)), SHA256: archiveSHA})
+	if w := h.Request("POST", dropapi.AgentJobsRoute+"/"+jobID+"/result", nodeToken, string(resBody)); w.Code != http.StatusNoContent {
+		t.Fatalf("capture result: %d %s", w.Code, w.Body.String())
+	}
+
+	// Browser download must stream directly instead of returning an unreachable 127.0.0.1 URL.
+	req := httptest.NewRequest("GET", "https://"+droptest.Domain+dropapi.BackupDownloadPrefix+backupID+"/download", nil)
+	req.TLS = nil
+	req.Host = droptest.Domain
+	req.RemoteAddr = "198.51.100.10:40000"
+	req.Header.Set("Authorization", alice)
+	req.Header.Set("Accept", "application/json, application/zip")
+	rec := httptest.NewRecorder()
+	h.Server.Public().ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK || rec.Header().Get("Content-Type") != "application/zip" || !bytes.Equal(rec.Body.Bytes(), archiveBytes) {
+		t.Fatalf("expected streamed zip download, got code=%d ct=%q len=%d", rec.Code, rec.Header().Get("Content-Type"), rec.Body.Len())
+	}
+
+	// External import must omit loopback presigned upload and expose proxy_upload.
+	began := h.MustOp(alice, "backup.import_begin", map[string]any{"product": "forms", "bytes": len(archiveBytes), "sha256": archiveSHA})
+	if _, hasUpload := began["upload"]; hasUpload {
+		t.Fatalf("expected no loopback presigned upload in LocalBackupPresignOnly mode, got %+v", began["upload"])
+	}
+	if _, hasProxy := began["proxy_upload"]; !hasProxy {
+		t.Fatalf("expected proxy_upload in import_begin, got %+v", began)
 	}
 }

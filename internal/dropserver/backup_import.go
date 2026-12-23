@@ -231,7 +231,7 @@ func backupImportBegin(c *Ctx, in *dropapi.BackupImportBeginInput) (any, error) 
 		"expires_at": now.Add(importLinkTTL).UTC().Format(time.RFC3339),
 	}
 
-	if in.SHA256 != "" {
+	if in.SHA256 != "" && !servicesOf(c.App).LocalBackupPresignOnly {
 		if presigner, ok := store.(awsx.BackupPresigner); ok {
 			signed, err := presigner.PresignBackupPut(c.Request.Context(), backupKey(c.Auth.Id, backupID), in.Bytes, in.SHA256, importLinkTTL)
 			if err == nil {

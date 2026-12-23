@@ -267,10 +267,10 @@ func privateBuildCreate(c *Ctx, in *dropapi.PrivateBuildCreate) (any, error) {
 	}
 	build := prep.build
 	m := build.manifest
-	kind, features := manifestWorkspaceRuntime(m)
+	features := manifestWorkspaceRuntime(m)
 	tier := appspec.TierSpec(in.Multiplier)
 	raw, err := createApp(c, &dropapi.AppCreateInput{
-		Name: in.Name, Slug: "dev-" + core.GenerateDefaultRandomId(), Kind: kind,
+		Name: in.Name, Slug: "dev-" + core.GenerateDefaultRandomId(),
 		ExecutableName: m.App, HTTPPort: &m.HTTPPort, HookPort: &m.HookPort,
 		HealthKind: m.Health, Env: map[string]string{"PORT": strconv.Itoa(m.HTTPPort)},
 		VCPU: &tier.VCPU, MemoryMiB: &tier.MemoryMiB, DiskMiB: &tier.DiskMiB,

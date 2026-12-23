@@ -200,7 +200,7 @@ export interface Invite {
   created: string;
 }
 
-export type AppKind = "ordinary" | "crew";
+export type AppKind = "ordinary" | "managed";
 export type DesiredState = "running" | "on-request" | "stopped";
 export type HealthKind = "tcp" | "http";
 /** An app (internal/dropapi App). Env holds plain values only. */

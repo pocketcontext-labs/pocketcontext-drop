@@ -441,7 +441,7 @@ function Workspace({
   const app = view === "app" ? appRouteFromHash(hash) : null;
   if (me.admin) {
     if (view === "admin-releases") page = <OfficialReleases />;
-    else if (view === "admin-apps") page = <AdminApps />;
+    else if (view === "admin-apps") page = <AdminApps billingMode={me.billing_mode} />;
     else if (defaultPage || view === "admin-waitlist" || view === "admin-users")
       page = <UserDirectory me={me} waiting={view === "admin-waitlist"} />;
     else if (view === "admin-nodes")
@@ -493,6 +493,7 @@ function Workspace({
         key={hash}
         initialApp={new URLSearchParams(hash.split("?")[1]).get("app") || ""}
         developer={developer}
+        billingMode={me.billing_mode}
       />
     );
   } else if (view === "schedules") {

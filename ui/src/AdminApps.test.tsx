@@ -183,4 +183,39 @@ describe("AdminApps high-cardinality directory", () => {
     });
     expect(await screen.findByText(/Filtered to owner:/i)).toBeVisible();
   });
+
+  it("labels the owner billing link as View usage in metered mode", async () => {
+    vi.spyOn(api.dropApi, "appDirectory").mockResolvedValue({
+      apps: [sampleRows[0]],
+      total: 1,
+      summary: baseSummary,
+    });
+    vi.spyOn(api.dropApi, "getApp").mockResolvedValue({
+      app: sampleCustomApp,
+      secrets: [],
+    });
+    vi.spyOn(api.dropApi, "appStatus").mockResolvedValue({
+      app: "appcustom000001",
+      desired_state: "on-request",
+      phase: "running",
+      message: "",
+      deployment_id: "d-appcustom000001-dep-3",
+      reported_deployment_id: "d-appcustom000001-dep-3",
+      hostname: "dev-zw3xiwgs6zbwjr6.drop.test",
+      restart_count: 0,
+      last_exit_code: null,
+      converged_at: "2026-12-18 09:10:00.000Z",
+      observed_at: "2026-12-18 09:10:00.000Z",
+      last_seen: "2026-12-18 09:10:00.000Z",
+      placed: true,
+      moving: false,
+      node: "drop-ax41",
+    });
+
+    render(<AdminApps billingMode="metered" />);
+    fireEvent.click(await screen.findByRole("button", { name: "Lead Triage Flow" }));
+    const link = await screen.findByRole("link", { name: "View usage →" });
+    expect(link).toHaveAttribute("href", "#/credits?account=dev111111111111");
+    expect(screen.queryByRole("link", { name: /View credits/i })).not.toBeInTheDocument();
+  });
 });

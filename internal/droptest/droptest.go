@@ -183,7 +183,7 @@ func hostedTemplateDB(root string) ([]byte, error) {
 			templateErr = err
 			return
 		}
-		dropserver.SetServices(app, dropserver.Services{AppDomain: AppDomain, CrewReplicaBucket: "crew-replica-fixture", AWSRegion: "eu-north-1"})
+		dropserver.SetServices(app, dropserver.Services{AppDomain: AppDomain, ReplicaBucket: "crew-replica-fixture", AWSRegion: "eu-north-1"})
 		if _, err := appconfig.Runtime.NewTestServer(app, appserver.TestServerOptions{Domain: Domain, Hosted: true, Cache: cacheDir, HostedConfig: HostedConfig()}); err != nil {
 			templateErr = err
 			return
@@ -265,7 +265,7 @@ func NewHosted(t *testing.T, opts Options) *Hosted {
 		}
 	}
 	h := &Hosted{T: t, App: app, mail: make(chan Mail, 64)}
-	services := dropserver.Services{LegalDocs: opts.LegalDocs, AppDomain: AppDomain, CrewReplicaBucket: "crew-replica-fixture", AWSRegion: "eu-north-1"}
+	services := dropserver.Services{LegalDocs: opts.LegalDocs, AppDomain: AppDomain, ReplicaBucket: "crew-replica-fixture", AWSRegion: "eu-north-1"}
 	switch {
 	case opts.NoSecrets:
 	case opts.Secrets != nil:

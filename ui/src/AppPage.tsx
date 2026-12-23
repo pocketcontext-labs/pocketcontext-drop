@@ -229,8 +229,8 @@ function Overview({
         <dt>State</dt>
         <dd>{app.archived ? "Archived" : stateLabels[app.desired_state]}</dd>
         <Phase app={app} />
-        {app.kind === "crew" && <>
-          <dt>App type</dt><dd>PocketContext Crew</dd>
+        {app.kind === "managed" && <>
+          <dt>App type</dt><dd>Managed app</dd>
           <dt>Sign-in recipient</dt><dd>{app.crew_owner_email}</dd>
           <dt>Email delivery</dt><dd>{app.sign_in_email_enabled ? "Enabled" : "Disabled"}. Delivery pauses while the app is stopped.</dd>
         </>}
@@ -347,9 +347,9 @@ function Settings({
       return;
     }
     if (state !== app.desired_state) change.desired_state = state;
-    if (app.kind === "crew" && emailEnabled !== Boolean(app.sign_in_email_enabled))
+    if (app.kind === "managed" && emailEnabled !== Boolean(app.sign_in_email_enabled))
       change.sign_in_email_enabled = emailEnabled;
-    if (app.kind === "crew" && syncInterval.trim() !== "" && syncInterval.trim() !== (app.replica_sync_interval ?? ""))
+    if (app.kind === "managed" && syncInterval.trim() !== "" && syncInterval.trim() !== (app.replica_sync_interval ?? ""))
       change.replica_sync_interval = syncInterval.trim();
     if (executable.trim() !== app.executable_name)
       change.executable_name = executable.trim();
@@ -457,13 +457,13 @@ function Settings({
             </label>
           )}
         </div>
-        {app.kind === "crew" && (
+        {app.kind === "managed" && (
           <label>
             <input type="checkbox" checked={emailEnabled} onChange={(event) => setEmailEnabled(event.target.checked)} />
             Deliver sign-in codes to {app.crew_owner_email}
           </label>
         )}
-        {app.kind === "crew" && (
+        {app.kind === "managed" && (
           <label>
             Replica sync interval (1s to 300s)
             <input

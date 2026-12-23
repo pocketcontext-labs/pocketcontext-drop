@@ -856,7 +856,7 @@ func TestCrewSignInProvisioning(t *testing.T) {
 		wantError(t, h.Op(a.Token, "app.set", map[string]any{"app": ordinary["id"], "env": map[string]any{"set": map[string]string{name: "fixture"}}}), 400, "invalid_input")
 	}
 	appA, appB := create(a.Token, "crew-alice"), create(b.Token, "crew-bob")
-	if appA["kind"] != "crew" || appA["crew_owner_email"] != alice || appA["sign_in_email_enabled"] != true {
+	if appA["kind"] != "managed" || appA["crew_owner_email"] != alice || appA["sign_in_email_enabled"] != true {
 		t.Fatalf("creation %v", appA)
 	}
 	idA, idB := appA["id"].(string), appB["id"].(string)

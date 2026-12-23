@@ -102,8 +102,8 @@ type App struct {
 	Kind               string `json:"kind"`
 	CrewOwnerEmail     string `json:"crew_owner_email,omitempty"`
 	SignInEmailEnabled bool   `json:"sign_in_email_enabled"`
-	// ReplicaSyncInterval is a Crew app's Litestream sync interval ("1s");
-	// empty on ordinary apps and on Crew apps that keep the guest's default.
+	// ReplicaSyncInterval is a managed app's Litestream sync interval ("1s");
+	// empty on ordinary apps and on managed apps that keep the guest's default.
 	ReplicaSyncInterval string `json:"replica_sync_interval,omitempty"`
 
 	ID             string            `json:"id"`
@@ -281,7 +281,6 @@ type AppDetail struct {
 type AppCreateInput struct {
 	Name           string            `json:"name"`
 	Slug           string            `json:"slug"`
-	Kind           string            `json:"kind,omitempty"`
 	DesiredState   string            `json:"desired_state,omitempty"`
 	IdleTimeoutMs  *int              `json:"idle_timeout_ms,omitempty"`
 	VCPU           *int              `json:"vcpu,omitempty"`

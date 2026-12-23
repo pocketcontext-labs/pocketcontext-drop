@@ -20,6 +20,7 @@ func backupMonthlyRate(s dropapi.CreditSettings) int64 {
 type backupQuote struct {
 	MonthlyRate int64 `json:"microcredits_per_gib_month"`
 	Spendable   int64 `json:"available_microcredits"`
+	Metered     bool  `json:"metered,omitempty"`
 }
 
 func backupPricing(app core.App, owner string) (backupQuote, error) {
@@ -31,7 +32,11 @@ func backupPricing(app core.App, owner string) (backupQuote, error) {
 	if err != nil {
 		return backupQuote{}, err
 	}
-	return backupQuote{backupMonthlyRate(s), state.Available}, nil
+	return backupQuote{
+		MonthlyRate: backupMonthlyRate(s),
+		Spendable:   state.Available,
+		Metered:     isMeteredBilling(app),
+	}, nil
 }
 
 func requireBackupFunds(app core.App, owner string) error {

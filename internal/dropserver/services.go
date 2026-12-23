@@ -47,9 +47,14 @@ type Services struct {
 	// AppDomain is the domain under which apps get their hostname,
 	// <slug>.<AppDomain> (DROP_APP_DOMAIN); empty leaves new apps without a
 	// hostname.
-	LegalDocs                    LegalDocs
-	AppDomain                    string
-	CrewReplicaBucket, AWSRegion string
+	LegalDocs                LegalDocs
+	AppDomain                string
+	ReplicaBucket, AWSRegion string
+	// LocalBackupPresignOnly marks a loopback-only backup presigner (used by
+	// --fake-aws): node agents on the same host still use presigned capture and
+	// restore URLs, while browser downloads stream through the control plane and
+	// external imports use chunked proxy_upload instead of unreachable 127.0.0.1 URLs.
+	LocalBackupPresignOnly bool
 	// Usage reads the replica bucket's access logs and inventory and manages
 	// its per-app request-metrics filters (usage.go); nil, or a UsageConfig
 	// that is not Enabled, turns metering off.

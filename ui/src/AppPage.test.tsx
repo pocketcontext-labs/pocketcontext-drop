@@ -83,7 +83,7 @@ it("keeps creation available at the former account limit", async () => {
 
 it("saves the Crew delivery toggle", async () => {
   history.replaceState(null, "", `/#/apps/${id}/settings`);
-  const crew = { ...app, kind: "crew" as const, crew_owner_email: "owner@example.test", sign_in_email_enabled: true };
+  const crew = { ...app, kind: "managed" as const, crew_owner_email: "owner@example.test", sign_in_email_enabled: true };
   vi.spyOn(dropApi, "getApp").mockResolvedValue({ app: crew, secrets: [] });
   const set = vi.spyOn(dropApi, "setApp").mockResolvedValue({ app: { ...crew, sign_in_email_enabled: false }, deployment_bumped: true });
   const label = "Deliver sign-in codes to owner@example.test";

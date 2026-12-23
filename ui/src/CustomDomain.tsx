@@ -500,7 +500,7 @@ export function AppCustomDomainPanel({
                     <strong>Required to publish your site publicly:</strong> Your Drop URL stays
                     strictly private for the PocketContext Sites app and MCP. Connect your own
                     domain here (or via Drop MCP) to serve your published releases over HTTPS.
-                    Requires positive Drop credits (overdraft cannot be used).
+                    {!metered && " Requires positive Drop credits (overdraft cannot be used)."}
                   </p>
                 )}
                 <div style={{ display: "flex", gap: "8px", flexWrap: "wrap" }}>

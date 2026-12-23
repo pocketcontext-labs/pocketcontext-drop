@@ -163,7 +163,7 @@ function AppRow({ app, developer }: { app: App; developer: boolean }) {
           )}
           {product && <span>{productName(product)}</span>}
           {app.developer_private && <span className="dashboard-tier">Custom</span>}
-          {!product && app.kind === "crew" && <span>Crew · {app.crew_owner_email}</span>}
+          {!product && app.kind === "managed" && <span>Managed · {app.crew_owner_email}</span>}
           <time dateTime={app.created.replace(" ", "T")}>{formatDate(app.created)}</time>
         </div>
       </div>

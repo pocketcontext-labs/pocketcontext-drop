@@ -89,7 +89,6 @@ function parseTimestamp(value: string): number {
 function describeEvent(ev: EventEntry): { src: string; cat: LogCategory; msg: string; ok?: boolean; err?: boolean } | null {
   const d = ev.detail ?? {};
   switch (ev.action) {
-    case "app.create":
     case "catalog.install":
     case "developer.build_create":
       return { src: "[control]", cat: "deploy", msg: `Created app record (${ev.action})` };

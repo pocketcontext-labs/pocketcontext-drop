@@ -122,7 +122,7 @@ func testPrivateBuild(t *testing.T, archive bool) {
 		t.Fatal(resp)
 	}
 	app := appOf(t, h.MustOp(dev, "developer.build_create", input))
-	if !strings.HasPrefix(app["slug"].(string), "dev-") || app["developer_private"] != true || app["kind"] == "crew" || app["executable_name"] != "field-notes" || num(app["http_port"]) != 8040 || num(app["memory_mib"]) != 256 || num(app["disk_mib"]) != 2048 {
+	if !strings.HasPrefix(app["slug"].(string), "dev-") || app["developer_private"] != true || app["kind"] != "managed" || app["executable_name"] != "field-notes" || num(app["http_port"]) != 8040 || num(app["memory_mib"]) != 256 || num(app["disk_mib"]) != 2048 {
 		t.Fatal(app)
 	}
 	detail := appOf(t, h.MustOp(dev, "app.get", map[string]any{"app": app["id"]}))

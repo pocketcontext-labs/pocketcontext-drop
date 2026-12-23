@@ -222,7 +222,7 @@ func desiredApp(app core.App, record *core.Record, services Services, publicCust
 		a.LocalOnly = !eligible
 		a.ProxyOnly = eligible
 		if eligible {
-			a.CrewReplicaBucket, a.AWSRegion = services.CrewReplicaBucket, services.AWSRegion
+			a.CrewReplicaBucket, a.AWSRegion = services.ReplicaBucket, services.AWSRegion
 		}
 		a.CrewFreshEnrollment = state == "fresh"
 		a.ReplicaSyncSeconds = record.GetInt("replica_sync_seconds")
@@ -324,7 +324,7 @@ func nodeDiskMiB(node *core.Record, field string) int64 {
 // replicaEligible reports whether this deployment may use the replica bucket.
 // Managed apps use S3 replication immediately whenever a replica bucket is configured.
 func replicaEligible(app core.App, record *core.Record) (bool, error) {
-	return servicesOf(app).CrewReplicaBucket != "", nil
+	return servicesOf(app).ReplicaBucket != "", nil
 }
 
 // appEffectiveStopReason reports whether Drop currently requires record to stay

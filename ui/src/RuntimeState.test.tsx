@@ -8,7 +8,7 @@ import { dropApi, type App, type AppStatus } from "./dropApi";
 
 const sampleApp: App = {
   id: "app000000000099",
-  kind: "crew",
+  kind: "managed",
   sign_in_email_enabled: true,
   owner_email: "alice@example.test",
   name: "My Crew",

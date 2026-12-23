@@ -12,6 +12,7 @@ import {
   type AppDirectoryRow,
   type AppDirectorySummary,
   type AppStatus,
+  type BillingMode,
 } from "./dropApi";
 import { message } from "./errors";
 
@@ -74,7 +75,8 @@ function formatSize(row: Pick<AppDirectoryRow, "memory_mib" | "disk_mib">): stri
 }
 
 /** Admins: high-cardinality directory of all Catalog and Custom apps with server-side filtering, pagination, read-only inspection, and per-app kill-switch. */
-export default function AdminApps() {
+export default function AdminApps({ billingMode }: { billingMode?: BillingMode } = {}) {
+  const metered = billingMode === "metered";
   const [filters, setFilters] = useState<AppFilters>(() => ({
     ...initialFilters,
     owner: typeof location !== "undefined" ? ownerFromHash(location.hash) : "",
@@ -523,7 +525,7 @@ export default function AdminApps() {
                 className="button secondary"
                 href={`#/credits?account=${encodeURIComponent(selected.owner)}`}
               >
-                View credits →
+                {metered ? "View usage →" : "View credits →"}
               </a>
               {selected.admin_suspended ? (
                 <button

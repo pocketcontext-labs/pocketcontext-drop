@@ -16,7 +16,11 @@ import (
 )
 
 // EnvAppDomain names the domain under which apps get their hostnames.
-const EnvAppDomain = "DROP_APP_DOMAIN"
+const (
+	EnvAppDomain               = "DROP_APP_DOMAIN"
+	EnvReplicaBucket           = "DROP_REPLICA_BUCKET"
+	EnvLegacyCrewReplicaBucket = "DROP_CREW_REPLICA_BUCKET"
+)
 
 // EnvDNSZoneID and EnvDNSTokenFile turn on per-app DNS records: the
 // Cloudflare zone of DROP_APP_DOMAIN and a file holding an API token with
@@ -82,7 +86,11 @@ func replicaBarrier(getenv func(string) string) (*replica.Socket, error) {
 // (DROP_RELEASE_MAX_BYTES, optional, at most 90 MiB) and the app domain
 // (DROP_APP_DOMAIN, optional).
 func serveServices(a *args, listenAddr string, getenv func(string) string) (dropserver.Services, error) {
-	s := dropserver.Services{CrewReplicaBucket: getenv("DROP_CREW_REPLICA_BUCKET"), AWSRegion: getenv(awsx.EnvRegion)}
+	replicaBucket := getenv(EnvReplicaBucket)
+	if replicaBucket == "" {
+		replicaBucket = getenv(EnvLegacyCrewReplicaBucket)
+	}
+	s := dropserver.Services{ReplicaBucket: replicaBucket, AWSRegion: getenv(awsx.EnvRegion)}
 	s.LegalDocs = dropserver.LegalDocs{TermsURL: getenv("DROP_TERMS_URL"), PrivacyURL: getenv("DROP_PRIVACY_URL"), TermsVersion: getenv("DROP_TERMS_VERSION")}
 	if domain := getenv(EnvAppDomain); domain != "" {
 		if !dropserver.ValidAppDomain(domain) {
@@ -138,7 +146,7 @@ func serveServices(a *args, listenAddr string, getenv func(string) string) (drop
 		}
 		s.ReleaseMaxBytes = n
 	}
-	usageCfg, err := awsx.UsageConfigFromEnv(getenv, s.AWSRegion, s.CrewReplicaBucket)
+	usageCfg, err := awsx.UsageConfigFromEnv(getenv, s.AWSRegion, s.ReplicaBucket)
 	if err != nil {
 		return s, fail(2, "%v", err)
 	}
@@ -176,9 +184,10 @@ func serveServices(a *args, listenAddr string, getenv func(string) string) (drop
 		dirStore, err = awsx.NewDirBlobStore(filepath.Join(a.flags["fake-aws"], "backups"))
 		if err == nil {
 			s.Backups, err = awsx.StartPresignedFakeBackupStore(dirStore)
+			s.LocalBackupPresignOnly = true
 		}
 	} else if bucket := getenv("DROP_BACKUP_BUCKET"); bucket != "" {
-		if bucket == getenv(awsx.EnvBucket) || bucket == s.CrewReplicaBucket {
+		if bucket == getenv(awsx.EnvBucket) || bucket == s.ReplicaBucket {
 			return s, fail(2, "DROP_BACKUP_BUCKET must be a dedicated control-plane bucket")
 		}
 		cfg := awsx.Config{Region: s.AWSRegion, Bucket: bucket, SSMPrefix: s.SSMPrefix}

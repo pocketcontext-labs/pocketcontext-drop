@@ -94,7 +94,7 @@ func ValidateLogKey(key string) error {
 
 // UsageConfig names the collector's buckets and prefixes. LogBucket and
 // LogPrefix enable it; InventoryPrefix is optional; ReplicaBucket is the
-// bucket whose metrics filters it manages (DROP_CREW_REPLICA_BUCKET).
+// bucket whose metrics filters it manages (DROP_REPLICA_BUCKET).
 type UsageConfig struct {
 	DisableRequestMetrics bool
 	Region                string

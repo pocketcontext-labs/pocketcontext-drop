@@ -148,7 +148,7 @@ func TestNegativeBalanceAndOverdraftSuspension(t *testing.T) {
 
 func TestNewUserGetsS3Immediately(t *testing.T) {
 	h := droptest.NewHosted(t, droptest.Options{GuardedDB: true})
-	services := dropserver.Services{Releases: h.Releases, Secrets: h.Secrets, AppDomain: droptest.AppDomain, CrewReplicaBucket: "crew-replica-fixture", AWSRegion: "eu-north-1"}
+	services := dropserver.Services{Releases: h.Releases, Secrets: h.Secrets, AppDomain: droptest.AppDomain, ReplicaBucket: "crew-replica-fixture", AWSRegion: "eu-north-1"}
 	dropserver.SetServices(h.App, services)
 	h.Invite("new-user@example.test", "developer")
 	token := h.SignIn("new-user@example.test").Token

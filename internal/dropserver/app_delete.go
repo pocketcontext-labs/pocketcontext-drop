@@ -168,8 +168,8 @@ func finishAppDeletion(ctx context.Context, app core.App, id string) error {
 		}
 		call, cancel := context.WithTimeout(ctx, 30*time.Second)
 		defer cancel()
-		if s.CrewReplicaBucket != "" {
-			if err := purger.PurgeReplica(call, s.CrewReplicaBucket, a.GetString("nib_app_id")); err != nil {
+		if s.ReplicaBucket != "" {
+			if err := purger.PurgeReplica(call, s.ReplicaBucket, a.GetString("nib_app_id")); err != nil {
 				return err
 			}
 		}

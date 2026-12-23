@@ -483,7 +483,7 @@ export function WorkspaceDetail({
           <section className="panel workspace-usage-card">
             <div className="workspace-usage-head">
               <h2>Usage &amp; storage</h2>
-              {credits && <a href={viewHashes.credits}>Manage credits</a>}
+              {credits && <a href={viewHashes.credits}>{metered ? "View usage" : "Manage credits"}</a>}
             </div>
             {resizing && app.disk_resize?.auto && (
               <p className="credit-note" role="status">
@@ -724,7 +724,7 @@ export function WorkspaceDetail({
             </button>
           )}
           {(error || loadError) && <p role="alert">{error || loadError}</p>}
-          {app.backup_supported && !app.archived && <AppBackupSetting app={app.id} />}
+          {app.backup_supported && !app.archived && <AppBackupSetting app={app.id} billingMode={billingMode} />}
           {app.cron_supported && !app.archived && <AppSchedulesPanel app={app.id} />}
           <div className="workspace-delete">
             <DeleteApp app={app} status={status} />

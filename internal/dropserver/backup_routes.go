@@ -394,24 +394,27 @@ func readBackupJob(app core.App, node, id string) (dropapi.BackupJob, string, er
 func backupKey(owner, id string) string { return "backups/" + owner + "/" + id }
 
 func sendOwnerBackup(re *core.RequestEvent, owner, id string, size int64) error {
-	store := servicesOf(re.App).Backups
+	services := servicesOf(re.App)
+	store := services.Backups
 	if store == nil {
 		return writeError(re, ServiceUnavailable("backups_unavailable", "Backup storage is unavailable."))
 	}
 	filename := "backup-" + id + ".zip"
-	if presigner, ok := store.(awsx.BackupPresigner); ok {
-		signed, err := presigner.PresignBackupGet(re.Request.Context(), backupKey(owner, id), filename, presignOwnerTTL)
-		if err == nil {
-			h := re.Response.Header()
-			h.Set("Cache-Control", "private, no-store")
-			h.Set("X-Content-Type-Options", "nosniff")
-			if re.Request.URL.Query().Get("presign") == "1" || strings.Contains(re.Request.Header.Get("Accept"), "application/json") {
-				return re.JSON(http.StatusOK, map[string]string{"url": signed.URL, "filename": filename})
+	if !services.LocalBackupPresignOnly {
+		if presigner, ok := store.(awsx.BackupPresigner); ok {
+			signed, err := presigner.PresignBackupGet(re.Request.Context(), backupKey(owner, id), filename, presignOwnerTTL)
+			if err == nil {
+				h := re.Response.Header()
+				h.Set("Cache-Control", "private, no-store")
+				h.Set("X-Content-Type-Options", "nosniff")
+				if re.Request.URL.Query().Get("presign") == "1" || strings.Contains(re.Request.Header.Get("Accept"), "application/json") {
+					return re.JSON(http.StatusOK, map[string]string{"url": signed.URL, "filename": filename})
+				}
+				return re.Redirect(http.StatusSeeOther, signed.URL)
 			}
-			return re.Redirect(http.StatusSeeOther, signed.URL)
-		}
-		if !errors.Is(err, awsx.ErrPresignUnsupported) {
-			return writeError(re, err)
+			if !errors.Is(err, awsx.ErrPresignUnsupported) {
+				return writeError(re, err)
+			}
 		}
 	}
 	return sendBackupStream(re, owner, id, size)

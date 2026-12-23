@@ -210,3 +210,42 @@ func TestServeEnterpriseDemoConfig(t *testing.T) {
 		}
 	}
 }
+
+func TestReplicaBucketEnvAndLocalBackupPresign(t *testing.T) {
+	a := &args{flags: map[string]string{"fake-aws": t.TempDir()}}
+
+	// Primary DROP_REPLICA_BUCKET wins over legacy DROP_CREW_REPLICA_BUCKET.
+	s, err := serveServices(a, "127.0.0.1:0", func(k string) string {
+		switch k {
+		case EnvReplicaBucket:
+			return "primary-replicas"
+		case EnvLegacyCrewReplicaBucket:
+			return "legacy-replicas"
+		default:
+			return ""
+		}
+	})
+	if err != nil {
+		t.Fatalf("primary replica bucket: %v", err)
+	}
+	if s.ReplicaBucket != "primary-replicas" {
+		t.Fatalf("ReplicaBucket = %q, want primary-replicas", s.ReplicaBucket)
+	}
+	if !s.LocalBackupPresignOnly {
+		t.Fatalf("expected --fake-aws to set LocalBackupPresignOnly=true")
+	}
+
+	// Legacy DROP_CREW_REPLICA_BUCKET still works as fallback when DROP_REPLICA_BUCKET is unset.
+	sLegacy, err := serveServices(a, "127.0.0.1:0", func(k string) string {
+		if k == EnvLegacyCrewReplicaBucket {
+			return "legacy-replicas"
+		}
+		return ""
+	})
+	if err != nil {
+		t.Fatalf("legacy replica bucket: %v", err)
+	}
+	if sLegacy.ReplicaBucket != "legacy-replicas" {
+		t.Fatalf("legacy fallback ReplicaBucket = %q, want legacy-replicas", sLegacy.ReplicaBucket)
+	}
+}

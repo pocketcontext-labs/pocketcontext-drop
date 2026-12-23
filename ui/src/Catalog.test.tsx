@@ -447,7 +447,7 @@ it("shows a single forward-only Upgrade button for any prior release without upg
     <WorkspaceDetail
       app={{
         id: "app1",
-        kind: "crew",
+        kind: "managed",
         sign_in_email_enabled: true,
         owner_email: "alice@example.test",
         name: "My Crew",
@@ -544,7 +544,7 @@ it("shows local disk usage, credits breakdown, and auto-scale banner on the app 
         http_port: 8080, hook_port: 0, executable_name: "crew", args: [], env: {},
         health_kind: "tcp", health_path: "/", deployment_seq: 3, deployment_id: "d-app1-dep-3",
         current_release: "rel1", disk_locked: true, archived: false, archived_at: "",
-        created: "", updated: "", kind: "crew", crew_owner_email: "u@example.test", sign_in_email_enabled: true,
+        created: "", updated: "", kind: "managed", crew_owner_email: "u@example.test", sign_in_email_enabled: true,
         product: "crew", installed_version: "0.45.4-drop.17", target_sha256: "sha1", minimum_multiplier: 2,
         disk_resize_supported: true,
         volume_usage: { total_bytes: totalBytes, used_bytes: usedBytes, measured_at: "2026-12-04T22:00:00Z" },

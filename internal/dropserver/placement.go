@@ -144,12 +144,13 @@ func fractionalQuota(a *core.Record) int {
 	return 0
 }
 
-func manifestWorkspaceRuntime(m dropapi.AppManifest) (string, runtimeFeatures) {
+func manifestWorkspaceRuntime(m dropapi.AppManifest) runtimeFeatures {
 	features := slices.Concat(m.Requires, m.Optional)
-	runtime := runtimeFeatures{tieredDisk: true, storage: slices.Contains(features, "s3_replica"), signInEmail: slices.Contains(features, "sign_in_email"), ownerEmail: slices.Contains(features, "verified_owner_email")}
-	kind := "ordinary"
-	if runtime.storage || runtime.signInEmail || runtime.ownerEmail {
-		kind = "crew"
+	return runtimeFeatures{
+		tieredDisk:      true,
+		storage:         slices.Contains(features, "s3_replica"),
+		storageRequired: slices.Contains(m.Requires, "s3_replica"),
+		signInEmail:     slices.Contains(features, "sign_in_email"),
+		ownerEmail:      slices.Contains(features, "verified_owner_email"),
 	}
-	return kind, runtime
 }

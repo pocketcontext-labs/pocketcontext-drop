@@ -209,8 +209,8 @@ func checkReleaseRuntimeCompatibility(app core.App, product string, candidate dr
 	if err != nil {
 		return nil
 	}
-	_, prevFeatures := manifestWorkspaceRuntime(prevM)
-	_, nextFeatures := manifestWorkspaceRuntime(candidate)
+	prevFeatures := manifestWorkspaceRuntime(prevM)
+	nextFeatures := manifestWorkspaceRuntime(candidate)
 	if candidate.HTTPPort != prevM.HTTPPort || candidate.HookPort != prevM.HookPort ||
 		nextFeatures.storage != prevFeatures.storage ||
 		nextFeatures.signInEmail != prevFeatures.signInEmail ||
@@ -341,8 +341,8 @@ func installCatalogApp(c *Ctx, in *dropapi.CatalogInstall, explicitMultiplier *i
 	if err := c.App.DB().NewQuery("SELECT prefix FROM drop_official_products WHERE product={:p}").Bind(dbx.Params{"p": r.Product}).Row(&prefix); err != nil {
 		return nil, err
 	}
-	kind, features := manifestWorkspaceRuntime(m)
-	raw, err := createApp(c, &dropapi.AppCreateInput{Name: in.Name, Slug: prefix + "-" + core.GenerateDefaultRandomId(), Kind: kind, ExecutableName: r.Product, VCPU: &cpu, MemoryMiB: &mem, DiskMiB: &disk, Env: map[string]string{"PORT": strconv.Itoa(port)}, HTTPPort: &port, HookPort: &hook, HealthKind: "tcp"}, features)
+	features := manifestWorkspaceRuntime(m)
+	raw, err := createApp(c, &dropapi.AppCreateInput{Name: in.Name, Slug: prefix + "-" + core.GenerateDefaultRandomId(), ExecutableName: r.Product, VCPU: &cpu, MemoryMiB: &mem, DiskMiB: &disk, Env: map[string]string{"PORT": strconv.Itoa(port)}, HTTPPort: &port, HookPort: &hook, HealthKind: "tcp"}, features)
 	if err != nil {
 		return nil, err
 	}
@@ -559,7 +559,7 @@ func upgradeCatalogApp(c *Ctx, a *core.Record, in *dropapi.AppUpgrade, adminForc
 	if m.App != product || m.HTTPPort != a.GetInt("http_port") || m.HookPort != a.GetInt("hook_port") {
 		return nil, Conflict("incompatible_upgrade", "The new release requires a different app configuration.")
 	}
-	_, features := manifestWorkspaceRuntime(m)
+	features := manifestWorkspaceRuntime(m)
 	if features.storage != (a.GetString("crew_enrollment") != "") || features.signInEmail != a.GetBool("sign_in_email_enabled") || features.ownerEmail != (a.GetString("crew_owner_email") != "" && !a.GetBool("private_owner_email")) {
 		return nil, Conflict("incompatible_upgrade", "The release requests different managed services from this app.")
 	}

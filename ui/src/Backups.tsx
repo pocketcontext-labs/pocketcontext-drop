@@ -6,7 +6,7 @@ import { CronSchedulePicker } from "./CronSchedulePicker";
 import { describeCron, localTimezone, previewCron } from "./cron";
 import DeleteSlider from "./DeleteSlider";
 import { closeOnBackdropClick } from "./dialog";
-import { op } from "./dropApi";
+import { op, type BillingMode } from "./dropApi";
 import { appHash } from "./routes";
 import { RuntimeSpinner } from "./RuntimeState";
 import Help from "./Help";
@@ -58,6 +58,7 @@ interface BackupList {
   pricing: {
     microcredits_per_gib_month: number;
     available_microcredits: number;
+    metered?: boolean;
   };
 }
 
@@ -130,12 +131,16 @@ function BackupSchedulePanel({
   data,
   refresh,
   compact = false,
+  billingMode,
 }: {
   app: Workspace;
   data: BackupList;
   refresh: () => Promise<void>;
   compact?: boolean;
+  billingMode?: BillingMode;
 }) {
+  const metered = billingMode === "metered" || Boolean(data.pricing.metered);
+  const needsCredits = !metered && data.pricing.available_microcredits <= 0;
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [saved, setSaved] = useState("");
@@ -208,9 +213,7 @@ function BackupSchedulePanel({
           role="switch"
           className="backup-switch-input"
           checked={!!policy}
-          disabled={
-            busy || (!policy && data.pricing.available_microcredits <= 0)
-          }
+          disabled={busy || (!policy && needsCredits)}
           onChange={(event) => void toggle(event.target.checked)}
         />
         <span className="backup-switch-track" aria-hidden="true" />
@@ -218,7 +221,7 @@ function BackupSchedulePanel({
           <strong>Automatic backups</strong>
           <span className="quiet">
             Kept for 7 days · {credits(data.pricing.microcredits_per_gib_month)}{" "}
-            credits per GiB-month
+            credits per GiB-month{metered ? " (metered)" : ""}
           </span>
         </span>
       </label>
@@ -235,7 +238,7 @@ function BackupSchedulePanel({
             {date(policy.next_at)}
           </p>
         )}
-        {data.pricing.available_microcredits <= 0 && (
+        {needsCredits && (
           <p>
             <a href="#/credits">Add credits</a> to create backups.
           </p>
@@ -261,7 +264,7 @@ function BackupSchedulePanel({
 
       {switchRow}
 
-      {data.pricing.available_microcredits <= 0 && (
+      {needsCredits && (
         <p>
           <a href="#/credits">Add credits</a> to create backups.
         </p>
@@ -320,7 +323,13 @@ function BackupSchedulePanel({
   );
 }
 
-export function AppBackupSetting({ app }: { app: string }) {
+export function AppBackupSetting({
+  app,
+  billingMode,
+}: {
+  app: string;
+  billingMode?: BillingMode;
+}) {
   const { data, refresh, error } = useBackups();
   const target = data?.eligible_apps?.find((a) => a.id === app);
   if (!target)
@@ -341,6 +350,7 @@ export function AppBackupSetting({ app }: { app: string }) {
         data={data!}
         refresh={refresh}
         compact
+        billingMode={billingMode}
       />
     </section>
   );
@@ -1231,11 +1241,15 @@ function DeleteBackupDialog({
 export default function Backups({
   initialApp = "",
   developer = false,
+  billingMode,
 }: {
   initialApp?: string;
   developer?: boolean;
+  billingMode?: BillingMode;
 }) {
   const { data, error, refresh } = useBackups();
+  const metered = billingMode === "metered" || Boolean(data?.pricing?.metered);
+  const needsCredits = !metered && (data?.pricing.available_microcredits ?? 0) <= 0;
   const [selected, setSelected] = useState(initialApp);
   const [restore, setRestore] = useState<Backup | null>(null);
   const [deleting, setDeleting] = useState<Backup | null>(null);
@@ -1312,7 +1326,7 @@ export default function Backups({
                   className="primary"
                   disabled={
                     busy ||
-                    data.pricing.available_microcredits <= 0 ||
+                    needsCredits ||
                     data.jobs.some(
                       (j) => j.app === app.id && j.state === "pending",
                     )
@@ -1399,6 +1413,7 @@ export default function Backups({
               app={app}
               data={data}
               refresh={refresh}
+              billingMode={billingMode}
             />
           ) : (
             <section className="panel backup-panel">

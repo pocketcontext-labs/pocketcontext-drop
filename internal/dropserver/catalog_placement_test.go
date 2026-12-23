@@ -7,10 +7,14 @@ import (
 	"net"
 	"net/http"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
+	"ganigeorgiev.com/pocketbase/dbx"
+
 	"github.com/pocketcontext-labs/pocketcontext-drop/internal/dropapi"
+	"github.com/pocketcontext-labs/pocketcontext-drop/internal/dropserver"
 	"github.com/pocketcontext-labs/pocketcontext-drop/internal/droptest"
 )
 
@@ -309,5 +313,92 @@ func TestParseAppManifestRejectsIncompatible(t *testing.T) {
 		if res.Code != http.StatusBadRequest {
 			t.Fatalf("case %d: expected 400, got %d %s", i, res.Code, res.Body)
 		}
+	}
+}
+
+func TestLocalOnlyInstallWithoutReplicaBucketAndRequiredS3Rejection(t *testing.T) {
+	for _, billingMode := range []dropapi.BillingMode{dropapi.BillingModeMetered, dropapi.BillingModePrepaid} {
+		t.Run(string(billingMode), func(t *testing.T) {
+			sock := filepath.Join(t.TempDir(), "probe.sock")
+			ln, err := net.Listen("unix", sock)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer ln.Close()
+
+			h := droptest.NewHosted(t, droptest.Options{ProbeSocket: sock})
+			// Configure server with NO ReplicaBucket and NO AWSRegion (local-only host).
+			dropserver.SetServices(h.App, dropserver.Services{
+				Releases:    h.Releases,
+				Secrets:     h.Secrets,
+				ProbeSocket: sock,
+				AppDomain:   droptest.AppDomain,
+				BillingMode: billingMode,
+			})
+			admin := h.Token(h.Owner())
+			uRec, user := h.User("localonly@example.test", "user")
+			// Seed a positive balance (like a legacy demo_initial row) to verify
+			// balance > 0 never blocks optional s3_replica on a local-only server.
+			if _, err := h.App.DB().NewQuery(`INSERT INTO drop_credit_ledger(owner, app, kind, source, delta, created)
+				VALUES({:o}, '', 'adjustment', 'legacy_seed', 5000000000, unixepoch())`).
+				Bind(dbx.Params{"o": uRec.Id}).Execute(); err != nil {
+				t.Fatal(err)
+			}
+			_, _, node := h.Node("local-node", hostA)
+			h.MustOp(admin, "node.set_pool", map[string]any{"node": "local-node", "pool": "shared"})
+			hb := reportOf(hostA)
+			hb["nibrunner"].(map[string]any)["versions"].(map[string]any)["cpuQuarterQuota"] = true
+			if code, reply := report(t, h, node, hb); code != 200 {
+				t.Fatal(code, reply)
+			}
+
+			// 1. Optional s3_replica (like Forms/Atlas/Crew/Links/Sites): succeeds in LocalOnly mode.
+			optManifest, err := json.Marshal(map[string]any{
+				"schema": "drop.manifest/v1", "app": "forms", "version": "0.5.7",
+				"http_port": 8080, "hook_port": 8081, "health": "tcp",
+				"hooks":    []string{"suspend", "resume", "terminate"},
+				"requires": []string{"persistent_volume", "verified_owner_email", "sign_in_email"},
+				"optional": []string{"s3_replica"},
+				"minimum":  map[string]any{"cpu_quarters": 1, "memory_mib": 256, "disk_mib": 2048},
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			optDigest := stageOfficialManifest(t, h, ln, admin, "forms", "0.5.7", droptest.ELF(4096, 71), optManifest)
+			h.MustOp(admin, "catalog.publish", map[string]any{"sha256": optDigest, "prefix": "forms"})
+
+			res := h.MustOp(user, "catalog.install", map[string]any{"product": "forms", "name": "My Forms"})
+			app := appOf(t, res)
+			if app["kind"] != "managed" {
+				t.Fatalf("expected kind=managed, got %v", app["kind"])
+			}
+			d, raw := desired(t, h, node)
+			if len(d.Apps) != 1 {
+				t.Fatalf("expected 1 desired app, got %s", raw)
+			}
+			if !d.Apps[0].LocalOnly || d.Apps[0].ProxyOnly || d.Apps[0].CrewReplicaBucket != "" || d.Apps[0].DesiredState == "stopped" {
+				t.Fatalf("expected LocalOnly active app without replica bucket, got %+v", d.Apps[0])
+			}
+
+			// 2. Required s3_replica on a server with no replica bucket: rejected cleanly without mentioning Crew.
+			reqManifest, err := json.Marshal(map[string]any{
+				"schema": "drop.manifest/v1", "app": "stricts3", "version": "1.0.0",
+				"http_port": 8080, "hook_port": 8081, "health": "tcp",
+				"hooks":    []string{"suspend", "resume", "terminate"},
+				"requires": []string{"persistent_volume", "s3_replica", "verified_owner_email"},
+				"minimum":  map[string]any{"cpu_quarters": 1, "memory_mib": 256, "disk_mib": 2048},
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			reqDigest := stageOfficialManifest(t, h, ln, admin, "stricts3", "1.0.0", droptest.ELF(4096, 72), reqManifest)
+			h.MustOp(admin, "catalog.publish", map[string]any{"sha256": reqDigest, "prefix": "stricts3"})
+
+			failRes := h.Op(user, "catalog.install", map[string]any{"product": "stricts3", "name": "Strict App"})
+			wantError(t, failRes, http.StatusBadRequest, dropapi.CodeInvalidInput)
+			if strings.Contains(strings.ToLower(failRes.Raw), "crew") {
+				t.Fatalf("error message should not mention Crew: %s", failRes.Raw)
+			}
+		})
 	}
 }

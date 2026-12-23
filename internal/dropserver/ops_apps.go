@@ -160,9 +160,8 @@ func (c *Ctx) appOutWithRestoring(r *core.Record, emails map[string]string, rest
 	}
 	crewOwnerEmail := r.GetString("crew_owner_email")
 	kind := "ordinary"
-	manifestDriven := r.GetString("beta_digest") != "" || r.GetBool("private_tiered")
-	if crewOwnerEmail != "" && (!manifestDriven || r.GetString("executable_name") == "crew") {
-		kind = "crew"
+	if crewOwnerEmail != "" || r.GetString("crew_enrollment") != "" {
+		kind = "managed"
 	}
 	syncInterval := ""
 	if n := r.GetInt("replica_sync_seconds"); n > 0 && r.GetString("crew_enrollment") != "" {
@@ -406,7 +405,7 @@ func appGet(c *Ctx, in *dropapi.AppGetInput) (any, error) {
 		if err := c.App.DB().NewQuery("SELECT COUNT(*) FROM releases WHERE app={:app}").Bind(dbx.Params{"app": app.Id}).Row(&inventory.ReleaseCount); err != nil {
 			return nil, err
 		}
-		if app.GetString("crew_enrollment") != "" && servicesOf(c.App).CrewReplicaBucket != "" {
+		if app.GetString("crew_enrollment") != "" && servicesOf(c.App).ReplicaBucket != "" {
 			eligible, err := replicaEligible(c.App, app)
 			if err != nil {
 				return nil, err
@@ -554,10 +553,15 @@ func cleanName(name string) (string, error) {
 }
 
 type runtimeFeatures struct {
-	tieredDisk  bool
-	storage     bool
-	signInEmail bool
-	ownerEmail  bool
+	tieredDisk      bool
+	storage         bool
+	storageRequired bool
+	signInEmail     bool
+	ownerEmail      bool
+}
+
+func (f runtimeFeatures) managed() bool {
+	return f.storage || f.signInEmail || f.ownerEmail
 }
 
 func createApp(c *Ctx, in *dropapi.AppCreateInput, features runtimeFeatures) (any, error) {
@@ -597,11 +601,8 @@ func createApp(c *Ctx, in *dropapi.AppCreateInput, features runtimeFeatures) (an
 		return v
 	}
 	defaultExecutable, defaultHook := appspec.DefaultExecutable, 0
-	if in.Kind == "crew" {
-		defaultExecutable, defaultHook = "crew", 8081
-	}
 	s := settings{
-		crew: in.Kind == "crew", hookPort: orInt(in.HookPort, defaultHook),
+		crew: features.managed(), hookPort: orInt(in.HookPort, defaultHook),
 		idleTimeoutMs: orInt(in.IdleTimeoutMs, appspec.DefaultIdleMs), vcpu: orInt(in.VCPU, appspec.DefaultVCPU),
 		memoryMiB: orInt(in.MemoryMiB, appspec.DefaultMemoryMiB), diskMiB: orInt(in.DiskMiB, appspec.DefaultDiskMiB),
 		httpPort: orInt(in.HTTPPort, appspec.DefaultPort), executable: orString(in.ExecutableName, defaultExecutable),
@@ -636,25 +637,22 @@ func createApp(c *Ctx, in *dropapi.AppCreateInput, features runtimeFeatures) (an
 	app := core.NewRecord(collection)
 	app.Id = core.GenerateDefaultRandomId()
 	nibAppID := appspec.AppID(app.Id)
-	switch in.Kind {
-	case "", "ordinary":
-	case "crew":
+	if features.managed() {
 		// authorizeOp reloaded this account inside the creation transaction.
 		// Only hosted OTP verification proves ownership of this mailbox.
 		if !c.Auth.Verified() {
-			return nil, Forbidden("Sign in to hosted Drop with a verified email to create a Crew app.")
+			return nil, Forbidden("Sign in to hosted Drop with a verified email to create a managed app.")
 		}
 		email := lowerASCII(c.Auth.Email())
 		if !appspec.ValidSignInMailbox(email) || email == droppolicy.Identity.LocalAccountEmail {
-			return nil, Invalid("kind", "The verified account address cannot receive Crew sign-in email.")
+			return nil, Invalid("owner", "The verified account address cannot receive app sign-in email.")
 		}
 		services := servicesOf(c.App)
-		wallet, err := balanceOf(c.App, c.Auth.Id)
-		if err != nil {
-			return nil, err
+		if services.AppDomain == "" {
+			return nil, Invalid("app_domain", "Configure DROP_APP_DOMAIN before creating a managed app.")
 		}
-		if services.AppDomain == "" || (features.storage && wallet.Balance > 0 && (services.CrewReplicaBucket == "" || services.AWSRegion == "")) {
-			return nil, Invalid("kind", "Configure the Crew replica bucket, AWS region and app domain before creating a Crew app.")
+		if features.storageRequired && (services.ReplicaBucket == "" || services.AWSRegion == "") {
+			return nil, Invalid("storage", "Configure the replica bucket and AWS region before creating an app that requires S3 replication.")
 		}
 		app.Set("crew_owner_email", email)
 		app.Set("private_owner_email", !features.ownerEmail)
@@ -663,8 +661,6 @@ func createApp(c *Ctx, in *dropapi.AppCreateInput, features runtimeFeatures) (an
 			app.Set("crew_enrollment", "fresh")
 			app.Set("replica_sync_seconds", appspec.DefaultReplicaSyncSeconds)
 		}
-	default:
-		return nil, Invalid("kind", "App kind must be ordinary or crew.")
 	}
 	if private {
 		app.Set("developer_private", true)
@@ -741,14 +737,14 @@ func appSet(c *Ctx, in *dropapi.AppSetInput) (any, error) {
 	var changed []string
 	if in.SignInEmailEnabled != nil {
 		if app.GetString("crew_owner_email") == "" {
-			return nil, Invalid("sign_in_email_enabled", "Sign-in email is available for Crew apps.")
+			return nil, Invalid("sign_in_email_enabled", "Sign-in email is available only for managed apps.")
 		}
 		app.Set("sign_in_email_enabled", *in.SignInEmailEnabled)
 		changed = append(changed, "sign_in_email_enabled")
 	}
 	if in.ReplicaSyncInterval != nil {
 		if !s.crew {
-			return nil, Invalid("replica_sync_interval", "The replica sync interval is a setting of Crew apps.")
+			return nil, Invalid("replica_sync_interval", "The replica sync interval is available only for apps with S3 replication.")
 		}
 		d, err := time.ParseDuration(strings.TrimSpace(*in.ReplicaSyncInterval))
 		seconds := int(d / time.Second)

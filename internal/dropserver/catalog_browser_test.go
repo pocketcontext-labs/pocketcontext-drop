@@ -37,7 +37,7 @@ func TestCatalogBrowser(t *testing.T) {
 	alice, customer := h.User("browser@example.test", "developer")
 	legacy := newAppWith(t, h, customer, "retained-workspace", map[string]any{"name": "Retained workspace"})
 	h.MustOp(admin, "user.set", map[string]any{"user": alice.Id, "role": "user"})
-	dropserver.SetServices(h.App, dropserver.Services{Releases: h.Releases, Secrets: h.Secrets, ProbeSocket: sock, AppDomain: droptest.AppDomain, CrewReplicaBucket: "crew-replica-fixture", AWSRegion: "eu-north-1"})
+	dropserver.SetServices(h.App, dropserver.Services{Releases: h.Releases, Secrets: h.Secrets, ProbeSocket: sock, AppDomain: droptest.AppDomain, ReplicaBucket: "crew-replica-fixture", AWSRegion: "eu-north-1"})
 	node := h.MustOp(admin, "node.create", map[string]any{"name": "official-node", "host_id": hostA})
 	h.MustOp(admin, "node.set_pool", map[string]any{"node": "official-node", "pool": "shared"})
 	_, nt := h.NodeLogin("official-node", node["password"].(string))
