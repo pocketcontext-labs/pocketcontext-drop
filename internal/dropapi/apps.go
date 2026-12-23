@@ -91,8 +91,10 @@ type App struct {
 	CustomDomainSupported bool                 `json:"custom_domain_supported,omitempty"`
 	CustomDomain          *CustomDomainSummary `json:"custom_domain,omitempty"`
 	IdentityLoginPath     string               `json:"identity_login_path,omitempty"`
-	Restoring           bool                 `json:"restoring,omitempty"`
-	CronSupported       bool                 `json:"cron_supported,omitempty"`
+	Restoring            bool                 `json:"restoring,omitempty"`
+	CronSupported        bool                 `json:"cron_supported,omitempty"`
+	ActionInboxSupported bool                 `json:"action_inbox_supported,omitempty"`
+	InboxOpenCount       int                  `json:"inbox_open_count,omitempty"`
 	PrivateTiered       bool                 `json:"private_tiered,omitempty"`
 	DeveloperPrivate    bool                 `json:"developer_private,omitempty"`
 	MinimumMultiplier  int    `json:"minimum_multiplier,omitempty"`

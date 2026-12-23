@@ -6,6 +6,7 @@ import {
   Clock,
   CreditCard,
   HardDriveDownload,
+  Inbox,
   LayoutGrid,
   LifeBuoy,
   LogOut,
@@ -38,6 +39,7 @@ import CopyButton from "./CopyButton";
 import Credits from "./Credits";
 import { computeRunway, formatCredits } from "./creditRunway";
 import Backups from "./Backups";
+import InboxPage from "./Inbox";
 import Schedules from "./Schedules";
 import Connect from "./Connect";
 import Guide from "./Guide";
@@ -188,6 +190,7 @@ const ADMIN_ONLY_VIEWS = new Set<View>([
 
 const CUSTOMER_ONLY_VIEWS = new Set<View>([
   "apps",
+  "inbox",
   "app",
   "catalog",
   "custom-new",
@@ -381,6 +384,24 @@ function Workspace({
         })
         .catch(() => {});
     };
+    let debounceTimer: number | null = null;
+    const scheduleUpdate = () => {
+      if (!active || debounceTimer !== null) return;
+      debounceTimer = window.setTimeout(() => {
+        debounceTimer = null;
+        if (active) update();
+      }, 250);
+    };
+    let stopInboxWatch: (() => void) | null = null;
+    if (!me.admin) {
+      void api
+        .watchInbox(scheduleUpdate)
+        .then((stop) => {
+          if (active) stopInboxWatch = stop;
+          else stop();
+        })
+        .catch(() => {});
+    }
     const timer = window.setInterval(() => {
       if (!document.hidden) update();
     }, 30_000);
@@ -388,6 +409,8 @@ function Workspace({
     window.addEventListener("drop-badges-changed", update);
     return () => {
       active = false;
+      if (debounceTimer !== null) window.clearTimeout(debounceTimer);
+      stopInboxWatch?.();
       window.clearInterval(timer);
       window.removeEventListener("drop-credits-changed", update);
       window.removeEventListener("drop-badges-changed", update);
@@ -487,6 +510,13 @@ function Workspace({
     ) : (
       <NotFound />
     );
+  } else if (view === "inbox") {
+    page = (
+      <InboxPage
+        initialApp={new URLSearchParams(hash.split("?")[1]).get("app") || ""}
+        developer={developer}
+      />
+    );
   } else if (view === "backups") {
     page = (
       <Backups
@@ -559,7 +589,7 @@ function Workspace({
     active: boolean;
     icon: React.ReactNode;
     badge?: number;
-    badgeTone?: "accent" | "alert";
+    badgeTone?: "accent" | "alert" | "review";
   }[] = me.admin
     ? [
         {
@@ -631,6 +661,14 @@ function Workspace({
           label: "Apps",
           active: view === "apps" || view === "app" || view === "custom-new",
           icon: <LayoutGrid size={16} aria-hidden="true" />,
+        },
+        {
+          href: viewHashes.inbox,
+          label: "Inbox",
+          active: view === "inbox",
+          icon: <Inbox size={16} aria-hidden="true" />,
+          badge: me.badges?.inbox_open ?? 0,
+          badgeTone: "review",
         },
         {
           href: viewHashes.catalog,
@@ -715,7 +753,13 @@ function Workspace({
           <span>{item.label}</span>
           {(item.badge ?? 0) > 0 && (
             <span
-              className={`drop-nav-badge${item.badgeTone === "alert" ? " drop-nav-badge--alert" : ""}`}
+              className={`drop-nav-badge${
+                item.badgeTone === "alert"
+                  ? " drop-nav-badge--alert"
+                  : item.badgeTone === "review"
+                    ? " drop-nav-badge--review"
+                    : ""
+              }`}
               aria-label={`${item.badge} pending`}
             >
               {formatBadge(item.badge!)}

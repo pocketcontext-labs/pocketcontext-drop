@@ -378,3 +378,6 @@ Apps whose manifest declares a `hook_port` and optional capability `cron_webhook
 | `schedule.update` | `schedule`, `cron_expr?`, `timezone?`, `job?`, `params?`, `timeout_sec?`, `enabled?` | Updates an existing cron schedule and recomputes `next_at`. |
 | `schedule.delete` | `schedule` | Deletes the cron schedule and cancels pending runs. |
 | `schedule.run` | `schedule` | Queues an immediate manual webhook execution and wakes the target node agent via `nodes.job_seq`. |
+| `inbox.list` | `app?`, `kind?`, `limit?`, `offset?` | Zero-wake read of the caller's cached `action_inbox_v1` approvals, `needs_attention` runs, and recent failed runs (`counts`, `items`, `apps`, `has_more`). |
+| `inbox.sync` | `app?` | Queues live `inbox_sync` refresh job(s) across one or all of the caller's `action_inbox_v1` apps. |
+| `inbox.act` | `app`, `item_id`, `kind`, `action`, `comment?` | Applies an inline action (`approve`, `reject`, `replay`, or `cancel`) with idempotency key support, server-enforced `actor_email`, and immediate cache reconciliation. |

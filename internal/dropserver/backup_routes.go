@@ -48,12 +48,19 @@ const authorizedCronJobs = `SELECT j.id,a.nib_app_id AS app_id,j.instance_id,j.s
 	AND NOT EXISTS(SELECT 1 FROM drop_credit_holds h WHERE h.app=a.id)
 	AND NOT EXISTS(SELECT 1 FROM drop_credit_accounts ca WHERE ca.owner=a.owner AND ca.blocked!=0)`
 
+const authorizedInboxJobs = `SELECT j.id,j.kind,a.nib_app_id AS app_id,j.instance_id,j.payload_json
+	FROM drop_inbox_jobs j JOIN apps a ON a.id=j.app AND a.owner=j.owner
+	JOIN placements p ON p.app=a.id AND p.node=j.node JOIN users u ON u.id=a.owner
+	WHERE j.node={:node} AND j.state='pending' AND p.moving_to='' AND NOT a.deleting AND NOT a.archived AND NOT u.suspended
+	AND NOT a.admin_suspended AND a.desired_state!='stopped'
+	AND j.instance_id=a.nib_app_id||'-dep-'||CAST(a.deployment_seq AS INTEGER)`
+
 func registerBackupRoutes(e *core.ServeEvent) {
-	// Unified agent jobs endpoint (cron + presigned backup_capture + presigned backup_restore).
+	// Unified agent jobs endpoint (cron + presigned backup_capture + presigned backup_restore + action_inbox_v1).
 	e.Router.GET(dropapi.AgentJobsRoute, listAgentJobs)
 	e.Router.POST(dropapi.AgentJobsRoute+"/{job}/upload-url", issueJobUploadURL).Bind(apis.BodyLimit(4096))
 	e.Router.POST(dropapi.AgentJobsRoute+"/{job}/download-url", issueJobDownloadURL).Bind(apis.BodyLimit(1024))
-	e.Router.POST(dropapi.AgentJobsRoute+"/{job}/result", finishAgentJob).Bind(apis.BodyLimit(8192))
+	e.Router.POST(dropapi.AgentJobsRoute+"/{job}/result", finishAgentJob).Bind(apis.BodyLimit(256 << 10))
 
 	// Legacy agent backup-jobs endpoints kept during rolling node upgrades.
 	e.Router.GET(dropapi.AgentBackupJobsRoute, func(re *core.RequestEvent) error {
@@ -120,6 +127,7 @@ func listAgentJobs(re *core.RequestEvent) error {
 	}
 	var cjobs []struct {
 		ID          string `db:"id"`
+		AppRecordID string `db:"app_record_id"`
 		AppID       string `db:"app_id"`
 		InstanceID  string `db:"instance_id"`
 		ScheduleID  string `db:"schedule_id"`
@@ -128,21 +136,45 @@ func listAgentJobs(re *core.RequestEvent) error {
 		ScheduledAt int64  `db:"scheduled_at"`
 		TimeoutSec  int    `db:"timeout_sec"`
 	}
-	if err := re.App.DB().NewQuery(authorizedCronJobs + " ORDER BY j.created,j.id LIMIT 32").Bind(p).All(&cjobs); err != nil {
+	if err := re.App.DB().NewQuery(strings.Replace(authorizedCronJobs, "SELECT j.id,", "SELECT j.id,j.app AS app_record_id,", 1) + " ORDER BY j.created,j.id LIMIT 32").Bind(p).All(&cjobs); err != nil {
 		return writeError(re, err)
 	}
-	jobs := make([]dropapi.AgentJob, 0, len(bjobs)+len(cjobs))
-	for _, j := range cjobs {
+	var ijobs []struct {
+		ID          string `db:"id"`
+		Kind        string `db:"kind"`
+		AppID       string `db:"app_id"`
+		InstanceID  string `db:"instance_id"`
+		PayloadJSON string `db:"payload_json"`
+	}
+	if err := re.App.DB().NewQuery(authorizedInboxJobs + " ORDER BY j.created,j.id LIMIT 32").Bind(p).All(&ijobs); err != nil {
+		return writeError(re, err)
+	}
+	jobs := make([]dropapi.AgentJob, 0, len(bjobs)+len(cjobs)+len(ijobs))
+	for _, j := range ijobs {
 		jobs = append(jobs, dropapi.AgentJob{
-			ID:          j.ID,
-			Kind:        "cron",
-			AppID:       j.AppID,
-			InstanceID:  j.InstanceID,
-			ScheduleID:  j.ScheduleID,
-			JobName:     j.JobName,
-			ParamsJSON:  j.ParamsJSON,
-			ScheduledAt: j.ScheduledAt,
-			TimeoutSec:  j.TimeoutSec,
+			ID:           j.ID,
+			Kind:         j.Kind,
+			AppID:        j.AppID,
+			InstanceID:   j.InstanceID,
+			InboxPayload: j.PayloadJSON,
+		})
+	}
+	for _, j := range cjobs {
+		syncAfter := false
+		if appRec, aerr := re.App.FindRecordById("apps", j.AppRecordID); aerr == nil && actionInboxSupported(re.App, appRec) == nil {
+			syncAfter = true
+		}
+		jobs = append(jobs, dropapi.AgentJob{
+			ID:             j.ID,
+			Kind:           "cron",
+			AppID:          j.AppID,
+			InstanceID:     j.InstanceID,
+			ScheduleID:     j.ScheduleID,
+			JobName:        j.JobName,
+			ParamsJSON:     j.ParamsJSON,
+			ScheduledAt:    j.ScheduledAt,
+			TimeoutSec:     j.TimeoutSec,
+			SyncInboxAfter: syncAfter,
 		})
 	}
 	for _, j := range bjobs {
@@ -247,17 +279,102 @@ func finishAgentJob(re *core.RequestEvent) error {
 		return writeError(re, err)
 	}
 	var in dropapi.AgentJobResult
-	b, err := io.ReadAll(io.LimitReader(re.Request.Body, 8193))
+	b, err := io.ReadAll(io.LimitReader(re.Request.Body, (256<<10)+1))
 	if err != nil || decodeStrict(b, &in) != nil {
 		return writeError(re, Invalid("result", "Invalid job result."))
 	}
 	jobID := re.Request.PathValue("job")
 
-	// Try cron job first.
-	var cronScheduleID string
-	cronErr := re.App.DB().NewQuery("SELECT schedule_id FROM drop_cron_jobs WHERE id={:id} AND node={:n} AND state='pending'").
-		Bind(dbx.Params{"id": jobID, "n": node.Id}).Row(&cronScheduleID)
+	// Try action_inbox_v1 job first.
+	var inboxJob struct {
+		Kind string `db:"kind"`
+		App  string `db:"app"`
+	}
+	inboxErr := re.App.DB().NewQuery("SELECT kind,app FROM drop_inbox_jobs WHERE id={:id} AND node={:n} AND state='pending'").
+		Bind(dbx.Params{"id": jobID, "n": node.Id}).One(&inboxJob)
+	if inboxErr == nil {
+		var parsedSnap dropapi.InboxSnapshot
+		hasSnap := len(in.InboxSnapshot) > 0 && string(in.InboxSnapshot) != "null"
+		if hasSnap {
+			var serr error
+			parsedSnap, serr = validateInboxSnapshot(in.InboxSnapshot)
+			if serr != nil {
+				return writeError(re, serr)
+			}
+		}
+		if len(in.ActionResult) > 16<<10 {
+			return writeError(re, Invalid("action_result", "Action result exceeds size bounds."))
+		}
+		err = re.App.RunInTransaction(func(tx core.App) error {
+			if err := backupNodeStillActive(tx, re.Auth); err != nil {
+				return err
+			}
+			state := "failed"
+			if in.Success {
+				state = "complete"
+			}
+			reason := sanitizeJobError(in.Error)
+			if !in.Success && reason == "" {
+				reason = "guest_rejected"
+			}
+			now := agentStateOf(tx).clock().Unix()
+			r, err := tx.DB().NewQuery(`UPDATE drop_inbox_jobs SET state={:s},status_code={:sc},duration_ms={:d},result_json={:res},error={:e},finished_at={:now}
+				WHERE id={:id} AND node={:n} AND state='pending'`).
+				Bind(dbx.Params{
+					"s":   state,
+					"sc":  in.StatusCode,
+					"d":   max(int64(0), in.DurationMs),
+					"res": string(in.ActionResult),
+					"e":   reason,
+					"now": now,
+					"id":  jobID,
+					"n":   node.Id,
+				}).Execute()
+			if err != nil {
+				return err
+			}
+			if rows, _ := r.RowsAffected(); rows == 0 {
+				return NotFound("Inbox job")
+			}
+			appRec, aerr := tx.FindRecordById("apps", inboxJob.App)
+			if aerr != nil {
+				return nil
+			}
+			if hasSnap {
+				return reconcileInboxSnapshot(tx, appRec, parsedSnap, now)
+			}
+			if !in.Success && inboxJob.Kind == "inbox_sync" {
+				return recordInboxSyncError(tx, appRec, reason, now)
+			}
+			return nil
+		})
+		if err != nil {
+			return writeError(re, err)
+		}
+		notifyInboxJob(jobID)
+		return re.NoContent(http.StatusNoContent)
+	}
+	if !errors.Is(inboxErr, sql.ErrNoRows) {
+		return writeError(re, inboxErr)
+	}
+
+	// Try cron job next.
+	var cronRow struct {
+		ScheduleID string `db:"schedule_id"`
+		App        string `db:"app"`
+	}
+	cronErr := re.App.DB().NewQuery("SELECT schedule_id,app FROM drop_cron_jobs WHERE id={:id} AND node={:n} AND state='pending'").
+		Bind(dbx.Params{"id": jobID, "n": node.Id}).One(&cronRow)
 	if cronErr == nil {
+		var parsedSnap dropapi.InboxSnapshot
+		hasSnap := len(in.InboxSnapshot) > 0 && string(in.InboxSnapshot) != "null"
+		if hasSnap {
+			if snap, serr := validateInboxSnapshot(in.InboxSnapshot); serr == nil {
+				parsedSnap = snap
+			} else {
+				hasSnap = false
+			}
+		}
 		err = re.App.RunInTransaction(func(tx core.App) error {
 			if err := backupNodeStillActive(tx, re.Auth); err != nil {
 				return err
@@ -280,8 +397,16 @@ func finishAgentJob(re *core.RequestEvent) error {
 			if rows, _ := r.RowsAffected(); rows == 0 {
 				return NotFound("Cron job")
 			}
-			return waitExec(tx, `UPDATE drop_schedules SET last_run_at={:now},last_status={:s},last_error={:e},updated={:now} WHERE id={:sid}`,
-				dbx.Params{"now": now, "s": state, "e": reason, "sid": cronScheduleID})
+			if err := waitExec(tx, `UPDATE drop_schedules SET last_run_at={:now},last_status={:s},last_error={:e},updated={:now} WHERE id={:sid}`,
+				dbx.Params{"now": now, "s": state, "e": reason, "sid": cronRow.ScheduleID}); err != nil {
+				return err
+			}
+			if hasSnap {
+				if appRec, aerr := tx.FindRecordById("apps", cronRow.App); aerr == nil && actionInboxSupported(tx, appRec) == nil {
+					_ = reconcileInboxSnapshot(tx, appRec, parsedSnap, now)
+				}
+			}
+			return nil
 		})
 		if err != nil {
 			return writeError(re, err)

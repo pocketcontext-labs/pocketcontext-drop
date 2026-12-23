@@ -165,13 +165,15 @@ func serveReport(re *core.RequestEvent, state *agentState) error {
 		return err
 	}
 	var acceptedCron []string
-	if len(report.CronReceipts) > 0 || memory != nil || writeNode || outcome.changes > 0 || len(report.Deleted) > 0 || len(probeAnswers) > 0 || resumed.changed {
+	var acceptedInbox []string
+	if len(report.CronReceipts) > 0 || len(report.InboxSnapshots) > 0 || memory != nil || writeNode || outcome.changes > 0 || len(report.Deleted) > 0 || len(probeAnswers) > 0 || resumed.changed {
 		resumedInit := resumed
 		outcomeInit := outcome
 		err = runReportTransaction(re.Request.Context(), re.App, func(tx core.App) error {
 			resumed = resumedInit
 			outcome = outcomeInit
 			acceptedCron = nil
+			acceptedInbox = nil
 			probesDone = nil
 			if resumed.changed {
 				fresh, err := tx.FindRecordById(dropapi.NodeCollection, node.Id)
@@ -186,6 +188,12 @@ func serveReport(re *core.RequestEvent, state *agentState) error {
 				var cerr error
 				if acceptedCron, cerr = reconcileCronReceipts(tx, node.Id, report.CronReceipts, now); cerr != nil {
 					return cerr
+				}
+			}
+			if len(report.InboxSnapshots) > 0 {
+				var ierr error
+				if acceptedInbox, ierr = ingestInboxSnapshots(tx, node.Id, report.InboxSnapshots, now.Unix()); ierr != nil {
+					return ierr
 				}
 			}
 			if err := applyReport(tx); err != nil {
@@ -234,6 +242,7 @@ func serveReport(re *core.RequestEvent, state *agentState) error {
 	return re.JSON(http.StatusOK, dropapi.ReportResult{
 		ClosedGrants:         closed,
 		AcceptedCronReceipts: acceptedCron,
+		AcceptedInbox:        acceptedInbox,
 		DesiredSeq:           int64(current.GetInt("desired_seq")),
 		State:                current.GetString("state"),
 		Accepted:             outcome.accepted,
@@ -420,6 +429,9 @@ func checkReport(r *dropapi.Report) error {
 		return reportInvalid("hostServices", "Invalid host services telemetry.")
 	}
 	if err := checkCronReceipts(r.CronReceipts); err != nil {
+		return err
+	}
+	if err := checkReportInboxSnapshots(r.InboxSnapshots); err != nil {
 		return err
 	}
 	return nil

@@ -116,12 +116,16 @@ func me(c *Ctx) (dropapi.Me, error) {
 	} else {
 		_ = c.App.DB().NewQuery("SELECT COUNT(*) FROM drop_support_tickets WHERE owner={:o} AND status='waiting_on_user'").
 			Bind(dbx.Params{"o": c.Auth.Id}).Row(&badges.SupportWaitingOnUser)
+		_ = c.App.DB().NewQuery(`SELECT COUNT(*) FROM inbox_items i JOIN apps a ON a.id=i.app
+			WHERE i.owner={:o} AND NOT a.archived AND NOT a.deleting
+			AND i.kind IN ('approval','needs_attention') AND i.status IN ('pending','needs_attention')`).
+			Bind(dbx.Params{"o": c.Auth.Id}).Row(&badges.InboxOpen)
 		if out.Role == dropapi.RoleDeveloper {
 			_ = c.App.DB().NewQuery("SELECT COUNT(*) FROM drop_incidents WHERE status='open' AND origin='custom' AND owner={:o}").
 				Bind(dbx.Params{"o": c.Auth.Id}).Row(&badges.IncidentsOpen)
 		}
 	}
-	if badges.SupportOpen > 0 || badges.SupportWaitingOnUser > 0 || badges.IncidentsOpen > 0 {
+	if badges.SupportOpen > 0 || badges.SupportWaitingOnUser > 0 || badges.IncidentsOpen > 0 || badges.InboxOpen > 0 {
 		out.Badges = badges
 	}
 	return out, nil

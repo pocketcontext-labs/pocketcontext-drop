@@ -110,8 +110,10 @@ type Config struct {
 	ReportInterval    time.Duration
 	// HostServices gives managed Crew apps the node's S3 proxy instead of a
 	// workload identity token (DROP_AGENT_HOST_SERVICES=s3, hostservices.go).
-	HostServices       bool
-	HostServicesSocket string
+	HostServices        bool
+	HostServicesSocket  string
+	HostServicesPeerUID uint32
+	InboxPushSocket     string
 	// PrivateIngress is enabled only after the node's private ingress path is installed.
 	PrivateIngress bool
 	// TunnelID is the node's own Cloudflare Tunnel (DROP_AGENT_TUNNEL_ID).
@@ -226,6 +228,19 @@ func LoadConfig(getenv func(string) string, o Overrides, needServer bool) (Confi
 		c.HostServicesSocket = s
 	} else if c.HostServices {
 		c.HostServicesSocket = hostservices.DefaultSocketPath
+	}
+	if s := getenv(EnvInboxPushSocket); s != "" {
+		if !filepath.IsAbs(s) {
+			return c, fmt.Errorf("%s must be an absolute path", EnvInboxPushSocket)
+		}
+		c.InboxPushSocket = s
+	}
+	if raw := getenv(EnvHostServicesPeer); raw != "" {
+		n, err := strconv.ParseUint(raw, 10, 32)
+		if err != nil {
+			return c, fmt.Errorf("%s must be nibrunnerd's numeric uid", EnvHostServicesPeer)
+		}
+		c.HostServicesPeerUID = uint32(n)
 	}
 	if c.PullInterval, err = seconds(getenv(EnvPullInterval), DefaultPullInterval, 5, 3600, EnvPullInterval); err != nil {
 		return c, err

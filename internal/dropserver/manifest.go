@@ -92,10 +92,17 @@ func getManifestProbe(app core.App, digest string) (manifestProbe, error) {
 	return probe, err
 }
 
-const featureWakeStream = "wake_stream_v1"
+const (
+	featureWakeStream  = "wake_stream_v1"
+	featureActionInbox = "action_inbox_v1"
+)
 
 func manifestSupportsWakeStream(m dropapi.AppManifest) bool {
 	return slices.Contains(m.Requires, featureWakeStream) || slices.Contains(m.Optional, featureWakeStream)
+}
+
+func manifestSupportsActionInbox(m dropapi.AppManifest) bool {
+	return slices.Contains(m.Requires, featureActionInbox) || slices.Contains(m.Optional, featureActionInbox)
 }
 
 func parseAppManifest(raw []byte) (dropapi.AppManifest, error) {
@@ -110,7 +117,7 @@ func parseAppManifest(raw []byte) (dropapi.AppManifest, error) {
 	}
 	seen := make(map[string]bool)
 	for _, feature := range slices.Concat(m.Requires, m.Optional) {
-		if seen[feature] || !slices.Contains([]string{"persistent_volume", "s3_replica", "sign_in_email", "verified_owner_email", "platform_backup_v1", "cron_webhook_v1", featureIdentityLogin, featureCustomDomain, featureWakeStream}, feature) {
+		if seen[feature] || !slices.Contains([]string{"persistent_volume", "s3_replica", "sign_in_email", "verified_owner_email", "platform_backup_v1", "cron_webhook_v1", featureIdentityLogin, featureCustomDomain, featureWakeStream, featureActionInbox}, feature) {
 			return m, Invalid("manifest", "Unsupported or duplicate runtime feature.")
 		}
 		seen[feature] = true

@@ -28,6 +28,7 @@ import (
 const (
 	maxConcurrentCronJobs   = 4
 	maxConcurrentBackupJobs = 2
+	maxConcurrentInboxJobs  = 4
 )
 
 // jobPool decouples cron webhook execution from long-running backup captures
@@ -40,6 +41,7 @@ type jobPool struct {
 	appCancels   map[string]map[string]context.CancelFunc // appID -> jobID -> cancel
 	cronSem      chan struct{}
 	backupSem    chan struct{}
+	inboxSem     chan struct{}
 	wg           sync.WaitGroup
 }
 
@@ -50,6 +52,7 @@ func (p *jobPool) ensureInit() {
 		p.appCancels = map[string]map[string]context.CancelFunc{}
 		p.cronSem = make(chan struct{}, maxConcurrentCronJobs)
 		p.backupSem = make(chan struct{}, maxConcurrentBackupJobs)
+		p.inboxSem = make(chan struct{}, maxConcurrentInboxJobs)
 	}
 }
 
@@ -208,6 +211,8 @@ func (p *jobPool) tryAcquire(j dropapi.AgentJob) (release func(), ok bool) {
 	sem := p.backupSem
 	if j.Kind == "cron" {
 		sem = p.cronSem
+	} else if j.Kind == "inbox_sync" || j.Kind == "inbox_action" {
+		sem = p.inboxSem
 	}
 	select {
 	case sem <- struct{}{}:
@@ -301,6 +306,8 @@ func (a *Agent) dispatchJobs(ctx context.Context) {
 					sec = dropapi.DefaultCronTimeoutSec
 				}
 				timeout = time.Duration(sec+35) * time.Second
+			} else if job.Kind == "inbox_sync" || job.Kind == "inbox_action" {
+				timeout = 45 * time.Second
 			}
 			jctx, jcancel := context.WithTimeout(ctx, timeout)
 			defer jcancel()
@@ -360,6 +367,10 @@ func (a *Agent) runJob(ctx context.Context, j dropapi.AgentJob) {
 	switch j.Kind {
 	case "cron":
 		a.runCronJob(ctx, j)
+	case "inbox_sync":
+		a.runInboxSyncJob(ctx, j)
+	case "inbox_action":
+		a.runInboxActionJob(ctx, j)
 	case "backup_capture":
 		if j.AppID != j.SourceApp || !backupIDPattern.MatchString(j.BackupID) {
 			return
@@ -433,11 +444,171 @@ func (a *Agent) dispatchCronToGuest(ctx context.Context, appID, deploymentID, sc
 func (a *Agent) runCronJob(ctx context.Context, j dropapi.AgentJob) {
 	path := dropapi.AgentJobsRoute + "/" + j.ID
 	statusCode, dur, reason, ok := a.dispatchCronToGuest(ctx, j.AppID, j.InstanceID, j.ScheduleID, j.ID, j.JobName, j.ParamsJSON, j.ScheduledAt, j.TimeoutSec)
+	var snap json.RawMessage
+	if ok && j.SyncInboxAfter {
+		// Opportunistic zero-extra-wake refresh while the VM is already awake after cron.
+		if fetched, _, _, ferr := a.fetchGuestInbox(ctx, j.AppID, j.InstanceID); ferr == nil {
+			snap = fetched
+		}
+	}
 	if ok {
-		_ = a.client.authed(ctx, http.MethodPost, path+"/result", dropapi.AgentJobResult{Success: true, StatusCode: statusCode, DurationMs: dur}, nil)
+		_ = a.client.authed(ctx, http.MethodPost, path+"/result", dropapi.AgentJobResult{Success: true, StatusCode: statusCode, DurationMs: dur, InboxSnapshot: snap}, nil)
 		return
 	}
 	_ = a.client.authed(ctx, http.MethodPost, path+"/result", dropapi.AgentJobResult{Success: false, StatusCode: statusCode, DurationMs: dur, Error: reason}, nil)
+}
+
+func validateGuestInboxBytes(raw []byte) (json.RawMessage, error) {
+	if len(raw) == 0 || len(raw) > dropapi.MaxInboxSnapshotBytes {
+		return nil, errors.New("inbox_snapshot_too_large")
+	}
+	var snap dropapi.InboxSnapshot
+	if err := json.Unmarshal(raw, &snap); err != nil {
+		return nil, errors.New("invalid_inbox_json")
+	}
+	if snap.Schema != dropapi.InboxSnapshotSchema {
+		return nil, errors.New("unsupported_inbox_schema")
+	}
+	if len(snap.Items) > dropapi.MaxInboxItems {
+		snap.Items = snap.Items[:dropapi.MaxInboxItems]
+	}
+	reencoded, err := json.Marshal(snap)
+	if err != nil || len(reencoded) > dropapi.MaxInboxSnapshotBytes {
+		return nil, errors.New("inbox_snapshot_too_large")
+	}
+	return json.RawMessage(reencoded), nil
+}
+
+func (a *Agent) fetchGuestInbox(ctx context.Context, appID, deploymentID string) (json.RawMessage, int, int64, error) {
+	reqCtx, cancel := context.WithTimeout(ctx, 25*time.Second)
+	defer cancel()
+
+	gc, tr := a.guestControlClient()
+	defer tr.CloseIdleConnections()
+
+	req, err := http.NewRequestWithContext(reqCtx, http.MethodGet, guestControlURL(appID, deploymentID, "inbox"), nil)
+	if err != nil {
+		return nil, 0, 0, errors.New("invalid_request")
+	}
+	started := time.Now()
+	res, err := gc.Do(req)
+	dur := time.Since(started).Milliseconds()
+	if err != nil {
+		if errors.Is(err, context.DeadlineExceeded) || reqCtx.Err() == context.DeadlineExceeded {
+			return nil, 0, dur, errors.New("timeout")
+		}
+		return nil, 0, dur, errors.New("guest_unreachable")
+	}
+	defer res.Body.Close()
+
+	body, err := io.ReadAll(io.LimitReader(res.Body, dropapi.MaxInboxSnapshotBytes+1))
+	if err != nil {
+		return nil, res.StatusCode, dur, errors.New("read_failed")
+	}
+	if res.StatusCode < 200 || res.StatusCode >= 300 {
+		return nil, res.StatusCode, dur, errors.New(extractGuestError(body, res.StatusCode))
+	}
+	valid, err := validateGuestInboxBytes(body)
+	if err != nil {
+		return nil, res.StatusCode, dur, err
+	}
+	return valid, res.StatusCode, dur, nil
+}
+
+func (a *Agent) runInboxSyncJob(ctx context.Context, j dropapi.AgentJob) {
+	path := dropapi.AgentJobsRoute + "/" + j.ID
+	snap, statusCode, dur, err := a.fetchGuestInbox(ctx, j.AppID, j.InstanceID)
+	if err != nil {
+		_ = a.client.authed(ctx, http.MethodPost, path+"/result", dropapi.AgentJobResult{
+			Success:    false,
+			StatusCode: statusCode,
+			DurationMs: dur,
+			Error:      err.Error(),
+		}, nil)
+		return
+	}
+	_ = a.client.authed(ctx, http.MethodPost, path+"/result", dropapi.AgentJobResult{
+		Success:       true,
+		StatusCode:    statusCode,
+		DurationMs:    dur,
+		InboxSnapshot: snap,
+	}, nil)
+}
+
+func (a *Agent) runInboxActionJob(ctx context.Context, j dropapi.AgentJob) {
+	path := dropapi.AgentJobsRoute + "/" + j.ID
+	payload := []byte(strings.TrimSpace(j.InboxPayload))
+	if len(payload) == 0 || len(payload) > dropapi.MaxInboxActionBytes || !json.Valid(payload) {
+		_ = a.client.authed(ctx, http.MethodPost, path+"/result", dropapi.AgentJobResult{Success: false, Error: "invalid_payload"}, nil)
+		return
+	}
+
+	reqCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+
+	gc, tr := a.guestControlClient()
+	defer tr.CloseIdleConnections()
+
+	req, err := http.NewRequestWithContext(reqCtx, http.MethodPost, guestControlURL(j.AppID, j.InstanceID, "inbox/action"), bytes.NewReader(payload))
+	if err != nil {
+		_ = a.client.authed(ctx, http.MethodPost, path+"/result", dropapi.AgentJobResult{Success: false, Error: "invalid_request"}, nil)
+		return
+	}
+	req.Header.Set("Content-Type", "application/json")
+
+	started := time.Now()
+	res, err := gc.Do(req)
+	dur := time.Since(started).Milliseconds()
+	if err != nil {
+		reason := "guest_unreachable"
+		if errors.Is(err, context.DeadlineExceeded) || reqCtx.Err() == context.DeadlineExceeded {
+			reason = "timeout"
+		}
+		_ = a.client.authed(ctx, http.MethodPost, path+"/result", dropapi.AgentJobResult{Success: false, DurationMs: dur, Error: reason}, nil)
+		return
+	}
+	defer res.Body.Close()
+
+	const maxActionRespBytes = dropapi.MaxInboxSnapshotBytes + (16 << 10)
+	body, err := io.ReadAll(io.LimitReader(res.Body, maxActionRespBytes+1))
+	if err != nil || len(body) > maxActionRespBytes {
+		_ = a.client.authed(ctx, http.MethodPost, path+"/result", dropapi.AgentJobResult{Success: false, StatusCode: res.StatusCode, DurationMs: dur, Error: "response_too_large"}, nil)
+		return
+	}
+	if res.StatusCode < 200 || res.StatusCode >= 300 {
+		_ = a.client.authed(ctx, http.MethodPost, path+"/result", dropapi.AgentJobResult{
+			Success:    false,
+			StatusCode: res.StatusCode,
+			DurationMs: dur,
+			Error:      extractGuestError(body, res.StatusCode),
+		}, nil)
+		return
+	}
+
+	var parsed dropapi.InboxActionResponse
+	if err := json.Unmarshal(body, &parsed); err != nil {
+		_ = a.client.authed(ctx, http.MethodPost, path+"/result", dropapi.AgentJobResult{Success: false, StatusCode: res.StatusCode, DurationMs: dur, Error: "invalid_guest_response"}, nil)
+		return
+	}
+	var snap json.RawMessage
+	if parsed.Inbox != nil {
+		if rawSnap, merr := json.Marshal(parsed.Inbox); merr == nil {
+			if valid, verr := validateGuestInboxBytes(rawSnap); verr == nil {
+				snap = valid
+			}
+		}
+	}
+	var actionResult json.RawMessage
+	if len(parsed.Result) > 0 && len(parsed.Result) <= 16<<10 && json.Valid(parsed.Result) {
+		actionResult = parsed.Result
+	}
+	_ = a.client.authed(ctx, http.MethodPost, path+"/result", dropapi.AgentJobResult{
+		Success:       true,
+		StatusCode:    res.StatusCode,
+		DurationMs:    dur,
+		InboxSnapshot: snap,
+		ActionResult:  actionResult,
+	}, nil)
 }
 
 func extractGuestError(body []byte, status int) string {

@@ -130,6 +130,11 @@ import (
 //	             user/developer/admin without revoking sessions or dropping    TestEnterpriseDemoAdminGuardrailsAndOwnerProtection,
 //	             apps/wallets, demo_admin blocked from infra/creds/waitlist/   TestMCPEnterpriseDemoRoleSwitchAndGuardrails (internal/client)
 //	             webhooks/owner mutations across HTTP API, UI and MCP.
+//	Action       inbox_items collection read rule owner-only, all writes       TestActionInboxLifecycleIsolationAndLeakScan (inbox_test.go)
+//	Inbox        closed, not on public routes; inbox.list/sync/act 404 for
+//	             other user's app, 403 for node tokens; drop_inbox_jobs and
+//	             drop_inbox_sync_state private tables; post-cron snapshot
+//	             refresh node-scoped; Enterprise Demo role switching intact.
 
 // listCount reads a collection list through the unfiltered PocketBase router
 // to test collection rules directly (public record routes are closed at the

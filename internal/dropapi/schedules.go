@@ -1,6 +1,10 @@
 package dropapi
 
-import "github.com/pocketcontext-labs/pocketcontext-drop/internal/appspec"
+import (
+	"encoding/json"
+
+	"github.com/pocketcontext-labs/pocketcontext-drop/internal/appspec"
+)
 
 const AgentJobsRoute = "/api/drop/agent/jobs"
 
@@ -78,22 +82,25 @@ type ScheduleRunInput struct {
 }
 
 // AgentJob is one pending control-plane job dispatched to a node agent over
-// GET /api/drop/agent/jobs. Kind is "cron", "backup_capture", or "backup_restore".
+// GET /api/drop/agent/jobs. Kind is "cron", "backup_capture", "backup_restore",
+// "inbox_sync", or "inbox_action".
 type AgentJob struct {
-	ID          string `json:"id"`
-	Kind        string `json:"kind"`
-	AppID       string `json:"app_id"`
-	InstanceID  string `json:"instance_id"`
-	ScheduleID  string `json:"schedule_id,omitempty"`
-	JobName     string `json:"job_name,omitempty"`
-	ParamsJSON  string `json:"params_json,omitempty"`
-	ScheduledAt int64  `json:"scheduled_at,omitempty"`
-	TimeoutSec  int    `json:"timeout_sec,omitempty"`
-	BackupID    string `json:"backup_id,omitempty"`
-	SourceApp   string `json:"source_app,omitempty"`
-	SHA256      string `json:"sha256,omitempty"`
-	Bytes       int64  `json:"bytes,omitempty"`
-	MaxBytes    int64  `json:"max_bytes,omitempty"`
+	ID             string `json:"id"`
+	Kind           string `json:"kind"`
+	AppID          string `json:"app_id"`
+	InstanceID     string `json:"instance_id"`
+	ScheduleID     string `json:"schedule_id,omitempty"`
+	JobName        string `json:"job_name,omitempty"`
+	ParamsJSON     string `json:"params_json,omitempty"`
+	ScheduledAt    int64  `json:"scheduled_at,omitempty"`
+	TimeoutSec     int    `json:"timeout_sec,omitempty"`
+	BackupID       string `json:"backup_id,omitempty"`
+	SourceApp      string `json:"source_app,omitempty"`
+	SHA256         string `json:"sha256,omitempty"`
+	Bytes          int64  `json:"bytes,omitempty"`
+	MaxBytes       int64  `json:"max_bytes,omitempty"`
+	InboxPayload   string `json:"inbox_payload,omitempty"`
+	SyncInboxAfter bool   `json:"sync_inbox_after,omitempty"`
 }
 
 type AgentJobsResult struct {
@@ -112,10 +119,12 @@ type AgentJobURLResult struct {
 }
 
 type AgentJobResult struct {
-	Success    bool   `json:"success"`
-	StatusCode int    `json:"status_code,omitempty"`
-	DurationMs int64  `json:"duration_ms,omitempty"`
-	Bytes      int64  `json:"bytes,omitempty"`
-	SHA256     string `json:"sha256,omitempty"`
-	Error      string `json:"error,omitempty"`
+	Success       bool            `json:"success"`
+	StatusCode    int             `json:"status_code,omitempty"`
+	DurationMs    int64           `json:"duration_ms,omitempty"`
+	Bytes         int64           `json:"bytes,omitempty"`
+	SHA256        string          `json:"sha256,omitempty"`
+	Error         string          `json:"error,omitempty"`
+	InboxSnapshot json.RawMessage `json:"inbox_snapshot,omitempty"`
+	ActionResult  json.RawMessage `json:"action_result,omitempty"`
 }

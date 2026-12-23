@@ -38,9 +38,9 @@ import (
 // expected once they are: TestMCPWriteOpsFollowTicket then asks for MCP: true
 // on their specs.
 var (
-	ticketUserWrites  = []string{"backup.configure", "backup.create", "backup.restore", "backup.job_cancel", "backup.delete", "backup.import_begin", "backup.import_apply", "schedule.create", "schedule.update", "schedule.delete", "schedule.run", "app.delete", "catalog.install", "app.rename", "app.upgrade", "app.set", "app.start", "app.stop", "secret.set", "secret.delete", "custom_domain.set", "custom_domain.check", "custom_domain.delete", "support.create", "support.reply", "support.update", "demo.set_role"}
+	ticketUserWrites  = []string{"backup.configure", "backup.create", "backup.restore", "backup.job_cancel", "backup.delete", "backup.import_begin", "backup.import_apply", "schedule.create", "schedule.update", "schedule.delete", "schedule.run", "inbox.sync", "inbox.act", "app.delete", "catalog.install", "app.rename", "app.upgrade", "app.set", "app.start", "app.stop", "secret.set", "secret.delete", "custom_domain.set", "custom_domain.check", "custom_domain.delete", "support.create", "support.reply", "support.update", "demo.set_role"}
 	ticketAdminWrites = []string{"app.delete", "app.suspend", "billing.adjust", "billing.reconcile_polar", "billing.configure", "catalog.upload", "catalog.publish", "catalog.archive", "catalog.upgrade_app", "catalog.approve", "catalog.revoke", "invite.create", "invite.revoke", "user.set", "waitlist.configure", "waitlist.invite", "waitlist.resend", "waitlist.revoke", "node.create", "node.rotate_secret", "node.set_state", "node.set_pool", "node.delete", "placement.set", "placement.clear", "support.reply", "support.update", "incident.update", "demo.set_role"}
-	ticketUserReads   = []string{"me", "apps", "app", "releases", "secrets", "status", "deletions", "usage", "events", "backups", "custom_domain", "schedules", "credits", "catalog", "catalog_apps", "support_tickets", "support_ticket", "support_diagnostics"} // usage: owner decision 6 of S3 metering (Phase 1)
+	ticketUserReads   = []string{"me", "apps", "app", "releases", "secrets", "status", "deletions", "usage", "events", "backups", "custom_domain", "schedules", "inbox", "credits", "catalog", "catalog_apps", "support_tickets", "support_ticket", "support_diagnostics"} // usage: owner decision 6 of S3 metering (Phase 1)
 	ticketAdminReads  = []string{"users", "app_directory", "invites", "waitlist", "nodes", "catalog_releases", "catalog_submissions", "billing_accounts", "waitlist_settings", "incidents", "wake_status", "wake_webhook"}
 )
 
@@ -242,7 +242,7 @@ func TestMCPToolsByRole(t *testing.T) {
 		}
 		wantWriteDesc := dropWriteDescription(wantOps, role != dropapi.RoleAdmin)
 		if role == dropapi.RoleUser {
-			wantWriteDesc = userWriteDescription + "\nBackup operations:\n" + userWriteTable(userBackupWrites) + "\nSchedule operations:\n" + userWriteTable(userScheduleWrites) + "\nCustom domain operations:\n" + userWriteTable(userCustomDomainWrites) + "\nSupport operations:\n" + userWriteTable(userSupportWrites)
+			wantWriteDesc = userWriteDescription + "\nBackup operations:\n" + userWriteTable(userBackupWrites) + "\nSchedule operations:\n" + userWriteTable(userScheduleWrites) + "\nAction Inbox operations:\n" + userWriteTable(userInboxWrites) + "\nCustom domain operations:\n" + userWriteTable(userCustomDomainWrites) + "\nSupport operations:\n" + userWriteTable(userSupportWrites)
 		} else if role != dropapi.RoleAdmin {
 			wantWriteDesc = "Official apps suspend automatically and wake on HTTP requests. Read the catalog before creating or upgrading one. " + wantWriteDesc
 		}
@@ -365,7 +365,7 @@ func TestMCPWriteOpsFollowTicket(t *testing.T) {
 	for _, r := range dropReadsFor(dropapi.RoleAdmin) {
 		admin2 = append(admin2, r.What)
 	}
-	if !slices.Equal(user2, []string{"me", "apps", "app", "status", "deletions", "backups", "custom_domain", "schedules", "credits", "catalog", "support_tickets", "support_ticket", "support_diagnostics"}) || !slices.Equal(admin2, append(append([]string(nil), ticketUserReads...), ticketAdminReads...)) {
+	if !slices.Equal(user2, []string{"me", "apps", "app", "status", "deletions", "backups", "custom_domain", "schedules", "inbox", "credits", "catalog", "support_tickets", "support_ticket", "support_diagnostics"}) || !slices.Equal(admin2, append(append([]string(nil), ticketUserReads...), ticketAdminReads...)) {
 		t.Errorf("what values %v / %v", user2, admin2)
 	}
 }
@@ -1027,7 +1027,7 @@ func TestOfficialUserAppControls(t *testing.T) {
 	h := hostedMCP(t)
 	_, session := h.User("catalog-user@example.test", "user")
 	bearer := h.OAuthToken(session)
-	if names := mcpWriteNames(dropapi.RoleUser); !slices.Equal(names, []string{"catalog.install", "app.rename", "app.upgrade", "app.delete", "backup.configure", "backup.create", "backup.restore", "backup.job_cancel", "backup.delete", "backup.import_begin", "backup.import_apply", "schedule.create", "schedule.update", "schedule.delete", "schedule.run", "custom_domain.set", "custom_domain.check", "custom_domain.delete", "support.create", "support.reply", "support.update"}) {
+	if names := mcpWriteNames(dropapi.RoleUser); !slices.Equal(names, []string{"catalog.install", "app.rename", "app.upgrade", "app.delete", "backup.configure", "backup.create", "backup.restore", "backup.job_cancel", "backup.delete", "backup.import_begin", "backup.import_apply", "schedule.create", "schedule.update", "schedule.delete", "schedule.run", "inbox.sync", "inbox.act", "custom_domain.set", "custom_domain.check", "custom_domain.delete", "support.create", "support.reply", "support.update"}) {
 		t.Fatalf("official user writes: %v", names)
 	}
 	wantToolError(t, callTool(t, h, bearer, "drop_write", map[string]any{"op": "app.resize"}), 403, "forbidden")
@@ -1830,5 +1830,94 @@ func TestMCPEnterpriseDemoRoleSwitchAndGuardrails(t *testing.T) {
 	ownerOps := writeEnum(ownerTok)
 	if !slices.Contains(ownerOps, "node.create") || slices.Contains(ownerOps, "demo.set_role") || slices.Contains(ownerOps, "billing.adjust") {
 		t.Fatalf("owner MCP enum unexpected: %v", ownerOps)
+	}
+}
+
+func TestActionInboxMCPParityAcrossRoles(t *testing.T) {
+	h := hostedMCP(t)
+
+	adminTok := h.OAuthToken(h.Token(h.Owner()))
+	_, userSession := h.User("inbox-user@example.test", "user")
+	userTok := h.OAuthToken(userSession)
+	_, devSession := h.User("inbox-dev@example.test", "developer")
+	devTok := h.OAuthToken(devSession)
+
+	toolsOf := func(tok string) (readWhats []string, writeOps []string) {
+		for _, tool := range listTools(t, h, tok) {
+			if tool.Name == "drop_read" {
+				readWhats = tool.InputSchema.Properties["what"].Enum
+			}
+			if tool.Name == "drop_write" {
+				writeOps = tool.InputSchema.Properties["op"].Enum
+			}
+		}
+		return readWhats, writeOps
+	}
+
+	// 1. User role: has what=inbox, inbox.sync, inbox.act.
+	uReads, uWrites := toolsOf(userTok)
+	if !slices.Contains(uReads, "inbox") || !slices.Contains(uWrites, "inbox.sync") || !slices.Contains(uWrites, "inbox.act") {
+		t.Fatalf("user role missing Action Inbox MCP tools: reads=%v writes=%v", uReads, uWrites)
+	}
+	uInbox := mustTool(t, h, userTok, "drop_read", map[string]any{"what": "inbox", "kind": "approval", "limit": 10, "offset": 0})
+	if dig(uInbox, "counts", "total") != float64(0) {
+		t.Fatalf("expected empty user inbox, got %+v", uInbox)
+	}
+
+	// 2. Developer role: has what=inbox, inbox.sync, inbox.act.
+	dReads, dWrites := toolsOf(devTok)
+	if !slices.Contains(dReads, "inbox") || !slices.Contains(dWrites, "inbox.sync") || !slices.Contains(dWrites, "inbox.act") {
+		t.Fatalf("developer role missing Action Inbox MCP tools: reads=%v writes=%v", dReads, dWrites)
+	}
+	dInbox := mustTool(t, h, devTok, "drop_read", map[string]any{"what": "inbox", "limit": 5, "offset": 0})
+	if dig(dInbox, "counts", "total") != float64(0) {
+		t.Fatalf("expected empty developer inbox, got %+v", dInbox)
+	}
+
+	// 3. Admin role: has read-only what=inbox (own apps only), never inbox.sync/inbox.act in writes,
+	// and direct drop_write inbox.act is refused with 403 forbidden.
+	aReads, aWrites := toolsOf(adminTok)
+	if !slices.Contains(aReads, "inbox") {
+		t.Fatalf("admin role missing what=inbox read: %v", aReads)
+	}
+	if slices.Contains(aWrites, "inbox.sync") || slices.Contains(aWrites, "inbox.act") {
+		t.Fatalf("admin role must not offer customer inbox writes: %v", aWrites)
+	}
+	aInbox := mustTool(t, h, adminTok, "drop_read", map[string]any{"what": "inbox"})
+	if dig(aInbox, "counts", "total") != float64(0) {
+		t.Fatalf("expected empty admin inbox, got %+v", aInbox)
+	}
+	wantToolError(t, callTool(t, h, adminTok, "drop_write", map[string]any{
+		"op":    "inbox.act",
+		"input": map[string]any{"app": "missing-app", "item_id": "apr_1", "kind": "approval", "action": "approve"},
+	}), http.StatusForbidden, "forbidden")
+
+	// 4. Non-existent / foreign app returns 404 not_found for user and developer.
+	wantToolError(t, callTool(t, h, userTok, "drop_read", map[string]any{
+		"what": "inbox", "app": "foreign-app",
+	}), http.StatusNotFound, "not_found")
+	wantToolError(t, callTool(t, h, devTok, "drop_write", map[string]any{
+		"op":    "inbox.act",
+		"input": map[string]any{"app": "foreign-app", "item_id": "apr_1", "kind": "approval", "action": "approve"},
+	}), http.StatusNotFound, "not_found")
+
+	// 5. userReadResult preserves action_inbox_supported and inbox_open_count on RoleUser app reads.
+	filtered := userReadResult("app", map[string]any{
+		"app": map[string]any{
+			"id":                     "app000000000001",
+			"name":                   "Lead Triage",
+			"slug":                   "flow-demo",
+			"product":                "lead-triage",
+			"hostname":               "flow-demo.example.test",
+			"action_inbox_supported": true,
+			"inbox_open_count":       3,
+			"memory_mib":             256,
+		},
+	})
+	if dig(filtered, "app", "action_inbox_supported") != true || dig(filtered, "app", "inbox_open_count") != 3 {
+		t.Fatalf("userReadResult dropped inbox fields: %+v", filtered)
+	}
+	if dig(filtered, "app", "memory_mib") != nil {
+		t.Fatalf("userReadResult leaked memory_mib: %+v", filtered)
 	}
 }

@@ -193,11 +193,18 @@ func (c *Ctx) appOutWithRestoring(r *core.Record, emails map[string]string, rest
 	}
 	installedVersion := r.GetString("official_version")
 	identityLoginPath := ""
+	actionInbox := false
 	if m, _, merr := appRuntimeManifest(c.App, r); merr == nil {
 		if c.Spec.Name == "app.get" && r.GetBool("developer_private") && m.Version != "" {
 			installedVersion = m.Version
 		}
 		identityLoginPath = m.IdentityLoginPath
+		actionInbox = !r.GetBool("archived") && !r.GetBool("deleting") && m.HookPort != 0 && manifestSupportsActionInbox(m)
+	}
+	inboxOpenCount := 0
+	if actionInbox && r.GetString("owner") == c.Auth.Id {
+		_ = c.App.DB().NewQuery(`SELECT COUNT(*) FROM inbox_items WHERE app={:a} AND owner={:o} AND kind IN ('approval','needs_attention') AND status IN ('pending','needs_attention')`).
+			Bind(dbx.Params{"a": r.Id, "o": c.Auth.Id}).Row(&inboxOpenCount)
 	}
 	isRestoring := false
 	if restoring != nil {
@@ -211,6 +218,8 @@ func (c *Ctx) appOutWithRestoring(r *core.Record, emails map[string]string, rest
 		DiskResize:            resizing,
 		AutoResize:            autoResize,
 		Restoring:             isRestoring,
+		ActionInboxSupported:  actionInbox,
+		InboxOpenCount:        inboxOpenCount,
 		CustomDomainSupported: customSupported,
 		CustomDomain:          customDomainSummaryForApp(c.App, r.Id),
 		IdentityLoginPath:     identityLoginPath,

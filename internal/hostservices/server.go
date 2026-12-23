@@ -26,6 +26,7 @@ var headerPattern = regexp.MustCompile(`^CONNECT(-MAIL)? (d-[a-z0-9]{15}) (d-[a-
 const (
 	maxHeaderLine     = 128
 	headerTimeout     = 5 * time.Second
+	maxInboxPushBytes = 128 << 10
 	DefaultMaxConns   = 2048
 	DefaultMaxPerApp  = 256
 	DefaultSocketPath = "/run/drop-agent/host-services.sock"
@@ -43,6 +44,7 @@ type Server struct {
 	Proxy       *Proxy
 	Mail        *SignInEmail
 	WakeRing    func(ctx context.Context, appID, topic string) error
+	InboxPush   func(ctx context.Context, appID, deploymentID string, payload []byte) error
 	OnWakeError func()
 	MaxConns    int
 	MaxPerApp   int
@@ -255,7 +257,7 @@ func (s *Server) handshake(c *net.UnixConn, cl *chanListener) {
 		return
 	}
 	if !mail {
-		if s.Proxy == nil {
+		if s.Proxy == nil && s.InboxPush == nil && s.WakeRing == nil {
 			refuseConn(c, http.StatusForbidden)
 			return
 		}
@@ -337,6 +339,28 @@ func (s *Server) serveHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		w.WriteHeader(http.StatusNoContent)
+		return
+	}
+	if r.Method == http.MethodPost && r.URL.Path == "/_drop/inbox" {
+		if s.InboxPush == nil || !app.ActionInbox {
+			w.WriteHeader(http.StatusForbidden)
+			return
+		}
+		body, err := io.ReadAll(io.LimitReader(r.Body, maxInboxPushBytes+1))
+		if err != nil || len(body) == 0 || len(body) > maxInboxPushBytes {
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		if err := s.InboxPush(r.Context(), app.AppID, app.DeploymentID, body); err != nil {
+			s.logf("host services inbox push (%s): %v", app.AppID, err)
+			w.WriteHeader(http.StatusBadGateway)
+			return
+		}
+		w.WriteHeader(http.StatusNoContent)
+		return
+	}
+	if s.Proxy == nil || app.Bucket == "" || app.Region == "" {
+		writeError(w, accessDenied("S3 host service is not enabled for this app"))
 		return
 	}
 	s.Proxy.ServeApp(w, r, app)

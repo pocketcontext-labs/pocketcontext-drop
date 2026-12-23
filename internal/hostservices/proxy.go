@@ -26,6 +26,7 @@ type App struct {
 	Bucket       string
 	Region       string
 	SignInEmail  string
+	ActionInbox  bool
 	Limits       Limits
 }
 

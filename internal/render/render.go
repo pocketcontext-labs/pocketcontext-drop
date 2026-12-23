@@ -91,6 +91,10 @@ type App struct {
 	// WakeStream is set by the control plane when the app's verified manifest
 	// declares wake_stream_v1 (required or optional).
 	WakeStream bool `json:"wakeStream,omitzero"`
+	// ActionInbox is set by the control plane when the app's verified manifest
+	// declares action_inbox_v1 so the guest can push inbox snapshots over
+	// NibRunner's loopback host-services channel without polling.
+	ActionInbox bool `json:"actionInbox,omitzero"`
 	// WakeSecret is an optional node-local HMAC secret injected as
 	// DROP_WAKE_SECRET into desired.json so the guest can mint pcw1 wake
 	// tokens verified by privateingress without waking the microVM.
@@ -544,7 +548,7 @@ func renderInstance(app App) instance {
 	if app.SignInEmailEnabled && app.DesiredState != appspec.StateStopped {
 		inst.SignInEmail = &signInEmail{Recipient: app.CrewOwnerEmail}
 	}
-	if app.HostS3 && app.DesiredState != appspec.StateStopped {
+	if (app.HostS3 || app.ActionInbox) && app.DesiredState != appspec.StateStopped {
 		inst.HostServices = &hostServices{S3: true}
 	}
 	if app.DesiredState == "on-request" {

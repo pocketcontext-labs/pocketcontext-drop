@@ -44,9 +44,11 @@ const (
 	EnvHostServicesSTS    = "DROP_HOST_SERVICES_STS_ENDPOINT"
 	EnvHostServicesRegion = "DROP_HOST_SERVICES_STS_REGION"
 	EnvWakeBrokerSocket   = "DROP_WAKE_BROKER_SOCKET"
+	EnvInboxPushSocket    = "DROP_INBOX_PUSH_SOCKET"
 
 	HostServicesAppsFile  = "host-services.json"
 	HostServicesUsageFile = "host-services-usage.json"
+	InboxPushSocketFile   = "inbox-push.sock"
 )
 
 // hostServicesEnabled reads DROP_AGENT_HOST_SERVICES: empty (off) or s3.
@@ -62,17 +64,18 @@ func hostServicesEnabled(getenv func(string) string) (bool, error) {
 
 // HostServicesConfig configures `drop agent host-services`.
 type HostServicesConfig struct {
-	nodeConfig     Config
-	identity       identityConfig
-	mailCredential string
-	Desired        string
-	StateDir       string
-	Socket         string
-	WakeSocket     string
-	PeerUID        uint32
-	S3Endpoint     string
-	STSEndpoint    string
-	STSRegion      string
+	nodeConfig      Config
+	identity        identityConfig
+	mailCredential  string
+	Desired         string
+	StateDir        string
+	Socket          string
+	WakeSocket      string
+	InboxPushSocket string
+	PeerUID         uint32
+	S3Endpoint      string
+	STSEndpoint     string
+	STSRegion       string
 }
 
 func (c HostServicesConfig) appsPath() string { return filepath.Join(c.StateDir, HostServicesAppsFile) }
@@ -97,7 +100,7 @@ func LoadHostServicesConfig(getenv func(string) string, o Overrides) (HostServic
 		return HostServicesConfig{}, err
 	}
 	c := HostServicesConfig{nodeConfig: base, identity: base.identity, Desired: base.Desired, StateDir: base.StateDir,
-		Socket: getenv(EnvHostServicesSocket), WakeSocket: getenv(EnvWakeBrokerSocket), S3Endpoint: getenv(EnvHostServicesS3), STSEndpoint: getenv(EnvHostServicesSTS),
+		Socket: getenv(EnvHostServicesSocket), WakeSocket: getenv(EnvWakeBrokerSocket), InboxPushSocket: getenv(EnvInboxPushSocket), S3Endpoint: getenv(EnvHostServicesS3), STSEndpoint: getenv(EnvHostServicesSTS),
 		STSRegion: getenv(EnvHostServicesRegion)}
 	if dir := getenv(EnvCredentialsDirectory); dir != "" {
 		c.mailCredential = filepath.Join(dir, "sign-in-email.toml")
@@ -113,6 +116,9 @@ func LoadHostServicesConfig(getenv func(string) string, o Overrides) (HostServic
 	}
 	if c.WakeSocket != "" && !filepath.IsAbs(c.WakeSocket) {
 		return c, fmt.Errorf("%s must be an absolute path", EnvWakeBrokerSocket)
+	}
+	if c.InboxPushSocket != "" && !filepath.IsAbs(c.InboxPushSocket) {
+		return c, fmt.Errorf("%s must be an absolute path", EnvInboxPushSocket)
 	}
 	if raw := getenv(EnvHostServicesPeer); raw != "" {
 		n, err := strconv.ParseUint(raw, 10, 32)
@@ -222,9 +228,16 @@ func RunHostServices(ctx context.Context, c HostServicesConfig, logf func(string
 
 func runHostServices(ctx context.Context, c HostServicesConfig, signer *workloadSigner, client *http.Client, logf func(string, ...any)) error {
 	registry := &hostservices.Registry{AppsPath: c.appsPath()}
-	srv := &hostservices.Server{Socket: c.Socket, PeerUID: c.PeerUID, Lookup: registry.Lookup, Logf: logf}
+	srv := &hostservices.Server{Socket: c.Socket, PeerUID: c.PeerUID, Lookup: registry.LookupApp, Logf: logf}
 	if c.WakeSocket != "" {
 		srv.WakeRing = wakebroker.NewRingSocketClient(c.WakeSocket).Ring
+	}
+	inboxSock := c.InboxPushSocket
+	if inboxSock == "" && c.StateDir != "" {
+		inboxSock = filepath.Join(c.StateDir, InboxPushSocketFile)
+	}
+	if inboxSock != "" {
+		srv.InboxPush = newInboxPushForwarder(inboxSock)
 	}
 	if c.mailCredential != "" {
 		mail, err := hostservices.NewSignInEmailWithLookup(c.mailCredential, registry.LookupSignInEmail)
@@ -302,7 +315,7 @@ func runHostServices(ctx context.Context, c HostServicesConfig, signer *workload
 
 // hostAppEntry is the host-services.json entry of one rendered app.
 func hostAppEntry(app dropapi.DesiredApp) hostservices.AppEntry {
-	e := hostservices.AppEntry{AppID: app.AppID, DeploymentID: app.DeploymentID}
+	e := hostservices.AppEntry{AppID: app.AppID, DeploymentID: app.DeploymentID, ActionInbox: app.ActionInbox}
 	if app.HostS3 && !app.S3Blocked {
 		e.Bucket = app.CrewReplicaBucket
 		e.Region = app.AWSRegion

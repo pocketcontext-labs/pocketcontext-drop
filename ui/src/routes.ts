@@ -12,6 +12,7 @@
 export type View =
   | "catalog"
   | "apps"
+  | "inbox"
   | "custom-new"
   | "app"
   | "backups"
@@ -31,6 +32,7 @@ export type View =
 export const viewHashes: Record<Exclude<View, "app">, string> = {
   catalog: "#/catalog",
   apps: "#/apps",
+  inbox: "#/inbox",
   "custom-new": "#/custom/new",
   backups: "#/backups",
   schedules: "#/schedules",
@@ -149,9 +151,17 @@ export function adminSupportTicketHash(id: string): string {
   return `#/admin/support/${id}`;
 }
 
+export function inboxHash(appRef = ""): string {
+  const clean = appRef.trim();
+  return clean && /^[a-z0-9-]{2,40}$/.test(clean)
+    ? `#/inbox?app=${encodeURIComponent(clean)}`
+    : viewHashes.inbox;
+}
+
 /** The page of a hash; anything unknown is the apps page. */
 export function viewFromHash(hash: string): View {
   if(hash===viewHashes["admin-releases"])return "admin-releases";
+  if (hash === viewHashes.inbox || hash.startsWith(viewHashes.inbox + "?")) return "inbox";
   if (hash === viewHashes.backups || hash.startsWith(viewHashes.backups + "?")) return "backups";
   if (hash === viewHashes.schedules || hash.startsWith(viewHashes.schedules + "?")) return "schedules";
   if (hash === viewHashes.credits || hash.startsWith(viewHashes.credits + "?")) return "credits";
@@ -310,6 +320,7 @@ export function rememberLoginReturn(hash: string) {
 function isStoredReturn(hash: string): boolean {
   if (
     hash === viewHashes.catalog ||
+    hash === viewHashes.inbox ||
     hash === viewHashes["custom-new"] ||
     hash === viewHashes.backups ||
     hash === viewHashes.schedules ||

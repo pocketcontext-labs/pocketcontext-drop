@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { Check, Pencil, X } from "lucide-react";
+import { Check, Inbox, Pencil, X } from "lucide-react";
 import { NAME_LIMIT, validName } from "./api";
 import { AppBackupSetting } from "./Backups";
 import { AppCustomDomainPanel } from "./CustomDomain";
@@ -8,7 +8,7 @@ import { formatApproxCredits, formatCredits, formatCreditsExact } from "./credit
 import { dropApi, op, type App, type AppCreditSummary, type AppMemorySummary, type BillingMode } from "./dropApi";
 import { message } from "./errors";
 import Help from "./Help";
-import { supportNewHash, viewHashes } from "./routes";
+import { inboxHash, supportNewHash, viewHashes } from "./routes";
 import { formatBytes } from "./Usage";
 import {
   clearDeploymentStarted,
@@ -25,6 +25,7 @@ import DeploymentProgress from "./DeploymentProgress";
 import OpenArrow from "./OpenArrow";
 import { DeleteApp } from "./AppDeletion";
 import { productName, Size, useCatalog, type Published } from "./Catalog";
+import "./inbox.css";
 
 export function OfficialWorkspace({
   app,
@@ -356,6 +357,17 @@ export function WorkspaceDetail({
             )}
             <RuntimeBadge status={status} />
             {app.developer_private && <span className="custom-app-label">Custom</span>}
+            {app.action_inbox_supported && !app.archived && (
+              <a
+                className={`app-inbox-pill${(app.inbox_open_count ?? 0) === 0 ? " app-inbox-pill--quiet" : ""}`}
+                href={inboxHash(app.slug)}
+              >
+                <Inbox size={12} aria-hidden="true" />
+                {(app.inbox_open_count ?? 0) > 0
+                  ? `${app.inbox_open_count} in Inbox`
+                  : "Action Inbox"}
+              </a>
+            )}
             {app.admin_suspended && <span className="pc-chip pc-chip--danger">Suspended by admin</span>}
           </div>
           {appURL(app.hostname) &&

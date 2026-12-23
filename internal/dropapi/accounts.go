@@ -25,6 +25,7 @@ type MeBadges struct {
 	SupportOpen          int `json:"support_open,omitempty"`
 	SupportWaitingOnUser int `json:"support_waiting_on_user,omitempty"`
 	IncidentsOpen        int `json:"incidents_open,omitempty"`
+	InboxOpen            int `json:"inbox_open,omitempty"`
 }
 
 // EnterpriseDemoInfo describes active Drop Enterprise Demo settings for the

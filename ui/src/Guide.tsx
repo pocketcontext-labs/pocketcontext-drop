@@ -16,6 +16,7 @@ import { viewHashes, type View } from "./routes";
 
 const pageViews: Record<HelpPageTopic, Exclude<View, "app">> = {
   apps: "apps",
+  inbox: "inbox",
   catalog: "catalog",
   credits: "credits",
   usage: "credits",

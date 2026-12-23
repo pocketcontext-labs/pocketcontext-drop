@@ -117,6 +117,20 @@ export function validSlug(slug: string): string {
     );
   return trimmed;
 }
+/** Notify on any change to the signed-in user's cached inbox_items. */
+export async function watchInbox(notify: () => void): Promise<() => void> {
+  if (!pb.authStore.isValid || typeof EventSource === "undefined") {
+    return () => {};
+  }
+  const generation = sessionGeneration;
+  const stop = await pb.collection("inbox_items").subscribe("*", () => {
+    if (generation === sessionGeneration) notify();
+  });
+  return () => {
+    void stop().catch(() => {});
+  };
+}
+
 /** Notify on any change to the apps. Returns an unsubscribe. */
 export async function watchApps(notify: (deletedApp?: string) => void): Promise<() => void> {
   const generation = sessionGeneration;
@@ -452,6 +466,7 @@ export const api = {
   loginEmailCode,
   watchApps,
   watchAppRuntime,
+  watchInbox,
   connection,
   connectedApps,
   revokeConnectedApp,

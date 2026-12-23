@@ -28,6 +28,11 @@ var userScheduleWrites = []string{
 	"schedule.run",
 }
 
+var userInboxWrites = []string{
+	"inbox.sync",
+	"inbox.act",
+}
+
 var userCustomDomainWrites = []string{
 	"custom_domain.set",
 	"custom_domain.check",
@@ -42,7 +47,7 @@ var userSupportWrites = []string{
 
 func userCanRead(what string) bool {
 	switch what {
-	case "me", "apps", "app", "status", "deletions", "backups", "custom_domain", "schedules", "credits", "catalog", "support_tickets", "support_ticket", "support_diagnostics":
+	case "me", "apps", "app", "status", "deletions", "backups", "custom_domain", "schedules", "inbox", "credits", "catalog", "support_tickets", "support_ticket", "support_diagnostics":
 		return true
 	default:
 		return false
@@ -128,7 +133,7 @@ func userFields(value any, fields ...string) map[string]any {
 }
 
 func userReadResult(what string, result any) any {
-	appFields := []string{"id", "name", "slug", "product", "hostname", "custom_domain"}
+	appFields := []string{"id", "name", "slug", "product", "hostname", "custom_domain", "action_inbox_supported", "inbox_open_count"}
 	switch what {
 	case "app":
 		return map[string]any{"app": userFields(dig(result, "app"), appFields...)}

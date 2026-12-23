@@ -1,7 +1,11 @@
 package hostservices
 
 import (
+	"bufio"
+	"context"
+	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -209,5 +213,80 @@ func TestErrorsAreS3Documents(t *testing.T) {
 	writeError(w, refuse(http.StatusServiceUnavailable, "SlowDown", "Please reduce your request rate."))
 	if w.Code != 503 || w.Header().Get("Retry-After") != "1" || !strings.Contains(w.Body.String(), "<Code>SlowDown</Code>") {
 		t.Fatalf("%d %v %s", w.Code, w.Header(), w.Body)
+	}
+}
+
+func TestActionInboxPushLeastPrivilege(t *testing.T) {
+	dir := t.TempDir()
+	appsPath := filepath.Join(dir, "host-services.json")
+	if err := WriteAppsFile(appsPath, []AppEntry{
+		{AppID: testApp, DeploymentID: testDep, ActionInbox: true},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	reg := &Registry{AppsPath: appsPath}
+	// S3-only Lookup must still refuse an ActionInbox-only app.
+	if _, ok := reg.Lookup(testApp, testDep); ok {
+		t.Fatal("S3 Lookup must not grant S3 to ActionInbox-only app")
+	}
+	// LookupApp must recognize the ActionInbox-only app.
+	app, ok := reg.LookupApp(testApp, testDep)
+	if !ok || !app.ActionInbox {
+		t.Fatalf("LookupApp expected ActionInbox=true, got %+v ok=%v", app, ok)
+	}
+
+	var gotApp, gotDep string
+	var gotBody []byte
+	sock := filepath.Join(dir, "host-services.sock")
+	srv := &Server{
+		Socket:     sock,
+		Lookup:     reg.LookupApp,
+		peerFilter: func(*net.UnixConn) error { return nil },
+		InboxPush: func(_ context.Context, appID, depID string, payload []byte) error {
+			gotApp, gotDep = appID, depID
+			gotBody = append([]byte(nil), payload...)
+			return nil
+		},
+	}
+	l, err := srv.Listen()
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	go func() { _ = srv.Serve(ctx, l) }()
+
+	// 1. Valid POST /_drop/inbox succeeds with 204.
+	c, err := net.Dial("unix", sock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+	payload := `{"schema":"drop.inbox/v1","revision":"r1","items":[]}`
+	fmt.Fprintf(c, "CONNECT %s %s\nPOST /_drop/inbox HTTP/1.1\r\nHost: host\r\nContent-Length: %d\r\n\r\n%s", testApp, testDep, len(payload), payload)
+	resp, err := http.ReadResponse(bufio.NewReader(c), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if resp.StatusCode != http.StatusNoContent {
+		t.Fatalf("expected 204 on /_drop/inbox, got %d", resp.StatusCode)
+	}
+	if gotApp != testApp || gotDep != testDep || string(gotBody) != payload {
+		t.Fatalf("unexpected inbox push callback: app=%q dep=%q body=%q", gotApp, gotDep, string(gotBody))
+	}
+
+	// 2. Attempting an S3 GET on the same connection is refused with 403 AccessDenied.
+	c2, err := net.Dial("unix", sock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c2.Close()
+	fmt.Fprintf(c2, "CONNECT %s %s\nGET /some-bucket/key HTTP/1.1\r\nHost: host\r\n\r\n", testApp, testDep)
+	resp2, err := http.ReadResponse(bufio.NewReader(c2), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if resp2.StatusCode != http.StatusForbidden {
+		t.Fatalf("expected 403 on S3 request from ActionInbox-only app, got %d", resp2.StatusCode)
 	}
 }

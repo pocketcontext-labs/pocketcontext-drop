@@ -18,6 +18,9 @@ export const OPS = [
   "schedule.update",
   "schedule.delete",
   "schedule.run",
+  "inbox.list",
+  "inbox.sync",
+  "inbox.act",
   "identity.authorize",
   "catalog.list",
   "catalog.apps",
@@ -145,6 +148,7 @@ export interface MeBadges {
   support_open?: number;
   support_waiting_on_user?: number;
   incidents_open?: number;
+  inbox_open?: number;
 }
 export interface EnterpriseDemoInfo {
   enabled: boolean;
@@ -234,6 +238,8 @@ export interface App {
   custom_domain?: CustomDomainSummary;
   restoring?: boolean;
   cron_supported?: boolean;
+  action_inbox_supported?: boolean;
+  inbox_open_count?: number;
   disk_resize?: {
     multiplier: number;
     outcome: "pending" | "refused";
@@ -1211,4 +1217,91 @@ export const dropApi = {
     op<{ hidden_help: string[] }>("prefs.set", { hidden_help }),
   demoSetRole: (role: Role) =>
     op<DemoSetRoleResult>("demo.set_role", { role }),
+  listInbox: (input: { app?: string; kind?: InboxKindFilter; limit?: number; offset?: number } = {}) =>
+    op<InboxListResult>("inbox.list", input),
+  syncInbox: (app?: string) =>
+    op<InboxSyncResult>("inbox.sync", app ? { app } : {}),
+  actInbox: (
+    input: {
+      app: string;
+      item_id: string;
+      kind: InboxItemKind;
+      action: InboxActionKind;
+      comment?: string;
+    },
+    idempotencyKey?: string,
+  ) => op<InboxActResult>("inbox.act", input, idempotencyKey),
 };
+
+export type InboxItemKind = "approval" | "needs_attention" | "failed_run";
+export type InboxKindFilter = "all" | InboxItemKind;
+export type InboxActionKind = "approve" | "reject" | "replay" | "cancel";
+
+export interface InboxCounts {
+  approvals: number;
+  needs_attention: number;
+  failed: number;
+  total: number;
+}
+
+export interface InboxItem {
+  app_id: string;
+  app_slug: string;
+  app_name: string;
+  app_hostname: string;
+  item_id: string;
+  kind: InboxItemKind;
+  status: "pending" | "needs_attention" | "failed" | "resolving" | "resolved";
+  title: string;
+  description?: string;
+  summary?: Record<string, unknown> | unknown;
+  run_id?: string;
+  step_id?: string;
+  step_label?: string;
+  error_message?: string;
+  approve_text?: string;
+  reject_text?: string;
+  deep_link_path: string;
+  deep_link_url: string;
+  actions: InboxActionKind[];
+  item_created_at: string;
+  item_updated_at: string;
+  synced_at: number;
+}
+
+export interface InboxAppSummary {
+  id: string;
+  slug: string;
+  name: string;
+  hostname: string;
+  phase: string;
+  last_synced_at?: number;
+  last_revision?: string;
+  sync_error?: string;
+  pending_count: number;
+  attention_count: number;
+  failed_count: number;
+}
+
+export interface InboxListResult {
+  counts: InboxCounts;
+  items: InboxItem[];
+  apps: InboxAppSummary[];
+  has_more?: boolean;
+}
+
+export interface InboxSyncResult extends InboxListResult {
+  job_ids: string[];
+  pending?: string[];
+}
+
+export interface InboxActResult extends InboxListResult {
+  ok: boolean;
+  pending?: boolean;
+  job_id: string;
+  app_id: string;
+  item_id: string;
+  kind: InboxItemKind;
+  action: InboxActionKind;
+  result?: Record<string, unknown>;
+}

@@ -34,6 +34,10 @@ const AppManageURLCapability = "appManageUrl"
 // appSupportUrl field in drop.desired/v1 and render DROP_APP_SUPPORT_URL.
 const AppSupportURLCapability = "appSupportUrl"
 
+// ActionInboxCapability is advertised by agents that execute inbox_sync and
+// inbox_action jobs against action_inbox_v1 guests over NibRunner vsock 51008.
+const ActionInboxCapability = "actionInbox"
+
 // Agent routes and the node collection.
 const (
 	AgentDesiredRoute = "/api/drop/agent/desired"
@@ -188,6 +192,9 @@ type Report struct {
 	// HostServices carries node-wide host-services health and SMTP/wake error
 	// counters when host services are enabled on the node.
 	HostServices *HostServicesReport `json:"hostServices,omitempty"`
+	// InboxSnapshots carries event-driven drop.inbox/v1 snapshots pushed by
+	// awake action_inbox_v1 guests over the node's host-services channel.
+	InboxSnapshots []InboxReportSnapshot `json:"inboxSnapshots,omitempty"`
 }
 
 // HostReport is the host part of nibrunner's reported.json. Capacity and
@@ -369,6 +376,7 @@ type AppReport struct {
 type ReportResult struct {
 	ClosedGrants         []string `json:"closedGrants,omitempty"`
 	AcceptedCronReceipts []string `json:"acceptedCronReceipts,omitempty"`
+	AcceptedInbox        []string `json:"acceptedInbox,omitempty"`
 	DesiredSeq           int64    `json:"desiredSeq"`
 	State                string   `json:"state"`
 	Accepted             int      `json:"accepted"`

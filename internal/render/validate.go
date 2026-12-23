@@ -125,7 +125,7 @@ func validateApp(app App, lim Limits) *AppError {
 			return fail("privateRoute.hostname", "requires an allowed hostname")
 		}
 	}
-	if app.GenericBeta && (app.ManagedCrew || app.CrewOwnerEmail != "" || app.SignInEmailEnabled || app.HostS3 || app.HookPort != 0 || len(app.Secrets) > 0 || len(app.Args) > 0 || len(app.Env) != 1 || app.Env["PORT"] != fmt.Sprint(app.HTTPPort)) {
+	if app.GenericBeta && (app.ManagedCrew || app.CrewOwnerEmail != "" || app.SignInEmailEnabled || app.HostS3 || app.ActionInbox || app.HookPort != 0 || len(app.Secrets) > 0 || len(app.Args) > 0 || len(app.Env) != 1 || app.Env["PORT"] != fmt.Sprint(app.HTTPPort)) {
 		return fail("genericBeta", "generic apps accept only the selected HTTP port")
 	}
 	if (app.CrewOwnerEmail != "" || app.SignInEmailEnabled) && (!appspec.ValidSignInMailbox(app.CrewOwnerEmail) || strings.ToLower(app.CrewOwnerEmail) != app.CrewOwnerEmail) {

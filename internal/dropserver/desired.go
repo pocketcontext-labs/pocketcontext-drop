@@ -209,6 +209,7 @@ func desiredApp(app core.App, record *core.Record, services Services, publicCust
 			a.DropEnvOnly = true
 		}
 		a.WakeStream = manifestSupportsWakeStream(m)
+		a.ActionInbox = manifestSupportsActionInbox(m)
 	}
 	if state := record.GetString("crew_enrollment"); state != "" {
 		a.ManagedCrew = true

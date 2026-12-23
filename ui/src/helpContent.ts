@@ -22,6 +22,12 @@ const pageEntries = {
     what: "Your personal list of running and sleeping PocketContext apps. Each app lives on its own private disk with its own web address.",
     action: "Click an app to open it, check whether it is awake or sleeping, change its settings, or connect a custom domain.",
   },
+  inbox: {
+    name: "Action Inbox",
+    question: "What is the Action Inbox?",
+    what: "One place to review human-in-the-loop approvals and recover paused or failed runs across all your PocketContext Flow workflows — updated automatically in real time without waking sleeping apps.",
+    action: "Step through items one by one with auto-advance, select multiple rows for bulk actions, retry from a failing step, or copy an AI investigation prompt with Flow and Drop MCP context.",
+  },
   catalog: {
     name: "Catalog",
     question: "What is the Catalog?",
@@ -150,6 +156,24 @@ const glossaryEntries = {
     question: "How do scheduled jobs work?",
     what: "A timer that runs a supported task inside your app on a repeating schedule (hourly, daily, weekly, or custom cron) in the timezone you choose.",
     action: "Pick an app, choose how often it should run, and check the Recent Runs list to see whether each run succeeded.",
+  },
+  "inbox-live": {
+    name: "Live zero-wake inbox updates",
+    question: "How does the Action Inbox stay live without waking sleeping apps?",
+    what: "Workflows declaring action_inbox_v1 push new approvals, paused runs, and failures to Drop automatically as they happen. Opening the Action Inbox reads Drop’s cached projection, so sleeping workflows stay asleep and consume zero compute.",
+    action: "Drop wakes a sleeping workflow only when you click Approve, Reject, Retry from Step, or Cancel Run.",
+  },
+  "inbox-review": {
+    name: "Manual review & bulk triage",
+    question: "How do manual reviews and bulk triage work?",
+    what: "Manual review items are workflow runs that paused on purpose so a human can check an output (like an outbound email or CRM sync) before any external side effect happens.",
+    action: "Use j/k or the arrow buttons to step through the queue with auto-advance, or check multiple rows (or Select page) to approve or reject a large backlog in bulk.",
+  },
+  "inbox-recovery": {
+    name: "Needs attention, Retry & AI prompt",
+    question: "How do I recover a paused or failed workflow run?",
+    what: "Needs attention means a run paused safely (for example on an input schema mismatch) to avoid duplicate side effects; Failed means a step errored after retries. Retry from Step resumes from the failing step while reusing completed earlier steps.",
+    action: "Click Copy prompt to copy a secret-redacted investigation prompt with Flow and Drop MCP tool hints straight into your AI assistant, or Retry from Step once the underlying issue is fixed.",
   },
   "app-usage": {
     name: "App usage & storage",

@@ -1,9 +1,10 @@
-import { ChevronDown, Plus } from "lucide-react";
+import { ChevronDown, Inbox, Plus } from "lucide-react";
 import { AppLimitBanner, getAppLimitState } from "./AppLimitBanner";
 import GetStarted from "./GetStarted";
 import Help from "./Help";
 import { helpIds, PageExplainer } from "./HideHelp";
 import "./backups.css";
+import "./inbox.css";
 import { productName } from "./Catalog";
 import { MiniCellBar } from "./DeploymentProgress";
 import {
@@ -20,7 +21,7 @@ import { appOpenURL, appURL } from "./AppAddress";
 import CopyButton from "./CopyButton";
 import { op, dropApi, type App, type BillingMode, type EnterpriseDemoInfo, type MeCredits } from "./dropApi";
 import { message } from "./errors";
-import { appHash, viewHashes } from "./routes";
+import { appHash, inboxHash, viewHashes } from "./routes";
 
 const dateFormat = new Intl.DateTimeFormat(undefined, {
   dateStyle: "medium",
@@ -140,6 +141,16 @@ function AppRow({ app, developer }: { app: App; developer: boolean }) {
             {app.name}
           </a>
           <code className="slug">{app.slug}</code>
+          {app.action_inbox_supported && !app.archived && (app.inbox_open_count ?? 0) > 0 && (
+            <a
+              className="app-inbox-pill"
+              href={inboxHash(app.slug)}
+              title={`Open ${app.inbox_open_count} pending action(s) in Inbox`}
+            >
+              <Inbox size={12} aria-hidden="true" />
+              {app.inbox_open_count} {app.inbox_open_count === 1 ? "action" : "actions"}
+            </a>
+          )}
           {customURL && !openUnavailable && (
             <a
               className="dashboard-custom-domain"

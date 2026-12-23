@@ -483,6 +483,9 @@ func maintainSchedules(ctx context.Context, app core.App, now time.Time) error {
 	if err := waitExec(app, "DELETE FROM drop_cron_jobs WHERE state!='pending' AND created<{:cut}", dbx.Params{"cut": now.Add(-7 * 24 * time.Hour).Unix()}); err != nil {
 		return err
 	}
+	if err := maintainInboxJobs(app, now); err != nil {
+		return err
+	}
 	type dueRow struct {
 		ID         string `db:"id"`
 		App        string `db:"app"`

@@ -62,6 +62,9 @@ type Ctx struct {
 	answerAfterReplica bool
 	afterCommit        func(core.App) // in-memory effect of a committed change (platform credentials)
 	pre                any            // pre-transaction result prepared outside the SQLite write lock
+	IdempotencyKey     string         // optional top-level idempotency key for Standalone ops
+	idempKeys          *sync.Map      // shared in-flight idempotency lock map for Standalone ops
+	replayed           bool           // set by a Standalone op that replayed an idempotent result
 }
 
 // Event is the events row an operation writes. Action defaults to the
@@ -241,11 +244,15 @@ func serveOp(re *core.RequestEvent, keys *sync.Map) error {
 		if err != nil {
 			return writeError(re, err)
 		}
+		if spec.Standalone {
+			c.IdempotencyKey = req.IdempotencyKey
+			c.idempKeys = keys
+		}
 		result, err := run(c, input)
 		if err != nil {
 			return writeError(re, err)
 		}
-		return writeResult(re, result, false)
+		return writeResult(re, result, c.replayed)
 	}
 	var key *opKey
 	// An input holding a secret value is never hashed or stored: its key is

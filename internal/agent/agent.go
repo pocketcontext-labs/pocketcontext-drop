@@ -196,12 +196,13 @@ type Agent struct {
 	httpMetrics    *httpMetricsCollector
 	runtimeMetrics *runtimeMetricsCollector
 	probeReady     func(context.Context) bool
-	reportNow  chan struct{}
-	jobWake    chan struct{}
-	jobSeq     int64
-	jobs       jobPool
-	schedStore *nodescheduler.Store
-	scheduler  *nodescheduler.Runner
+	reportNow   chan struct{}
+	jobWake     chan struct{}
+	jobSeq      int64
+	jobs        jobPool
+	inboxPushes inboxPushBuffer
+	schedStore  *nodescheduler.Store
+	scheduler   *nodescheduler.Runner
 }
 
 // New prepares an agent. version must match dropapi.AgentVersionPattern.
@@ -302,9 +303,10 @@ func (a *Agent) Run(ctx context.Context) error {
 		stopRealtime()
 		bgWG.Wait()
 	}()
-	bgWG.Add(3)
+	bgWG.Add(4)
 	go func() { defer bgWG.Done(); a.jobLoop(rtCtx) }()
 	go func() { defer bgWG.Done(); a.probeLoop(rtCtx) }()
+	go func() { defer bgWG.Done(); a.runInboxHostServices(rtCtx) }()
 	go func() {
 		defer bgWG.Done()
 		(&Realtime{client: a.client, logf: a.logf, min: time.Second, max: 30 * time.Second}).Run(rtCtx, wakes)
@@ -619,7 +621,7 @@ func (a *Agent) reconcile(ctx context.Context) (wrote bool, err error) {
 		// A stopped app never gains host services; one it already holds is kept
 		// while its VM is alive (hostPlan). Include both S3-backed and sign-in-email
 		// apps so host-services.json is the sole source of truth for host-services.
-		if app.DesiredState != appspec.StateStopped && ((app.HostS3 && !app.S3Blocked) || (app.SignInEmailEnabled && app.CrewOwnerEmail != "")) {
+		if app.DesiredState != appspec.StateStopped && ((app.HostS3 && !app.S3Blocked) || (app.SignInEmailEnabled && app.CrewOwnerEmail != "") || app.ActionInbox) {
 			hostApps[id] = app
 		}
 		isCustom := app.DeveloperPrivate || app.Release.PrivateKey != ""
@@ -815,6 +817,7 @@ func (a *Agent) report(ctx context.Context) error {
 		body.Nibrunner.Versions[dropapi.CustomPublicIngress] = true
 		body.Nibrunner.Versions[dropapi.AppManageURLCapability] = true
 		body.Nibrunner.Versions[dropapi.AppSupportURLCapability] = true
+		body.Nibrunner.Versions[dropapi.ActionInboxCapability] = true
 		if a.schedStore != nil {
 			body.Nibrunner.Versions[dropapi.NodeSchedulerCapability] = true
 		}
@@ -878,6 +881,10 @@ func (a *Agent) report(ctx context.Context) error {
 		}
 	}
 	body.HostServices = hostServicesReport(a.cfg.HostServices, a.cfg.HostServicesSocket, filepath.Join(a.cfg.StateDir, HostServicesUsageFile))
+	pushedInbox, moreInbox := a.inboxPushes.takeBatch()
+	if len(pushedInbox) > 0 {
+		body.InboxSnapshots = pushedInbox
+	}
 	res, err := a.client.Report(ctx, body)
 	if err != nil {
 		if statusOf(err) == http.StatusConflict && codeOf(err) == "host_mismatch" {
@@ -887,6 +894,12 @@ func (a *Agent) report(ctx context.Context) error {
 			a.logf("report: %v", err)
 		}
 		return nil
+	}
+	if len(pushedInbox) > 0 {
+		hasMore := a.inboxPushes.ack(pushedInbox, res.AcceptedInbox)
+		if hasMore || moreInbox {
+			a.nudgeReport()
+		}
 	}
 	if a.schedStore != nil && len(res.AcceptedCronReceipts) > 0 {
 		if err := a.schedStore.AckReceipts(res.AcceptedCronReceipts); err != nil {

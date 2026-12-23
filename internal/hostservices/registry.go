@@ -32,6 +32,7 @@ type AppEntry struct {
 	Bucket       string     `json:"bucket,omitempty"`
 	Region       string     `json:"region,omitempty"`
 	SignInEmail  string     `json:"signInEmail,omitempty"`
+	ActionInbox  bool       `json:"actionInbox,omitempty"`
 	Limits       FileLimits `json:"limits"`
 }
 
@@ -95,6 +96,12 @@ func (r *Registry) Lookup(appID, deploymentID string) (App, bool) {
 		return App{}, false
 	}
 	return a, true
+}
+
+// LookupApp returns any live app deployment listed in host-services.json
+// (S3 proxy, sign-in email, or action_inbox_v1 push).
+func (r *Registry) LookupApp(appID, deploymentID string) (App, bool) {
+	return r.lookupRaw(appID, deploymentID)
 }
 
 // LookupSignInEmail returns the configured sign-in email recipient for a live
@@ -167,13 +174,13 @@ func load(appsPath string) (map[appKey]App, error) {
 			}
 			mail = e.SignInEmail
 		}
-		if !hasS3 && mail == "" {
+		if !hasS3 && mail == "" && !e.ActionInbox {
 			continue
 		}
 		l := e.Limits
 		apps[appKey{e.AppID, e.DeploymentID}] = App{
 			GrantID: e.GrantID, AppID: e.AppID, DeploymentID: e.DeploymentID,
-			Bucket: e.Bucket, Region: e.Region, SignInEmail: mail,
+			Bucket: e.Bucket, Region: e.Region, SignInEmail: mail, ActionInbox: e.ActionInbox,
 			Limits: Limits{
 				RPS: float64(l.RPS), Burst: l.Burst, MaxObjectBytes: l.MaxObjectBytes, StoredBytesQuota: l.StoredBytesQuota, MonthlyBytesOut: l.MonthlyBytesOut,
 			},

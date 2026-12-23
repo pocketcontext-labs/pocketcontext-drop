@@ -403,3 +403,123 @@ func TestJobPoolDecouplesBackupsFromCronsAndDeduplicatesInFlight(t *testing.T) {
 	close(releaseBackup)
 	a.jobs.wait()
 }
+
+func TestAgentActionInboxSyncActionAndPostCronRefresh(t *testing.T) {
+	dir := t.TempDir()
+	const appID = "d-inboxapp0000001"
+	const depID = appID + "-dep-1"
+
+	desiredPath := filepath.Join(dir, "desired.json")
+	desired := fmt.Sprintf(`{"instances":[{"appId":%q,"deploymentId":%q,"desiredState":"on-request"}]}`, appID, depID)
+	if err := os.WriteFile(desiredPath, []byte(desired), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	sock := filepath.Join(dir, "guest-connections.sock")
+	ln, err := net.Listen("unix", sock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln.Close()
+
+	var mu sync.Mutex
+	var gotAction dropapi.InboxActionRequest
+	snapJSON := `{"schema":"drop.inbox/v1","app":"lead-triage","app_name":"Lead Triage","generated_at":"2026-12-23T12:00:00Z","revision":"rev1","counts":{"approvals":1,"needs_attention":0,"failed":0,"total":1},"items":[{"item_id":"apr_1","kind":"approval","status":"pending","title":"Approve Acme","created_at":"2026-12-23T11:55:00Z","updated_at":"2026-12-23T11:55:00Z","deep_link_path":"/?tab=approvals&approval_id=apr_1","actions":["approve","reject"]}]}`
+	emptySnapJSON := `{"schema":"drop.inbox/v1","app":"lead-triage","app_name":"Lead Triage","generated_at":"2026-12-23T12:01:00Z","revision":"rev2","counts":{"approvals":0,"needs_attention":0,"failed":0,"total":0},"items":[]}`
+
+	guestControl := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		prefix := "/v1/apps/" + appID + "/deployments/" + depID + "/control/"
+		if !strings.HasPrefix(r.URL.Path, prefix) {
+			http.NotFound(w, r)
+			return
+		}
+		tail := strings.TrimPrefix(r.URL.Path, prefix)
+		switch {
+		case r.Method == http.MethodGet && tail == "inbox":
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(snapJSON))
+		case r.Method == http.MethodPost && tail == "inbox/action":
+			var req dropapi.InboxActionRequest
+			_ = json.NewDecoder(r.Body).Decode(&req)
+			mu.Lock()
+			gotAction = req
+			mu.Unlock()
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"ok":true,"item_id":"apr_1","kind":"approval","action":"approve","result":{"status":"approved"},"inbox":` + emptySnapJSON + `}`))
+		case r.Method == http.MethodPost && tail == "cron":
+			w.WriteHeader(http.StatusOK)
+			_, _ = w.Write([]byte(`{"ok":true}`))
+		default:
+			http.NotFound(w, r)
+		}
+	})}
+	go func() { _ = guestControl.Serve(ln) }()
+	defer guestControl.Close()
+
+	var pendingJobs []dropapi.AgentJob
+	results := map[string]dropapi.AgentJobResult{}
+	cp := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.Method == http.MethodGet && r.URL.Path == dropapi.AgentJobsRoute:
+			mu.Lock()
+			jobsCopy := append([]dropapi.AgentJob(nil), pendingJobs...)
+			mu.Unlock()
+			_ = json.NewEncoder(w).Encode(dropapi.AgentJobsResult{Jobs: jobsCopy})
+		case r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/result"):
+			id := strings.TrimSuffix(strings.TrimPrefix(r.URL.Path, dropapi.AgentJobsRoute+"/"), "/result")
+			var res dropapi.AgentJobResult
+			_ = json.NewDecoder(r.Body).Decode(&res)
+			mu.Lock()
+			results[id] = res
+			mu.Unlock()
+			w.WriteHeader(http.StatusNoContent)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer cp.Close()
+
+	cfg := Config{Server: cp.URL, Desired: desiredPath, StateDir: dir, GuestControlSocket: sock}
+	client := NewClient(cfg, "secret", "test")
+	client.token = "node-test-token"
+	a := &Agent{cfg: cfg, client: client}
+
+	pendingJobs = []dropapi.AgentJob{
+		{ID: "inbsync00000001", Kind: "inbox_sync", AppID: appID, InstanceID: depID},
+		{
+			ID:           "inbact000000001",
+			Kind:         "inbox_action",
+			AppID:        appID,
+			InstanceID:   depID,
+			InboxPayload: `{"item_id":"apr_1","kind":"approval","action":"approve","comment":"ok","actor_email":"owner@acme.test"}`,
+		},
+		{
+			ID:             "croninb00000001",
+			Kind:           "cron",
+			AppID:          appID,
+			InstanceID:     depID,
+			ScheduleID:     "sched0000000099",
+			JobName:        "tick",
+			ParamsJSON:     "{}",
+			ScheduledAt:    time.Now().Unix(),
+			TimeoutSec:     10,
+			SyncInboxAfter: true,
+		},
+	}
+	a.drainJobs(context.Background())
+
+	mu.Lock()
+	defer mu.Unlock()
+	if r := results["inbsync00000001"]; !r.Success || !strings.Contains(string(r.InboxSnapshot), `"apr_1"`) {
+		t.Fatalf("unexpected inbox_sync result: %+v", r)
+	}
+	if gotAction.ItemID != "apr_1" || gotAction.ActorEmail != "owner@acme.test" {
+		t.Fatalf("unexpected forwarded inbox_action: %+v", gotAction)
+	}
+	if r := results["inbact000000001"]; !r.Success || !strings.Contains(string(r.InboxSnapshot), `"rev2"`) || !strings.Contains(string(r.ActionResult), `"approved"`) {
+		t.Fatalf("unexpected inbox_action result: %+v", r)
+	}
+	if r := results["croninb00000001"]; !r.Success || !strings.Contains(string(r.InboxSnapshot), `"apr_1"`) {
+		t.Fatalf("expected post-cron inbox snapshot, got %+v", r)
+	}
+}

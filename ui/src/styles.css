@@ -18,8 +18,11 @@
   --pc-accent-soft: #e9f2ee;
   --pc-danger: #b42318;
   --pc-danger-soft: #fef3f2;
-  --pc-warn: #9a5b13;
-  --pc-warn-soft: #fef6e7;
+  --pc-warn: #b45309;
+  --pc-warn-soft: #fef3c7;
+  --pc-review: #335c81;
+  --pc-review-soft: #eef4fa;
+  --pc-review-border: #c5d8eb;
   --pc-info: #1d4ed8;
   --pc-info-soft: #eff6ff;
   --pc-success: #146a42;
@@ -72,8 +75,11 @@
   --pc-accent-soft: #1a2d24;
   --pc-danger: #f97066;
   --pc-danger-soft: #2e1717;
-  --pc-warn: #f5b963;
-  --pc-warn-soft: #2b2113;
+  --pc-warn: #fbbf24;
+  --pc-warn-soft: #2d2310;
+  --pc-review: #8ab4d8;
+  --pc-review-soft: #182633;
+  --pc-review-border: #2c4357;
   --pc-info: #7bb2ff;
   --pc-info-soft: #172438;
   --pc-success: #6ee7b7;
@@ -745,6 +751,11 @@
     background: var(--pc-danger-soft);
     color: var(--pc-danger);
     border-color: color-mix(in srgb, var(--pc-danger) 24%, transparent);
+  }
+  .drop-nav-badge--review {
+    background: var(--pc-review-soft);
+    color: var(--pc-review);
+    border-color: var(--pc-review-border);
   }
   .drop-menu-badge {
     position: absolute;
