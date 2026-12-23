@@ -404,6 +404,8 @@ func setDaily(tx core.App, appID, day string, s usage.Stored) error {
 	record.Set("noncurrent_bytes", s.NoncurrentBytes)
 	record.Set("objects", s.Objects)
 	record.Set("versions", s.Versions)
+	record.Set("asset_objects", s.AssetObjects)
+	record.Set("asset_bytes", s.AssetBytes)
 	return tx.Save(record)
 }
 

@@ -24,6 +24,7 @@ const (
 	// while catching Litestream compaction stalls, S3 lifecycle breakage, and
 	// ListObjectsV2 egress amplification early).
 	inventoryStaleMaxAge       = 48 * time.Hour
+	objectGrowthMinDays        = 4 // exceed Litestream's 72h snapshot retention window
 	objectGrowthMinObjects     = 250
 	objectGrowthDenseMinObj    = 150
 	objectGrowthDensePerMiB    = 15
@@ -785,21 +786,34 @@ func checkStorageAnomalies(app core.App, latestDay string, now time.Time) {
 			NoncurrentBytes int64  `db:"noncurrent_bytes"`
 			Objects         int64  `db:"objects"`
 			Versions        int64  `db:"versions"`
+			AssetObjects    int64  `db:"asset_objects"`
+			AssetBytes      int64  `db:"asset_bytes"`
 		}
-		if err := app.DB().NewQuery(`SELECT day, current_bytes, noncurrent_bytes, objects, versions
+		if err := app.DB().NewQuery(`SELECT day, current_bytes, noncurrent_bytes, objects, versions, asset_objects, asset_bytes
 			FROM app_usage_daily WHERE app = {:app} ORDER BY day DESC LIMIT 4`).
 			Bind(dbx.Params{"app": appID}).All(&days); err != nil || len(days) == 0 {
 			continue
 		}
 		cur := days[0]
 
-		// 1. Monotonic object growth / compaction stall.
-		growing := len(days) >= 3 && days[0].Objects > days[1].Objects && days[1].Objects > days[2].Objects
-		currentMiB := max(int64(1), cur.CurrentBytes/(1<<20))
-		dense := cur.Objects >= objectGrowthDenseMinObj && cur.Objects >= objectGrowthDensePerMiB*currentMiB
-		if growing && (cur.Objects >= objectGrowthMinObjects || dense) {
+		// 1. Monotonic replica object growth / compaction stall.
+		// Exclude immutable <app>/files/ assets from compaction thresholds and require
+		// 4 consecutive days of monotonic growth (exceeding Litestream's 72h snapshot
+		// retention window) so normal retention ramp-ups do not false-alarm.
+		replicaObjects := func(i int) int64 {
+			return max(int64(0), days[i].Objects-days[i].AssetObjects)
+		}
+		curReplicaObj := replicaObjects(0)
+		curReplicaBytes := max(int64(0), cur.CurrentBytes-cur.AssetBytes)
+		growing := len(days) >= objectGrowthMinDays &&
+			replicaObjects(0) > replicaObjects(1) &&
+			replicaObjects(1) > replicaObjects(2) &&
+			replicaObjects(2) > replicaObjects(3)
+		replicaMiB := max(int64(1), curReplicaBytes/(1<<20))
+		dense := curReplicaObj >= objectGrowthDenseMinObj && curReplicaObj >= objectGrowthDensePerMiB*replicaMiB
+		if growing && (curReplicaObj >= objectGrowthMinObjects || dense) {
 			sev := dropapi.IncidentSeverityWarning
-			if cur.Objects >= 500 {
+			if curReplicaObj >= 500 {
 				sev = dropapi.IncidentSeverityCritical
 			}
 			recordIncident(app, incidentInput{
@@ -812,13 +826,17 @@ func checkStorageAnomalies(app core.App, latestDay string, now time.Time) {
 				AppSlug:        slug,
 				Product:        product,
 				ProductVersion: version,
-				Summary:        fmt.Sprintf("App %s S3 objects grew for 3+ days to %d (%d MiB) — check Litestream compaction", slug, cur.Objects, cur.CurrentBytes/(1<<20)),
+				Summary:        fmt.Sprintf("App %s replica S3 objects grew for 4+ days to %d (%d MiB) — check Litestream compaction", slug, curReplicaObj, curReplicaBytes/(1<<20)),
 				Detail: map[string]any{
 					"day":             cur.Day,
-					"objects":         cur.Objects,
-					"prev_objects":    days[1].Objects,
-					"prev2_objects":   days[2].Objects,
+					"objects":         curReplicaObj,
+					"prev_objects":    replicaObjects(1),
+					"prev2_objects":   replicaObjects(2),
+					"prev3_objects":   replicaObjects(3),
+					"total_objects":   cur.Objects,
+					"asset_objects":   cur.AssetObjects,
 					"current_bytes":   cur.CurrentBytes,
+					"replica_bytes":   curReplicaBytes,
 					"versions":        cur.Versions,
 				},
 			})

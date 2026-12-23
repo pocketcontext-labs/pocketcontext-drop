@@ -94,8 +94,19 @@ func schemaColumns(schema string) (columns, error) {
 type Stored struct {
 	CurrentBytes    int64 `json:"current_bytes"`
 	NoncurrentBytes int64 `json:"noncurrent_bytes"`
-	Objects         int64 `json:"objects"`  // current versions that are not delete markers
-	Versions        int64 `json:"versions"` // every version that is not a delete marker
+	Objects         int64 `json:"objects"`                 // current versions that are not delete markers
+	Versions        int64 `json:"versions"`                // every version that is not a delete marker
+	AssetObjects    int64 `json:"asset_objects,omitempty"` // current objects under <app>/files/ (immutable static/user assets)
+	AssetBytes      int64 `json:"asset_bytes,omitempty"`   // current bytes under <app>/files/
+}
+
+// isAppAssetKey reports whether a replica-bucket key under an app prefix stores
+// immutable app/site asset blobs (<app>/files/...) rather than Litestream WAL/LTX
+// replica objects. Those objects remain billed in Objects/CurrentBytes but are
+// excluded from Litestream compaction growth detection.
+func isAppAssetKey(key string) bool {
+	_, rest, ok := strings.Cut(key, "/")
+	return ok && strings.HasPrefix(rest, "files/")
 }
 
 // Inventory sums an inventory report per app. Rows whose key names no app
@@ -185,6 +196,10 @@ func (inv *Inventory) AddFile(r io.Reader, schema string) error {
 		if latest {
 			s.Objects++
 			s.CurrentBytes += size
+			if isAppAssetKey(key) {
+				s.AssetObjects++
+				s.AssetBytes += size
+			}
 		} else {
 			s.NoncurrentBytes += size
 		}

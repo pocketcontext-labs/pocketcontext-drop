@@ -252,3 +252,38 @@ func TestOfflineGrantAccessLogAttribution(t *testing.T) {
 		t.Fatalf("unexpected grant attribution: %+v", summary)
 	}
 }
+
+func TestInventorySeparatesAppFilesAssets(t *testing.T) {
+	csvData := strings.Join([]string{
+		`"b","d-aaaaaaaaaaaaaaa/files/abc123","v1","true","false","4096"`,
+		`"b","d-aaaaaaaaaaaaaaa/files/def456","v1","true","false","8192"`,
+		`"b","d-aaaaaaaaaaaaaaa/files/old789","v1","false","false","1024"`,
+		`"b","d-aaaaaaaaaaaaaaa/files/del000","v2","true","true",""`,
+		`"b","d-aaaaaaaaaaaaaaa/sites-drop/sqlite/0001/0001.ltx","v1","true","false","2048"`,
+		`"b","d-aaaaaaaaaaaaaaa/sites-drop/enrollment","v1","true","false","32"`,
+	}, "\n") + "\n"
+	var gz bytes.Buffer
+	w := gzip.NewWriter(&gz)
+	_, _ = w.Write([]byte(csvData))
+	_ = w.Close()
+
+	inv := NewInventory()
+	if err := inv.AddFile(&gz, "Bucket, Key, VersionId, IsLatest, IsDeleteMarker, Size"); err != nil {
+		t.Fatal(err)
+	}
+	got := inv.Apps["d-aaaaaaaaaaaaaaa"]
+	if got == nil {
+		t.Fatal("missing app summary")
+	}
+	// Total stored counts still include files/ for accurate S3 billing.
+	if got.Objects != 4 || got.CurrentBytes != 4096+8192+2048+32 {
+		t.Fatalf("unexpected total stored: %+v", got)
+	}
+	if got.NoncurrentBytes != 1024 || got.Versions != 5 {
+		t.Fatalf("unexpected versions/noncurrent: %+v", got)
+	}
+	// Only current non-delete-marker objects under <app>/files/ count as assets.
+	if got.AssetObjects != 2 || got.AssetBytes != 4096+8192 {
+		t.Fatalf("unexpected asset breakdown: %+v", got)
+	}
+}

@@ -224,8 +224,10 @@ func TestObservabilityAccessLogInventoryAndWorkers(t *testing.T) {
 		{App: nib1, Operation: "REST.POST.MULTI_OBJECT_DELETE", Status: 400, Code: "BadDigest"}: 12,
 	}, 100, 25, 25, 0)
 
-	// 2. Inventory anomalies: 3 days monotonic object growth + version bloat + egress amplification.
+	// 2. Inventory anomalies: 3 days of monotonic growth (within Litestream's 72h
+	// snapshot retention window) must NOT trigger s3_object_growth; 4 days MUST.
 	now := time.Now().UTC()
+	d3 := now.AddDate(0, 0, -3).Format(time.DateOnly)
 	d2 := now.AddDate(0, 0, -2).Format(time.DateOnly)
 	d1 := now.AddDate(0, 0, -1).Format(time.DateOnly)
 	d0 := now.Format(time.DateOnly)
@@ -234,6 +236,16 @@ func TestObservabilityAccessLogInventoryAndWorkers(t *testing.T) {
 	_ = dropserver.ExportSetDaily(h.App, app1ID, d0, usage.Stored{CurrentBytes: 2 << 20, NoncurrentBytes: 150 << 20, Objects: 310, Versions: 1800})
 	_ = dropserver.ExportAddHourly(h.App, app1ID, usage.HourOf(now.Add(-2*time.Hour)), usage.Counts{ClassA: 250, BytesOut: 80 << 20})
 
+	dropserver.ExportCheckStorageAnomalies(h.App, d0, now)
+	onlyThreeDays := decodeMap[dropapi.IncidentListResult](t, h.MustOp(ownerTok, "incident.list", map[string]any{
+		"status": "open", "kind": "s3_object_growth",
+	}))
+	if len(onlyThreeDays.Incidents) != 0 {
+		t.Fatalf("expected 3-day growth not to trigger s3_object_growth (72h retention window), got %+v", onlyThreeDays.Incidents)
+	}
+
+	// Adding a 4th earlier day establishes 4 consecutive days of monotonic replica growth.
+	_ = dropserver.ExportSetDaily(h.App, app1ID, d3, usage.Stored{CurrentBytes: 2 << 20, Objects: 90, Versions: 120})
 	dropserver.ExportCheckStorageAnomalies(h.App, d0, now)
 
 	// 3. Stale inventory manifest (> 48h old).
@@ -313,6 +325,21 @@ func TestObservabilityAccessLogInventoryAndWorkers(t *testing.T) {
 	}))
 	if len(reopenedBloat.Incidents) != 1 {
 		t.Fatalf("expected s3_version_bloat re-opened on >8x/>=1000 versions, got %+v", reopenedBloat.Incidents)
+	}
+
+	// Immutable <app>/files/ static assets (e.g., 200 site blobs out of 280 total
+	// objects -> 80 replica objects) must be excluded from s3_object_growth so
+	// static sites do not trip the Litestream compaction threshold.
+	_ = dropserver.ExportSetDaily(h.App, app1ID, d3, usage.Stored{CurrentBytes: 6 << 20, Objects: 260, AssetObjects: 200, AssetBytes: 4 << 20, Versions: 300})
+	_ = dropserver.ExportSetDaily(h.App, app1ID, d2, usage.Stored{CurrentBytes: 6 << 20, Objects: 266, AssetObjects: 200, AssetBytes: 4 << 20, Versions: 310})
+	_ = dropserver.ExportSetDaily(h.App, app1ID, d1, usage.Stored{CurrentBytes: 6 << 20, Objects: 272, AssetObjects: 200, AssetBytes: 4 << 20, Versions: 320})
+	_ = dropserver.ExportSetDaily(h.App, app1ID, d0, usage.Stored{CurrentBytes: 6 << 20, Objects: 280, AssetObjects: 200, AssetBytes: 4 << 20, Versions: 330})
+	dropserver.ExportCheckStorageAnomalies(h.App, d0, now)
+	resolvedGrowth := decodeMap[dropapi.IncidentListResult](t, h.MustOp(ownerTok, "incident.list", map[string]any{
+		"status": "resolved", "kind": "s3_object_growth",
+	}))
+	if len(resolvedGrowth.Incidents) != 1 {
+		t.Fatalf("expected s3_object_growth auto-resolved when static files/ assets are excluded, got %+v", resolvedGrowth.Incidents)
 	}
 }
 
