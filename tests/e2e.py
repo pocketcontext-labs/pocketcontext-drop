@@ -341,8 +341,9 @@ def hosted_scenario(binary, root):
             blob = hosted / 'fake-aws' / 'blobs' / uploaded['release']['s3_key']
             check(blob.is_file() and blob.read_bytes() == hello_bytes, 'the plaintext release is in the fake store')
             link = user.op('developer.upload_link', app=slug)
-            check(link['url'] == f'https://{HOSTED_DOMAIN}' + link['path'] and link['method'] == 'PUT' and link['max_bytes'] == 90 << 20,
-                  f'developer.upload_link returns a one-time URL on the hosted domain: {link["max_bytes"]}')
+            check(link['url'] == f'https://{HOSTED_DOMAIN}' + link['path'] and link['method'] == 'PUT'
+                  and link['max_bytes'] == 512 << 20 and link['single_max_bytes'] == 90 << 20 and link['chunk_bytes'] == 16 << 20,
+                  f'developer.upload_link returns a one-time URL on the hosted domain: {link["max_bytes"]} / {link.get("single_max_bytes")}')
             status, body = hosted_request(port, 'PUT', link['path'], raw=b'not an executable')
             check(status == 400 and json.loads(body)['code'] == 'invalid_release', 'the public upload route refuses a non-ELF body')
             status, body = hosted_request(port, 'PUT', link['path'], raw=hello_bytes)

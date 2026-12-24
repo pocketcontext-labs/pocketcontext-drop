@@ -135,15 +135,20 @@ func releaseUploadLink(c *Ctx, in *dropapi.ReleaseUploadLinkInput) (any, error) 
 		return nil, err
 	}
 	token := security.RandomString(dropapi.UploadTokenLength)
+	hash := tokenHash(token)
 	expires := time.Now().UTC().Add(dropapi.UploadLinkTTL).Truncate(time.Millisecond)
 	link := core.NewRecord(collection)
 	link.Set("app", app.Id)
-	link.Set("token_hash", tokenHash(token))
+	link.Set("token_hash", hash)
 	link.Set("created_by", c.Auth.Id)
 	link.Set("note", note)
 	link.Set("activate", in.Activate)
 	link.Set("expires_at", expires)
 	if err := c.App.Save(link); err != nil {
+		return nil, err
+	}
+	uploadID, direct, err := createReleaseStaging(c, "release", hash, app.Id, in.Bytes, in.SHA256, services.ReleaseMaxBytes, expires)
+	if err != nil {
 		return nil, err
 	}
 	path := dropapi.UploadRoutePrefix + token
@@ -153,6 +158,8 @@ func releaseUploadLink(c *Ctx, in *dropapi.ReleaseUploadLinkInput) (any, error) 
 	c.Event(Event{App: app.Id, Detail: map[string]any{"link": link.Id, "expires_at": expiresAt, "activate": in.Activate}})
 	return dropapi.UploadLink{
 		URL: url, Path: path, Method: http.MethodPut, MaxBytes: services.ReleaseMaxBytes,
+		SingleMaxBytes: singleUploadCap(services.ReleaseMaxBytes), ChunkBytes: dropapi.ReleaseChunkBytes,
+		UploadID: uploadID, DirectUpload: direct,
 		ExpiresAt: expiresAt, Activate: in.Activate, Example: "curl -fT FILE '" + url + "'",
 	}, nil
 }

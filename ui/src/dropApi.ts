@@ -40,9 +40,12 @@ export const OPS = [
   "billing.accounts",
   "billing.get",
   "developer.build_upload",
+  "developer.build_complete",
+  "developer.build_status",
   "developer.build_import",
   "developer.build_create",
   "developer.upload_link",
+  "developer.upload_complete",
   "developer.deploy",
   "billing.buy",
   "billing.checkout",
@@ -326,15 +329,40 @@ export interface Release {
   created: string;
   current: boolean;
 }
-/** A one-time upload link: one PUT of the file to `path` before `expires_at`. */
+/** A short-lived direct PUT request to object storage (S3 presigned URL). */
+export interface PresignedUpload {
+  url: string;
+  method: "PUT";
+  headers?: Record<string, string>;
+}
+/** A one-time upload link: one PUT (or chunked Content-Range PUT sequence) to `path` before `expires_at`. */
 export interface UploadLink {
   url: string;
   path: string;
   method: "PUT";
   max_bytes: number;
+  single_max_bytes?: number;
+  chunk_bytes?: number;
+  upload_id?: string;
+  direct_upload?: PresignedUpload;
   expires_at: string;
   activate: boolean;
   example: string;
+}
+/** Latest inspected custom executable cached for the developer. */
+export interface InspectedBuild {
+  product: string;
+  version: string;
+  sha256: string;
+  size_bytes: number;
+  minimum_multiplier: number;
+  inspected_at: string;
+  expires_at: string;
+}
+/** Status of a developer's one-time custom build upload and inspection cache. */
+export interface PrivateBuildStatus {
+  pending_upload: boolean;
+  build?: InspectedBuild;
 }
 /** The answer of a successful upload. */
 export interface UploadResult {
@@ -404,8 +432,12 @@ export interface AppStatus {
   memory?: AppMemorySummary;
 }
 
-/** The largest release (90 MiB, dropapi.MaxReleaseBytes). */
-export const MAX_RELEASE_BYTES = 90 * 1024 * 1024;
+/** The largest release (512 MiB, dropapi.MaxReleaseBytes). */
+export const MAX_RELEASE_BYTES = 512 * 1024 * 1024;
+/** The largest single unchunked HTTP PUT through the control plane (90 MiB, dropapi.MaxSingleUploadBytes). */
+export const MAX_SINGLE_UPLOAD_BYTES = 90 * 1024 * 1024;
+/** Default chunk size for same-origin Content-Range uploads (16 MiB, dropapi.ReleaseChunkBytes). */
+export const DEFAULT_UPLOAD_CHUNK_BYTES = 16 * 1024 * 1024;
 
 /** The first bytes of a file (FileReader works in every browser and in tests). */
 function readStart(file: Blob, bytes: number): Promise<Uint8Array> {
@@ -715,14 +747,104 @@ async function listReleases(
   return op("release.list", { app, limit: 100 });
 }
 /**
- * PUT a file to an upload link's path, reporting progress. Resolves with the
- * upload's answer; rejects with an OpError carrying the server's code.
+ * Upload a file in sequential Content-Range PUT chunks (16 MiB each by default)
+ * so binaries larger than Cloudflare's 100 MB request cap upload cleanly through
+ * the same-origin upload route with automatic retry and offset resume.
+ */
+export async function uploadChunked<T>(
+  path: string,
+  file: Blob,
+  onProgress: (loaded: number, total: number) => void,
+  chunkBytes = DEFAULT_UPLOAD_CHUNK_BYTES,
+  options?: { credentials?: RequestCredentials; redirect?: RequestRedirect },
+): Promise<T> {
+  const url = pb.buildURL(path);
+  const step = Math.max(1, Math.min(chunkBytes, MAX_SINGLE_UPLOAD_BYTES));
+  let resumedCount = 0;
+  for (let offset = 0; offset < file.size; ) {
+    const end = Math.min(offset + step, file.size);
+    const chunk = file.slice(offset, end);
+    let res: Response | null = null;
+    for (let attempt = 0; attempt < 3; attempt++) {
+      try {
+        res = await fetch(url, {
+          method: "PUT",
+          headers: {
+            "Content-Type": "application/octet-stream",
+            "Content-Range": `bytes ${offset}-${end - 1}/${file.size}`,
+          },
+          body: chunk,
+          ...(options?.credentials && { credentials: options.credentials }),
+          ...(options?.redirect && { redirect: options.redirect }),
+        });
+        if (res.status === 429 && attempt < 2) {
+          const retryAfter = Number(res.headers.get("Retry-After")) || 2;
+          await new Promise((r) => setTimeout(r, Math.min(retryAfter, 10) * 1000));
+          continue;
+        }
+        if (res.status < 500 || attempt === 2) break;
+      } catch {
+        if (attempt === 2) {
+          throw new OpError(0, "", "The upload failed. Check your connection and retry.");
+        }
+      }
+      await new Promise((r) => setTimeout(r, (attempt + 1) * 750));
+    }
+    if (!res) {
+      throw new OpError(0, "", "The upload failed. Check your connection and retry.");
+    }
+    let body: { code?: unknown; message?: unknown; data?: { received_bytes?: unknown } } = {};
+    try {
+      body = (await res.json()) as typeof body;
+    } catch {
+      // Proxy or non-JSON error body.
+    }
+    if (res.status === 409 && body.code === "upload_offset_mismatch" && resumedCount < 5) {
+      const serverOffset = typeof body.data?.received_bytes === "number" ? body.data.received_bytes : -1;
+      if (serverOffset >= 0 && serverOffset <= file.size) {
+        resumedCount += 1;
+        offset = serverOffset;
+        onProgress(offset, file.size);
+        continue;
+      }
+    }
+    if (!res.ok) {
+      throw new OpError(
+        res.status,
+        typeof body.code === "string" ? body.code : "",
+        typeof body.message === "string" && body.message
+          ? body.message
+          : res.status === 413
+            ? "The file is larger than the server or its proxy accepts."
+            : `The upload failed (HTTP ${res.status}). Please retry.`,
+      );
+    }
+    offset = end;
+    onProgress(offset, file.size);
+    if (offset >= file.size) {
+      return body as unknown as T;
+    }
+  }
+  throw new OpError(0, "", "The upload did not complete. Please retry.");
+}
+
+/**
+ * PUT a file to an upload link's path, reporting progress. Uses a single PUT
+ * for files up to DEFAULT_UPLOAD_CHUNK_BYTES (16 MiB) and automatic sequential
+ * Content-Range chunks for larger binaries (up to 512 MiB through Cloudflare).
  */
 function uploadRelease(
   path: string,
   file: Blob,
   onProgress: (loaded: number, total: number) => void,
+  chunkBytes = DEFAULT_UPLOAD_CHUNK_BYTES,
 ): Promise<UploadResult> {
+  if (file.size > chunkBytes || file.size > MAX_SINGLE_UPLOAD_BYTES) {
+    return uploadChunked<UploadResult>(path, file, onProgress, chunkBytes).then((body) => {
+      if (body && body.release) return body;
+      throw new OpError(0, "", "The upload returned an unexpected response. Please retry.");
+    });
+  }
   return new Promise((resolve, reject) => {
     const xhr = new XMLHttpRequest();
     xhr.open("PUT", pb.buildURL(path));

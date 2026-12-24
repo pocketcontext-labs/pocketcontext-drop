@@ -544,7 +544,7 @@ func TestAppValidation(t *testing.T) {
 		{"release.sha256", func(a *App) { a.Release.SHA256 = strings.ToUpper(a.Release.SHA256) }},
 		{"release.s3Key", func(a *App) { a.Release.S3Key = "other/" + a.Release.SHA256 }},
 		{"release.sizeBytes", func(a *App) { a.Release.SizeBytes = 0 }},
-		{"release.sizeBytes", func(a *App) { a.Release.SizeBytes = 90*mib + 1 }},
+		{"release.sizeBytes", func(a *App) { a.Release.SizeBytes = maxReleaseBytes + 1 }},
 		{"executableName", func(a *App) { a.ExecutableName = "../crew" }},
 		{"executableName", func(a *App) { a.ExecutableName = "Crew" }},
 		{"executableName", func(a *App) { a.ExecutableName = "" }},

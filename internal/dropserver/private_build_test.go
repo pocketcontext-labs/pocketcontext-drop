@@ -83,11 +83,27 @@ func testPrivateBuild(t *testing.T, archive bool) {
 	input := map[string]any{"sha256": digest, "name": "My Field Notes", "multiplier": 2}
 	for _, token := range []string{user, h.Token(h.Owner())} {
 		wantError(t, h.Op(token, "developer.build_upload", nil), 403, dropapi.CodeForbidden)
+		wantError(t, h.Op(token, "developer.build_status", nil), 403, dropapi.CodeForbidden)
 		wantError(t, h.Op(token, "developer.build_create", input), 403, dropapi.CodeForbidden)
 		wantError(t, h.Op(token, "developer.build_import", map[string]any{"url": "https://example.org/bin"}), 403, dropapi.CodeForbidden)
 	}
 	wantError(t, h.Op(dev, "developer.build_import", map[string]any{"url": "http://example.org/bin"}), 400, dropapi.CodeInvalidInput)
+	if st := h.MustOp(dev, "developer.build_status", nil); st["pending_upload"] != false || st["build"] != nil {
+		t.Fatalf("initial build_status = %v, want idle", st)
+	}
 	link := h.MustOp(dev, "developer.build_upload", nil)
+	if st := h.MustOp(dev, "developer.build_status", nil); st["pending_upload"] != true || st["build"] != nil {
+		t.Fatalf("pending build_status = %v, want pending_upload=true", st)
+	}
+	// Another developer never sees dev's pending upload link or inspected build.
+	if st := h.MustOp(other, "developer.build_status", nil); st["pending_upload"] != false || st["build"] != nil {
+		t.Fatalf("other developer saw pending upload: %v", st)
+	}
+	// Token never leaks in developer.build_status response.
+	uploadToken := strings.TrimPrefix(link["path"].(string), dropapi.UploadRoutePrefix)
+	if rawStatus := h.Op(dev, "developer.build_status", nil).Raw; strings.Contains(rawStatus, uploadToken) {
+		t.Fatalf("upload token leaked in developer.build_status")
+	}
 	payload := body
 	if archive {
 		payload = tarGzipBuild(t, body, []byte("license"))
@@ -105,6 +121,15 @@ func testPrivateBuild(t *testing.T, archive bool) {
 	var info map[string]any
 	if err := json.Unmarshal(reply.Body.Bytes(), &info); err != nil || info["sha256"] != digest || info["product"] != "field-notes" || info["version"] != "1.2.3" || num(info["minimum_multiplier"]) != 2 {
 		t.Fatal(info, err)
+	}
+	// After remote PUT completes, developer.build_status returns the inspected build only to dev.
+	st := h.MustOp(dev, "developer.build_status", nil)
+	inspected, _ := st["build"].(map[string]any)
+	if st["pending_upload"] != false || inspected == nil || inspected["sha256"] != digest || inspected["product"] != "field-notes" || inspected["version"] != "1.2.3" || num(inspected["minimum_multiplier"]) != 2 || num(inspected["size_bytes"]) != len(body) || inspected["inspected_at"] == "" || inspected["expires_at"] == "" {
+		t.Fatalf("post-upload build_status = %v", st)
+	}
+	if otherSt := h.MustOp(other, "developer.build_status", nil); otherSt["pending_upload"] != false || otherSt["build"] != nil {
+		t.Fatalf("other developer saw inspected build: %v", otherSt)
 	}
 	wantUploadError(t, upload(t, h, link["path"].(string), body), 404, dropapi.CodeUploadLinkInvalid)
 	wantError(t, h.Op(other, "developer.build_create", input), 409, "inspection_expired")

@@ -1,7 +1,6 @@
 package dropserver
 
 import (
-	"bytes"
 	"context"
 	"database/sql"
 	"errors"
@@ -9,6 +8,7 @@ import (
 	"net/http"
 	"os"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -25,6 +25,7 @@ const buildCacheKey = "dropInspectedPrivateBuilds"
 
 func init() {
 	register("developer.build_upload", privateBuildUpload)
+	register("developer.build_status", privateBuildStatus)
 	register("developer.build_import", privateBuildImport)
 	register("developer.build_create", privateBuildCreate)
 	registerPre("developer.build_create", privateBuildCreatePre)
@@ -38,6 +39,8 @@ type inspectedBuild struct {
 	size               int64
 	manifest           dropapi.AppManifest
 	raw                []byte
+	minimum            int
+	inspectedAt        time.Time
 	deadline           time.Time
 	timer              *time.Timer
 }
@@ -85,17 +88,71 @@ func (cache *privateBuildCache) get(owner, accountKey, digest string) (inspected
 	return copy, nil
 }
 
-func privateBuildUpload(c *Ctx, _ *dropapi.MeInput) (any, error) {
-	if servicesOf(c.App).Releases == nil {
+func (cache *privateBuildCache) peek(owner, accountKey string) *dropapi.InspectedBuild {
+	cache.mu.Lock()
+	defer cache.mu.Unlock()
+	build := cache.entries[owner]
+	if build == nil || build.accountKey != accountKey || !time.Now().Before(build.deadline) {
+		return nil
+	}
+	return &dropapi.InspectedBuild{
+		Product:           build.manifest.App,
+		Version:           build.manifest.Version,
+		SHA256:            build.digest,
+		SizeBytes:         build.size,
+		MinimumMultiplier: build.minimum,
+		InspectedAt:       build.inspectedAt.UTC().Format(time.RFC3339Nano),
+		ExpiresAt:         build.deadline.UTC().Format(time.RFC3339),
+	}
+}
+
+func privateBuildUpload(c *Ctx, in *dropapi.PrivateBuildUploadInput) (any, error) {
+	services := servicesOf(c.App)
+	if services.Releases == nil {
 		return nil, releasesUnavailable()
 	}
 	token := security.RandomString(dropapi.UploadTokenLength)
+	hash := tokenHash(token)
 	path := dropapi.UploadRoutePrefix + token
 	expires := time.Now().Add(dropapi.UploadLinkTTL)
-	err := waitExec(c.App, `INSERT INTO drop_private_build_links(owner,token_hash,account_key,expires_at)
+	if err := waitExec(c.App, `INSERT INTO drop_private_build_links(owner,token_hash,account_key,expires_at)
 		VALUES({:o},{:t},{:k},{:e}) ON CONFLICT(owner) DO UPDATE SET token_hash=excluded.token_hash,
-		account_key=excluded.account_key,expires_at=excluded.expires_at`, dbx.Params{"o": c.Auth.Id, "t": tokenHash(token), "k": tokenHash(c.Auth.TokenKey()), "e": expires.Unix()})
-	return dropapi.UploadLink{Path: path, URL: c.publicURL() + path, Method: http.MethodPut, ExpiresAt: expires.UTC().Format(time.RFC3339), MaxBytes: servicesOf(c.App).ReleaseMaxBytes}, err
+		account_key=excluded.account_key,expires_at=excluded.expires_at`, dbx.Params{"o": c.Auth.Id, "t": hash, "k": tokenHash(c.Auth.TokenKey()), "e": expires.Unix()}); err != nil {
+		return nil, err
+	}
+	uploadID, direct, err := createReleaseStaging(c, "private_build", hash, "", in.Bytes, in.SHA256, services.ReleaseMaxBytes, expires)
+	if err != nil {
+		return nil, err
+	}
+	return dropapi.UploadLink{
+		Path:           path,
+		URL:            c.publicURL() + path,
+		Method:         http.MethodPut,
+		ExpiresAt:      expires.UTC().Format(time.RFC3339),
+		MaxBytes:       services.ReleaseMaxBytes,
+		SingleMaxBytes: singleUploadCap(services.ReleaseMaxBytes),
+		ChunkBytes:     dropapi.ReleaseChunkBytes,
+		UploadID:       uploadID,
+		DirectUpload:   direct,
+	}, nil
+}
+
+func privateBuildStatus(c *Ctx, _ *dropapi.MeInput) (any, error) {
+	accountKey := tokenHash(c.Auth.TokenKey())
+	var pending int
+	if err := c.App.DB().NewQuery(
+		"SELECT COUNT(*) FROM drop_private_build_links WHERE owner={:o} AND account_key={:k} AND expires_at>unixepoch()",
+	).Bind(dbx.Params{"o": c.Auth.Id, "k": accountKey}).Row(&pending); err != nil {
+		return nil, err
+	}
+	var build *dropapi.InspectedBuild
+	if cache, ok := c.App.Store().Get(buildCacheKey).(*privateBuildCache); ok && cache != nil {
+		build = cache.peek(c.Auth.Id, accountKey)
+	}
+	return dropapi.PrivateBuildStatus{
+		PendingUpload: pending > 0,
+		Build:         build,
+	}, nil
 }
 
 type buildLink struct {
@@ -139,26 +196,50 @@ func (u *uploader) privateBuildOrCandidate(re *core.RequestEvent, hash string) e
 	default:
 		return rateLimited(re, "The release checker is busy.")
 	}
-	result, err := inspectPrivateBuild(re.Request.Context(), re.App, link, hash, re.Request.Body)
+	if cr := strings.TrimSpace(re.Request.Header.Get("Content-Range")); cr != "" {
+		return u.releaseStagingChunkUpload(re, hash, "private_build", cr)
+	}
+	services := servicesOf(re.App)
+	singleCap := singleUploadCap(services.ReleaseMaxBytes)
+	if re.Request.ContentLength > singleCap {
+		if services.ReleaseMaxBytes > singleCap {
+			return writeError(re, releaseTooLargeSingle(singleCap, services.ReleaseMaxBytes))
+		}
+		return writeError(re, releaseTooLarge(services.ReleaseMaxBytes))
+	}
+	return u.serveSinglePrivateBuild(re, hash, link, singleCap)
+}
+
+func (u *uploader) serveSinglePrivateBuild(re *core.RequestEvent, hash string, link buildLink, maxBytes int64) error {
+	result, err := inspectPrivateBuildWithLimit(re.Request.Context(), re.App, link, hash, re.Request.Body, maxBytes, nil)
 	if err != nil {
 		return writeError(re, err)
 	}
+	_ = waitExec(re.App, "UPDATE drop_release_upload_staging SET used_at=unixepoch(), multipart_id='', parts_json='[]' WHERE token_hash={:h} AND used_at=0",
+		dbx.Params{"h": hash})
 	return re.JSON(http.StatusOK, result)
 }
 
 func privateBuildImport(c *Ctx, in *dropapi.ImportURLInput) (any, error) {
 	link := buildLink{Owner: c.Auth.Id, AccountKey: tokenHash(c.Auth.TokenKey())}
-	return downloadReleaseURL(c, in, func(data []byte, _ string) (any, error) {
-		return inspectPrivateBuild(c.Request.Context(), c.App, link, "", bytes.NewReader(data))
+	return downloadReleaseURL(c, in, func(r io.Reader, _ string) (any, error) {
+		return inspectPrivateBuild(c.Request.Context(), c.App, link, "", r)
 	})
 }
 
 func inspectPrivateBuild(ctx context.Context, app core.App, link buildLink, hash string, body io.Reader) (any, error) {
+	return inspectPrivateBuildWithLimit(ctx, app, link, hash, body, servicesOf(app).ReleaseMaxBytes, nil)
+}
+
+func inspectPrivateBuildWithLimit(ctx context.Context, app core.App, link buildLink, hash string, body io.Reader, maxBytes int64, verifyRaw func() error) (any, error) {
 	services := servicesOf(app)
 	if services.Releases == nil {
 		return nil, releasesUnavailable()
 	}
-	file, size, digest, err := spoolBuild(body, services.ReleaseMaxBytes)
+	if maxBytes <= 0 || maxBytes > services.ReleaseMaxBytes {
+		maxBytes = services.ReleaseMaxBytes
+	}
+	file, size, digest, err := spoolBuild(body, maxBytes)
 	if file != nil {
 		defer func() {
 			if file != nil {
@@ -172,6 +253,11 @@ func inspectPrivateBuild(ctx context.Context, app core.App, link buildLink, hash
 	if err != nil {
 		return nil, err
 	}
+	if verifyRaw != nil {
+		if err := verifyRaw(); err != nil {
+			return nil, err
+		}
+	}
 	outcome, raw, err := probeFile(ctx, app, file, size, digest)
 	if err != nil {
 		return nil, probePending(err, "The private release checker is unavailable. Retry the inspection.")
@@ -183,7 +269,7 @@ func inspectPrivateBuild(ctx context.Context, app core.App, link buildLink, hash
 	if err != nil {
 		return nil, err
 	}
-	build := &inspectedBuild{file: file, size: size, digest: digest, accountKey: link.AccountKey, manifest: m, raw: raw}
+	build := &inspectedBuild{file: file, size: size, digest: digest, accountKey: link.AccountKey, manifest: m, raw: raw, minimum: minimum, inspectedAt: time.Now().UTC()}
 	err = app.RunInTransaction(func(tx core.App) error {
 		if err := checkBuildOwner(tx, link); err != nil {
 			return err

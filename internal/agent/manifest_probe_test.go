@@ -8,12 +8,17 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+
+	"github.com/pocketcontext-labs/pocketcontext-drop/internal/dropapi"
 )
 
 func TestManifestWorkerKeepsGuestAndHostFailuresDistinct(t *testing.T) {
 	dir := t.TempDir()
 	program := filepath.Join(dir, "nibrunnerd")
 	t.Setenv("PATH", dir)
+	origResolve := resolveNibrunnerd
+	resolveNibrunnerd = func() (string, error) { return program, nil }
+	t.Cleanup(func() { resolveNibrunnerd = origResolve })
 	data := []byte("synthetic inspection payload")
 	request := fmt.Sprintf("%x %d\n%s", sha256.Sum256(data), len(data), data)
 	for _, example := range []struct{ command, want string }{
@@ -43,7 +48,7 @@ func TestManifestWorkerKeepsGuestAndHostFailuresDistinct(t *testing.T) {
 			t.Fatal(out.String(), err)
 		}
 	}
-	for _, invalid := range []string{"no header", fmt.Sprintf("%x %d\n", sha256.Sum256(data), 100<<20)} {
+	for _, invalid := range []string{"no header", fmt.Sprintf("%x %d\n", sha256.Sum256(data), dropapi.MaxReleaseBytes+1)} {
 		var out bytes.Buffer
 		if ManifestProbe(bytes.NewBufferString(invalid), &out) == nil || out.Len() > 0 {
 			t.Fatal("invalid input produced a receipt")

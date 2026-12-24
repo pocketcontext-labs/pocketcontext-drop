@@ -69,6 +69,7 @@ var dropReads = []dropRead{
 	{"billing_accounts", "billing.accounts", dropapi.RoleAdmin, "customer credit accounts, personal app limits, fleet summary, and credit settings including overdraft_limit and default app limits (optional search, status, sort, limit, offset)"},
 	{"waitlist_settings", "waitlist.settings", dropapi.RoleAdmin, "whether the waitlist is enabled (invite-only) or disabled (open email sign-in)"},
 	{"incidents", "incident.list", dropapi.RoleDeveloper, "detected incidents (admins: platform, catalog, and custom app incidents with optional origin, status, kind, app, node; developers: own custom app incidents with optional status, kind, app)"},
+	{"private_build", "developer.build_status", dropapi.RoleDeveloper, "your latest inspected custom executable ready for developer.build_create, and whether a one-time build upload link is pending"},
 	{"wake_status", "wake.status", dropapi.RoleAdmin, "admin wake_stream_v1 SSE doorbell status and active subscriber counts"},
 	{"wake_webhook", "wake_webhook.status", dropapi.RoleAdmin, "admin outbound wake webhook configuration status (never exposes secrets)"},
 }
@@ -83,9 +84,14 @@ func (r dropRead) readSpec() (dropapi.Spec, bool) {
 func dropReadsFor(role dropapi.Role) []dropRead {
 	var out []dropRead
 	for _, r := range dropReads {
-		allowed := role == dropapi.RoleAdmin ||
-			r.Role == dropapi.RoleUser ||
-			(role == dropapi.RoleDeveloper && r.Role == dropapi.RoleDeveloper)
+		var allowed bool
+		if spec, ok := r.readSpec(); ok {
+			allowed = spec.Allows(role)
+		} else {
+			allowed = role == dropapi.RoleAdmin ||
+				r.Role == dropapi.RoleUser ||
+				(role == dropapi.RoleDeveloper && r.Role == dropapi.RoleDeveloper)
+		}
 		if allowed && (role != dropapi.RoleUser || userCanRead(r.What)) {
 			out = append(out, r)
 		}
@@ -223,12 +229,17 @@ func dropReadDescriptionFor(role dropapi.Role, metered bool) string {
 			}
 		}
 		line := fmt.Sprintf("- %s: %s", r.What, help)
+		spec, registered := r.readSpec()
 		if r.Role == dropapi.RoleAdmin {
 			line += " (admin)"
 		} else if r.Role == dropapi.RoleDeveloper {
-			line += " (developer/admin)"
+			if !registered || spec.Allows(dropapi.RoleAdmin) {
+				line += " (developer/admin)"
+			} else {
+				line += " (developer)"
+			}
 		}
-		if _, ok := r.readSpec(); !ok {
+		if !registered {
 			line += " (not available yet)"
 		}
 		lines = append(lines, line)

@@ -5,11 +5,13 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
+	"fmt"
 	"io"
 	"net"
 	"net/http"
 	"net/netip"
 	"net/url"
+	"os"
 	"sync"
 	"time"
 
@@ -72,7 +74,7 @@ func dialRelease(ctx context.Context, network, address string) (net.Conn, error)
 	return nil, errors.New("release address unavailable")
 }
 
-func downloadReleaseURL(c *Ctx, in *dropapi.ImportURLInput, accept func([]byte, string) (any, error)) (any, error) {
+func downloadReleaseURL(c *Ctx, in *dropapi.ImportURLInput, accept func(io.Reader, string) (any, error)) (any, error) {
 	u, err := url.Parse(in.URL)
 	if err != nil || !releaseURLAllowed(u) {
 		return nil, Invalid("url", "Enter a public HTTPS release URL.")
@@ -123,18 +125,32 @@ func downloadReleaseURL(c *Ctx, in *dropapi.ImportURLInput, accept func([]byte, 
 	if resp.StatusCode != http.StatusOK {
 		return nil, Invalid("url", "Release download did not succeed.")
 	}
-	const limit = dropapi.MaxReleaseBytes
-	if resp.ContentLength > limit {
-		return nil, Invalid("url", "Release exceeds the 90 MiB download limit.")
+	limit := servicesOf(c.App).ReleaseMaxBytes
+	if limit <= 0 || limit > dropapi.MaxReleaseBytes {
+		limit = dropapi.MaxReleaseBytes
 	}
-	data, err := io.ReadAll(io.LimitReader(resp.Body, limit+1))
-	if err != nil || len(data) == 0 || len(data) > limit {
+	if resp.ContentLength > limit {
+		return nil, Invalid("url", fmt.Sprintf("Release exceeds the %d MiB download limit.", limit>>20))
+	}
+	tmp, err := os.CreateTemp("", "drop-import-url-*")
+	if err != nil {
+		return nil, err
+	}
+	defer tmp.Close()
+	if err := os.Remove(tmp.Name()); err != nil {
+		return nil, err
+	}
+	h := sha256.New()
+	n, err := io.Copy(io.MultiWriter(tmp, h), io.LimitReader(resp.Body, limit+1))
+	if err != nil || n == 0 || n > limit {
 		return nil, Invalid("url", "Release is empty, incomplete, or exceeds the download limit.")
 	}
-	hash := sha256.Sum256(data)
-	digest := hex.EncodeToString(hash[:])
+	digest := hex.EncodeToString(h.Sum(nil))
 	if in.SHA256 != "" && digest != in.SHA256 {
 		return nil, Invalid("sha256", "Downloaded release checksum does not match.")
 	}
-	return accept(data, digest)
+	if _, err := tmp.Seek(0, io.SeekStart); err != nil {
+		return nil, err
+	}
+	return accept(tmp, digest)
 }

@@ -59,6 +59,9 @@ func InvalidateNodeTokens(app core.App) error {
 		if err := waitExec(tx, "DELETE FROM drop_private_build_links", nil); err != nil {
 			return err
 		}
+		if err := waitExec(tx, "DELETE FROM drop_release_upload_staging", nil); err != nil {
+			return err
+		}
 		if _, err := tx.DB().NewQuery("DELETE FROM upload_links WHERE used_at = ''").Execute(); err != nil {
 			return err
 		}

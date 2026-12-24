@@ -69,10 +69,13 @@ Each hosted account has one role. Users deploy approved catalog releases and man
 | `secret.set` | user | `{app, name, value}` | `{secret, deployment_bumped, deployment_id}` |
 | `secret.delete` | user | `{app, name}` | `{deleted, deployment_bumped, deployment_id}` |
 | `release.list` | user | `{app, limit?, offset?}` | `{releases, has_more, current_release}`, newest first |
-| `developer.build_upload` | developer | `{}` | `{path, method, max_bytes, expires_at}`, shown once |
+| `developer.build_upload` | developer | `{bytes?, sha256?}` | `{url, path, method, max_bytes, single_max_bytes, chunk_bytes, upload_id, direct_upload?, expires_at}`, shown once |
+| `developer.build_complete` | developer | `{upload_id?}` | `{sha256, product, version, minimum_multiplier}` (verifies a binary uploaded to `direct_upload`) |
+| `developer.build_status` | developer | `{}` | `{pending_upload, build?}` (latest inspected custom executable ready for `developer.build_create`) |
 | `developer.build_import` | developer | `{url, sha256?}` | `{product, version, sha256, size_bytes, minimum_multiplier}` |
 | `developer.build_create` | developer | `{sha256, name, multiplier}` | `{app}` |
-| `developer.upload_link` | developer | `{app, note?, activate?}` | `{url, path, method, max_bytes, expires_at, activate, example}`, shown once |
+| `developer.upload_link` | developer | `{app, note?, activate?, bytes?, sha256?}` | `{url, path, method, max_bytes, single_max_bytes, chunk_bytes, upload_id, direct_upload?, expires_at, activate, example}`, shown once |
+| `developer.upload_complete` | developer | `{upload_id}` | `{release, created, deployed, deployment_id}` (verifies and optionally deploys a release uploaded to `direct_upload`) |
 | `developer.deploy` | developer | `{app, release}` | `{app, release, deployment_bumped, deployment_id}` |
 | `developer.submit` | developer | `{commit_url}` | `{commit_url}` |
 | `app.status` | user | `{app, verify_url?}` | `{app, phase, message, desired_state, deployment_id, reported_deployment_id, hostname, placed, node?, restart_count, last_exit_code, last_hook?, converged_at, observed_at, last_seen}` |

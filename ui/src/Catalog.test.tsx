@@ -378,6 +378,158 @@ it("checks an uploaded executable before enabling private creation", async () =>
   expect(screen.getByRole("button", {name:"Create app"})).toBeDisabled();
 });
 
+it("supports creating a custom app from a one-time CLI upload URL and checking its inspected build", async () => {
+  const tokenStr = "K".repeat(32);
+  const uploadPath = `/api/drop/upload/${tokenStr}`;
+  const fullUrl = `${window.location.origin}${uploadPath}`;
+  const expectedCurl = `curl -fsS -T ./path/to/binary "${fullUrl}"`;
+  const digest = "e".repeat(64);
+  let statusCalls = 0;
+  const ops = vi.spyOn(api, "op").mockImplementation(async (name) => {
+    if (name === "developer.build_upload") {
+      return {
+        url: fullUrl,
+        path: uploadPath,
+        method: "PUT",
+        max_bytes: 90 * 1024 * 1024,
+        expires_at: "2026-12-23T16:15:00Z",
+        activate: false,
+        example: "",
+      };
+    }
+    if (name === "developer.build_status") {
+      statusCalls += 1;
+      if (statusCalls === 1) {
+        return { pending_upload: true };
+      }
+      return {
+        pending_upload: false,
+        build: {
+          product: "remote-tool",
+          version: "2.0.0",
+          sha256: digest,
+          size_bytes: 4096,
+          minimum_multiplier: 3,
+          inspected_at: "2026-12-23T16:01:00Z",
+          expires_at: "2026-12-23T16:16:00Z",
+        },
+      };
+    }
+    if (name === "developer.build_create") {
+      return { app: { id: "app000000000099", deployment_id: "d-app000000000099-dep-1" } };
+    }
+    throw new Error("unexpected op " + name);
+  });
+  const writeText = vi.fn().mockResolvedValue(undefined);
+  Object.defineProperty(navigator, "clipboard", {
+    configurable: true,
+    value: { writeText },
+  });
+  localStorage.clear();
+  sessionStorage.clear();
+
+  render(<CreateWorkspace privateBuild />);
+  fireEvent.change(screen.getByLabelText("Source"), { target: { value: "cli" } });
+  expect(screen.getByRole("button", { name: "Create app" })).toBeDisabled();
+
+  fireEvent.click(screen.getByRole("button", { name: "Generate one-time upload URL" }));
+  expect(await screen.findByLabelText("One-time build upload URL")).toHaveTextContent(fullUrl);
+  expect(ops).toHaveBeenCalledWith("developer.build_upload", {});
+  expect(screen.getByLabelText("Build upload curl command")).toHaveTextContent(expectedCurl);
+  expect(JSON.stringify(localStorage)).not.toContain(tokenStr);
+  expect(JSON.stringify(sessionStorage)).not.toContain(tokenStr);
+
+  fireEvent.click(screen.getByRole("button", { name: "Copy URL" }));
+  await waitFor(() => expect(writeText).toHaveBeenCalledWith(fullUrl));
+  fireEvent.click(screen.getByRole("button", { name: "Copy curl command" }));
+  await waitFor(() => expect(writeText).toHaveBeenCalledWith(expectedCurl));
+
+  // First check: upload still pending.
+  fireEvent.click(screen.getByRole("button", { name: "Check uploaded build" }));
+  expect(await screen.findByText(/Still waiting for upload/i)).toBeVisible();
+  expect(screen.getByRole("button", { name: "Create app" })).toBeDisabled();
+
+  // Second check: remote PUT completed, one-time URL is cleared and Create app is enabled.
+  fireEvent.click(screen.getByRole("button", { name: "Check uploaded build" }));
+  expect(await screen.findByText("Remote Tool · 2.0.0")).toBeVisible();
+  expect(screen.queryByLabelText("One-time build upload URL")).not.toBeInTheDocument();
+  expect(screen.getByLabelText("App name")).toHaveValue("My Remote Tool");
+  expect(screen.getByRole("radio", { name: /^3×/ })).toBeChecked();
+  expect(screen.getByRole("button", { name: "Create app" })).toBeEnabled();
+
+  fireEvent.click(screen.getByRole("button", { name: "Create app" }));
+  await waitFor(() =>
+    expect(ops).toHaveBeenCalledWith(
+      "developer.build_create",
+      { name: "My Remote Tool", sha256: digest, multiplier: 3 },
+      expect.any(String),
+    ),
+  );
+});
+
+it("supports direct S3 presigned build upload and chunked browser build upload for > 90 MiB binaries", async () => {
+  const s3Url = "https://s3.eu-north-1.amazonaws.com/bucket/releases/staging/upbuild00000001?X-Amz-Signature=cafebabe";
+  const digest = "d".repeat(64);
+  const ops = vi.spyOn(api, "op").mockImplementation(async (name) => {
+    if (name === "developer.build_upload") {
+      return {
+        url: window.location.origin + "/api/drop/upload/" + "B".repeat(32),
+        path: "/api/drop/upload/" + "B".repeat(32),
+        method: "PUT",
+        max_bytes: 512 * 1024 * 1024,
+        single_max_bytes: 90 * 1024 * 1024,
+        chunk_bytes: 4,
+        upload_id: "upbuild00000001",
+        direct_upload: {
+          url: s3Url,
+          method: "PUT",
+          headers: {
+            "Content-Type": "application/octet-stream",
+            "If-None-Match": "*",
+          },
+        },
+        expires_at: "2026-12-23T16:15:00Z",
+        activate: false,
+        example: "",
+      };
+    }
+    if (name === "developer.build_complete") {
+      return { product: "huge-tool", version: "3.0.0", sha256: digest, minimum_multiplier: 2 };
+    }
+    throw new Error("unexpected op " + name);
+  });
+
+  // 1. Direct S3 mode via CLI source.
+  const { unmount } = render(<CreateWorkspace privateBuild />);
+  fireEvent.change(screen.getByLabelText("Source"), { target: { value: "cli" } });
+  fireEvent.click(screen.getByRole("button", { name: "Generate one-time upload URL" }));
+  fireEvent.click(await screen.findByRole("button", { name: /Direct S3/i }));
+  expect(screen.getByLabelText("One-time build upload URL")).toHaveTextContent(s3Url);
+  fireEvent.click(screen.getByRole("button", { name: "Finish & inspect upload" }));
+  expect(await screen.findByText("Huge Tool · 3.0.0")).toBeVisible();
+  expect(ops).toHaveBeenCalledWith("developer.build_complete", { upload_id: "upbuild00000001" });
+  expect(screen.getByRole("button", { name: "Create app" })).toBeEnabled();
+  unmount();
+
+  // 2. Chunked browser file upload when file.size > chunk_bytes.
+  const ranges: string[] = [];
+  vi.spyOn(globalThis, "fetch").mockImplementation(async (_url, init) => {
+    const h = (init?.headers ?? {}) as Record<string, string>;
+    ranges.push(h["Content-Range"] || "");
+    const done = ranges.length === 3;
+    return new Response(
+      JSON.stringify(done ? { product: "chunk-tool", version: "1.5.0", sha256: digest, minimum_multiplier: 1 } : { state: "uploading" }),
+      { status: done ? 200 : 202, headers: { "Content-Type": "application/json" } },
+    );
+  });
+  render(<CreateWorkspace privateBuild />);
+  const file = new File([new Uint8Array(10)], "big-tool");
+  fireEvent.change(screen.getByLabelText("Linux executable"), { target: { files: [file] } });
+  expect(await screen.findByText("Chunk Tool · 1.5.0")).toBeVisible();
+  expect(ranges).toEqual(["bytes 0-3/10", "bytes 4-7/10", "bytes 8-9/10"]);
+  expect(screen.getByRole("button", { name: "Create app" })).toBeEnabled();
+});
+
 it("lets the admin assign a new product's prefix at publication without upgrade_from", async () => {
   const commit = "https://github.com/example/tool/commit/" + "a".repeat(40);
   const ops = vi.spyOn(api, "op").mockImplementation(async (name) => {

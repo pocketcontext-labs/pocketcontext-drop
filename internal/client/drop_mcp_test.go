@@ -993,8 +993,12 @@ func TestMCPDeveloperAccess(t *testing.T) {
 			if len(tools) != 2 || slices.Contains(tools[0].InputSchema.Properties["what"].Enum, "shared") {
 				t.Fatalf("%s unexpected tools: %+v", role, tools)
 			}
+			readWhats := tools[0].InputSchema.Properties["what"].Enum
+			if slices.Contains(readWhats, "private_build") != enabled {
+				t.Errorf("%s wrong exposure of what=private_build (developer %t): %v", role, enabled, readWhats)
+			}
 			names := tools[1].InputSchema.Properties["op"].Enum
-			for _, name := range []string{"developer.build_upload", "developer.build_create", "developer.upload_link", "developer.deploy"} {
+			for _, name := range []string{"developer.build_upload", "developer.build_complete", "developer.build_create", "developer.upload_link", "developer.upload_complete", "developer.deploy"} {
 				if slices.Contains(names, name) != enabled || strings.Contains(tools[1].Description, "- "+name+" ") != enabled {
 					t.Errorf("%s wrong exposure of %s (developer %t): %v", role, name, enabled, names)
 				}
@@ -1007,7 +1011,11 @@ func TestMCPDeveloperAccess(t *testing.T) {
 			}
 			if !enabled {
 				wantToolError(t, callTool(t, h, token, "drop_write", uploadWrite), 403, "forbidden")
+				wantToolError(t, callTool(t, h, token, "drop_read", map[string]any{"what": "private_build"}), 403, "forbidden")
 				continue
+			}
+			if status := mustTool(t, h, token, "drop_read", map[string]any{"what": "private_build"}); status["pending_upload"] != false {
+				t.Fatalf("unexpected initial private_build status: %v", status)
 			}
 			result, _ := mcpCreateCustomApp(t, h, token, "Private build", 31, "create-build")
 			app := result["result"].(map[string]any)["app"].(map[string]any)

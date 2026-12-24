@@ -116,7 +116,7 @@ func TestReleaseSpecs(t *testing.T) {
 			t.Errorf("%s should be removed", removed)
 		}
 	}
-	if UploadTokenPattern.String() != `^[A-Za-z0-9]{32}$` || MaxReleaseBytes != 90<<20 || UploadLinkTTL.Minutes() != 15 {
+	if UploadTokenPattern.String() != `^[A-Za-z0-9]{32}$` || MaxReleaseBytes != 512<<20 || MaxSingleUploadBytes != 90<<20 || UploadLinkTTL.Minutes() != 15 {
 		t.Fatal("upload limits changed")
 	}
 }

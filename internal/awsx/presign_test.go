@@ -123,3 +123,44 @@ func TestS3PresignBackupPutHasUniqueHeaders(t *testing.T) {
 		}
 	}
 }
+
+func TestS3PresignReleasePutAndStagingPurgeGuard(t *testing.T) {
+	cfg := aws.Config{
+		Region:      "eu-north-1",
+		Credentials: credentials.NewStaticCredentialsProvider("AKIAIOSFODNN7EXAMPLE", "wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY", ""),
+	}
+	store := &S3BlobStore{
+		api:    s3.NewFromConfig(cfg),
+		bucket: "example-releases",
+	}
+	stagingKey, err := ReleaseStagingKey("abc123456789012")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Rejects non-staging keys (never signs direct puts into releases/<sha256>).
+	if _, err := store.PresignReleasePut(context.Background(), "releases/"+strings.Repeat("a", 64), 0, "", 5*time.Minute); err == nil {
+		t.Fatal("PresignReleasePut accepted non-staging key")
+	}
+	// Works without size or sha256 (browser CLI flow).
+	reqOpen, err := store.PresignReleasePut(context.Background(), stagingKey, 0, "", 5*time.Minute)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if reqOpen.Method != http.MethodPut || reqOpen.Headers["If-None-Match"] != "*" || reqOpen.Headers["Content-Type"] != "application/octet-stream" {
+		t.Fatalf("unexpected open presigned release request: %+v", reqOpen)
+	}
+	// Works with explicit size and sha256.
+	sum := sha256.Sum256([]byte("elf-bytes"))
+	reqChecked, err := store.PresignReleasePut(context.Background(), stagingKey, 9, hex.EncodeToString(sum[:]), 5*time.Minute)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if reqChecked.Headers["X-Amz-Checksum-Sha256"] == "" {
+		t.Fatalf("missing checksum header in %+v", reqChecked.Headers)
+	}
+	// PurgeStaging refuses content-addressed release keys.
+	mem := NewMemBlobStore()
+	if err := mem.PurgeStaging(context.Background(), "releases/"+strings.Repeat("a", 64)); err == nil {
+		t.Fatal("PurgeStaging accepted non-staging key")
+	}
+}

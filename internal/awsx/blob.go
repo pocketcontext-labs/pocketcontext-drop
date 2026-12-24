@@ -57,6 +57,12 @@ type BlobReader interface {
 	Head(ctx context.Context, key string) (BlobInfo, error)
 }
 
+// OpenBlob opens key from a BlobReader for streaming read. Using a named
+// helper keeps release-staging blob reads distinct from SecretReader.Get.
+func OpenBlob(ctx context.Context, reader BlobReader, key string) (io.ReadCloser, BlobInfo, error) {
+	return reader.Get(ctx, key)
+}
+
 // BlobStore is the full blob contract implemented by S3 and the fakes.
 type BlobStore interface {
 	BlobWriter
@@ -71,6 +77,14 @@ var (
 // ReleasePrefix is the key prefix of release executables.
 const ReleasePrefix = "releases/"
 
+// ReleaseStagingPrefix is the temporary prefix inside releases/ used for
+// direct S3 presigned uploads and chunked multipart staging before ELF and
+// --drop-manifest verification promotes the binary to releases/<sha256>.
+// Staying under releases/* keeps existing S3 IAM policies working unchanged.
+const ReleaseStagingPrefix = "releases/staging/"
+
+var releaseStagingKeyPattern = regexp.MustCompile(`^releases/staging/[a-z0-9]{15,32}$`)
+
 // ReleaseKey returns the content-addressed key of a release, releases/<sha256>.
 func ReleaseKey(sha256hex string) (string, error) {
 	if !sha256Pattern.MatchString(sha256hex) {
@@ -78,6 +92,19 @@ func ReleaseKey(sha256hex string) (string, error) {
 	}
 	return ReleasePrefix + sha256hex, nil
 }
+
+// ReleaseStagingKey returns a validated temporary staging key under
+// releases/staging/<id>, never matching a content-addressed releases/<sha256> key.
+func ReleaseStagingKey(id string) (string, error) {
+	key := ReleaseStagingPrefix + id
+	if !releaseStagingKeyPattern.MatchString(key) {
+		return "", fmt.Errorf("%w: invalid release staging id", ErrInvalid)
+	}
+	return key, nil
+}
+
+// ValidReleaseStagingKey reports whether key is a valid release staging key.
+func ValidReleaseStagingKey(key string) bool { return releaseStagingKeyPattern.MatchString(key) }
 
 // OpenRelease reads only content-addressed executable objects. The control
 // plane uses it to verify private releases submitted for catalog review.

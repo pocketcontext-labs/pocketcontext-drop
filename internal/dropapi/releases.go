@@ -15,9 +15,18 @@ import (
 
 // Upload limits and the upload route.
 const (
-	// MaxReleaseBytes is the largest release (90 MiB, decision 2): under
-	// Cloudflare's 100 MB request body limit.
-	MaxReleaseBytes = 90 << 20
+	// MaxReleaseBytes is the largest release executable (512 MiB). Releases
+	// larger than MaxSingleUploadBytes upload via direct S3 presigned PUT or
+	// sequential ReleaseChunkBytes (16 MiB) Content-Range PUT chunks so every
+	// single HTTP request stays under Cloudflare's 100 MB limit.
+	MaxReleaseBytes = 512 << 20
+	// MaxSingleUploadBytes caps one unchunked HTTP PUT through the control
+	// plane (90 MiB, under Cloudflare's 100 MB request body limit).
+	MaxSingleUploadBytes = 90 << 20
+	// ReleaseChunkBytes is the recommended chunk size for same-origin
+	// Content-Range chunked release uploads (16 MiB: >= S3's 5 MiB part min
+	// and well below Cloudflare's 100 MB cap).
+	ReleaseChunkBytes = 16 << 20
 	// UploadLinkTTL is how long an upload link works.
 	UploadLinkTTL = 15 * time.Minute
 	// UploadRoutePrefix is the path of the upload route before the token:
@@ -68,24 +77,48 @@ type ReleaseList struct {
 
 // ReleaseUploadLinkInput asks for a one-time upload link. Note is kept with
 // the release; Activate deploys the release as soon as the upload completes.
+// Optional Bytes and SHA256 tighten a direct S3 presigned PUT when known in
+// advance.
 type ReleaseUploadLinkInput struct {
 	App      string `json:"app"`
 	Note     string `json:"note,omitempty"`
 	Activate bool   `json:"activate,omitempty"`
+	Bytes    int64  `json:"bytes,omitempty"`
+	SHA256   string `json:"sha256,omitempty"`
+}
+
+// ReleaseUploadCompleteInput finalizes a direct S3 presigned release upload
+// by opaque upload_id (returned by developer.upload_link), verifying ELF and
+// --drop-manifest before promoting it to releases/<sha256>.
+type ReleaseUploadCompleteInput struct {
+	UploadID string `json:"upload_id"`
+}
+
+// PresignedUpload describes one short-lived direct PUT request to object storage.
+type PresignedUpload struct {
+	URL     string            `json:"url"`
+	Method  string            `json:"method"`
+	Headers map[string]string `json:"headers,omitempty"`
 }
 
 // UploadLink is a one-time upload link. URL (on the server's public origin)
 // and Path (the same route without the origin) carry the token: shown once,
-// never stored, valid for one successful PUT of at most MaxBytes until
-// ExpiresAt. Example is a curl command line for it.
+// never stored, valid for one successful PUT (or chunked Content-Range PUT
+// sequence) of at most MaxBytes until ExpiresAt. When direct S3 object
+// storage is available, DirectUpload provides a presigned S3 PUT URL for
+// bypassing the edge proxy (e.g. binaries > 90 MiB), finalized via UploadID.
 type UploadLink struct {
-	URL       string `json:"url"`
-	Path      string `json:"path"`
-	Method    string `json:"method"`
-	MaxBytes  int64  `json:"max_bytes"`
-	ExpiresAt string `json:"expires_at"`
-	Activate  bool   `json:"activate"`
-	Example   string `json:"example"`
+	URL            string           `json:"url"`
+	Path           string           `json:"path"`
+	Method         string           `json:"method"`
+	MaxBytes       int64            `json:"max_bytes"`
+	SingleMaxBytes int64            `json:"single_max_bytes,omitempty"`
+	ChunkBytes     int64            `json:"chunk_bytes,omitempty"`
+	UploadID       string           `json:"upload_id,omitempty"`
+	DirectUpload   *PresignedUpload `json:"direct_upload,omitempty"`
+	ExpiresAt      string           `json:"expires_at"`
+	Activate       bool             `json:"activate"`
+	Example        string           `json:"example"`
 }
 
 // ReleaseDeployInput makes a release (by id) the app's current release.

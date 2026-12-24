@@ -19,7 +19,9 @@ import (
 	"github.com/pocketcontext-labs/pocketcontext-drop/internal/dropapi"
 )
 
-func resolveNibrunnerd() (string, error) {
+var resolveNibrunnerd = defaultResolveNibrunnerd
+
+func defaultResolveNibrunnerd() (string, error) {
 	for _, p := range []string{"/usr/local/bin/nibrunnerd", "/usr/bin/nibrunnerd"} {
 		if st, err := os.Stat(p); err == nil && !st.IsDir() {
 			return p, nil

@@ -40,6 +40,16 @@ type MultipartBackupStore interface {
 	GetRange(ctx context.Context, key string, offset, length int64) ([]byte, error)
 }
 
+// MultipartReleaseStore extends BlobStore with streaming multipart uploads so
+// releases larger than Cloudflare's 100 MB request cap upload in 16 MiB chunks.
+type MultipartReleaseStore interface {
+	BlobStore
+	StartMultipart(ctx context.Context, key, contentType string) (string, error)
+	UploadPart(ctx context.Context, key, uploadID string, partNumber int32, body io.ReadSeeker, size int64) (string, error)
+	CompleteMultipart(ctx context.Context, key, uploadID string, parts []CompletedPart) (bool, error)
+	AbortMultipart(ctx context.Context, key, uploadID string) error
+}
+
 // S3MultipartAPI is the subset of *s3.Client used for multipart backup uploads.
 type S3MultipartAPI interface {
 	CreateMultipartUpload(ctx context.Context, in *s3.CreateMultipartUploadInput, opts ...func(*s3.Options)) (*s3.CreateMultipartUploadOutput, error)

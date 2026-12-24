@@ -18,6 +18,11 @@ type AppPurger interface {
 	PurgeReplica(context.Context, string, string) error
 	PurgeRelease(context.Context, string) error
 }
+
+// StagingPurger deletes temporary release staging objects under releases/staging/<id>.
+type StagingPurger interface {
+	PurgeStaging(context.Context, string) error
+}
 type versionClient interface {
 	ListObjectVersions(context.Context, *s3.ListObjectVersionsInput, ...func(*s3.Options)) (*s3.ListObjectVersionsOutput, error)
 	DeleteObjects(context.Context, *s3.DeleteObjectsInput, ...func(*s3.Options)) (*s3.DeleteObjectsOutput, error)
@@ -33,6 +38,12 @@ func (s *S3BlobStore) PurgeRelease(ctx context.Context, digest string) error {
 	key, err := ReleaseKey(digest)
 	if err != nil {
 		return err
+	}
+	return s.purge(ctx, s.bucket, key, true)
+}
+func (s *S3BlobStore) PurgeStaging(ctx context.Context, key string) error {
+	if !releaseStagingKeyPattern.MatchString(key) {
+		return ErrInvalid
 	}
 	return s.purge(ctx, s.bucket, key, true)
 }
@@ -108,6 +119,21 @@ func (s *DirBlobStore) PurgeRelease(ctx context.Context, digest string) error {
 	}
 	return err
 }
+func (s *DirBlobStore) PurgeStaging(_ context.Context, key string) error {
+	if !releaseStagingKeyPattern.MatchString(key) {
+		return ErrInvalid
+	}
+	root, err := os.OpenRoot(s.dir)
+	if err != nil {
+		return err
+	}
+	defer root.Close()
+	err = root.Remove(key)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	return err
+}
 func (s *MemBlobStore) PurgeReplica(ctx context.Context, _ string, id string) error {
 	if !appIDPattern.MatchString(id) {
 		return ErrInvalid
@@ -125,6 +151,15 @@ func (s *MemBlobStore) PurgeRelease(ctx context.Context, digest string) error {
 	key, err := ReleaseKey(digest)
 	if err != nil {
 		return err
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	delete(s.blobs, key)
+	return nil
+}
+func (s *MemBlobStore) PurgeStaging(_ context.Context, key string) error {
+	if !releaseStagingKeyPattern.MatchString(key) {
+		return ErrInvalid
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()

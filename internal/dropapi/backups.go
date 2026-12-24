@@ -5,9 +5,9 @@ const BackupDownloadPrefix = "/api/drop/backups/"
 
 // MaxBackupBytes is the single presigned S3 PUT ceiling (5 GiB). Each app's
 // effective cap is min(app_disk_bytes, MaxBackupBytes), passed to guests via
-// X-Drop-Max-Bytes. Legacy control-plane proxy uploads stay capped at MaxReleaseBytes.
+// X-Drop-Max-Bytes. Legacy control-plane proxy uploads stay capped at MaxSingleUploadBytes.
 const MaxBackupBytes int64 = 5 << 30
-const MaxLegacyBackupProxyBytes int64 = MaxReleaseBytes
+const MaxLegacyBackupProxyBytes int64 = MaxSingleUploadBytes
 
 // ExternalSourceAppID is the reserved wire-compatible source app identifier sent
 // to node agents when restoring an archive imported from outside Drop. It matches

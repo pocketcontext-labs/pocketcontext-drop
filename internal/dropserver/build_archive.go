@@ -25,7 +25,10 @@ func spoolBuild(body io.Reader, max int64) (*os.File, int64, string, error) {
 		return nil, 0, "", invalidRelease("Invalid gzip archive.")
 	}
 	defer gz.Close()
-	const expandedLimit = 384 << 20
+	expandedLimit := int64(384 << 20)
+	if doubled := max * 2; doubled > expandedLimit {
+		expandedLimit = doubled
+	}
 	expanded := &io.LimitedReader{R: gz, N: expandedLimit + 1}
 	archive := tar.NewReader(expanded)
 	var file *os.File

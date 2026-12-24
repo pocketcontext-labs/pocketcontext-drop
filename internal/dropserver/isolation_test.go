@@ -49,7 +49,12 @@ import (
 //	             (403 non-admin), and can suspend/resume a single app with    (app_directory_test.go), TestMCPIsolation
 //	             app.suspend (403 non-admin, 409 app_suspended for blocked    (internal/client/drop_mcp_test.go)
 //	             owner writes); new custom uploads store plaintext at
-//	             releases/<sha256> while legacy privateblob remains readable.
+//	             releases/<sha256> while legacy privateblob remains readable;
+//	             developer.build_status is developer-only (403 user/admin) and
+//	             returns only the caller's own pending upload / inspected build;
+//	             developer.upload_complete & developer.build_complete are       TestPrivateBuildCreateFromInspection (private_build_test.go),
+//	             developer-only (403 user/admin, 404 other developer), and      TestDirectS3PresignedReleaseAndBuildComplete (release_staging_test.go)
+//	             chunked Content-Range staging always purges releases/staging/* TestChunkedReleaseUploadAndOffsetResume (release_staging_test.go)
 //	Upload       a link is scoped to one app by its token; A cannot mint one  TestIsolationMatrix, TestUploadLink* (releases_test.go)
 //	             for B's app; per-address limiter                             TestUploadRateLimit (releases_test.go)
 //	Agent routes anonymous 401, users' tokens (owner included) 403            TestNodeIsolation

@@ -347,6 +347,7 @@ func userSet(c *Ctx, in *dropapi.UserSetInput) (any, error) {
 			for _, statement := range []string{
 				"DELETE FROM upload_links WHERE created_by={:id} AND used_at=''",
 				"DELETE FROM drop_official_uploads WHERE owner={:id}",
+				"DELETE FROM drop_release_upload_staging WHERE owner={:id} AND used_at=0",
 			} {
 				if err := waitExec(c.App, statement, dbx.Params{"id": target.Id}); err != nil {
 					return nil, err

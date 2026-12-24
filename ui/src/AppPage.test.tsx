@@ -401,6 +401,135 @@ it("uploads a private executable and deploys a selected release separately", asy
   expect(call).toHaveBeenCalledWith("developer.deploy", { app: id, release: older.id });
 });
 
+it("generates a one-time CLI upload URL with copy actions, optional immediate deploy, refresh, and hide without persisting the token", async () => {
+  const apiModule = await import("./dropApi");
+  vi.spyOn(dropApi, "me").mockResolvedValue({ ...member, role: "developer" });
+  vi.spyOn(dropApi, "getApp").mockResolvedValue({ app: { ...app, developer_private: true, current_release: release.id }, secrets: [] });
+  const uploadedRelease: Release = {
+    ...release,
+    id: "rel000000000003",
+    sha256: "d".repeat(64),
+    note: "v2.1",
+    current: true,
+  };
+  const listReleases = vi
+    .spyOn(dropApi, "listReleases")
+    .mockResolvedValueOnce({ releases: [release], current_release: release.id, has_more: false })
+    .mockResolvedValueOnce({ releases: [uploadedRelease, { ...release, current: false }], current_release: uploadedRelease.id, has_more: false });
+  const tokenStr = "Z".repeat(32);
+  const uploadPath = `/api/drop/upload/${tokenStr}`;
+  const fullUrl = `${window.location.origin}${uploadPath}`;
+  const expectedCurl = `curl -fsS -T ./path/to/binary "${fullUrl}"`;
+  const call = vi.spyOn(apiModule, "op").mockImplementation(async (name) => {
+    if (name === "developer.upload_link") {
+      return {
+        url: fullUrl,
+        path: uploadPath,
+        method: "PUT",
+        max_bytes: 90 * 1024 * 1024,
+        expires_at: "2026-12-23T16:15:00Z",
+        activate: true,
+        example: `curl -fT FILE '${fullUrl}'`,
+      };
+    }
+    throw new Error("unexpected operation " + name);
+  });
+  const writeText = vi.fn().mockResolvedValue(undefined);
+  Object.defineProperty(navigator, "clipboard", {
+    configurable: true,
+    value: { writeText },
+  });
+  history.replaceState(null, "", `/#/apps/${id}/releases`);
+  render(<App />);
+
+  expect(await screen.findByText("Upload from CLI / remote host")).toBeVisible();
+  fireEvent.change(screen.getByLabelText("Note (optional)"), { target: { value: " v2.1 " } });
+  fireEvent.click(screen.getByLabelText("Deploy immediately on upload"));
+  fireEvent.click(screen.getByRole("button", { name: "Generate one-time upload URL" }));
+
+  expect(await screen.findByLabelText("One-time upload URL")).toHaveTextContent(fullUrl);
+  expect(call).toHaveBeenCalledWith("developer.upload_link", { app: id, note: "v2.1", activate: true });
+  expect(screen.getByLabelText("Upload curl command")).toHaveTextContent(expectedCurl);
+  const cliRegion = screen.getByRole("region", { name: "One-time upload URL details" });
+  expect(cliRegion).toHaveTextContent(/One-time link/i);
+  expect(cliRegion).toHaveTextContent(/90\.0 MiB/i);
+  expect(cliRegion).toHaveTextContent(/Deploys immediately on upload/i);
+
+  // Copy URL and Copy curl command copy exact values.
+  fireEvent.click(screen.getByRole("button", { name: "Copy URL" }));
+  await vi.waitFor(() => expect(writeText).toHaveBeenCalledWith(fullUrl));
+  fireEvent.click(screen.getByRole("button", { name: "Copy curl command" }));
+  await vi.waitFor(() => expect(writeText).toHaveBeenCalledWith(expectedCurl));
+
+  // Capability token is never stored in web storage or navigation URL.
+  expect(JSON.stringify(localStorage)).not.toContain(tokenStr);
+  expect(JSON.stringify(sessionStorage)).not.toContain(tokenStr);
+  expect(location.href).not.toContain(tokenStr);
+
+  // Refresh releases picks up the newly uploaded release.
+  fireEvent.click(screen.getByRole("button", { name: "Refresh releases" }));
+  expect(await screen.findByText("dddddddddddd")).toBeVisible();
+  expect(listReleases).toHaveBeenCalledTimes(2);
+
+  // Hide URL removes the capability URL from the DOM.
+  fireEvent.click(screen.getByRole("button", { name: "Hide URL" }));
+  expect(screen.queryByLabelText("One-time upload URL")).not.toBeInTheDocument();
+});
+
+it("switches to Direct S3 mode for > 90 MiB binaries and finishes via developer.upload_complete", async () => {
+  const apiModule = await import("./dropApi");
+  vi.spyOn(dropApi, "me").mockResolvedValue({ ...member, role: "developer" });
+  vi.spyOn(dropApi, "getApp").mockResolvedValue({ app: { ...app, developer_private: true, current_release: release.id }, secrets: [] });
+  const bigRelease: Release = { ...release, id: "rel000000000009", sha256: "f".repeat(64), size_bytes: 140 * 1024 * 1024, note: "big", current: true };
+  vi.spyOn(dropApi, "listReleases")
+    .mockResolvedValueOnce({ releases: [release], current_release: release.id, has_more: false })
+    .mockResolvedValueOnce({ releases: [bigRelease], current_release: bigRelease.id, has_more: false });
+  const uploadPath = `/api/drop/upload/${"S".repeat(32)}`;
+  const s3Url = "https://s3.eu-north-1.amazonaws.com/bucket/releases/staging/up1234567890123?X-Amz-Signature=deadbeef";
+  const call = vi.spyOn(apiModule, "op").mockImplementation(async (name) => {
+    if (name === "developer.upload_link") {
+      return {
+        url: window.location.origin + uploadPath,
+        path: uploadPath,
+        method: "PUT",
+        max_bytes: 512 * 1024 * 1024,
+        single_max_bytes: 90 * 1024 * 1024,
+        chunk_bytes: 16 * 1024 * 1024,
+        upload_id: "up1234567890123",
+        direct_upload: {
+          url: s3Url,
+          method: "PUT",
+          headers: {
+            "Content-Type": "application/octet-stream",
+            "If-None-Match": "*",
+          },
+        },
+        expires_at: "2026-12-23T16:15:00Z",
+        activate: true,
+        example: "",
+      };
+    }
+    if (name === "developer.upload_complete") {
+      return { release: bigRelease, created: true, deployed: true, deployment_id: `d-${id}-dep-9` };
+    }
+    throw new Error("unexpected operation " + name);
+  });
+  history.replaceState(null, "", `/#/apps/${id}/releases`);
+  render(<App />);
+
+  fireEvent.click(await screen.findByRole("button", { name: "Generate one-time upload URL" }));
+  fireEvent.click(await screen.findByRole("button", { name: /Direct S3/i }));
+  expect(screen.getByLabelText("One-time upload URL")).toHaveTextContent(s3Url);
+  expect(screen.getByLabelText("Upload curl command")).toHaveTextContent(
+    `curl -fsS -H 'Content-Type: application/octet-stream' -H 'If-None-Match: *' -T ./path/to/binary "${s3Url}"`,
+  );
+
+  fireEvent.click(screen.getByRole("button", { name: "Finish & verify upload" }));
+  expect(await screen.findByText(`Uploaded ffffffffffff. Deployed: new deployment d-${id}-dep-9.`)).toBeVisible();
+  expect(call).toHaveBeenCalledWith("developer.upload_complete", { upload_id: "up1234567890123" });
+  expect(screen.queryByLabelText("One-time upload URL")).not.toBeInTheDocument();
+});
+
 it("accepts a commit without a deployed app",async()=>{
   const apiModule=await import("./dropApi");
   vi.spyOn(dropApi,"me").mockResolvedValue({...member,role:"developer"});

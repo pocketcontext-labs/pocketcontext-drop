@@ -77,10 +77,11 @@ const OAuthScope = "drop"
 // label in 429 responses, so it must never change after the first release.
 var HostedBudget = appserver.HostedBudget{Label: "drop_requests", Burst: 600, PerSecond: 50}
 
-// ReleaseMaxBytes caps one release upload (90 MiB, dropapi.MaxReleaseBytes):
-// Cloudflare limits request bodies to 100 MB, and the public body limit sits
-// just above it.
-const ReleaseMaxBytes = dropapi.MaxReleaseBytes
+// ReleaseMaxBytes caps one single HTTP upload request through the control plane
+// (90 MiB, dropapi.MaxSingleUploadBytes): Cloudflare limits single request
+// bodies to 100 MB, so larger releases use direct S3 presigned PUTs or 16 MiB
+// Content-Range chunks while PublicBodyLimit stays just above 90 MiB.
+const ReleaseMaxBytes = dropapi.MaxSingleUploadBytes
 
 // Observe lists the diagnostic labels of the MCP tools and the API route they
 // call; anything else is reported as unknown. Diagnostics carry these fixed

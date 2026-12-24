@@ -3,14 +3,13 @@ package dropserver
 import (
 	"context"
 	"crypto/sha256"
-	"database/sql"
 	"encoding/hex"
-	"encoding/json"
 	"errors"
 	"io"
 	"net/http"
 	"os"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -20,10 +19,8 @@ import (
 	"ganigeorgiev.com/pocketbase/pocketbase/tools/types"
 	"golang.org/x/time/rate"
 
-	"github.com/pocketcontext-labs/pocketcontext-drop/internal/awsx"
 	"github.com/pocketcontext-labs/pocketcontext-drop/internal/dropapi"
 	"github.com/pocketcontext-labs/pocketcontext-drop/internal/privateblob"
-	"github.com/pocketcontext-labs/pocketcontext-drop/internal/releasebundle"
 )
 
 // The upload route, PUT /api/drop/upload/<token> (plan 4.2): anonymous, and
@@ -235,10 +232,6 @@ func (u *uploader) serve(re *core.RequestEvent) error {
 	if services.Releases == nil {
 		return writeError(re, releasesUnavailable())
 	}
-	max := services.ReleaseMaxBytes
-	if re.Request.ContentLength > max {
-		return writeError(re, releaseTooLarge(max))
-	}
 	select {
 	case u.slots <- struct{}{}:
 		defer func() { <-u.slots }()
@@ -250,6 +243,43 @@ func (u *uploader) serve(re *core.RequestEvent) error {
 	}
 	defer u.release(hash)
 
+	if cr := strings.TrimSpace(re.Request.Header.Get("Content-Range")); cr != "" {
+		return u.releaseStagingChunkUpload(re, hash, "release", cr)
+	}
+
+	singleCap := singleUploadCap(services.ReleaseMaxBytes)
+	if re.Request.ContentLength > singleCap {
+		if services.ReleaseMaxBytes > singleCap {
+			return writeError(re, releaseTooLargeSingle(singleCap, services.ReleaseMaxBytes))
+		}
+		return writeError(re, releaseTooLarge(services.ReleaseMaxBytes))
+	}
+	return u.serveSingleRelease(re, hash, singleCap)
+}
+
+func (u *uploader) serveSingleRelease(re *core.RequestEvent, hash string, max int64) error {
+	link, err := usableLink(re.App, hash, u.now())
+	if err != nil {
+		return writeError(re, err)
+	}
+	if link == nil {
+		return writeError(re, uploadLinkInvalid())
+	}
+	app, err := re.App.FindRecordById("apps", link.GetString("app"))
+	if err != nil {
+		return writeError(re, uploadLinkInvalid())
+	}
+	creator, err := re.App.FindRecordById("users", link.GetString("created_by"))
+	if err != nil || !canUploadRelease(re.App, app, creator) || creator.GetBool("suspended") || app.GetString("owner") != creator.Id {
+		return writeError(re, uploadLinkInvalid())
+	}
+	if app.GetBool("archived") {
+		return writeError(re, Conflict(dropapi.CodeAppArchived, "This app is archived. Restore it first."))
+	}
+	if app.GetBool("admin_suspended") {
+		return writeError(re, appSuspendedError(app))
+	}
+
 	file, size, sha, err := spool(re.Request.Body, max)
 	if file != nil {
 		defer func() {
@@ -260,203 +290,9 @@ func (u *uploader) serve(re *core.RequestEvent) error {
 	if err != nil {
 		return writeError(re, err)
 	}
-	// Imported release metadata is informational. Authorization and storage use
-	// the server-computed ELF digest irrespective of any embedded declarations.
-	var provenance *releasebundle.Manifest
-	if payload, err := releasebundle.Payload(file); err == nil {
-		info, err := releasebundle.ReadManifest(payload)
-		_ = payload.Close()
-		if err == nil {
-			provenance = &info
-		}
-	}
-	var manifest *dropapi.AppManifest
-	blob, storedSize, storedHash := file, size, sha
-	if app.GetBool("developer_private") {
-		outcome, raw, err := probeFile(re.Request.Context(), re.App, file, size, sha)
-		if err != nil {
-			return writeError(re, probePending(err, "The private release checker is unavailable. Retry this upload."))
-		}
-		if app.GetBool("private_tiered") && outcome != "success" {
-			return writeError(re, Invalid("manifest", "The executable must implement --drop-manifest."))
-		}
-		if outcome == "success" {
-			parsed, err := parseAppManifest(raw)
-			if err != nil {
-				return writeError(re, err)
-			}
-			manifest = &parsed
-		}
-	}
-	key, err := awsx.ReleaseKey(storedHash)
+	result, err := finalizeReleaseFromFile(re.Request.Context(), re.App, link, app, creator, file, size, sha, u.now())
 	if err != nil {
 		return writeError(re, err)
-	}
-	ctx, cancel := context.WithTimeout(re.Request.Context(), uploadStoreTimeout)
-	defer cancel()
-	releaseBlobMu.Lock()
-	defer releaseBlobMu.Unlock()
-	put := func() error {
-		if _, err := blob.Seek(0, io.SeekStart); err != nil {
-			return err
-		}
-		_, err := services.Releases.PutIfAbsent(ctx, key, blob, storedSize, storedHash)
-		if err != nil {
-			re.App.Logger().Error("Drop release store failed", "key", key, "error", err.Error())
-			return &dropapi.Error{Status: http.StatusBadGateway, Code: dropapi.CodeReleaseStoreFailed,
-				Message: "The release store did not answer. Nothing changed; the link still works until it expires."}
-		}
-		return nil
-	}
-	if !app.GetBool("developer_private") {
-		if err := put(); err != nil {
-			return writeError(re, err)
-		}
-	}
-
-	var result dropapi.UploadResult
-	placedPrivate := false
-	err = re.App.RunInTransaction(func(tx core.App) error {
-		link, err := tx.FindRecordById("upload_links", link.Id)
-		if errors.Is(err, sql.ErrNoRows) {
-			return uploadLinkInvalid()
-		}
-		if err != nil {
-			return err
-		}
-		// Valid when the upload started; only a completed upload uses it.
-		if !link.GetDateTime("used_at").IsZero() {
-			return uploadLinkInvalid()
-		}
-		app, err := tx.FindRecordById("apps", app.Id)
-		if err != nil {
-			return err
-		}
-		freshCreator, err := tx.FindRecordById("users", link.GetString("created_by"))
-		if err != nil || !canUploadRelease(tx, app, freshCreator) || freshCreator.GetBool("suspended") || freshCreator.Id != app.GetString("owner") || freshCreator.TokenKey() != creator.TokenKey() {
-			return uploadLinkInvalid()
-		}
-		if app.GetBool("archived") {
-			return Conflict(dropapi.CodeAppArchived, "This app is archived. Restore it first.")
-		}
-		if app.GetBool("admin_suspended") {
-			return appSuspendedError(app)
-		}
-		release, created, err := findOrCreateRelease(tx, app, sha, key, size, link.GetString("note"), creator.Id)
-		if err != nil {
-			return err
-		}
-		if created && manifest != nil {
-			raw, err := json.Marshal(manifest)
-			if err != nil {
-				return err
-			}
-			release.Set("private_manifest", raw)
-			if err := tx.Save(release); err != nil {
-				return err
-			}
-		}
-		if created && provenance != nil {
-			release.Set("archive_sha256", provenance.ArchiveSHA256)
-			release.Set("executable_sha256", provenance.ExecutableSHA256)
-			release.Set("executable_path", provenance.Executable)
-			if err := tx.Save(release); err != nil {
-				return err
-			}
-		}
-		deployed := false
-		if link.GetBool("activate") {
-			activeManifest := manifest
-			if app.GetBool("developer_private") {
-				owner := isOwner(tx, freshCreator)
-				txCtx := &Ctx{
-					App:     tx,
-					Auth:    freshCreator,
-					Admin:   owner || freshCreator.GetString("role") == string(dropapi.RoleAdmin),
-					Owner:   owner,
-					Request: re.Request,
-				}
-				if err := placeApp(txCtx, app); err != nil {
-					return err
-				}
-				placedPrivate = true
-				app, err = tx.FindRecordById("apps", app.Id)
-				if err != nil {
-					return err
-				}
-				if err := checkPrivateManifest(tx, app, release); err != nil {
-					return err
-				}
-				if activeManifest == nil {
-					if raw := release.GetString("private_manifest"); raw != "" && raw != "null" {
-						if m, err := parseAppManifest([]byte(raw)); err == nil && m.Schema != "" {
-							activeManifest = &m
-						}
-					}
-				}
-			}
-			if err := allowCreditDeployment(tx, app.GetString("owner")); err != nil {
-				return err
-			}
-			identityChanged, err := applyGuestIdentityForManifest(tx, app, activeManifest)
-			if err != nil {
-				return err
-			}
-			if deployed, err = setCurrentRelease(tx, app, release); err != nil {
-				return err
-			}
-			if !deployed && identityChanged {
-				if err := bumpDeployment(tx, app); err != nil {
-					return err
-				}
-				deployed = true
-			}
-			if deployed || identityChanged {
-				if err := tx.Save(app); err != nil {
-					return err
-				}
-			}
-		}
-		if deployed || placedPrivate {
-			if err := syncDesiredSeqs(tx); err != nil {
-				return err
-			}
-		}
-		now, err := types.ParseDateTime(u.now().UTC())
-		if err != nil {
-			return err
-		}
-		link.Set("used_at", now)
-		link.Set("release", release.Id)
-		if err := tx.Save(link); err != nil {
-			return err
-		}
-		if err := WriteEvent(tx, EventRecord{Actor: creator.Id, App: app.Id, Action: "release.upload", Detail: map[string]any{
-			"release": release.Id, "sha256": sha, "size_bytes": size, "link": link.Id,
-			"created": created, "activate": link.GetBool("activate"), "deployed": deployed,
-			"deployment_seq": app.GetInt("deployment_seq"),
-		}}); err != nil {
-			return err
-		}
-		if app.GetBool("developer_private") {
-			// Revalidate the developer grant before storing encrypted bytes.
-			if err := put(); err != nil {
-				return err
-			}
-		}
-		result = dropapi.UploadResult{Release: releaseOut(release, app.GetString("current_release")),
-			Created: created, Deployed: deployed, DeploymentID: deploymentID(app)}
-		return nil
-	})
-	if err != nil {
-		return writeError(re, err)
-	}
-	// The link is spent: confirm only what a restore would keep.
-	if err := awaitReplica(re.Request.Context(), re.App, "release upload"); err != nil {
-		return writeError(re, err)
-	}
-	if placedPrivate {
-		nudgeDNS(re.App)
 	}
 	return re.JSON(http.StatusOK, result)
 }
@@ -558,6 +394,7 @@ func runUploadLinkPruning(ctx context.Context, app core.App) {
 }
 
 func pruneUploadLinks(app core.App, now time.Time) error {
+	abortAndPruneReleaseStaging(context.Background(), app, now)
 	cutoff, err := types.ParseDateTime(now.Add(-24 * time.Hour))
 	if err != nil {
 		return err

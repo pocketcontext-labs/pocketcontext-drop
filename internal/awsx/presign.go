@@ -32,6 +32,13 @@ type BackupPresigner interface {
 	PresignBackupGet(ctx context.Context, key string, filename string, ttl time.Duration) (PresignedRequest, error)
 }
 
+// ReleasePresigner signs direct object-storage PUT URLs for staged release uploads
+// under releases/staging/<id>. Size and sha256hex are optional (0 / "" when unknown
+// before upload, e.g. from a browser generating a CLI upload command).
+type ReleasePresigner interface {
+	PresignReleasePut(ctx context.Context, key string, size int64, sha256hex string, ttl time.Duration) (PresignedRequest, error)
+}
+
 var safeDownloadName = regexp.MustCompile(`^[A-Za-z0-9._-]{1,128}$`)
 
 func sanitizeFilename(name string) string {
@@ -124,4 +131,55 @@ func (s *S3BlobStore) PresignBackupGet(ctx context.Context, key string, filename
 		return PresignedRequest{}, fmt.Errorf("awsx: presign get %s: %w", key, err)
 	}
 	return PresignedRequest{URL: req.URL, Method: req.Method, Headers: flattenSignedHeaders(req.SignedHeader)}, nil
+}
+
+// PresignReleasePut signs a short-lived PutObject request into releases/staging/<id>.
+// When size > 0 and sha256hex is provided, S3 enforces exact length and SHA-256 checksum;
+// otherwise S3 enforces Content-Type and If-None-Match: * and the server verifies size,
+// ELF headers, SHA-256, and --drop-manifest upon completion.
+func (s *S3BlobStore) PresignReleasePut(ctx context.Context, key string, size int64, sha256hex string, ttl time.Duration) (PresignedRequest, error) {
+	if !releaseStagingKeyPattern.MatchString(key) || size < 0 || ttl <= 0 || ttl > time.Hour {
+		return PresignedRequest{}, ErrInvalid
+	}
+	if sha256hex != "" && !ValidSHA256(sha256hex) {
+		return PresignedRequest{}, ErrInvalid
+	}
+	client, ok := s.api.(*s3.Client)
+	if !ok {
+		return PresignedRequest{}, ErrPresignUnsupported
+	}
+	in := &s3.PutObjectInput{
+		Bucket:      aws.String(s.bucket),
+		Key:         aws.String(key),
+		ContentType: aws.String("application/octet-stream"),
+		IfNoneMatch: aws.String("*"),
+	}
+	if size > 0 {
+		in.ContentLength = aws.Int64(size)
+	}
+	var b64 string
+	if sha256hex != "" {
+		raw, err := hex.DecodeString(sha256hex)
+		if err != nil {
+			return PresignedRequest{}, ErrInvalid
+		}
+		b64 = base64.StdEncoding.EncodeToString(raw)
+		in.ChecksumAlgorithm = types.ChecksumAlgorithmSha256
+		in.ChecksumSHA256 = aws.String(b64)
+	}
+	pc := s3.NewPresignClient(client)
+	req, err := pc.PresignPutObject(ctx, in, s3.WithPresignExpires(ttl))
+	if err != nil {
+		return PresignedRequest{}, fmt.Errorf("awsx: presign release put %s: %w", key, err)
+	}
+	headers := flattenSignedHeaders(req.SignedHeader)
+	if headers == nil {
+		headers = map[string]string{}
+	}
+	setHeaderCaseInsensitive(headers, "Content-Type", "application/octet-stream")
+	setHeaderCaseInsensitive(headers, "If-None-Match", "*")
+	if b64 != "" {
+		setHeaderCaseInsensitive(headers, "X-Amz-Checksum-Sha256", b64)
+	}
+	return PresignedRequest{URL: req.URL, Method: req.Method, Headers: headers}, nil
 }

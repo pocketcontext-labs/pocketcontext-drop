@@ -38,7 +38,7 @@ const (
 // on a NibRunner host only).
 const EnvManifestProbeSocket = "DROP_MANIFEST_PROBE_SOCKET"
 
-// EnvReleaseMaxBytes optionally lowers the release upload cap below 90 MiB.
+// EnvReleaseMaxBytes optionally lowers the release upload cap below 512 MiB.
 const EnvReleaseMaxBytes = "DROP_RELEASE_MAX_BYTES"
 
 // EnvReplicaSocket turns on the durability barrier: the control socket of the
@@ -142,7 +142,7 @@ func serveServices(a *args, listenAddr string, getenv func(string) string) (drop
 	if raw := getenv(EnvReleaseMaxBytes); raw != "" {
 		n, err := strconv.ParseInt(raw, 10, 64)
 		if err != nil || n < 1<<20 || n > dropapi.MaxReleaseBytes {
-			return s, fail(2, "%s must be a number of bytes from 1048576 to %d (90 MiB)", EnvReleaseMaxBytes, dropapi.MaxReleaseBytes)
+			return s, fail(2, "%s must be a number of bytes from 1048576 to %d (512 MiB)", EnvReleaseMaxBytes, dropapi.MaxReleaseBytes)
 		}
 		s.ReleaseMaxBytes = n
 	}

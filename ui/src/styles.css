@@ -1592,6 +1592,106 @@
     flex-shrink: 0;
     margin: 0;
   }
+  .dev-release-cli {
+    margin-top: 1rem;
+    padding: 0.9rem 1rem;
+    border: 1px solid var(--pc-border);
+    border-radius: 10px;
+    background: var(--pc-surface-subtle);
+    display: grid;
+    gap: 0.65rem;
+  }
+  .dev-release-cli-head {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 0.75rem;
+    flex-wrap: wrap;
+  }
+  .dev-release-cli-head h4 {
+    margin: 0;
+    font-size: 0.92rem;
+    font-weight: 600;
+  }
+  .dev-release-cli-head p {
+    margin: 0.2rem 0 0;
+    font-size: 0.82rem;
+  }
+  .dev-release-cli-check {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.5rem;
+    font-size: 0.85rem;
+    font-weight: 500;
+    cursor: pointer;
+    margin: 0;
+    width: fit-content;
+  }
+  .dev-release-cli-check input[type="checkbox"] {
+    width: 1rem;
+    height: 1rem;
+    margin: 0;
+    accent-color: var(--pc-accent);
+  }
+  .dev-release-cli-result {
+    display: grid;
+    gap: 0.65rem;
+    padding-top: 0.65rem;
+    border-top: 1px solid var(--pc-border);
+  }
+  .dev-release-cli-meta {
+    margin: 0;
+    font-size: 0.8rem;
+  }
+  .dev-release-cli-block {
+    display: grid;
+    gap: 0.25rem;
+    min-width: 0;
+  }
+  .dev-release-cli-label {
+    font-size: 0.75rem;
+    font-weight: 600;
+    color: var(--pc-text-muted);
+    text-transform: uppercase;
+    letter-spacing: 0.03em;
+  }
+  .dev-release-cli-code {
+    display: block;
+    padding: 0.55rem 0.7rem;
+    border: 1px solid var(--pc-border);
+    border-radius: 8px;
+    background: var(--pc-surface);
+    font-size: 0.8rem;
+    line-height: 1.45;
+    overflow-wrap: anywhere;
+    user-select: all;
+  }
+  .dev-release-cli-actions {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 0.5rem;
+  }
+  .dev-release-cli-modes {
+    display: inline-flex;
+    flex-wrap: wrap;
+    gap: 0.4rem;
+  }
+  .dev-release-cli-mode {
+    padding: 0.3rem 0.65rem;
+    border: 1px solid var(--pc-border);
+    border-radius: 999px;
+    background: var(--pc-surface);
+    color: var(--pc-text-muted);
+    font-size: 0.78rem;
+    font-weight: 600;
+    cursor: pointer;
+  }
+  .dev-release-cli-mode.active {
+    background: var(--pc-accent);
+    color: var(--pc-accent-text);
+    border-color: var(--pc-accent);
+  }
   .dev-releases-status {
     margin: 0.75rem 0 0;
   }

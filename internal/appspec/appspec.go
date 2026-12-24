@@ -82,9 +82,13 @@ const (
 	MinPort, MaxPort, DefaultPort                = 1, 65535, 8080
 	MinVCPU, MaxVCPU, DefaultVCPU                = 1, 2, 1
 	MinMemoryMiB, MaxMemoryMiB, DefaultMemoryMiB = 128, 4096, 512
-	// MaxReleaseBytes is the largest release (90 MiB, under Cloudflare's
-	// 100 MB request body cap).
-	MaxReleaseBytes = 90 * MiB
+	// MaxReleaseBytes is the largest release executable (512 MiB; uploads over
+	// MaxSingleUploadBytes stream via S3 presigned PUT or 16 MiB Content-Range
+	// chunks so every request stays below Cloudflare's 100 MB body cap).
+	MaxReleaseBytes = 512 * MiB
+	// MaxSingleUploadBytes is the largest single unchunked HTTP PUT through the
+	// control plane (90 MiB, under Cloudflare's 100 MB request body cap).
+	MaxSingleUploadBytes = 90 * MiB
 	// Arguments: at most MaxArgs, each at most MaxArgBytes with no NUL, and at
 	// most MaxArgsTotal bytes in all.
 	MaxArgs, MaxArgBytes, MaxArgsTotal = 64, 4096, 4096
