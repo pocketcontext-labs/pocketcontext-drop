@@ -2070,3 +2070,76 @@ func TestMCPPushParityAndIsolation(t *testing.T) {
 		t.Fatalf("push.unsubscribe failed: %+v", unsub)
 	}
 }
+
+func TestMCPProfileAliases(t *testing.T) {
+	h := hostedMCP(t)
+	adminSession := h.Token(h.Owner())
+	_, devSession := h.User("dev-alias@example.test", "developer")
+
+	for _, label := range []string{"admin", "dev-1"} {
+		prm := h.Request("GET", "/.well-known/oauth-protected-resource/mcp/"+label, "", "")
+		if prm.Code != http.StatusOK {
+			t.Fatalf("PRM %s: %d %s", label, prm.Code, prm.Body)
+		}
+		var meta map[string]any
+		if err := json.Unmarshal(prm.Body.Bytes(), &meta); err != nil {
+			t.Fatal(err)
+		}
+		wantResource := "https://" + droptest.Domain + "/mcp/" + label
+		if meta["resource"] != wantResource {
+			t.Fatalf("PRM %s resource = %v, want %s", label, meta["resource"], wantResource)
+		}
+		probe := h.MCPPath("/mcp/"+label, "", "tools/list", map[string]any{})
+		if probe.Code != http.StatusUnauthorized {
+			t.Fatalf("unauthenticated /mcp/%s = %d, want 401", label, probe.Code)
+		}
+		wantHeader := `resource_metadata="https://` + droptest.Domain + `/.well-known/oauth-protected-resource/mcp/` + label + `"`
+		if !strings.Contains(probe.Header().Get("WWW-Authenticate"), wantHeader) {
+			t.Fatalf("/mcp/%s WWW-Authenticate = %q, want substring %q", label, probe.Header().Get("WWW-Authenticate"), wantHeader)
+		}
+	}
+
+	adminTok := h.OAuthTokenForResource(adminSession, "https://"+droptest.Domain+"/mcp/admin")
+	devTok := h.OAuthTokenForResource(devSession, "https://"+droptest.Domain+"/mcp/dev-1")
+
+	callAt := func(path, bearer, tool string, args map[string]any) toolAnswer {
+		t.Helper()
+		w := h.MCPPath(path, bearer, "tools/call", map[string]any{"name": tool, "arguments": args})
+		if w.Code != http.StatusOK {
+			t.Fatalf("%s %s HTTP %d: %s", path, tool, w.Code, w.Body)
+		}
+		var rpc struct {
+			Result struct {
+				Content []struct{ Text string } `json:"content"`
+				IsError bool                    `json:"isError"`
+			} `json:"result"`
+		}
+		if err := json.Unmarshal(w.Body.Bytes(), &rpc); err != nil || len(rpc.Result.Content) == 0 {
+			t.Fatalf("%s decode failed: %v %s", path, err, w.Body)
+		}
+		var data map[string]any
+		_ = json.Unmarshal([]byte(rpc.Result.Content[0].Text), &data)
+		return toolAnswer{Raw: rpc.Result.Content[0].Text, Data: data, IsError: rpc.Result.IsError}
+	}
+
+	adminMe := callAt("/mcp/admin", adminTok, "drop_read", map[string]any{"what": "me"})
+	if adminMe.IsError || adminMe.Data["role"] != "admin" || adminMe.Data["admin"] != true {
+		t.Fatalf("admin /mcp/admin me = %+v", adminMe)
+	}
+	devMe := callAt("/mcp/dev-1", devTok, "drop_read", map[string]any{"what": "me"})
+	if devMe.IsError || devMe.Data["role"] != "developer" || devMe.Data["admin"] != false {
+		t.Fatalf("developer /mcp/dev-1 me = %+v", devMe)
+	}
+	// The URL label is purely an opaque slot and never grants privileges.
+	wantToolError(t, callAt("/mcp/admin", devTok, "drop_read", map[string]any{"what": "users"}), http.StatusForbidden, "forbidden")
+
+	// Invalid profile labels stay 404.
+	for _, bad := range []string{"BAD", "a/b", "-lead", "under_score"} {
+		if w := h.MCPPath("/mcp/"+bad, adminTok, "tools/list", map[string]any{}); w.Code != http.StatusNotFound {
+			t.Fatalf("/mcp/%s = %d, want 404", bad, w.Code)
+		}
+		if w := h.Request("GET", "/.well-known/oauth-protected-resource/mcp/"+bad, "", ""); w.Code != http.StatusNotFound {
+			t.Fatalf("PRM /mcp/%s = %d, want 404", bad, w.Code)
+		}
+	}
+}

@@ -96,6 +96,10 @@ Each MCP request writes metadata-only JSON lines to standard error (pocketcontex
 
 A grant belongs to the account that approved it and gets only what that account may do. Each account may hold 10 connections; accounts other than the owner stop short of the instance limits, so the owner can always connect.
 
+### Multiple accounts in URL-keyed clients
+
+Some MCP clients (such as Antigravity and Claude.ai custom connectors) store only one OAuth token per server URL. To connect more than one Drop account concurrently from those clients, append any opaque single-segment label to the MCP address — for example `https://HOST/mcp/work` and `https://HOST/mcp/personal` (1–32 characters, lowercase ASCII letters, digits, and hyphens, starting with a letter or digit). Each alias exposes its own RFC 9728 protected resource metadata at `https://HOST/.well-known/oauth-protected-resource/mcp/<label>`. The label only separates client token slots and never grants or changes account permissions.
+
 ## Native desktop clients
 
 Native clients can register HTTP callbacks on literal `127.0.0.1`, `[::1]` or exactly `localhost` with their chosen port, and private schemes based on a reversed domain, such as `com.example.app:/oauth/callback`. Other public callbacks must use HTTPS. For an intended client that needs a legacy native scheme, set `DROP_MCP_REDIRECT_EXCEPTIONS` to a JSON array of exact callback URIs in the private service configuration and restart. Malformed values fail startup.

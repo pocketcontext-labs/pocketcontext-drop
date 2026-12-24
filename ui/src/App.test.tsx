@@ -115,6 +115,7 @@ it("opens the Connect page from its hash", async () => {
   render(<App />);
   expect(await screen.findByRole("heading", { name: "Connect an assistant" })).toBeInTheDocument();
   expect(await screen.findByText("https://drop.example.test/mcp")).toBeInTheDocument();
+  expect(screen.getByText("https://drop.example.test/mcp/work")).toBeInTheDocument();
   expect(await screen.findByText("No apps connected yet.")).toBeInTheDocument();
 });
 

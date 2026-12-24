@@ -133,8 +133,10 @@ def main():
                 ('GET', '/up', '127.0.0.1', (200,)),
                 ('GET', '/api/bundle/auth-mode', HOSTED_DOMAIN, (200,)),
                 ('GET', '/.well-known/oauth-protected-resource', HOSTED_DOMAIN, (200,)),
+                ('GET', '/.well-known/oauth-protected-resource/mcp/dev-admin', HOSTED_DOMAIN, (200,)),
                 ('GET', '/.well-known/oauth-authorization-server', HOSTED_DOMAIN, (200,)),
                 ('POST', '/mcp', HOSTED_DOMAIN, (401,)),
+                ('POST', '/mcp/dev-admin', HOSTED_DOMAIN, (401,)),
                 ('POST', '/api/drop/op', HOSTED_DOMAIN, (401,)),
                 ('GET', '/api/drop/me', HOSTED_DOMAIN, (401,)),
                 ('POST', '/api/drop/webhooks/polar', HOSTED_DOMAIN, (503,)),
@@ -161,6 +163,7 @@ def main():
                 ('GET', '/api/collections/invites/records'),
                 ('GET', '/api/collections/events/records'),
                 ('POST', '/api/collections/apps/records'), ('GET', '/api/files/users/aaaaaaaaaaaaaaa/file.txt'),
+                ('POST', '/mcp/BAD'), ('POST', '/mcp/a/b'), ('GET', '/.well-known/oauth-protected-resource/mcp/BAD'),
             ):
                 status, _ = request(port, method, path)
                 if status != 404:

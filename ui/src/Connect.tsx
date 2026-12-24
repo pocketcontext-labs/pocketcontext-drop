@@ -116,6 +116,10 @@ export default function Connect() {
               <Help topic="mcp" />
               <p>Use it wherever your assistant asks for an MCP server.</p>
               <CopyButton text={connection.url} label="Copy MCP address" showAddress />
+              <p className="quiet">
+                Need multiple Drop accounts in an assistant that stores one login per URL? Append any short label such as{" "}
+                <code>{connection.url}/work</code> or <code>{connection.url}/personal</code> (lowercase letters, digits, hyphens). The label only separates logins — permissions still come from the account you sign in with.
+              </p>
             </li>
             <li>
               <strong>Approve the connection</strong>

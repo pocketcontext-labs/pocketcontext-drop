@@ -487,6 +487,12 @@ func (h *Hosted) RedeemCode(otpID, code string) Auth {
 // and returns the access token as an Authorization header value. It needs a
 // server built with Options.MCPHandler.
 func (h *Hosted) OAuthToken(session string) string {
+	return h.OAuthTokenForResource(session, "")
+}
+
+// OAuthTokenForResource walks the real MCP OAuth flow with an optional RFC 8707
+// resource indicator and returns the access token as an Authorization header value.
+func (h *Hosted) OAuthTokenForResource(session, resource string) string {
 	h.T.Helper()
 	callback := "https://client.example.test/callback"
 	registered := h.Request("POST", "/oauth/register", "", `{"client_name":"synthetic","redirect_uris":["`+callback+`"],"token_endpoint_auth_method":"none"}`)
@@ -502,6 +508,9 @@ func (h *Hosted) OAuthToken(session string) string {
 	verifier := strings.Repeat("v", 64)
 	sum := sha256.Sum256([]byte(verifier))
 	q := url.Values{"client_id": {client.ID}, "redirect_uri": {callback}, "response_type": {"code"}, "code_challenge": {base64.RawURLEncoding.EncodeToString(sum[:])}, "code_challenge_method": {"S256"}}
+	if resource != "" {
+		q.Set("resource", resource)
+	}
 	approved := h.Request("POST", "/oauth/authorize?"+q.Encode(), session, `{"approve":true}`)
 	if approved.Code != http.StatusOK {
 		h.T.Fatalf("authorize: %d %s", approved.Code, approved.Body)
@@ -517,6 +526,9 @@ func (h *Hosted) OAuthToken(session string) string {
 		h.T.Fatal(err)
 	}
 	form := url.Values{"grant_type": {"authorization_code"}, "client_id": {client.ID}, "code": {target.Query().Get("code")}, "redirect_uri": {callback}, "code_verifier": {verifier}}
+	if resource != "" {
+		form.Set("resource", resource)
+	}
 	r := httptest.NewRequest("POST", "https://"+Domain+"/oauth/token", strings.NewReader(form.Encode()))
 	r.TLS, r.Host, r.RemoteAddr = nil, Domain, "198.51.100.254:40000"
 	r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
@@ -536,9 +548,15 @@ func (h *Hosted) OAuthToken(session string) string {
 
 // MCP sends one JSON-RPC request to /mcp with an OAuth Authorization value.
 func (h *Hosted) MCP(authorization, method string, params any) *httptest.ResponseRecorder {
+	return h.MCPPath("/mcp", authorization, method, params)
+}
+
+// MCPPath sends one JSON-RPC request to the given MCP path (for example /mcp
+// or /mcp/<label>) with an OAuth Authorization value.
+func (h *Hosted) MCPPath(path, authorization, method string, params any) *httptest.ResponseRecorder {
 	h.T.Helper()
 	payload, _ := json.Marshal(map[string]any{"jsonrpc": "2.0", "id": 1, "method": method, "params": params})
-	r := httptest.NewRequest("POST", "https://"+Domain+"/mcp", strings.NewReader(string(payload)))
+	r := httptest.NewRequest("POST", "https://"+Domain+path, strings.NewReader(string(payload)))
 	r.TLS, r.Host, r.RemoteAddr = nil, Domain, "198.51.100.253:40000"
 	r.Header.Set("Content-Type", "application/json")
 	r.Header.Set("Accept", "application/json, text/event-stream")
