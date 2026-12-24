@@ -354,6 +354,84 @@ describe("Support UI", () => {
     expect(appPrompt).toContain("`support_diagnostics`");
   });
 
+  it("renders sticky node_rebooted incident with highlights, Platform & Infra filter, and Copy Prompt", async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    vi.stubGlobal(
+      "navigator",
+      Object.assign(Object.create(navigator), { clipboard: { writeText } }),
+    );
+    vi.spyOn(dropApi, "listSupportTickets").mockResolvedValue({
+      tickets: [],
+      has_more: false,
+      counts: { open: 0, waiting_on_user: 0, resolved: 0, closed: 0 },
+    });
+    vi.spyOn(dropApi, "listIncidents").mockResolvedValue({
+      incidents: [
+        {
+          id: "inc000000000099",
+          dedup_key: "node_rebooted:n9:boot-2",
+          origin: "platform",
+          kind: "node_rebooted",
+          severity: "warning",
+          status: "open",
+          node: "n9",
+          node_name: "drop-firebat",
+          summary: "Node drop-firebat rebooted unexpectedly",
+          detail: {
+            previous_boot_id: "boot-1",
+            boot_id: "boot-2",
+            node_name: "drop-firebat",
+            reported_at: "2026-12-24T07:52:45Z",
+            failed_app_count: 1,
+            failed_apps: ["crew-demo"],
+          },
+          count: 1,
+          first_seen: "2026-12-24T07:52:45Z",
+          last_seen: "2026-12-24T07:52:45Z",
+        },
+      ],
+      has_more: false,
+      summary: {
+        open: 1,
+        acknowledged: 0,
+        resolved: 0,
+        critical: 0,
+        offline_nodes: 0,
+        degraded_apps: 0,
+        recent_http_5xx: 0,
+        platform_alerts: 1,
+      },
+    });
+
+    render(<AdminSupport hash="#/admin/incidents" initialTab="incidents" />);
+
+    await waitFor(() => {
+      expect(screen.getByText("Node drop-firebat rebooted unexpectedly")).toBeTruthy();
+      expect(screen.getByText("Node Rebooted")).toBeTruthy();
+      expect(screen.getByText(/Boot ID: boot-2/i)).toBeTruthy();
+      expect(screen.getByText(/Previous boot: boot-1/i)).toBeTruthy();
+      expect(screen.getByText(/Failed apps: crew-demo/i)).toBeTruthy();
+    });
+
+    fireEvent.click(screen.getByRole("button", { name: /Platform & Infra \(1\)/i }));
+    expect(screen.getByText("Node drop-firebat rebooted unexpectedly")).toBeTruthy();
+
+    fireEvent.click(
+      screen.getByRole("button", {
+        name: /Copy prompt for Node drop-firebat rebooted unexpectedly/i,
+      }),
+    );
+    await waitFor(() => {
+      expect(writeText).toHaveBeenCalledTimes(1);
+    });
+    const prompt = writeText.mock.calls[0][0] as string;
+    expect(prompt).toContain("Kind: node_rebooted (Node Rebooted · Platform & Infra)");
+    expect(prompt).toContain("Node: drop-firebat (n9)");
+    expect(prompt).toContain('"previous_boot_id": "boot-1"');
+    expect(prompt).toContain('"boot_id": "boot-2"');
+    expect(prompt).toContain("journald previous boot logs");
+  });
+
   it("prefills billing topic and subject when requesting a soft limit increase", async () => {
     vi.spyOn(dropApi, "listApps").mockResolvedValue({
       apps: [],

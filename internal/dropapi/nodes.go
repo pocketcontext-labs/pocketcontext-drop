@@ -57,9 +57,11 @@ type Node struct {
 	LastHeartbeat    string         `json:"last_heartbeat"`
 	LastReportAt     string         `json:"last_report_at"`
 	HostState        string         `json:"host_state"`
-	AgentVersion     string         `json:"agent_version"`
-	AcceptedRevision string         `json:"accepted_revision"`
-	Capacity         map[string]any `json:"capacity"`
+	AgentVersion      string         `json:"agent_version"`
+	AcceptedRevision  string         `json:"accepted_revision"`
+	BootID            string         `json:"boot_id"`
+	LastBootChangedAt string         `json:"last_boot_changed_at,omitempty"`
+	Capacity          map[string]any `json:"capacity"`
 	Allocatable      map[string]any `json:"allocatable"`
 	Versions         map[string]any `json:"versions"`
 	TunnelID         string         `json:"tunnel_id"`

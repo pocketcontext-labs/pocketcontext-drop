@@ -328,6 +328,13 @@ function Nodes({
                 <small className="quiet">
                   {node.agent_version && `agent ${node.agent_version} · `}
                   seq {node.desired_seq}
+                  {node.boot_id && (
+                    <>
+                      {" · "}
+                      <span title={`Kernel boot ID: ${node.boot_id}`}>boot {node.boot_id.slice(0, 8)}</span>
+                    </>
+                  )}
+                  {node.last_boot_changed_at && ` · rebooted ${formatDate(node.last_boot_changed_at)}`}
                   {node.last_heartbeat && ` · seen ${formatDate(node.last_heartbeat)}`}
                 </small>
               </div>

@@ -60,6 +60,7 @@ var platformAlertKinds = []string{
 	"op_internal",
 	"node_offline",
 	"node_unhealthy",
+	"node_rebooted",
 	"node_host_services_unhealthy",
 	"node_smtp_failed",
 	"node_wake_failed",

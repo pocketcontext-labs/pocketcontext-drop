@@ -84,6 +84,7 @@ func (c *Ctx) nodeOutWithCount(r *core.Record, counts map[string]int) (dropapi.N
 		Online: online(state, r, state.clock()), LastHeartbeat: heartbeat, LastReportAt: dateString(r, "last_report_at"),
 		HostState: r.GetString("host_state"), AgentVersion: r.GetString("agent_version"),
 		AcceptedRevision: r.GetString("accepted_revision"),
+		BootID:           r.GetString("boot_id"), LastBootChangedAt: dateString(r, "last_boot_changed_at"),
 		Capacity:         jsonMap(r, "capacity"), Allocatable: jsonMap(r, "allocatable"), Versions: jsonMap(r, "versions"),
 		TunnelID: r.GetString("tunnel_id"), Pool: r.GetString("pool"),
 		MemoryHistoryEnd: windowEnd.Unix(), MemoryHistory: history, Apps: placed, Created: dateString(r, "created"),

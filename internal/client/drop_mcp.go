@@ -63,7 +63,7 @@ var dropReads = []dropRead{
 	{"app_directory", "app.directory", dropapi.RoleAdmin, "search, filter, sort, and paginate all catalog and custom apps across accounts with live phase, node, open incident counts, and fleet summary (optional search, category, status, product, node, owner, sort, limit, offset)"},
 	{"invites", "invite.list", dropapi.RoleAdmin, "invites and their state (open, used, revoked, expired)"},
 	{"waitlist", "waitlist.list", dropapi.RoleAdmin, "verified waitlist entries with invite state (optional search, limit, offset)"},
-	{"nodes", "node.list", dropapi.RoleAdmin, "hosts and their state"},
+	{"nodes", "node.list", dropapi.RoleAdmin, "hosts, their state, and kernel boot_id"},
 	{"catalog_releases", "catalog.releases", dropapi.RoleAdmin, "catalog releases across one product or all products (optional product, state, search, limit, offset)"},
 	{"catalog_submissions", "catalog.submissions", dropapi.RoleAdmin, "pending developer GitHub commit submissions for catalog review (optional search, limit, offset)"},
 	{"billing_accounts", "billing.accounts", dropapi.RoleAdmin, "customer credit accounts, personal app limits, fleet summary, and credit settings including overdraft_limit and default app limits (optional search, status, sort, limit, offset)"},

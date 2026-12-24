@@ -630,6 +630,7 @@ const INCIDENT_KIND_META: Record<string, IncidentKindMeta> = {
   op_internal: { label: "Control Plane 500", category: "platform" },
   node_offline: { label: "Node Offline", category: "platform" },
   node_unhealthy: { label: "Node Unhealthy", category: "platform" },
+  node_rebooted: { label: "Node Rebooted", category: "platform" },
   app_cron_failed: { label: "Cron Schedule", category: "runtime" },
   app_panic: { label: "Guest Panic", category: "runtime" },
   app_http_5xx: { label: "App HTTP 5xx", category: "runtime" },
@@ -737,7 +738,9 @@ function buildIncidentAgentPrompt(inc: Incident, mode: "admin" | "developer" = "
   }
 
   const categoryFocus =
-    meta.category === "storage"
+    inc.kind === "node_rebooted"
+      ? "Inspect host reboot reason (kernel/journald previous boot logs, power/hardware/OOM/panic signals), compare the node's previous and current boot_id, and verify whether affected apps recovered cleanly or remain failed."
+      : meta.category === "storage"
       ? mode === "developer"
         ? "Check Litestream/SQLite replication errors, S3 usage/storage anomalies, and recent app deployments."
         : "Check node S3/STS proxy health, Litestream/SQLite replication errors, S3 usage or inventory freshness, and related storage incidents."
@@ -777,6 +780,9 @@ function incidentHighlights(summary: string, detail?: Record<string, unknown>): 
   if (typeof detail["delta_502_503_504"] === "number" && (detail["delta_502_503_504"] as number) > 0) {
     push("Gateway 502/503/504", "delta_502_503_504", false);
   }
+  push("Boot ID", "boot_id");
+  push("Previous boot", "previous_boot_id");
+  push("Failed apps", "failed_apps");
   push("Affected apps", "affected_apps");
   push("Versions", "versions");
   push("Drift %", "drift_percent");
@@ -794,6 +800,7 @@ type IncidentQuickFilter = "all" | "critical" | "degraded" | "http_5xx";
 const DEGRADED_INCIDENT_KINDS = new Set([
   "node_offline",
   "node_unhealthy",
+  "node_rebooted",
   "node_host_services_unhealthy",
   "app_phase",
   "app_crash",

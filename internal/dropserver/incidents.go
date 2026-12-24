@@ -784,10 +784,65 @@ type appIncidentSignal struct {
 	usageBase      dropapi.UsageCounters
 }
 
-func processReportIncidents(app core.App, node *core.Record, report *dropapi.Report, signals []appIncidentSignal, now time.Time) {
+type nodeBootChange struct {
+	previousBootID string
+	newBootID      string
+}
+
+func processReportIncidents(app core.App, node *core.Record, report *dropapi.Report, signals []appIncidentSignal, bootChange *nodeBootChange, now time.Time) {
 	// Node is reporting now, so resolve any node_offline incident.
 	resolveIncidentByKey(app, "node_offline:"+node.Id, "system")
 	observeNodeHostServices(app, node, report.HostServices, now)
+	if bootChange != nil && bootChange.previousBootID != "" && bootChange.newBootID != "" {
+		reportedAt := now.UTC().Format(time.RFC3339)
+		if report.Nibrunner != nil && strings.TrimSpace(report.Nibrunner.ReportedAt) != "" {
+			reportedAt = report.Nibrunner.ReportedAt
+		}
+		var failedCount int
+		var failedSlugs []string
+		for _, sig := range signals {
+			if sig.phase == "failed" {
+				failedCount++
+				if sig.app != nil && !sig.app.GetBool("developer_private") {
+					if slug := sig.app.GetString("slug"); slug != "" {
+						failedSlugs = append(failedSlugs, slug)
+					}
+				}
+			}
+		}
+		slices.Sort(failedSlugs)
+		if len(failedSlugs) > 20 {
+			failedSlugs = failedSlugs[:20]
+		}
+		detail := map[string]any{
+			"previous_boot_id": bootChange.previousBootID,
+			"boot_id":          bootChange.newBootID,
+			"node_name":        node.GetString("name"),
+			"reported_at":      reportedAt,
+			"failed_app_count": failedCount,
+		}
+		if len(failedSlugs) > 0 {
+			detail["failed_apps"] = failedSlugs
+		}
+		summary := fmt.Sprintf("Node %s rebooted unexpectedly", node.GetString("name"))
+		if failedCount == 1 {
+			summary = fmt.Sprintf("Node %s rebooted unexpectedly (1 app reported failed)", node.GetString("name"))
+		} else if failedCount > 1 {
+			summary = fmt.Sprintf("Node %s rebooted unexpectedly (%d apps reported failed)", node.GetString("name"), failedCount)
+		}
+		// Sticky event-based platform incident: never auto-resolved on subsequent
+		// healthy heartbeats; requires explicit admin acknowledgement/resolution.
+		recordIncident(app, incidentInput{
+			DedupKey: "node_rebooted:" + node.Id + ":" + bootChange.newBootID,
+			Origin:   dropapi.IncidentOriginPlatform,
+			Kind:     "node_rebooted",
+			Severity: dropapi.IncidentSeverityWarning,
+			Node:     node.Id,
+			NodeName: node.GetString("name"),
+			Summary:  summary,
+			Detail:   detail,
+		})
+	}
 	if report.Nibrunner != nil && report.Nibrunner.State != "" && report.Nibrunner.State != "ready" {
 		recordIncident(app, incidentInput{
 			DedupKey: "node_unhealthy:" + node.Id,

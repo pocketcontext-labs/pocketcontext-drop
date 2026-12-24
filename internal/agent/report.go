@@ -3,7 +3,9 @@ package agent
 import (
 	"encoding/json"
 	"fmt"
+	"os"
 	"sort"
+	"strings"
 	"time"
 	"unicode/utf8"
 
@@ -11,6 +13,22 @@ import (
 	"github.com/pocketcontext-labs/pocketcontext-drop/internal/dropapi"
 	"github.com/pocketcontext-labs/pocketcontext-drop/internal/render"
 )
+
+const defaultBootIDPath = "/proc/sys/kernel/random/boot_id"
+
+// readBootIDFile reads and trims the Linux kernel boot UUID from path.
+// Returns empty string when unavailable (non-Linux or unreadable) or invalid.
+func readBootIDFile(path string) string {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return ""
+	}
+	id := strings.TrimSpace(string(data))
+	if id == "" || !dropapi.BootIDPattern.MatchString(id) {
+		return ""
+	}
+	return id
+}
 
 // nibReported is the part of nibrunner's reported.json the agent reads.
 // Everything else (cron with its tenant environment, checkpoints, exports,

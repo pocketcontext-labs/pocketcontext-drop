@@ -1745,6 +1745,63 @@ func TestMCPMemoryTelemetryRoleVisibility(t *testing.T) {
 	if len(adminCustomList) != 1 || dig(adminCustomList[0], "id") != incID {
 		t.Fatalf("admin did not see developer-acknowledged custom incident: %+v", adminCustomInc)
 	}
+
+	// Node boot_id persistence + sticky node_rebooted incident parity over MCP.
+	postBoot := func(bootID string) {
+		t.Helper()
+		bRep := dropapi.Report{
+			Schema:           dropapi.ReportSchema,
+			HostID:           "host-mcp",
+			AgentVersion:     "0.49.0",
+			DesiredSeq:       4,
+			AcceptedRevision: "drop-4-abcdef123456",
+			BootID:           bootID,
+			Nibrunner: &dropapi.HostReport{
+				State:      "ready",
+				ReportedAt: time.Now().UTC().Format(time.RFC3339),
+			},
+			Apps: []dropapi.AppReport{},
+		}
+		raw, _ := json.Marshal(bRep)
+		if w := h.Request(http.MethodPost, dropapi.AgentReportRoute, authRes.Token, string(raw)); w.Code != http.StatusOK {
+			t.Fatalf("agent boot report (%s): %d %s", bootID, w.Code, w.Body)
+		}
+	}
+	postBoot("boot-mcp-1")
+	nodes1 := mustTool(t, h, adminTok, "drop_read", map[string]any{"what": "nodes"})
+	nodesArr1 := nodes1["nodes"].([]any)
+	if len(nodesArr1) != 1 || dig(nodesArr1[0], "boot_id") != "boot-mcp-1" {
+		t.Fatalf("MCP nodes missing boot_id after first report: %+v", nodes1)
+	}
+	noReboot := mustTool(t, h, adminTok, "drop_read", map[string]any{"what": "incidents", "origin": "platform", "kind": "node_rebooted", "status": "open"})
+	if len(noReboot["incidents"].([]any)) != 0 {
+		t.Fatalf("unexpected node_rebooted incident on first boot_id: %+v", noReboot)
+	}
+
+	postBoot("boot-mcp-2")
+	nodes2 := mustTool(t, h, adminTok, "drop_read", map[string]any{"what": "nodes"})
+	nodesArr2 := nodes2["nodes"].([]any)
+	if dig(nodesArr2[0], "boot_id") != "boot-mcp-2" || dig(nodesArr2[0], "last_boot_changed_at") == nil {
+		t.Fatalf("MCP nodes did not reflect boot_id change: %+v", nodes2)
+	}
+	rebootInc := mustTool(t, h, adminTok, "drop_read", map[string]any{"what": "incidents", "origin": "platform", "kind": "node_rebooted", "status": "open"})
+	rebootList := rebootInc["incidents"].([]any)
+	if len(rebootList) != 1 || dig(rebootList[0], "detail", "previous_boot_id") != "boot-mcp-1" || dig(rebootList[0], "detail", "boot_id") != "boot-mcp-2" {
+		t.Fatalf("MCP node_rebooted incident mismatch: %+v", rebootInc)
+	}
+	rebootID := dig(rebootList[0], "id").(string)
+	// Developers never see platform node_rebooted incidents and cannot resolve them.
+	devNoPlatform := mustTool(t, h, devTok, "drop_read", map[string]any{"what": "incidents", "kind": "node_rebooted"})
+	if len(devNoPlatform["incidents"].([]any)) != 0 {
+		t.Fatalf("developer saw platform node_rebooted incident: %+v", devNoPlatform)
+	}
+	wantToolError(t, callTool(t, h, devTok, "drop_write", map[string]any{"op": "incident.update", "input": map[string]any{"incident": rebootID, "status": "resolved"}}), http.StatusNotFound, "not_found")
+	// Admin explicitly resolves the sticky incident via MCP.
+	mustTool(t, h, adminTok, "drop_write", map[string]any{"op": "incident.update", "input": map[string]any{"incident": rebootID, "status": "resolved"}})
+	afterResolve := mustTool(t, h, adminTok, "drop_read", map[string]any{"what": "incidents", "origin": "platform", "kind": "node_rebooted", "status": "open"})
+	if len(afterResolve["incidents"].([]any)) != 0 {
+		t.Fatalf("expected 0 open node_rebooted incidents after resolve, got %+v", afterResolve)
+	}
 }
 
 func TestMCPEnterpriseDemoRoleSwitchAndGuardrails(t *testing.T) {

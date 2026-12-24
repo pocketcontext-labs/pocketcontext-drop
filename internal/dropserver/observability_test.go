@@ -1,11 +1,14 @@
 package dropserver_test
 
 import (
+	"bufio"
 	"context"
 	"database/sql"
 	"encoding/json"
 	"errors"
 	"net/http"
+	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
@@ -466,5 +469,231 @@ func TestInternalErrorKindAndBusyTransactionRetry(t *testing.T) {
 	})
 	if !errors.Is(err, boom) || nonBusyAttempts != 1 {
 		t.Fatalf("expected non-busy error not to retry, got attempts=%d err=%v", nonBusyAttempts, err)
+	}
+}
+
+func postBootReport(t *testing.T, h *droptest.Hosted, nodeTok, hostID, bootID string, apps []dropapi.AppReport, now time.Time) *httptest.ResponseRecorder {
+	t.Helper()
+	rep := dropapi.Report{
+		Schema:           dropapi.ReportSchema,
+		HostID:           hostID,
+		AgentVersion:     "0.49.0",
+		DesiredSeq:       1,
+		AcceptedRevision: "drop-1-abcdef123456",
+		BootID:           bootID,
+		Nibrunner: &dropapi.HostReport{
+			State:       "ready",
+			ReportedAt:  now.UTC().Format(time.RFC3339),
+			Capacity:    map[string]any{"vcpuCount": 4, "memoryMib": 13719, "cacheBytes": 100 << 30},
+			Allocatable: map[string]any{"vcpuCount": 4, "memoryMib": 13719, "cacheBytes": 100 << 30},
+			Versions:    map[string]any{"tenantMemory": true},
+		},
+		Apps: apps,
+	}
+	raw, err := json.Marshal(rep)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return h.Request(http.MethodPost, dropapi.AgentReportRoute, nodeTok, string(raw))
+}
+
+func TestNodeRebootedStickyIncident(t *testing.T) {
+	h := droptest.NewHosted(t, droptest.Options{})
+	ownerTok := h.Token(h.Owner())
+	_, devTok := h.User("reboot-dev@example.test", "developer")
+	nodeTok := authNodeForMemoryTest(t, h, ownerTok, "firebat-test", "host-firebat-1")
+
+	nodesBefore := decodeMap[dropapi.NodeList](t, h.MustOp(ownerTok, "node.list", map[string]any{}))
+	if len(nodesBefore.Nodes) != 1 || nodesBefore.Nodes[0].BootID != "" || nodesBefore.Nodes[0].LastBootChangedAt != "" {
+		t.Fatalf("expected initial empty boot_id, got %+v", nodesBefore.Nodes)
+	}
+	nodeID := nodesBefore.Nodes[0].ID
+
+	managedAppID := newApp(t, h, devTok, "reboot-managed")
+	privateAppID := newApp(t, h, devTok, "reboot-private-secret")
+	h.MustOp(ownerTok, "placement.set", map[string]any{"app": managedAppID, "node": "firebat-test"})
+	h.MustOp(ownerTok, "placement.set", map[string]any{"app": privateAppID, "node": "firebat-test"})
+	privRec, err := h.App.FindRecordById("apps", privateAppID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	privRec.Set("developer_private", true)
+	if err := h.App.Save(privRec); err != nil {
+		t.Fatal(err)
+	}
+
+	managedNib := "d-" + managedAppID
+	managedDep := managedNib + "-dep-1"
+	privateNib := "d-" + privateAppID
+	privateDep := privateNib + "-dep-1"
+
+	// Subscribe to admin wake_stream_v1 SSE doorbell on topic=incidents.
+	wakeTok := decodeMap[dropapi.WakeTokenResult](t, h.MustOp(ownerTok, "wake.token", map[string]any{"topics": []string{"incidents"}}))
+	ts := httptest.NewServer(h.Server.Public())
+	defer ts.Close()
+	sseCtx, sseCancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer sseCancel()
+	sseReq, _ := http.NewRequestWithContext(sseCtx, http.MethodGet, ts.URL+dropapi.WakeRoute, nil)
+	sseReq.Host = droptest.Domain
+	sseReq.Header.Set("Authorization", "Bearer "+wakeTok.Token)
+	sseResp, err := http.DefaultClient.Do(sseReq)
+	if err != nil {
+		t.Fatalf("connect wake SSE: %v", err)
+	}
+	defer sseResp.Body.Close()
+	if sseResp.StatusCode != http.StatusOK {
+		t.Fatalf("wake SSE status=%d, want 200", sseResp.StatusCode)
+	}
+	wakeEvents := make(chan string, 16)
+	go func() {
+		sc := bufio.NewScanner(sseResp.Body)
+		for sc.Scan() {
+			if line := sc.Text(); strings.HasPrefix(line, "data:") {
+				wakeEvents <- line
+			}
+		}
+	}()
+
+	now := time.Now().UTC().Truncate(time.Second)
+	sleepingApps := []dropapi.AppReport{
+		{AppID: managedNib, DeploymentID: managedDep, Phase: "sleeping"},
+		{AppID: privateNib, DeploymentID: privateDep, Phase: "sleeping"},
+	}
+
+	// 1. Upgrade / first-seen safety: empty stored boot_id -> "boot-1" stores silently with 0 incidents.
+	if w := postBootReport(t, h, nodeTok, "host-firebat-1", "boot-1", sleepingApps, now); w.Code != http.StatusOK {
+		t.Fatalf("first boot_id report: %d %s", w.Code, w.Body)
+	}
+	nodesAfterFirst := decodeMap[dropapi.NodeList](t, h.MustOp(ownerTok, "node.list", map[string]any{}))
+	if nodesAfterFirst.Nodes[0].BootID != "boot-1" || nodesAfterFirst.Nodes[0].LastBootChangedAt != "" {
+		t.Fatalf("expected boot_id=boot-1 and empty last_boot_changed_at, got %+v", nodesAfterFirst.Nodes[0])
+	}
+	inc0 := decodeMap[dropapi.IncidentListResult](t, h.MustOp(ownerTok, "incident.list", map[string]any{"kind": "node_rebooted"}))
+	if len(inc0.Incidents) != 0 {
+		t.Fatalf("expected 0 node_rebooted incidents on first-seen boot_id, got %+v", inc0.Incidents)
+	}
+
+	// 2. Steady state: subsequent reports with the same boot_id="boot-1" open 0 incidents.
+	if w := postBootReport(t, h, nodeTok, "host-firebat-1", "boot-1", sleepingApps, now.Add(30*time.Second)); w.Code != http.StatusOK {
+		t.Fatalf("steady boot-1 report: %d %s", w.Code, w.Body)
+	}
+	incSteady := decodeMap[dropapi.IncidentListResult](t, h.MustOp(ownerTok, "incident.list", map[string]any{"kind": "node_rebooted"}))
+	if len(incSteady.Incidents) != 0 {
+		t.Fatalf("expected 0 node_rebooted incidents on steady boot-1, got %+v", incSteady.Incidents)
+	}
+
+	// 3. Reboot detection with all apps sleeping (0 running/failed apps): "boot-1" -> "boot-2".
+	if w := postBootReport(t, h, nodeTok, "host-firebat-1", "boot-2", sleepingApps, now.Add(60*time.Second)); w.Code != http.StatusOK {
+		t.Fatalf("reboot boot-2 report: %d %s", w.Code, w.Body)
+	}
+	nodesAfterReboot := decodeMap[dropapi.NodeList](t, h.MustOp(ownerTok, "node.list", map[string]any{}))
+	if nodesAfterReboot.Nodes[0].BootID != "boot-2" || nodesAfterReboot.Nodes[0].LastBootChangedAt == "" {
+		t.Fatalf("expected boot_id=boot-2 and non-empty last_boot_changed_at, got %+v", nodesAfterReboot.Nodes[0])
+	}
+	incBoot2 := decodeMap[dropapi.IncidentListResult](t, h.MustOp(ownerTok, "incident.list", map[string]any{
+		"origin": "platform", "status": "open", "kind": "node_rebooted",
+	}))
+	if len(incBoot2.Incidents) != 1 {
+		t.Fatalf("expected 1 open node_rebooted incident, got %+v", incBoot2.Incidents)
+	}
+	b2 := incBoot2.Incidents[0]
+	if b2.Origin != dropapi.IncidentOriginPlatform || b2.Severity != dropapi.IncidentSeverityWarning || b2.Status != dropapi.IncidentStatusOpen {
+		t.Fatalf("unexpected boot-2 incident metadata: %+v", b2)
+	}
+	if b2.DedupKey != "node_rebooted:"+nodeID+":boot-2" {
+		t.Fatalf("unexpected dedup_key: %q", b2.DedupKey)
+	}
+	if b2.Detail["previous_boot_id"] != "boot-1" || b2.Detail["boot_id"] != "boot-2" || b2.Detail["node_name"] != "firebat-test" {
+		t.Fatalf("unexpected boot-2 detail: %+v", b2.Detail)
+	}
+	if incBoot2.Summary.PlatformAlerts < 1 {
+		t.Fatalf("expected platform_alerts >= 1, got %+v", incBoot2.Summary)
+	}
+	// Admin wake doorbell must have fired for topic=incidents.
+	select {
+	case line := <-wakeEvents:
+		if !strings.Contains(line, `"topic":"incidents"`) {
+			t.Fatalf("expected incidents wake event, got %s", line)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("timed out waiting for node_rebooted wake SSE event")
+	}
+
+	// 4. Sticky behavior: repeated healthy reports with boot-2 (apps running/sleeping) do NOT auto-resolve or duplicate.
+	runningApps := []dropapi.AppReport{
+		{AppID: managedNib, DeploymentID: managedDep, Phase: "running"},
+		{AppID: privateNib, DeploymentID: privateDep, Phase: "running"},
+	}
+	for i := 1; i <= 3; i++ {
+		if w := postBootReport(t, h, nodeTok, "host-firebat-1", "boot-2", runningApps, now.Add(time.Duration(60+30*i)*time.Second)); w.Code != http.StatusOK {
+			t.Fatalf("healthy boot-2 report %d: %d %s", i, w.Code, w.Body)
+		}
+	}
+	stillOpen := decodeMap[dropapi.IncidentListResult](t, h.MustOp(ownerTok, "incident.list", map[string]any{
+		"origin": "platform", "status": "open", "kind": "node_rebooted",
+	}))
+	if len(stillOpen.Incidents) != 1 || stillOpen.Incidents[0].ID != b2.ID || stillOpen.Incidents[0].Count != 1 {
+		t.Fatalf("expected sticky boot-2 incident unchanged (count=1), got %+v", stillOpen.Incidents)
+	}
+
+	// 5. Manual resolution & subsequent reboot (with failed managed + custom apps):
+	//    app_phase auto-resolves on recovery, private slug never leaks, and boot-3 opens a NEW incident.
+	h.MustOp(ownerTok, "incident.update", map[string]any{"incident": b2.ID, "status": "resolved"})
+	failedApps := []dropapi.AppReport{
+		{AppID: managedNib, DeploymentID: managedDep, Phase: "failed", Message: "stopped on reboot"},
+		{AppID: privateNib, DeploymentID: privateDep, Phase: "failed", Message: "stopped on reboot"},
+	}
+	if w := postBootReport(t, h, nodeTok, "host-firebat-1", "boot-3", failedApps, now.Add(4*time.Minute)); w.Code != http.StatusOK {
+		t.Fatalf("reboot boot-3 report: %d %s", w.Code, w.Body)
+	}
+	// Recover apps to running -> app_phase auto-resolves, boot-3 node_rebooted stays open.
+	if w := postBootReport(t, h, nodeTok, "host-firebat-1", "boot-3", runningApps, now.Add(5*time.Minute)); w.Code != http.StatusOK {
+		t.Fatalf("recovery boot-3 report: %d %s", w.Code, w.Body)
+	}
+	incBoot3 := decodeMap[dropapi.IncidentListResult](t, h.MustOp(ownerTok, "incident.list", map[string]any{
+		"origin": "platform", "status": "open", "kind": "node_rebooted",
+	}))
+	if len(incBoot3.Incidents) != 1 || incBoot3.Incidents[0].ID == b2.ID {
+		t.Fatalf("expected new open incident for boot-3 distinct from %s, got %+v", b2.ID, incBoot3.Incidents)
+	}
+	b3 := incBoot3.Incidents[0]
+	if b3.Detail["previous_boot_id"] != "boot-2" || b3.Detail["boot_id"] != "boot-3" {
+		t.Fatalf("unexpected boot-3 detail: %+v", b3.Detail)
+	}
+	if cnt, _ := b3.Detail["failed_app_count"].(float64); int(cnt) != 2 {
+		t.Fatalf("expected failed_app_count=2, got %+v", b3.Detail)
+	}
+	// Ensure private custom app slug never leaked into platform incident detail.
+	rawB3, _ := json.Marshal(incBoot3)
+	leakscan.Require(t, []leakscan.Sentinel{{Label: "private slug", Value: "reboot-private-secret"}}, leakscan.Bytes("node_rebooted", rawB3))
+	if !strings.Contains(string(rawB3), "reboot-managed") {
+		t.Fatalf("expected managed failed app slug in boot-3 detail, got %s", rawB3)
+	}
+	// Verify managed app_phase auto-resolved while node_rebooted stayed open.
+	openPhase := decodeMap[dropapi.IncidentListResult](t, h.MustOp(ownerTok, "incident.list", map[string]any{
+		"origin": "catalog", "status": "open", "kind": "app_phase",
+	}))
+	if len(openPhase.Incidents) != 0 {
+		t.Fatalf("expected managed app_phase auto-resolved after recovery, got %+v", openPhase.Incidents)
+	}
+
+	// 6. Backward compatibility: old agent omitting boot_id ("") preserves stored "boot-3" and opens no new incident.
+	if w := postBootReport(t, h, nodeTok, "host-firebat-1", "", runningApps, now.Add(6*time.Minute)); w.Code != http.StatusOK {
+		t.Fatalf("legacy empty boot_id report: %d %s", w.Code, w.Body)
+	}
+	nodesAfterLegacy := decodeMap[dropapi.NodeList](t, h.MustOp(ownerTok, "node.list", map[string]any{}))
+	if nodesAfterLegacy.Nodes[0].BootID != "boot-3" {
+		t.Fatalf("empty boot_id overwrote stored boot-3: %+v", nodesAfterLegacy.Nodes[0])
+	}
+	incAfterLegacy := decodeMap[dropapi.IncidentListResult](t, h.MustOp(ownerTok, "incident.list", map[string]any{
+		"origin": "platform", "status": "open", "kind": "node_rebooted",
+	}))
+	if len(incAfterLegacy.Incidents) != 1 || incAfterLegacy.Incidents[0].ID != b3.ID {
+		t.Fatalf("legacy empty boot_id altered incidents: %+v", incAfterLegacy.Incidents)
+	}
+
+	// 7. Invalid boot_id is rejected with 400 invalid_input on boot_id.
+	if w := postBootReport(t, h, nodeTok, "host-firebat-1", "bad boot id\n", runningApps, now.Add(7*time.Minute)); w.Code != http.StatusBadRequest {
+		t.Fatalf("expected 400 for invalid boot_id, got %d %s", w.Code, w.Body)
 	}
 }

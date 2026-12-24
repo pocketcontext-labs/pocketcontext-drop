@@ -196,7 +196,8 @@ type Agent struct {
 	httpMetrics    *httpMetricsCollector
 	runtimeMetrics *runtimeMetricsCollector
 	probeReady     func(context.Context) bool
-	reportNow   chan struct{}
+	readBootID     func() string
+	reportNow      chan struct{}
 	jobWake     chan struct{}
 	jobSeq      int64
 	jobs        jobPool
@@ -214,7 +215,8 @@ func New(cfg Config, secret, version string, stores Stores, logf func(string, ..
 		cfg: cfg, version: version, client: NewClient(cfg, secret, version), stores: stores,
 		secrets: &Secrets{Store: stores.Secrets, Prefix: cfg.SSMPrefix},
 		logf:    logf, now: time.Now,
-		probes: newProbeWorker(), reportNow: make(chan struct{}, 1), jobWake: make(chan struct{}, 1),
+		readBootID: func() string { return readBootIDFile(defaultBootIDPath) },
+		probes:     newProbeWorker(), reportNow: make(chan struct{}, 1), jobWake: make(chan struct{}, 1),
 	}
 	if cfg.ManifestProbe {
 		a.probeReady = func(ctx context.Context) bool { return manifestprobe.Ready(ctx, cfg.ManifestProbeSocket) }
@@ -804,6 +806,9 @@ func (a *Agent) report(ctx context.Context) error {
 		a.logf("%v", err)
 	}
 	body := buildReport(a.hostID, a.version, a.appliedSeq, a.intents, rep, a.writtenRevision, a.now())
+	if a.readBootID != nil {
+		body.BootID = a.readBootID()
+	}
 	a.fence(body.Apps, rep)
 	body.DesiredHash = a.appliedHash
 	if current, err := readOptional(a.cfg.Desired); err == nil {

@@ -389,6 +389,8 @@ export interface DropNode {
   host_state: string;
   agent_version: string;
   accepted_revision: string;
+  boot_id?: string;
+  last_boot_changed_at?: string;
   capacity: Record<string, unknown>;
   allocatable: Record<string, unknown>;
   versions: Record<string, unknown>;

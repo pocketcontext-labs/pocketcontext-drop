@@ -68,6 +68,9 @@ func serveReport(re *core.RequestEvent, state *agentState) error {
 	nodeFields := reportNodeFields(&report)
 	fingerprint := nodeFields.fingerprint()
 	writeNode := state.seen(node.Id, fingerprint, now)
+	if report.BootID != "" && report.BootID != node.GetString("boot_id") {
+		writeNode = true
+	}
 
 	var sampleAt int64
 	if report.Nibrunner != nil {
@@ -94,6 +97,7 @@ func serveReport(re *core.RequestEvent, state *agentState) error {
 		return writeError(re, err)
 	}
 	var probesDone []string
+	var bootChange *nodeBootChange
 	var memory *dropapi.GuestMemory
 	if h := report.Nibrunner; h != nil && h.State == "ready" && h.GuestMemory != nil {
 		m := h.GuestMemory
@@ -121,6 +125,14 @@ func serveReport(re *core.RequestEvent, state *agentState) error {
 		}
 		var needSync bool
 		if writeNode {
+			storedBootID := fresh.GetString("boot_id")
+			if report.BootID != "" && storedBootID != "" && storedBootID != report.BootID {
+				bootChange = &nodeBootChange{
+					previousBootID: storedBootID,
+					newBootID:      report.BootID,
+				}
+				fresh.Set("last_boot_changed_at", now)
+			}
 			publicCustomBefore := jsonMap(fresh, "versions")[dropapi.CustomPublicIngress] == true
 			nodeSchedBefore := jsonMap(fresh, "versions")[dropapi.NodeSchedulerCapability] == true
 			cpuWeightBefore := jsonMap(fresh, "versions")["cpuWeight"] == true
@@ -175,6 +187,7 @@ func serveReport(re *core.RequestEvent, state *agentState) error {
 			acceptedCron = nil
 			acceptedInbox = nil
 			probesDone = nil
+			bootChange = nil
 			if resumed.changed {
 				fresh, err := tx.FindRecordById(dropapi.NodeCollection, node.Id)
 				if err != nil {
@@ -224,7 +237,7 @@ func serveReport(re *core.RequestEvent, state *agentState) error {
 			state.memoryPersisted(node.Id, *memory, now)
 		}
 	}
-	processReportIncidents(re.App, node, &report, outcome.incidents, now)
+	processReportIncidents(re.App, node, &report, outcome.incidents, bootChange, now)
 	state.resumeReported(node.Id, resumed.live)
 	state.maybeOpenResume(re.App)
 	current, err := re.App.FindRecordById(dropapi.NodeCollection, node.Id)
@@ -328,6 +341,9 @@ func checkReport(r *dropapi.Report) error {
 	}
 	if !shortText(r.AcceptedRevision, 128) {
 		return reportInvalid("acceptedRevision", "acceptedRevision is at most 128 characters.")
+	}
+	if r.BootID != "" && !dropapi.BootIDPattern.MatchString(r.BootID) {
+		return reportInvalid("boot_id", "boot_id must be 1-128 letters, digits, '.', '_' or '-'.")
 	}
 	if r.DesiredHash != "" && !appspec.SHA256Pattern.MatchString(r.DesiredHash) {
 		return reportInvalid("desiredHash", "desiredHash is a desired document's contentHash (64 lower-case hex).")
@@ -441,6 +457,7 @@ func checkReport(r *dropapi.Report) error {
 type nodeFields struct {
 	AgentVersion     string `json:"agent_version"`
 	AcceptedRevision string `json:"accepted_revision"`
+	BootID           string `json:"boot_id,omitempty"`
 	TunnelID         string `json:"tunnel_id"`
 	HostState        string `json:"host_state"`
 	ReportedAt       string `json:"reported_at"`
@@ -451,7 +468,7 @@ type nodeFields struct {
 }
 
 func reportNodeFields(r *dropapi.Report) nodeFields {
-	f := nodeFields{AgentVersion: r.AgentVersion, AcceptedRevision: r.AcceptedRevision, TunnelID: r.Tunnel}
+	f := nodeFields{AgentVersion: r.AgentVersion, AcceptedRevision: r.AcceptedRevision, BootID: r.BootID, TunnelID: r.Tunnel}
 	if h := r.Nibrunner; h != nil {
 		f.hasHost = true
 		f.HostState, f.ReportedAt = h.State, h.ReportedAt
@@ -473,6 +490,9 @@ func (f nodeFields) fingerprint() string {
 func (f nodeFields) apply(node *core.Record, now time.Time) {
 	node.Set("agent_version", f.AgentVersion)
 	node.Set("accepted_revision", f.AcceptedRevision)
+	if f.BootID != "" {
+		node.Set("boot_id", f.BootID)
+	}
 	node.Set("tunnel_id", f.TunnelID)
 	node.Set("last_heartbeat", now)
 	if !f.hasHost {

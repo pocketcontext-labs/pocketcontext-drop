@@ -96,3 +96,16 @@ it("offers Delete node only for disabled offline empty nodes and confirms before
   expect(confirm).toHaveBeenCalled();
   expect(del).toHaveBeenCalledWith(retired.id, retired.name);
 });
+
+it("displays node kernel boot_id and last reboot timestamp when present", async () => {
+  vi.spyOn(dropApi, "me").mockResolvedValue({ ...member, role: "admin", admin: true });
+  vi.spyOn(dropApi, "listNodes").mockResolvedValue([{
+    ...node,
+    boot_id: "4e028821-b2e4-4d05-9fff-347444492644",
+    last_boot_changed_at: "2026-12-24T07:52:45Z",
+  }]);
+  render(<App />);
+  const bootEl = await screen.findByText("boot 4e028821");
+  expect(bootEl).toHaveAttribute("title", "Kernel boot ID: 4e028821-b2e4-4d05-9fff-347444492644");
+  expect(screen.getByText(/rebooted /i)).toBeInTheDocument();
+});

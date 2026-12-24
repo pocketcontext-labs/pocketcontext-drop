@@ -173,6 +173,7 @@ type Report struct {
 	AgentVersion     string         `json:"agentVersion"`
 	DesiredSeq       int64          `json:"desiredSeq"`
 	AcceptedRevision string         `json:"acceptedRevision"`
+	BootID           string         `json:"boot_id,omitempty"`
 	Tunnel           string         `json:"tunnel,omitempty"`
 	// DesiredHash is the contentHash of the desired document the agent last
 	// applied (the one at DesiredSeq), empty before its first pull. With
@@ -397,3 +398,6 @@ func (a AppReport) IsLive() bool {
 
 // AgentVersionPattern bounds the agent version string.
 var AgentVersionPattern = regexp.MustCompile(`^[A-Za-z0-9._+-]{1,64}$`)
+
+// BootIDPattern bounds a node's Linux kernel boot UUID (or synthetic test ID).
+var BootIDPattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$`)
