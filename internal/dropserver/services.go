@@ -14,6 +14,7 @@ import (
 	"github.com/pocketcontext-labs/pocketcontext-drop/internal/guestlogin"
 	"github.com/pocketcontext-labs/pocketcontext-drop/internal/polarx"
 	"github.com/pocketcontext-labs/pocketcontext-drop/internal/replica"
+	"github.com/pocketcontext-labs/pocketcontext-drop/internal/webpush"
 )
 
 // Services are what the server's operations use outside the database.
@@ -100,6 +101,11 @@ type Services struct {
 	// EnterpriseDemo holds Enterprise / Enterprise Demo settings (OrgName,
 	// JITDomains, AppLimit, and Enabled=true when Edition==enterprise_demo).
 	EnterpriseDemo EnterpriseDemoConfig
+	// WebPush configures first-party VAPID Web Push notifications (DROP_VAPID_*).
+	WebPush *webpush.Config
+	// WebPushClient optionally overrides the outbound Web Push delivery client
+	// (tests only; nil uses a hardened SSRF-checked client built from WebPush).
+	WebPushClient *webpush.Client
 }
 
 func (s Services) polarClient() polarx.Client {

@@ -554,7 +554,7 @@ export default function Login({
   }
   return (
     <main className="sign-in">
-      <div className="fixed top-4 right-4 z-10">
+      <div className="sign-in-theme-btn">
         <Button
           variant="ghost"
           size="icon"

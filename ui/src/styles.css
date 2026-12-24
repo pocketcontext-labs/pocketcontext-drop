@@ -268,9 +268,12 @@
     }
   }
 
-  /* iOS Safari zooms the page when a focused editable field's text is under 16px. */
+  /* iOS Safari zooms the page when a focused editable field's text is under 16px.
+     Exclude .login-code, which is already 1.35rem (> 16px) and toggles [readonly]
+     on the 6th digit while auto-submitting; without this, @layer base !important
+     overrides @layer components !important for digits 1-5 and shifts on digit 6. */
   @media (hover: none) and (pointer: coarse) {
-    input:not([readonly]):not([type="checkbox"]):not([type="radio"]):not([type="file"]),
+    input:not([readonly]):not(.login-code):not([type="checkbox"]):not([type="radio"]):not([type="file"]),
     select,
     textarea {
       font-size: 16px !important;
@@ -445,6 +448,12 @@
     color: var(--pc-text);
     border-bottom-color: var(--pc-accent);
   }
+  @media (max-width: 480px) {
+    .pc-tabs-tab {
+      font-size: 0.8125rem;
+      padding: 0.55rem 0.6rem;
+    }
+  }
 
   .pc-switch {
     position: relative;
@@ -545,13 +554,23 @@
 
   .pc-toast-region {
     position: fixed;
+    margin: 0;
     right: 1rem;
-    bottom: 1rem;
+    bottom: max(1rem, calc(env(safe-area-inset-bottom, 0px) + 0.5rem));
     z-index: 70;
     display: flex;
     flex-direction: column;
     gap: 0.5rem;
-    max-width: min(360px, calc(100vw - 2rem));
+    width: min(360px, calc(100vw - 2rem));
+    max-width: calc(100vw - 2rem);
+  }
+  @media (max-width: 640px) {
+    .pc-toast-region {
+      left: 1rem;
+      right: 1rem;
+      width: auto;
+      max-width: none;
+    }
   }
   .pc-toast {
     background: var(--pc-surface);
@@ -815,9 +834,21 @@
     min-height: 100dvh;
     display: grid;
     place-items: center;
-    padding: 1.5rem 1rem;
+    padding: max(1.5rem, calc(env(safe-area-inset-top, 0px) + 1rem)) 1rem max(1.5rem, env(safe-area-inset-bottom, 0px));
     background: var(--pc-bg);
     position: relative;
+  }
+  .sign-in-theme-btn {
+    position: fixed;
+    top: max(1rem, calc(env(safe-area-inset-top, 0px) + 0.5rem));
+    right: 1rem;
+    z-index: 10;
+  }
+  @media (max-width: 640px) {
+    .sign-in {
+      align-content: start;
+      padding-top: max(3.25rem, calc(env(safe-area-inset-top, 0px) + 2.75rem));
+    }
   }
   .card {
     width: min(440px, 100%);

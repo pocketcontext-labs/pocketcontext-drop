@@ -59,6 +59,9 @@ var commandHelp = map[string]helpEntry{
 	"watch": {"watch [--url URL | --db PATH] [--wake-token TOKEN] [--topic support,incidents] [--runner claude|codex|agy|tmux|exec] [--mcp-server NAME] [--cmd CMD] [--cwd DIR] [--allow-all] [--dry-run] [--once]",
 		"Subscribe to Drop's admin wake_stream_v1 SSE doorbell (/.well-known/drop/wake) without polling and invoke a local agent runner or command whenever a support ticket or platform incident arrives. Pass --url and --wake-token (or DROP_WAKE_TOKEN) for remote Drop servers, or omit --url to mint a token through the local server's private socket.",
 		"drop watch --url https://drop.example.com --wake-token pcw1.... --topic support,incidents --runner claude"},
+	"vapid-keygen": {"vapid-keygen [--subject mailto:ADDR|https://URL] [--env]",
+		"Generate a fresh ECDSA P-256 VAPID keypair (URL-safe base64, RFC 8292) for first-party Web Push notifications. Prints JSON by default or control.env lines with --env (DROP_VAPID_PUBLIC_KEY, DROP_VAPID_PRIVATE_KEY, DROP_VAPID_SUBJECT). Keep the private key secret.",
+		"drop vapid-keygen --env --subject mailto:drop@pocketcontext.com"},
 }
 
 // printHelp prints the help of one command, or the overview for "".

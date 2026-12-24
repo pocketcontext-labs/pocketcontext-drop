@@ -260,6 +260,14 @@ var specs = []Spec{
 		Summary: "Read your saved reader preferences (dismissed help tips)."},
 	{Name: "prefs.set", Role: RoleUser, Input: &UserPrefsSetInput{},
 		Summary: "Save your reader preferences (dismissed help tips)."},
+	{Name: "push.status", Role: RoleUser, Read: true, Input: &MeInput{},
+		Summary: "Read Web Push notification status, VAPID public key, available topics, and your registered devices (never exposes subscription keys or endpoint URLs)."},
+	{Name: "push.subscribe", Role: RoleUser, MCP: true, SecretInput: true, Input: &PushSubscribeInput{},
+		Summary: "Register or update a Web Push notification device subscription and its topics."},
+	{Name: "push.unsubscribe", Role: RoleUser, MCP: true, SecretInput: true, Input: &PushUnsubscribeInput{},
+		Summary: "Remove one of your registered Web Push notification device subscriptions by id or endpoint."},
+	{Name: "push.test", Role: RoleUser, MCP: true, Standalone: true, Input: &PushTestInput{},
+		Summary: "Send an immediate test Web Push notification to one or all of your registered devices."},
 	{Name: "demo.set_role", Role: RoleUser, MCP: true, Input: &DemoSetRoleInput{},
 		Summary: "Switch your Enterprise Demo sandbox role between user, developer and admin without ending your session."},
 }
@@ -293,7 +301,7 @@ func (s Spec) Allows(role Role) bool {
 		return true
 	}
 	if role == RoleAdmin && s.Role == RoleUser {
-		return s.Read || s.Name == "app.delete" || s.Name == "support.reply" || s.Name == "support.update" || s.Name == "prefs.set" || s.Name == "demo.set_role"
+		return s.Read || s.Name == "app.delete" || s.Name == "support.reply" || s.Name == "support.update" || s.Name == "prefs.set" || s.Name == "push.subscribe" || s.Name == "push.unsubscribe" || s.Name == "push.test" || s.Name == "demo.set_role"
 	}
 	if role == RoleAdmin && (s.Name == "incident.list" || s.Name == "incident.update") {
 		return true

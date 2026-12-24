@@ -129,6 +129,7 @@ def main():
             # Allowed public hosted endpoints.
             for method, path, host, expected in (
                 ('GET', '/', HOSTED_DOMAIN, (200,)),
+                ('GET', '/sw.js', HOSTED_DOMAIN, (200,)),
                 ('GET', '/up', '127.0.0.1', (200,)),
                 ('GET', '/api/bundle/auth-mode', HOSTED_DOMAIN, (200,)),
                 ('GET', '/.well-known/oauth-protected-resource', HOSTED_DOMAIN, (200,)),

@@ -59,6 +59,7 @@ var dropReads = []dropRead{
 	{"support_tickets", "support.list", dropapi.RoleUser, "your support tickets (or every account's with all:true for admins); optional status, kind, app, limit, offset"},
 	{"support_ticket", "support.get", dropapi.RoleUser, "one support ticket and its conversation thread (ticket: id; admins also see internal notes and live app context)"},
 	{"support_diagnostics", "support.diagnostics", dropapi.RoleUser, "metadata-only diagnostic snapshot for an app (optional app)"},
+	{"push", "push.status", dropapi.RoleUser, "Web Push notification status, VAPID public key, available topics, and your registered devices (never exposes subscription keys or endpoint URLs)"},
 	{"users", "user.list", dropapi.RoleAdmin, "every account with role, suspension, personal app limits and sign-in status"},
 	{"app_directory", "app.directory", dropapi.RoleAdmin, "search, filter, sort, and paginate all catalog and custom apps across accounts with live phase, node, open incident counts, and fleet summary (optional search, category, status, product, node, owner, sort, limit, offset)"},
 	{"invites", "invite.list", dropapi.RoleAdmin, "invites and their state (open, used, revoked, expired)"},
@@ -407,6 +408,7 @@ func mcpWriteNamesFor(role dropapi.Role, demoSwitch, demoAdmin, metered bool) []
 		names = append(names, userInboxWrites...)
 		names = append(names, userCustomDomainWrites...)
 		names = append(names, userSupportWrites...)
+		names = append(names, userPushWrites...)
 		if demoSwitch {
 			names = append(names, "demo.set_role")
 		}
@@ -417,6 +419,7 @@ func mcpWriteNamesFor(role dropapi.Role, demoSwitch, demoAdmin, metered bool) []
 	names = append(names, userInboxWrites...)
 	names = append(names, userCustomDomainWrites...)
 	names = append(names, userSupportWrites...)
+	names = append(names, userPushWrites...)
 	for _, spec := range dropapi.Specs() {
 		if role == dropapi.RoleDeveloper && (strings.HasPrefix(spec.Name, "developer.") || spec.PrivateOwnerWrite() || spec.Name == "incident.update") && spec.MCP && spec.Allows(role) && !slices.Contains(names, spec.Name) {
 			names = append(names, spec.Name)
@@ -452,7 +455,8 @@ func makeDropMCPServerVariant(api http.Handler, role dropapi.Role, demoSwitch, d
 			"\nSchedule operations:\n" + userWriteTable(userScheduleWrites) +
 			"\nAction Inbox operations:\n" + userWriteTable(userInboxWrites) +
 			"\nCustom domain operations:\n" + userWriteTable(userCustomDomainWrites) +
-			"\nSupport operations:\n" + userWriteTable(userSupportWrites)
+			"\nSupport operations:\n" + userWriteTable(userSupportWrites) +
+			"\nPush notification operations:\n" + userWriteTable(userPushWrites)
 		if demoSwitch {
 			description += "\nEnterprise Demo operations:\n" + userWriteTable([]string{"demo.set_role"})
 		}

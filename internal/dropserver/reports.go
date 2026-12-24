@@ -178,6 +178,7 @@ func serveReport(re *core.RequestEvent, state *agentState) error {
 	}
 	var acceptedCron []string
 	var acceptedInbox []string
+	var inboxNotices []inboxPushNotice
 	if len(report.CronReceipts) > 0 || len(report.InboxSnapshots) > 0 || memory != nil || writeNode || outcome.changes > 0 || len(report.Deleted) > 0 || len(probeAnswers) > 0 || resumed.changed {
 		resumedInit := resumed
 		outcomeInit := outcome
@@ -186,6 +187,7 @@ func serveReport(re *core.RequestEvent, state *agentState) error {
 			outcome = outcomeInit
 			acceptedCron = nil
 			acceptedInbox = nil
+			inboxNotices = nil
 			probesDone = nil
 			bootChange = nil
 			if resumed.changed {
@@ -205,7 +207,7 @@ func serveReport(re *core.RequestEvent, state *agentState) error {
 			}
 			if len(report.InboxSnapshots) > 0 {
 				var ierr error
-				if acceptedInbox, ierr = ingestInboxSnapshots(tx, node.Id, report.InboxSnapshots, now.Unix()); ierr != nil {
+				if acceptedInbox, inboxNotices, ierr = ingestInboxSnapshots(tx, node.Id, report.InboxSnapshots, now.Unix()); ierr != nil {
 					return ierr
 				}
 			}
@@ -236,8 +238,12 @@ func serveReport(re *core.RequestEvent, state *agentState) error {
 		if memory != nil {
 			state.memoryPersisted(node.Id, *memory, now)
 		}
+		for _, notice := range inboxNotices {
+			notifyPushInbox(re.App, notice)
+		}
 	}
 	processReportIncidents(re.App, node, &report, outcome.incidents, bootChange, now)
+	acceptedWakeRings := dispatchReportWakeRings(re.App, node.Id, report.WakeRings)
 	state.resumeReported(node.Id, resumed.live)
 	state.maybeOpenResume(re.App)
 	current, err := re.App.FindRecordById(dropapi.NodeCollection, node.Id)
@@ -256,11 +262,73 @@ func serveReport(re *core.RequestEvent, state *agentState) error {
 		ClosedGrants:         closed,
 		AcceptedCronReceipts: acceptedCron,
 		AcceptedInbox:        acceptedInbox,
+		AcceptedWakeRings:    acceptedWakeRings,
 		DesiredSeq:           int64(current.GetInt("desired_seq")),
 		State:                current.GetString("state"),
 		Accepted:             outcome.accepted,
 		Ignored:              outcome.ignored,
 	})
+}
+
+func checkReportWakeRings(rings []dropapi.WakeRingReport) error {
+	if len(rings) > dropapi.MaxReportWakeRings {
+		return reportInvalid("wakeRings", "Too many wake rings in one report.")
+	}
+	seen := make(map[string]bool, len(rings))
+	for _, wr := range rings {
+		if !appspec.AppIDPattern.MatchString(wr.AppID) || seen[wr.AppID] {
+			return reportInvalid("wakeRings", "Each wake ring must name a unique Drop app ID.")
+		}
+		seen[wr.AppID] = true
+		if !appspec.DeploymentIDOK(wr.AppID, wr.DeploymentID) {
+			return reportInvalid("wakeRings", "Invalid wake ring deployment ID.")
+		}
+		if wr.Count < 1 || wr.Count > 100000 {
+			return reportInvalid("wakeRings", "Invalid wake ring count.")
+		}
+		if len(wr.Topic) > dropapi.MaxWakeRingTopicBytes {
+			return reportInvalid("wakeRings", "Wake ring topic exceeds length limit.")
+		}
+		for i := 0; i < len(wr.Topic); i++ {
+			c := wr.Topic[i]
+			if !((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '-' || c == '_') {
+				return reportInvalid("wakeRings", "Invalid wake ring topic characters.")
+			}
+		}
+	}
+	return nil
+}
+
+// dispatchReportWakeRings verifies that each reported doorbell ring belongs to
+// an active app placed on nodeID with a matching deployment ID, then enqueues
+// owner Web Push delivery without acquiring any SQLite write lock.
+func dispatchReportWakeRings(app core.App, nodeID string, rings []dropapi.WakeRingReport) []string {
+	if len(rings) == 0 {
+		return nil
+	}
+	placements, err := app.FindRecordsByFilter("placements", "node = {:node}", "", 0, 0, dbx.Params{"node": nodeID})
+	if err != nil {
+		return nil
+	}
+	placedByNib := make(map[string]*core.Record, len(placements))
+	for _, p := range placements {
+		if a, err := app.FindRecordById("apps", p.GetString("app")); err == nil && !a.GetBool("archived") && !a.GetBool("deleting") {
+			placedByNib[a.GetString("nib_app_id")] = a
+		}
+	}
+	accepted := make([]string, 0, len(rings))
+	for _, wr := range rings {
+		accepted = append(accepted, wr.AppID)
+		appRec := placedByNib[wr.AppID]
+		if appRec == nil {
+			continue
+		}
+		if deploymentID(appRec) != wr.DeploymentID {
+			continue
+		}
+		notifyPushDoorbell(app, appRec, wr.Topic, wr.Count)
+	}
+	return accepted
 }
 
 func reportInvalid(field, message string) *dropapi.Error {
@@ -448,6 +516,9 @@ func checkReport(r *dropapi.Report) error {
 		return err
 	}
 	if err := checkReportInboxSnapshots(r.InboxSnapshots); err != nil {
+		return err
+	}
+	if err := checkReportWakeRings(r.WakeRings); err != nil {
 		return err
 	}
 	return nil

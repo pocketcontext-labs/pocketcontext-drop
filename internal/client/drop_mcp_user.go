@@ -45,9 +45,15 @@ var userSupportWrites = []string{
 	"support.update",
 }
 
+var userPushWrites = []string{
+	"push.subscribe",
+	"push.unsubscribe",
+	"push.test",
+}
+
 func userCanRead(what string) bool {
 	switch what {
-	case "me", "apps", "app", "status", "deletions", "backups", "custom_domain", "schedules", "inbox", "credits", "catalog", "support_tickets", "support_ticket", "support_diagnostics":
+	case "me", "apps", "app", "status", "deletions", "backups", "custom_domain", "schedules", "inbox", "credits", "catalog", "support_tickets", "support_ticket", "support_diagnostics", "push":
 		return true
 	default:
 		return false

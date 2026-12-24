@@ -909,4 +909,54 @@ describe("Support UI", () => {
     );
     expect(await screen.findByText("Live ticket arrived")).toBeVisible();
   });
+
+  it("focuses a linked incident when focusIncidentId is provided and resets on Show all incidents", async () => {
+    const { api: apiMod } = await import("./api");
+    vi.spyOn(apiMod, "watchCustomTopic").mockResolvedValue(() => {});
+    vi.spyOn(dropApi, "listIncidents").mockResolvedValue({
+      incidents: [
+        {
+          id: "inc000000000001",
+          dedup_key: "app_phase:app1",
+          origin: "custom",
+          owner: "dev1",
+          kind: "app_phase",
+          severity: "critical",
+          status: "open",
+          app: "app1",
+          app_slug: "dev-first",
+          summary: "First custom incident",
+          count: 1,
+          first_seen: "2026-12-24T10:00:00Z",
+          last_seen: "2026-12-24T10:00:00Z",
+        },
+        {
+          id: "inc000000000002",
+          dedup_key: "app_phase:app2",
+          origin: "custom",
+          owner: "dev1",
+          kind: "app_phase",
+          severity: "warning",
+          status: "resolved",
+          app: "app2",
+          app_slug: "dev-second",
+          summary: "Linked second custom incident",
+          count: 1,
+          first_seen: "2026-12-24T10:05:00Z",
+          last_seen: "2026-12-24T10:05:00Z",
+        },
+      ],
+      has_more: false,
+      summary: { open: 1, acknowledged: 0, resolved: 1, critical: 1, offline_nodes: 0, degraded_apps: 0, recent_http_5xx: 0 },
+    });
+
+    render(<IncidentsPanel mode="developer" focusIncidentId="inc000000000002" />);
+
+    expect(await screen.findByText("Linked second custom incident")).toBeVisible();
+    expect(screen.queryByText("First custom incident")).toBeNull();
+    expect(screen.getByText(/Showing linked incident/i)).toBeVisible();
+
+    fireEvent.click(screen.getByRole("button", { name: /Show all incidents/i }));
+    expect(await screen.findByText("First custom incident")).toBeVisible();
+  });
 });

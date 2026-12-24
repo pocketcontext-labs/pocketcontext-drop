@@ -13,6 +13,7 @@ import (
 	"github.com/pocketcontext-labs/pocketcontext-drop/internal/dropserver"
 	"github.com/pocketcontext-labs/pocketcontext-drop/internal/polarx"
 	"github.com/pocketcontext-labs/pocketcontext-drop/internal/replica"
+	"github.com/pocketcontext-labs/pocketcontext-drop/internal/webpush"
 )
 
 // EnvAppDomain names the domain under which apps get their hostnames.
@@ -221,6 +222,14 @@ func serveServices(a *args, listenAddr string, getenv func(string) string) (drop
 		s.Polar = polarCfg
 		s.PolarClient = polarx.NewHTTPClient(polarCfg)
 		log.Printf("drop: Polar billing on (environment %s, api version %s, %d credit pack(s))", polarCfg.Environment, polarCfg.APIVersion, len(polarCfg.Packs()))
+	}
+	vapidCfg, err := webpush.ConfigFromEnv(getenv)
+	if err != nil {
+		return s, fail(2, "%v", err)
+	}
+	if vapidCfg != nil {
+		s.WebPush = vapidCfg
+		log.Printf("drop: Web Push notifications enabled (subject %s)", vapidCfg.Subject)
 	}
 	edition, billingMode, demoCfg, err := dropserver.ParseEditionConfig(getenv)
 	if err != nil {

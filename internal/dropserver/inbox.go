@@ -215,10 +215,11 @@ func validateInboxSnapshot(raw []byte) (dropapi.InboxSnapshot, error) {
 // reconcileInboxSnapshot atomically reconciles the cached inbox_items for one
 // app using PocketBase record Save/Delete so Realtime SSE broadcasts every
 // create, update, and delete directly to the app owner's subscribed browsers.
-func reconcileInboxSnapshot(tx core.App, a *core.Record, snap dropapi.InboxSnapshot, now int64) error {
+// It returns newly inserted active approval/needs_attention items for push delivery.
+func reconcileInboxSnapshot(tx core.App, a *core.Record, snap dropapi.InboxSnapshot, now int64) ([]dropapi.InboxGuestItem, error) {
 	col, err := tx.FindCachedCollectionByNameOrId("inbox_items")
 	if err != nil {
-		return err
+		return nil, err
 	}
 	owner := a.GetString("owner")
 	slug := a.GetString("slug")
@@ -227,20 +228,21 @@ func reconcileInboxSnapshot(tx core.App, a *core.Record, snap dropapi.InboxSnaps
 
 	existingRows, err := tx.FindRecordsByFilter("inbox_items", "app = {:a}", "", 500, 0, dbx.Params{"a": a.Id})
 	if err != nil {
-		return err
+		return nil, err
 	}
 	existingByItem := make(map[string]*core.Record, len(existingRows))
 	for _, row := range existingRows {
 		itemID := row.GetString("item_id")
 		if _, dup := existingByItem[itemID]; dup {
 			if err := tx.Delete(row); err != nil {
-				return err
+				return nil, err
 			}
 			continue
 		}
 		existingByItem[itemID] = row
 	}
 
+	var newPushItems []dropapi.InboxGuestItem
 	for _, it := range snap.Items {
 		actionsRaw, _ := json.Marshal(it.Actions)
 		actionsStr := string(actionsRaw)
@@ -275,6 +277,9 @@ func reconcileInboxSnapshot(tx core.App, a *core.Record, snap dropapi.InboxSnaps
 			rec = core.NewRecord(col)
 			rec.Set("app", a.Id)
 			rec.Set("item_id", it.ItemID)
+			if (it.Kind == "approval" && it.Status == "pending") || (it.Kind == "needs_attention" && it.Status == "needs_attention") {
+				newPushItems = append(newPushItems, it)
+			}
 		}
 		rec.Set("owner", owner)
 		rec.Set("app_slug", slug)
@@ -297,15 +302,15 @@ func reconcileInboxSnapshot(tx core.App, a *core.Record, snap dropapi.InboxSnaps
 		rec.Set("item_updated_at", it.UpdatedAt)
 		rec.Set("synced_at", now)
 		if err := tx.Save(rec); err != nil {
-			return err
+			return nil, err
 		}
 	}
 	for _, stale := range existingByItem {
 		if err := tx.Delete(stale); err != nil {
-			return err
+			return nil, err
 		}
 	}
-	return waitExec(tx, `INSERT INTO drop_inbox_sync_state(app,owner,last_synced_at,last_revision,last_error,pending_count,attention_count,failed_count,updated)
+	if err := waitExec(tx, `INSERT INTO drop_inbox_sync_state(app,owner,last_synced_at,last_revision,last_error,pending_count,attention_count,failed_count,updated)
 		VALUES({:a},{:o},{:now},{:rev},'',{:pc},{:ac},{:fc},{:now})
 		ON CONFLICT(app) DO UPDATE SET
 			owner=excluded.owner,
@@ -323,7 +328,10 @@ func reconcileInboxSnapshot(tx core.App, a *core.Record, snap dropapi.InboxSnaps
 		"pc":  snap.Counts.Approvals,
 		"ac":  snap.Counts.NeedsAttention,
 		"fc":  snap.Counts.Failed,
-	})
+	}); err != nil {
+		return nil, err
+	}
+	return newPushItems, nil
 }
 
 func checkReportInboxSnapshots(snaps []dropapi.InboxReportSnapshot) error {
@@ -354,13 +362,13 @@ func checkReportInboxSnapshots(snaps []dropapi.InboxReportSnapshot) error {
 	return nil
 }
 
-func ingestInboxSnapshots(tx core.App, nodeID string, snaps []dropapi.InboxReportSnapshot, now int64) ([]string, error) {
+func ingestInboxSnapshots(tx core.App, nodeID string, snaps []dropapi.InboxReportSnapshot, now int64) ([]string, []inboxPushNotice, error) {
 	if len(snaps) == 0 {
-		return nil, nil
+		return nil, nil, nil
 	}
 	placements, err := tx.FindRecordsByFilter("placements", "node = {:node}", "", 0, 0, dbx.Params{"node": nodeID})
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	placedByNib := make(map[string]*core.Record, len(placements))
 	for _, p := range placements {
@@ -369,6 +377,7 @@ func ingestInboxSnapshots(tx core.App, nodeID string, snaps []dropapi.InboxRepor
 		}
 	}
 	accepted := make([]string, 0, len(snaps))
+	var notices []inboxPushNotice
 	for _, pushed := range snaps {
 		accepted = append(accepted, pushed.AppID)
 		appRec := placedByNib[pushed.AppID]
@@ -385,11 +394,21 @@ func ingestInboxSnapshots(tx core.App, nodeID string, snaps []dropapi.InboxRepor
 		if verr != nil {
 			continue
 		}
-		if err := reconcileInboxSnapshot(tx, appRec, snap, now); err != nil {
-			return nil, err
+		newItems, err := reconcileInboxSnapshot(tx, appRec, snap, now)
+		if err != nil {
+			return nil, nil, err
+		}
+		if len(newItems) > 0 {
+			notices = append(notices, inboxPushNotice{
+				Owner:    appRec.GetString("owner"),
+				AppID:    appRec.Id,
+				AppSlug:  appRec.GetString("slug"),
+				AppName:  appRec.GetString("name"),
+				NewItems: newItems,
+			})
 		}
 	}
-	return accepted, nil
+	return accepted, notices, nil
 }
 
 func recordInboxSyncError(tx core.App, a *core.Record, errMsg string, now int64) error {

@@ -30,7 +30,7 @@ var routeMethods = []string{"DELETE", "GET", "HEAD", "OPTIONS", "PATCH", "POST",
 // up as a reviewed change of the table.
 var routePaths = []string{
 	"/", "/index.html", "/assets/index-AbCd1234.js", "/assets/index-AbCd1234.css", "/assets/logo-AbCd1234.svg",
-	"/assets/..%2fsecret", "/assets/", "/assets/sub/index.js", "/favicon.ico", "/apple-touch-icon.png", "/apple-touch-icon-precomposed.png", "/icon-192.png", "/icon-512.png", "/icon-maskable-512.png", "/manifest.webmanifest", "/manifest.json", "/robots.txt",
+	"/assets/..%2fsecret", "/assets/", "/assets/sub/index.js", "/favicon.ico", "/apple-touch-icon.png", "/apple-touch-icon-precomposed.png", "/icon-192.png", "/icon-512.png", "/icon-maskable-512.png", "/manifest.webmanifest", "/sw.js", "/manifest.json", "/robots.txt",
 	"/bundle/login", "/bundle/login.js", "/_", "/_/", "/up", "/mcp",
 	"/.well-known/oauth-protected-resource", "/.well-known/oauth-authorization-server",
 	"/.well-known/openid-configuration", "/.well-known/drop/wake", "/oidc/jwks", "/oidc/token",
@@ -153,6 +153,7 @@ var frozenAllowed = []string{
 	"GET /icon-512.png", "HEAD /icon-512.png",
 	"GET /icon-maskable-512.png", "HEAD /icon-maskable-512.png",
 	"GET /manifest.webmanifest", "HEAD /manifest.webmanifest",
+	"GET /sw.js", "HEAD /sw.js",
 	"GET /.well-known/openid-configuration", "GET /.well-known/drop/wake", "GET /oidc/jwks", "POST /oidc/token",
 	"GET /api/realtime", "HEAD /api/realtime", "POST /api/realtime",
 	"GET /api/bundle/auth-mode", "HEAD /api/bundle/auth-mode",

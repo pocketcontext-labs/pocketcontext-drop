@@ -33,6 +33,7 @@ type AppEntry struct {
 	Region       string     `json:"region,omitempty"`
 	SignInEmail  string     `json:"signInEmail,omitempty"`
 	ActionInbox  bool       `json:"actionInbox,omitempty"`
+	WakeStream   bool       `json:"wakeStream,omitempty"`
 	Limits       FileLimits `json:"limits"`
 }
 
@@ -174,13 +175,13 @@ func load(appsPath string) (map[appKey]App, error) {
 			}
 			mail = e.SignInEmail
 		}
-		if !hasS3 && mail == "" && !e.ActionInbox {
+		if !hasS3 && mail == "" && !e.ActionInbox && !e.WakeStream {
 			continue
 		}
 		l := e.Limits
 		apps[appKey{e.AppID, e.DeploymentID}] = App{
 			GrantID: e.GrantID, AppID: e.AppID, DeploymentID: e.DeploymentID,
-			Bucket: e.Bucket, Region: e.Region, SignInEmail: mail, ActionInbox: e.ActionInbox,
+			Bucket: e.Bucket, Region: e.Region, SignInEmail: mail, ActionInbox: e.ActionInbox, WakeStream: e.WakeStream,
 			Limits: Limits{
 				RPS: float64(l.RPS), Burst: l.Burst, MaxObjectBytes: l.MaxObjectBytes, StoredBytesQuota: l.StoredBytesQuota, MonthlyBytesOut: l.MonthlyBytesOut,
 			},

@@ -146,6 +146,15 @@ import (
 //	             other user's app, 403 for node tokens; drop_inbox_jobs and
 //	             drop_inbox_sync_state private tables; post-cron snapshot
 //	             refresh node-scoped; Enterprise Demo role switching intact.
+//	Web Push     drop_push_subscriptions private table 404 on records API,     TestWebPushLifecycleIsolationAndLeakScan (push_test.go)
+//	             invisible in SQL reader & realtime; push.status/subscribe/
+//	             unsubscribe/test scoped to caller (404 other user's id,
+//	             403 node token, 403 user subscribing to incidents, 400 admin
+//	             subscribing to inbox/doorbell); developer incidents push only
+//	             to own custom apps without node details; WakeRings node-scoped;
+//	             SSRF allowlist & redirect refusal; VAPID private key,
+//	             raw endpoint URLs, p256dh, and auth never leak in reads,
+//	             events, MCP, or logs; cleared on --hosted-restore.
 
 // listCount reads a collection list through the unfiltered PocketBase router
 // to test collection rules directly (public record routes are closed at the
@@ -223,6 +232,9 @@ func TestUserAndInviteIsolation(t *testing.T) {
 	wantError(t, h.Op(aToken, "billing.configure", map[string]any{"overdraft_limit": 100}), 403, "forbidden")
 	if w := h.Request("GET", "/api/collections/drop_waitlist_settings/records", owner, ""); w.Code != 404 {
 		t.Errorf("drop_waitlist_settings public route: %d, want 404", w.Code)
+	}
+	if w := h.Request("GET", "/api/collections/drop_push_subscriptions/records", owner, ""); w.Code != 404 {
+		t.Errorf("drop_push_subscriptions public route: %d, want 404", w.Code)
 	}
 
 	// Events: an account sees those of its own apps, admins all of them.

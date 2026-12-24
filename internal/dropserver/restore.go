@@ -79,6 +79,11 @@ func InvalidateNodeTokens(app core.App) error {
 		if err := waitExec(tx, "UPDATE drop_support_mail SET state='cancelled' WHERE state='queued'", nil); err != nil {
 			return err
 		}
+		// Browser push subscriptions belong to the original deployment and
+		// carry write-only endpoint credentials; clear them on restore.
+		if err := waitExec(tx, "DELETE FROM drop_push_subscriptions", nil); err != nil {
+			return err
+		}
 		// An old snapshot can predate a release revocation. Require the
 		// operator to reconfirm admissions before resuming restored Beta apps.
 		if _, err := tx.DB().NewQuery("UPDATE drop_beta_catalog SET approved=0").Execute(); err != nil {

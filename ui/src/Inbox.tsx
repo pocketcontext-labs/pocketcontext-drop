@@ -29,6 +29,7 @@ import { appHash, inboxHash, viewHashes } from "./routes";
 import CopyButton from "./CopyButton";
 import Help from "./Help";
 import { helpIds, PageExplainer } from "./HideHelp";
+import { PushQuickBanner } from "./PushNotifications";
 import { toast } from "./components/ui/toast";
 import "./inbox.css";
 
@@ -209,9 +210,11 @@ function SummaryBlock({ summary }: { summary: unknown }) {
 
 export default function InboxPage({
   initialApp = "",
+  initialItem = "",
   developer = false,
 }: {
   initialApp?: string;
+  initialItem?: string;
   developer?: boolean;
 }) {
   const [data, setData] = useState<InboxListResult | null>(null);
@@ -221,7 +224,7 @@ export default function InboxPage({
   const [query, setQuery] = useState("");
   const [page, setPage] = useState(0);
   const [selectedKey, setSelectedKey] = useState<string | null>(null);
-  const [mobileDetailOpen, setMobileDetailOpen] = useState(false);
+  const [mobileDetailOpen, setMobileDetailOpen] = useState(Boolean(initialItem));
   const [checkedKeys, setCheckedKeys] = useState<Set<string>>(() => new Set());
   const [busyItems, setBusyItems] = useState<Record<string, InboxActionKind>>({});
   const [bulkProgress, setBulkProgress] = useState<{
@@ -232,10 +235,33 @@ export default function InboxPage({
   const [comments, setComments] = useState<Record<string, string>>({});
   const [liveState, setLiveState] = useState<"live" | "polling">("live");
   const seq = useRef(0);
+  const detailRef = useRef<HTMLElement | null>(null);
+  const appliedItemRef = useRef("");
 
   useEffect(() => {
     setAppFilter(initialApp);
   }, [initialApp]);
+
+  useEffect(() => {
+    if (!initialItem) {
+      appliedItemRef.current = "";
+      return;
+    }
+    const items = data?.items ?? [];
+    const idx = items.findIndex((it) => it.item_id === initialItem);
+    if (idx < 0) return;
+    const token = `${initialApp}:${initialItem}`;
+    if (appliedItemRef.current === token) return;
+    appliedItemRef.current = token;
+    setKindFilter("all");
+    setQuery("");
+    setSelectedKey(itemKey(items[idx]));
+    setPage(Math.floor(idx / PAGE_SIZE));
+    setMobileDetailOpen(true);
+    window.requestAnimationFrame(() => {
+      detailRef.current?.scrollIntoView?.({ behavior: "smooth", block: "start" });
+    });
+  }, [initialApp, initialItem, data?.items]);
 
   const load = useCallback(async (appRef: string) => {
     const id = ++seq.current;
@@ -633,6 +659,7 @@ export default function InboxPage({
       </div>
 
       <PageExplainer id={helpIds.page("inbox")} topic="inbox" />
+      <PushQuickBanner context="inbox" />
 
       {error && (
         <p role="alert" className="error m-0">
@@ -967,7 +994,7 @@ export default function InboxPage({
               </section>
 
               {/* Right Detail Pane: Focused Review & Action Card */}
-              <section className="inbox-detail-pane" aria-label="Selected inbox item">
+              <section ref={detailRef} className="inbox-detail-pane" aria-label="Selected inbox item">
                 {activeItem ? (
                   <div className={`inbox-detail-card${activeBusy ? " is-busy" : ""}`}>
                     <div className="inbox-detail-top">

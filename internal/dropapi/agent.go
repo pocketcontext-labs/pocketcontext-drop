@@ -196,6 +196,23 @@ type Report struct {
 	// InboxSnapshots carries event-driven drop.inbox/v1 snapshots pushed by
 	// awake action_inbox_v1 guests over the node's host-services channel.
 	InboxSnapshots []InboxReportSnapshot `json:"inboxSnapshots,omitempty"`
+	// WakeRings carries coalesced guest wake_stream_v1 doorbell events
+	// forwarded by host-services so Drop can send owner Web Push alerts.
+	WakeRings []WakeRingReport `json:"wakeRings,omitempty"`
+}
+
+const (
+	MaxReportWakeRings    = 32
+	MaxWakeRingTopicBytes = 64
+)
+
+// WakeRingReport is one coalesced guest doorbell ring (/_drop/wake).
+type WakeRingReport struct {
+	AppID        string `json:"appId"`
+	DeploymentID string `json:"deploymentId"`
+	Topic        string `json:"topic,omitempty"`
+	Count        int    `json:"count"`
+	At           int64  `json:"at,omitempty"`
 }
 
 // HostReport is the host part of nibrunner's reported.json. Capacity and
@@ -378,6 +395,7 @@ type ReportResult struct {
 	ClosedGrants         []string `json:"closedGrants,omitempty"`
 	AcceptedCronReceipts []string `json:"acceptedCronReceipts,omitempty"`
 	AcceptedInbox        []string `json:"acceptedInbox,omitempty"`
+	AcceptedWakeRings    []string `json:"acceptedWakeRings,omitempty"`
 	DesiredSeq           int64    `json:"desiredSeq"`
 	State                string   `json:"state"`
 	Accepted             int      `json:"accepted"`

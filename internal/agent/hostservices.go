@@ -238,6 +238,7 @@ func runHostServices(ctx context.Context, c HostServicesConfig, signer *workload
 	}
 	if inboxSock != "" {
 		srv.InboxPush = newInboxPushForwarder(inboxSock)
+		srv.WakeForward = newWakeRingForwarder(inboxSock)
 	}
 	if c.mailCredential != "" {
 		mail, err := hostservices.NewSignInEmailWithLookup(c.mailCredential, registry.LookupSignInEmail)
@@ -315,7 +316,7 @@ func runHostServices(ctx context.Context, c HostServicesConfig, signer *workload
 
 // hostAppEntry is the host-services.json entry of one rendered app.
 func hostAppEntry(app dropapi.DesiredApp) hostservices.AppEntry {
-	e := hostservices.AppEntry{AppID: app.AppID, DeploymentID: app.DeploymentID, ActionInbox: app.ActionInbox}
+	e := hostservices.AppEntry{AppID: app.AppID, DeploymentID: app.DeploymentID, ActionInbox: app.ActionInbox, WakeStream: app.WakeStream}
 	if app.HostS3 && !app.S3Blocked {
 		e.Bucket = app.CrewReplicaBucket
 		e.Region = app.AWSRegion

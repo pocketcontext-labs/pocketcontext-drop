@@ -14,6 +14,7 @@ import (
 	"github.com/pocketcontext-labs/pocketcontext-drop/internal/computeguard"
 	"github.com/pocketcontext-labs/pocketcontext-drop/internal/dropserver"
 	"github.com/pocketcontext-labs/pocketcontext-drop/internal/privateingress"
+	"github.com/pocketcontext-labs/pocketcontext-drop/internal/webpush"
 )
 
 // args is a small argparse-like parser: flags may appear anywhere.
@@ -177,6 +178,7 @@ parsed:
 		"agent":           {agentValueFlags, nil},
 		"private-ingress": {{"listen", "upstream", "app-domain", "control-origin", "wake-socket", "wake-hosts"}, nil},
 		"watch":           {watchValueFlags, watchBoolFlags},
+		"vapid-keygen":    {{"subject"}, {"env"}},
 	}
 	s, known := spec[command]
 	if !known {
@@ -198,6 +200,37 @@ parsed:
 	}
 	if command == "watch" {
 		return runDropWatch(a)
+	}
+	if command == "vapid-keygen" {
+		if len(a.pos) != 0 || a.has("db") {
+			return fail(2, "vapid-keygen takes only --subject, --env and --pretty")
+		}
+		subj := a.flags["subject"]
+		if subj == "" {
+			subj = webpush.DefaultSubject
+		}
+		pub, priv, err := webpush.GenerateVAPIDKeys()
+		if err != nil {
+			return fail(1, "generate VAPID keys: %v", err)
+		}
+		cfg, err := webpush.ParseConfig(pub, priv, subj)
+		if err != nil {
+			return fail(2, "%v", err)
+		}
+		if a.bools["env"] {
+			fmt.Printf("%s=%s\n%s=%s\n%s=%s\n",
+				webpush.EnvPublicKey, cfg.PublicKey,
+				webpush.EnvPrivateKey, cfg.PrivateKey,
+				webpush.EnvSubject, cfg.Subject,
+			)
+			return nil
+		}
+		Print(map[string]any{
+			"public_key":  cfg.PublicKey,
+			"private_key": cfg.PrivateKey,
+			"subject":     cfg.Subject,
+		}, a.bools["pretty"])
+		return nil
 	}
 	pretty := a.bools["pretty"]
 	p, err := appconfig.Runtime.Resolve(a.flags["db"])

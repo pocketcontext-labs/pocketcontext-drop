@@ -526,6 +526,41 @@
  },
  {
   "method": "DELETE",
+  "path": "/sw.js",
+  "allow": false
+ },
+ {
+  "method": "GET",
+  "path": "/sw.js",
+  "allow": true
+ },
+ {
+  "method": "HEAD",
+  "path": "/sw.js",
+  "allow": true
+ },
+ {
+  "method": "OPTIONS",
+  "path": "/sw.js",
+  "allow": false
+ },
+ {
+  "method": "PATCH",
+  "path": "/sw.js",
+  "allow": false
+ },
+ {
+  "method": "POST",
+  "path": "/sw.js",
+  "allow": false
+ },
+ {
+  "method": "PUT",
+  "path": "/sw.js",
+  "allow": false
+ },
+ {
+  "method": "DELETE",
   "path": "/manifest.json",
   "allow": false
  },

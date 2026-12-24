@@ -27,6 +27,7 @@ type App struct {
 	Region       string
 	SignInEmail  string
 	ActionInbox  bool
+	WakeStream   bool
 	Limits       Limits
 }
 

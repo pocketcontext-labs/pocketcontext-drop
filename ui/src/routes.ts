@@ -19,6 +19,7 @@ export type View =
   | "schedules"
   | "credits"
   | "connect"
+  | "notifications"
   | "incidents"
   | "support"
   | "guide"
@@ -38,6 +39,7 @@ export const viewHashes: Record<Exclude<View, "app">, string> = {
   schedules: "#/schedules",
   credits: "#/credits",
   connect: "#/connect",
+  notifications: "#/notifications",
   incidents: "#/incidents",
   support: "#/support",
   guide: "#/guide",
@@ -166,6 +168,7 @@ export function viewFromHash(hash: string): View {
   if (hash === viewHashes.schedules || hash.startsWith(viewHashes.schedules + "?")) return "schedules";
   if (hash === viewHashes.credits || hash.startsWith(viewHashes.credits + "?")) return "credits";
   if (/^#\/connect(?:\?.*)?$/.test(hash)) return "connect";
+  if (/^#\/notifications(?:\?.*)?$/.test(hash)) return "notifications";
   if (/^#\/incidents(?:\?.*)?$/.test(hash)) return "incidents";
   if (/^#\/guide(?:\/[a-z0-9-]+)?(?:\?.*)?$/.test(hash)) return "guide";
   if (/^#\/support(?:\/(?:new|[a-z0-9]{15}))?(?:\?.*)?$/.test(hash)) return "support";
@@ -326,6 +329,7 @@ function isStoredReturn(hash: string): boolean {
     hash === viewHashes.schedules ||
     hash === viewHashes.credits ||
     hash === viewHashes.connect ||
+    hash === viewHashes.notifications ||
     hash === viewHashes.incidents ||
     hash === viewHashes.guide ||
     hash === viewHashes.support ||

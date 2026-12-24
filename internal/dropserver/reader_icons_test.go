@@ -31,8 +31,8 @@ func TestPublicReaderIcons(t *testing.T) {
 		return w
 	}
 	index := get("/")
-	if csp := index.Header().Get("Content-Security-Policy"); !strings.Contains(csp, "default-src 'none'") || !strings.HasSuffix(csp, "; manifest-src 'self'") {
-		t.Fatal("reader CSP must allow the same-origin manifest:", csp)
+	if csp := index.Header().Get("Content-Security-Policy"); !strings.Contains(csp, "default-src 'none'") || !strings.Contains(csp, "manifest-src 'self'") || !strings.Contains(csp, "worker-src 'self'") {
+		t.Fatal("reader CSP must allow the same-origin manifest and service worker:", csp)
 	}
 	links := map[string]string{}
 	for _, m := range regexp.MustCompile(`<link rel="([a-z-]+)"(?: type="[^"]+")? href="([^"]+)"`).FindAllStringSubmatch(index.Body.String(), -1) {
@@ -106,6 +106,16 @@ func TestPublicReaderIcons(t *testing.T) {
 	// else at the root does.
 	get("/apple-touch-icon.png")
 	get("/favicon.ico")
+	sw := get("/sw.js")
+	if got := sw.Header().Get("Content-Type"); !strings.HasPrefix(got, "application/javascript") {
+		t.Fatalf("/sw.js Content-Type = %q", got)
+	}
+	if !strings.Contains(sw.Header().Get("Cache-Control"), "no-cache") || sw.Header().Get("X-Content-Type-Options") != "nosniff" || sw.Header().Get("Service-Worker-Allowed") != "/" {
+		t.Fatalf("/sw.js headers = %v", sw.Header())
+	}
+	if !strings.Contains(sw.Body.String(), "showNotification") {
+		t.Fatalf("/sw.js body missing showNotification")
+	}
 	for _, path := range []string{"/apple-touch-icon-precomposed.png", "/assets/icon-192.png", "/manifest.json"} {
 		w := httptest.NewRecorder()
 		h.Server.Public().ServeHTTP(w, h.Server.MarkPublic(httptest.NewRequest(http.MethodGet, "https://"+droptest.Domain+path, nil)))

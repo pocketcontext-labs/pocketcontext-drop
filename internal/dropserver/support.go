@@ -417,9 +417,12 @@ func supportCreate(c *Ctx, in *dropapi.SupportCreateInput) (any, error) {
 		},
 	})
 	ownerID := c.Auth.Id
+	ticketKind := kind
+	ticketSubject := subject
 	c.afterCommit = func(app core.App) {
 		broadcastSupportChange(app, ticketID, ownerID, false)
-		notifyWakeSupport(app, "support.ticket.created", ticketID, "New "+kind+" ticket")
+		notifyWakeSupport(app, "support.ticket.created", ticketID, "New "+ticketKind+" ticket")
+		notifyPushSupportNew(app, ticketID, ownerID, ticketKind, ticketSubject)
 	}
 
 	ticket := dropapi.SupportTicket{
@@ -758,12 +761,18 @@ func supportReply(c *Ctx, in *dropapi.SupportReplyInput) (any, error) {
 	})
 	tid := row.ID
 	ownerID := row.Owner
+	actorID := c.Auth.Id
+	fromAdmin := c.Admin
+	ticketSubject := row.Subject
 	isInternal := in.InternalNote
 	wakeUserReply := !c.Admin
 	c.afterCommit = func(app core.App) {
 		broadcastSupportChange(app, tid, ownerID, isInternal)
 		if wakeUserReply {
 			notifyWakeSupport(app, "support.ticket.replied", tid, "User replied to ticket")
+		}
+		if !isInternal {
+			notifyPushSupportReply(app, tid, ownerID, actorID, fromAdmin, ticketSubject)
 		}
 	}
 

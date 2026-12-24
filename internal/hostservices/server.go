@@ -44,6 +44,7 @@ type Server struct {
 	Proxy       *Proxy
 	Mail        *SignInEmail
 	WakeRing    func(ctx context.Context, appID, topic string) error
+	WakeForward func(ctx context.Context, appID, deploymentID, topic string) error
 	InboxPush   func(ctx context.Context, appID, deploymentID string, payload []byte) error
 	OnWakeError func()
 	MaxConns    int
@@ -257,7 +258,7 @@ func (s *Server) handshake(c *net.UnixConn, cl *chanListener) {
 		return
 	}
 	if !mail {
-		if s.Proxy == nil && s.InboxPush == nil && s.WakeRing == nil {
+		if s.Proxy == nil && s.InboxPush == nil && s.WakeRing == nil && s.WakeForward == nil {
 			refuseConn(c, http.StatusForbidden)
 			return
 		}
@@ -320,7 +321,7 @@ func (s *Server) serveHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if r.Method == http.MethodPost && r.URL.Path == "/_drop/wake" {
-		if s.WakeRing == nil {
+		if s.WakeRing == nil && s.WakeForward == nil {
 			w.WriteHeader(http.StatusNoContent)
 			return
 		}
@@ -330,13 +331,22 @@ func (s *Server) serveHTTP(w http.ResponseWriter, r *http.Request) {
 		if r.Body != nil {
 			_ = json.NewDecoder(io.LimitReader(r.Body, 512)).Decode(&body)
 		}
-		if err := s.WakeRing(r.Context(), app.AppID, body.Topic); err != nil {
-			s.logf("host services wake ring (%s): %v", app.AppID, err)
-			if s.OnWakeError != nil {
-				s.OnWakeError()
+		if s.WakeRing != nil {
+			if err := s.WakeRing(r.Context(), app.AppID, body.Topic); err != nil {
+				s.logf("host services wake ring (%s): %v", app.AppID, err)
+				if s.OnWakeError != nil {
+					s.OnWakeError()
+				}
+				w.WriteHeader(http.StatusBadGateway)
+				return
 			}
-			w.WriteHeader(http.StatusBadGateway)
-			return
+		}
+		if s.WakeForward != nil {
+			// Best-effort bridge to drop-agent for control-plane Web Push; never
+			// fail the guest's local doorbell ring if the agent is restarting.
+			if err := s.WakeForward(r.Context(), app.AppID, app.DeploymentID, body.Topic); err != nil {
+				s.logf("host services wake forward (%s): %v", app.AppID, err)
+			}
 		}
 		w.WriteHeader(http.StatusNoContent)
 		return

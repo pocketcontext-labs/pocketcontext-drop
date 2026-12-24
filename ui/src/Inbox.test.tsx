@@ -219,6 +219,19 @@ describe("Unified Action Inbox", () => {
     expect(screen.getByRole("link", { name: /Learn more in Guide/i }).getAttribute("href")).toBe("#/guide/inbox-live");
   });
 
+  it("opens linked item directly in detail view when initialItem is provided", async () => {
+    vi.spyOn(api, "watchInbox").mockResolvedValue(() => {});
+    vi.spyOn(dropApi, "listInbox").mockResolvedValue(sampleInbox);
+
+    const { container } = render(
+      <InboxPage initialApp="lead-triage" initialItem="run_002" developer />,
+    );
+    await screen.findAllByText("Needs attention on Approve & Sync to CRM");
+
+    expect(container.querySelector(".inbox-split.is-mobile-detail")).not.toBeNull();
+    expect(screen.getAllByText("schema mismatch: missing org_id").length).toBeGreaterThanOrEqual(1);
+  });
+
   it("renders onboarding state when no action_inbox_v1 apps exist", async () => {
     vi.spyOn(api, "watchInbox").mockResolvedValue(() => {});
     vi.spyOn(dropApi, "listInbox").mockResolvedValue({

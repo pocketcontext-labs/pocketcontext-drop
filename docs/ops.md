@@ -95,6 +95,10 @@ Each hosted account has one role. Users deploy approved catalog releases and man
 | `platform_credential.delete` | admin | `{name}` | `{deleted, in_use}` |
 | `incident.list` | developer / admin | `{status?, kind?, origin?, app?, node?, limit?, offset?}` | `{incidents, has_more, summary}` (developers are server-scoped to their own `origin="custom"` incidents with `node`/`node_name` omitted; admins default to `origin="managed"` = `platform`+`catalog` and may pass `custom`, `all`, `platform`, or `catalog`) |
 | `incident.update` | developer / admin | `{incident, status}` | `{incident}` (`open`, `acknowledged`, or `resolved`; developers may update only their own `origin="custom"` incidents, `404` otherwise) |
+| `push.status` | user | `{}` | `{enabled, public_key?, available_topics, subscriptions}` (never returns raw `endpoint`, `p256dh`, `auth`, or VAPID private key) |
+| `push.subscribe` | user | `{endpoint, p256dh, auth, label?, topics?}` | `{subscription, created}` (SSRF-hardened HTTPS push-service allowlist; topics filtered by role) |
+| `push.unsubscribe` | user | `{id?, endpoint?}` | `{deleted}` (scoped to caller) |
+| `push.test` | user | `{id?}` | `{sent, failed, removed, results}` (sends immediate VAPID test push to one or all caller devices) |
 | `demo.set_role` | user / developer / admin | `{role}` | `{role, previous_role, me}` (only when `DROP_EDITION=enterprise_demo`, for non-owner accounts matching `DROP_ENTERPRISE_JIT_DOMAINS`; switches role without revoking sessions or removing existing apps/usage history) |
 
 - **Lists**: `limit` 1-500 (default 100), `offset` 0-10000; `has_more` says more follow.

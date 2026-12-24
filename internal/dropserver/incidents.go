@@ -195,6 +195,7 @@ func recordIncident(app core.App, in incidentInput) {
 	var wokeID string
 	var wokeEvent string
 	var changedID string
+	var openedNew bool
 
 	err := app.RunInTransaction(func(tx core.App) error {
 		var existing struct {
@@ -237,6 +238,7 @@ func recordIncident(app core.App, in incidentInput) {
 				return err
 			}
 			changedID = id
+			openedNew = true
 			if shouldNotifyAdmin {
 				wokeID = id
 				wokeEvent = "incident.opened"
@@ -279,6 +281,11 @@ func recordIncident(app core.App, in incidentInput) {
 	}
 	if wokeID != "" && shouldNotifyAdmin {
 		notifyWakeIncident(app, wokeEvent, wokeID, in.Kind+": "+severity)
+		if wokeEvent == "incident.opened" {
+			notifyPushIncident(app, changedID, in.DedupKey, in.Kind, severity, summary)
+		}
+	} else if openedNew && origin == dropapi.IncidentOriginCustom && owner != "" {
+		notifyPushDeveloperIncident(app, owner, changedID, in.AppSlug, in.DedupKey, in.Kind, severity, summary)
 	}
 }
 

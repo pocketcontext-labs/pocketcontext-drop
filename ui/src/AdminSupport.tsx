@@ -16,6 +16,7 @@ import { api } from "./api";
 import { formatDate } from "./Apps";
 import CopyButton from "./CopyButton";
 import { useLiveRefresh } from "./liveRefresh";
+import { PushQuickBanner } from "./PushNotifications";
 import SupportThread from "./SupportThread";
 import {
   dropApi,
@@ -812,23 +813,41 @@ export function IncidentsPanel({
   mode = "admin",
   appId = "",
   compact = false,
+  focusIncidentId = "",
   onSummaryChange,
 }: {
   mode?: "admin" | "developer";
   appId?: string;
   compact?: boolean;
+  focusIncidentId?: string;
   onSummaryChange?: (summary: IncidentSummary) => void;
 }) {
   const [incidents, setIncidents] = useState<Incident[]>([]);
   const [summary, setSummary] = useState<IncidentSummary | null>(null);
-  const [originFilter, setOriginFilter] = useState<"managed" | "custom" | "all">("managed");
-  const [statusFilter, setStatusFilter] = useState<string>("open");
+  const [focusedId, setFocusedId] = useState(focusIncidentId);
+  const [originFilter, setOriginFilter] = useState<"managed" | "custom" | "all">(
+    focusIncidentId ? "all" : "managed",
+  );
+  const [statusFilter, setStatusFilter] = useState<string>(focusIncidentId ? "" : "open");
   const [categoryFilter, setCategoryFilter] = useState<IncidentCategory>("all");
   const [quickFilter, setQuickFilter] = useState<IncidentQuickFilter>("all");
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [busyId, setBusyId] = useState("");
   const hasLoadedRef = useRef(false);
+  const focusedCardRef = useRef<HTMLElement | null>(null);
+  const scrolledFocusRef = useRef("");
+
+  useEffect(() => {
+    setFocusedId(focusIncidentId);
+    if (focusIncidentId) {
+      setStatusFilter("");
+      setCategoryFilter("all");
+      setQuickFilter("all");
+      if (mode === "admin") setOriginFilter("all");
+      scrolledFocusRef.current = "";
+    }
+  }, [focusIncidentId, mode]);
 
   const load = useCallback(async () => {
     if (!hasLoadedRef.current) {
@@ -879,7 +898,20 @@ export function IncidentsPanel({
     }
   };
 
+  const clearFocusedIncident = () => {
+    setFocusedId("");
+    setStatusFilter("open");
+    if (mode === "admin") setOriginFilter("managed");
+    const cleanHash = mode === "admin" ? viewHashes["admin-incidents"] : viewHashes.incidents;
+    if (location.hash !== cleanHash) {
+      history.replaceState(null, "", location.pathname + location.search + cleanHash);
+    }
+  };
+
   const visibleIncidents = incidents.filter((inc) => {
+    if (focusedId) {
+      return inc.id === focusedId;
+    }
     if (categoryFilter !== "all" && incidentMeta(inc.kind).category !== categoryFilter) {
       return false;
     }
@@ -895,6 +927,15 @@ export function IncidentsPanel({
     return true;
   });
 
+  useEffect(() => {
+    if (!focusedId || scrolledFocusRef.current === focusedId) return;
+    if (!incidents.some((inc) => inc.id === focusedId)) return;
+    scrolledFocusRef.current = focusedId;
+    window.requestAnimationFrame(() => {
+      focusedCardRef.current?.scrollIntoView?.({ behavior: "smooth", block: "start" });
+    });
+  }, [focusedId, incidents]);
+
   const categoryCounts = {
     all: incidents.length,
     storage: incidents.filter((inc) => incidentMeta(inc.kind).category === "storage").length,
@@ -903,11 +944,13 @@ export function IncidentsPanel({
   };
 
   const toggleCategory = (cat: IncidentCategory) => {
+    setFocusedId("");
     setQuickFilter("all");
     setCategoryFilter((prev) => (prev === cat ? "all" : cat));
   };
 
   const toggleQuick = (qf: IncidentQuickFilter) => {
+    setFocusedId("");
     setCategoryFilter("all");
     setQuickFilter((prev) => (prev === qf ? "all" : qf));
   };
@@ -940,6 +983,8 @@ export function IncidentsPanel({
 
   return (
     <div className="flex flex-col gap-4">
+      {!compact && mode === "admin" && <PushQuickBanner context="incidents" />}
+
       {!compact && summary && mode === "admin" && (
         <div className="credit-fleet-grid user-fleet-grid !my-0" role="group" aria-label="Platform incidents overview">
           {[
@@ -1134,6 +1179,7 @@ export function IncidentsPanel({
                 key={f.value}
                 type="button"
                 onClick={() => {
+                  setFocusedId("");
                   setStatusFilter(f.value);
                   setQuickFilter("all");
                 }}
@@ -1168,6 +1214,7 @@ export function IncidentsPanel({
               key={c.value}
               type="button"
               onClick={() => {
+                setFocusedId("");
                 setQuickFilter("all");
                 setCategoryFilter(c.value);
               }}
@@ -1189,6 +1236,24 @@ export function IncidentsPanel({
         </p>
       )}
 
+      {focusedId && (
+        <div
+          className="rounded-xl border border-[var(--pc-accent)]/40 bg-[var(--pc-accent-soft)] px-4 py-2.5 flex items-center justify-between gap-3 flex-wrap"
+          role="status"
+        >
+          <span className="text-xs text-[var(--pc-text)]">
+            Showing linked incident <code>{focusedId}</code>
+          </span>
+          <button
+            type="button"
+            onClick={clearFocusedIncident}
+            className="text-xs font-medium text-[var(--pc-accent)] underline cursor-pointer bg-transparent border-0 p-0"
+          >
+            Show all incidents
+          </button>
+        </div>
+      )}
+
       {loading ? (
         <p className="text-sm text-[var(--pc-text-muted)] m-0">Loading incidents…</p>
       ) : visibleIncidents.length === 0 ? (
@@ -1208,10 +1273,16 @@ export function IncidentsPanel({
             const highlights = incidentHighlights(inc.summary, inc.detail);
             const showStatusBadge = statusFilter === "" || inc.status !== statusFilter;
             const statusTone = inc.status === "open" ? "neutral" : inc.status;
+            const isFocused = focusedId !== "" && inc.id === focusedId;
             return (
               <article
                 key={inc.id}
-                className="rounded-xl border border-[var(--pc-border)] bg-[var(--pc-surface)] p-4 flex flex-col gap-2"
+                ref={isFocused ? focusedCardRef : undefined}
+                className={`rounded-xl border bg-[var(--pc-surface)] p-4 flex flex-col gap-2${
+                  isFocused
+                    ? " border-[var(--pc-accent)] ring-1 ring-[var(--pc-accent)]/30"
+                    : " border-[var(--pc-border)]"
+                }`}
               >
                 <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-3">
                   <div className="flex flex-col gap-1.5 min-w-0 flex-1">
@@ -1646,6 +1717,10 @@ export default function AdminSupport({
   badges?: { support_open?: number; incidents_open?: number };
 }) {
   const ticketId = adminSupportTicketFromHash(hash);
+  const focusIncidentId =
+    initialTab === "incidents"
+      ? new URLSearchParams(hash.split("?")[1]).get("incident") || ""
+      : "";
   const [tab, setTab] = useState<AdminSupportTab>(initialTab);
   const [tickets, setTickets] = useState<SupportTicket[]>([]);
   const [counts, setCounts] = useState<SupportCounts>({
@@ -1764,7 +1839,10 @@ export default function AdminSupport({
       {ticketId ? (
         <AdminTicketDetail ticketId={ticketId} />
       ) : tab === "incidents" ? (
-        <IncidentsPanel onSummaryChange={handleIncidentSummary} />
+        <IncidentsPanel
+          focusIncidentId={focusIncidentId}
+          onSummaryChange={handleIncidentSummary}
+        />
       ) : tab === "wake" ? (
         <WakeAndWebhookPanel />
       ) : (

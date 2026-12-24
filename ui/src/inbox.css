@@ -179,7 +179,9 @@
 .inbox-workflow-controls {
   display: inline-flex;
   align-items: center;
+  flex-wrap: wrap;
   gap: 0.45rem;
+  max-width: 100%;
 }
 
 .inbox-workflow-select {
@@ -189,11 +191,13 @@
   font-size: 0.8rem;
   color: var(--pc-text-muted);
   white-space: nowrap;
+  min-width: 0;
+  max-width: 100%;
 }
 
 .inbox-workflow-select select {
   width: auto;
-  min-width: 190px;
+  min-width: 0;
   max-width: 260px;
   padding: 0.34rem 0.6rem;
   font-size: 0.8rem;
@@ -949,6 +953,17 @@
 }
 
 @media (max-width: 640px) {
+  .inbox-workflow-controls {
+    width: 100%;
+  }
+  .inbox-workflow-select {
+    flex: 1 1 0;
+  }
+  .inbox-workflow-select select {
+    flex: 1 1 0;
+    width: 100%;
+    max-width: none;
+  }
   .inbox-detail-top {
     flex-wrap: wrap;
   }

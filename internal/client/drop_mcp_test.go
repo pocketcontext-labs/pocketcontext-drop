@@ -31,6 +31,7 @@ import (
 	"github.com/pocketcontext-labs/pocketcontext-drop/internal/dropserver"
 	"github.com/pocketcontext-labs/pocketcontext-drop/internal/droptest"
 	"github.com/pocketcontext-labs/pocketcontext-drop/internal/leakscan"
+	"github.com/pocketcontext-labs/pocketcontext-drop/internal/webpush"
 )
 
 // The operations the M6 ticket (decision 11) puts in drop_write, by role.
@@ -38,9 +39,9 @@ import (
 // expected once they are: TestMCPWriteOpsFollowTicket then asks for MCP: true
 // on their specs.
 var (
-	ticketUserWrites  = []string{"backup.configure", "backup.create", "backup.restore", "backup.job_cancel", "backup.delete", "backup.import_begin", "backup.import_apply", "schedule.create", "schedule.update", "schedule.delete", "schedule.run", "inbox.sync", "inbox.act", "app.delete", "catalog.install", "app.rename", "app.upgrade", "app.set", "app.start", "app.stop", "secret.set", "secret.delete", "custom_domain.set", "custom_domain.check", "custom_domain.delete", "support.create", "support.reply", "support.update", "demo.set_role"}
-	ticketAdminWrites = []string{"app.delete", "app.suspend", "billing.adjust", "billing.reconcile_polar", "billing.configure", "catalog.upload", "catalog.publish", "catalog.archive", "catalog.upgrade_app", "catalog.approve", "catalog.revoke", "invite.create", "invite.revoke", "user.set", "waitlist.configure", "waitlist.invite", "waitlist.resend", "waitlist.revoke", "node.create", "node.rotate_secret", "node.set_state", "node.set_pool", "node.delete", "placement.set", "placement.clear", "support.reply", "support.update", "incident.update", "demo.set_role"}
-	ticketUserReads   = []string{"me", "apps", "app", "releases", "secrets", "status", "deletions", "usage", "events", "backups", "custom_domain", "schedules", "inbox", "credits", "catalog", "catalog_apps", "support_tickets", "support_ticket", "support_diagnostics"} // usage: owner decision 6 of S3 metering (Phase 1)
+	ticketUserWrites  = []string{"backup.configure", "backup.create", "backup.restore", "backup.job_cancel", "backup.delete", "backup.import_begin", "backup.import_apply", "schedule.create", "schedule.update", "schedule.delete", "schedule.run", "inbox.sync", "inbox.act", "app.delete", "catalog.install", "app.rename", "app.upgrade", "app.set", "app.start", "app.stop", "secret.set", "secret.delete", "custom_domain.set", "custom_domain.check", "custom_domain.delete", "support.create", "support.reply", "support.update", "push.subscribe", "push.unsubscribe", "push.test", "demo.set_role"}
+	ticketAdminWrites = []string{"app.delete", "app.suspend", "billing.adjust", "billing.reconcile_polar", "billing.configure", "catalog.upload", "catalog.publish", "catalog.archive", "catalog.upgrade_app", "catalog.approve", "catalog.revoke", "invite.create", "invite.revoke", "user.set", "waitlist.configure", "waitlist.invite", "waitlist.resend", "waitlist.revoke", "node.create", "node.rotate_secret", "node.set_state", "node.set_pool", "node.delete", "placement.set", "placement.clear", "support.reply", "support.update", "incident.update", "push.subscribe", "push.unsubscribe", "push.test", "demo.set_role"}
+	ticketUserReads   = []string{"me", "apps", "app", "releases", "secrets", "status", "deletions", "usage", "events", "backups", "custom_domain", "schedules", "inbox", "credits", "catalog", "catalog_apps", "support_tickets", "support_ticket", "support_diagnostics", "push"} // usage: owner decision 6 of S3 metering (Phase 1)
 	ticketAdminReads  = []string{"users", "app_directory", "invites", "waitlist", "nodes", "catalog_releases", "catalog_submissions", "billing_accounts", "waitlist_settings", "incidents", "wake_status", "wake_webhook"}
 )
 
@@ -242,7 +243,7 @@ func TestMCPToolsByRole(t *testing.T) {
 		}
 		wantWriteDesc := dropWriteDescription(wantOps, role != dropapi.RoleAdmin)
 		if role == dropapi.RoleUser {
-			wantWriteDesc = userWriteDescription + "\nBackup operations:\n" + userWriteTable(userBackupWrites) + "\nSchedule operations:\n" + userWriteTable(userScheduleWrites) + "\nAction Inbox operations:\n" + userWriteTable(userInboxWrites) + "\nCustom domain operations:\n" + userWriteTable(userCustomDomainWrites) + "\nSupport operations:\n" + userWriteTable(userSupportWrites)
+			wantWriteDesc = userWriteDescription + "\nBackup operations:\n" + userWriteTable(userBackupWrites) + "\nSchedule operations:\n" + userWriteTable(userScheduleWrites) + "\nAction Inbox operations:\n" + userWriteTable(userInboxWrites) + "\nCustom domain operations:\n" + userWriteTable(userCustomDomainWrites) + "\nSupport operations:\n" + userWriteTable(userSupportWrites) + "\nPush notification operations:\n" + userWriteTable(userPushWrites)
 		} else if role != dropapi.RoleAdmin {
 			wantWriteDesc = "Official apps suspend automatically and wake on HTTP requests. Read the catalog before creating or upgrading one. " + wantWriteDesc
 		}
@@ -365,7 +366,7 @@ func TestMCPWriteOpsFollowTicket(t *testing.T) {
 	for _, r := range dropReadsFor(dropapi.RoleAdmin) {
 		admin2 = append(admin2, r.What)
 	}
-	if !slices.Equal(user2, []string{"me", "apps", "app", "status", "deletions", "backups", "custom_domain", "schedules", "inbox", "credits", "catalog", "support_tickets", "support_ticket", "support_diagnostics"}) || !slices.Equal(admin2, append(append([]string(nil), ticketUserReads...), ticketAdminReads...)) {
+	if !slices.Equal(user2, []string{"me", "apps", "app", "status", "deletions", "backups", "custom_domain", "schedules", "inbox", "credits", "catalog", "support_tickets", "support_ticket", "support_diagnostics", "push"}) || !slices.Equal(admin2, append(append([]string(nil), ticketUserReads...), ticketAdminReads...)) {
 		t.Errorf("what values %v / %v", user2, admin2)
 	}
 }
@@ -1035,7 +1036,7 @@ func TestOfficialUserAppControls(t *testing.T) {
 	h := hostedMCP(t)
 	_, session := h.User("catalog-user@example.test", "user")
 	bearer := h.OAuthToken(session)
-	if names := mcpWriteNames(dropapi.RoleUser); !slices.Equal(names, []string{"catalog.install", "app.rename", "app.upgrade", "app.delete", "backup.configure", "backup.create", "backup.restore", "backup.job_cancel", "backup.delete", "backup.import_begin", "backup.import_apply", "schedule.create", "schedule.update", "schedule.delete", "schedule.run", "inbox.sync", "inbox.act", "custom_domain.set", "custom_domain.check", "custom_domain.delete", "support.create", "support.reply", "support.update"}) {
+	if names := mcpWriteNames(dropapi.RoleUser); !slices.Equal(names, []string{"catalog.install", "app.rename", "app.upgrade", "app.delete", "backup.configure", "backup.create", "backup.restore", "backup.job_cancel", "backup.delete", "backup.import_begin", "backup.import_apply", "schedule.create", "schedule.update", "schedule.delete", "schedule.run", "inbox.sync", "inbox.act", "custom_domain.set", "custom_domain.check", "custom_domain.delete", "support.create", "support.reply", "support.update", "push.subscribe", "push.unsubscribe", "push.test"}) {
 		t.Fatalf("official user writes: %v", names)
 	}
 	wantToolError(t, callTool(t, h, bearer, "drop_write", map[string]any{"op": "app.resize"}), 403, "forbidden")
@@ -1984,5 +1985,88 @@ func TestActionInboxMCPParityAcrossRoles(t *testing.T) {
 	}
 	if dig(filtered, "app", "memory_mib") != nil {
 		t.Fatalf("userReadResult leaked memory_mib: %+v", filtered)
+	}
+}
+
+func TestMCPPushParityAndIsolation(t *testing.T) {
+	vapidPub, vapidPriv, err := webpush.GenerateVAPIDKeys()
+	if err != nil {
+		t.Fatal(err)
+	}
+	vapidCfg, err := webpush.ParseConfig(vapidPub, vapidPriv, "mailto:drop@example.test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := droptest.NewHosted(t, droptest.Options{
+		MCPHandler: newMCPHandler,
+		WebPush:    vapidCfg,
+	})
+	adminTok := h.OAuthToken(h.Token(h.Owner()))
+	_, userSess := h.User("mcp-push-user@example.test", "user")
+	userTok := h.OAuthToken(userSess)
+
+	// Both roles can read what=push and get enabled=true, public_key, never private_key.
+	for _, tok := range []string{userTok, adminTok} {
+		st := mustTool(t, h, tok, "drop_read", map[string]any{"what": "push"})
+		if st["enabled"] != true || st["public_key"] != vapidPub {
+			t.Fatalf("drop_read what=push: %+v", st)
+		}
+		raw, _ := json.Marshal(st)
+		leakscan.Require(t, []leakscan.Sentinel{{Label: "vapid_private_key", Value: vapidPriv}}, leakscan.Bytes("mcp push status", raw))
+	}
+
+	// Non-admin cannot subscribe to admin-only incidents via MCP.
+	uaPub, _, err := webpush.GenerateVAPIDKeys()
+	if err != nil {
+		t.Fatal(err)
+	}
+	authB64 := "MDEyMzQ1Njc4OWFiY2RlZg" // 16 bytes
+	wantToolError(t, callTool(t, h, userTok, "drop_write", map[string]any{
+		"op": "push.subscribe",
+		"input": map[string]any{
+			"endpoint": "https://web.push.apple.com/MCPUserSecretToken123456",
+			"p256dh":   uaPub,
+			"auth":     authB64,
+			"topics":   []string{"incidents"},
+		},
+	}), http.StatusForbidden, "forbidden")
+
+	// Admin subscribes to incidents via MCP; secrets never appear in readback.
+	adminEndpoint := "https://web.push.apple.com/MCPAdminSecretToken987654"
+	subRes := mustTool(t, h, adminTok, "drop_write", map[string]any{
+		"op": "push.subscribe",
+		"input": map[string]any{
+			"endpoint": adminEndpoint,
+			"p256dh":   uaPub,
+			"auth":     authB64,
+			"label":    "Admin iPhone",
+			"topics":   []string{"incidents", "support"},
+		},
+	})
+	subID, _ := dig(subRes, "result", "subscription", "id").(string)
+	if subID == "" {
+		t.Fatalf("missing subscription id: %+v", subRes)
+	}
+	adminStatus := mustTool(t, h, adminTok, "drop_read", map[string]any{"what": "push"})
+	rawStatus, _ := json.Marshal(adminStatus)
+	leakscan.Require(t, []leakscan.Sentinel{
+		{Label: "admin_endpoint", Value: adminEndpoint},
+		{Label: "ua_p256dh", Value: uaPub},
+		{Label: "ua_auth", Value: authB64},
+	}, leakscan.Bytes("mcp admin push status", rawStatus))
+
+	// User cannot unsubscribe admin's subscription (404).
+	wantToolError(t, callTool(t, h, userTok, "drop_write", map[string]any{
+		"op":    "push.unsubscribe",
+		"input": map[string]any{"id": subID},
+	}), http.StatusNotFound, "not_found")
+
+	// Admin unsubscribes cleanly.
+	unsub := mustTool(t, h, adminTok, "drop_write", map[string]any{
+		"op":    "push.unsubscribe",
+		"input": map[string]any{"id": subID},
+	})
+	if dig(unsub, "result", "deleted") != true {
+		t.Fatalf("push.unsubscribe failed: %+v", unsub)
 	}
 }

@@ -119,6 +119,10 @@ export const OPS = [
   "wake_webhook.test",
   "prefs.get",
   "prefs.set",
+  "push.status",
+  "push.subscribe",
+  "push.unsubscribe",
+  "push.test",
   "demo.set_role",
 ] as const;
 export type Op = (typeof OPS)[number];
@@ -1339,6 +1343,13 @@ export const dropApi = {
   getPrefs: () => op<{ hidden_help: string[] }>("prefs.get"),
   setPrefs: (hidden_help: string[]) =>
     op<{ hidden_help: string[] }>("prefs.set", { hidden_help }),
+  pushStatus: () => op<PushStatusResult>("push.status"),
+  pushSubscribe: (input: PushSubscribeInput) =>
+    op<PushSubscribeResult>("push.subscribe", input),
+  pushUnsubscribe: (input: { id?: string; endpoint?: string }) =>
+    op<PushUnsubscribeResult>("push.unsubscribe", input),
+  pushTest: (id?: string) =>
+    op<PushTestResult>("push.test", id ? { id } : {}),
   demoSetRole: (role: Role) =>
     op<DemoSetRoleResult>("demo.set_role", { role }),
   listInbox: (input: { app?: string; kind?: InboxKindFilter; limit?: number; offset?: number } = {}) =>
@@ -1428,4 +1439,61 @@ export interface InboxActResult extends InboxListResult {
   kind: InboxItemKind;
   action: InboxActionKind;
   result?: Record<string, unknown>;
+}
+
+export type PushTopic = "incidents" | "inbox" | "doorbell" | "support";
+
+export interface PushSubscriptionView {
+  id: string;
+  label: string;
+  endpoint_host: string;
+  topics: PushTopic[];
+  created: string;
+  updated: string;
+  last_ok_at?: string;
+  last_error?: string;
+  fail_count: number;
+}
+
+export interface PushStatusResult {
+  enabled: boolean;
+  public_key?: string;
+  available_topics: PushTopic[];
+  subscriptions: PushSubscriptionView[];
+}
+
+export interface PushSubscribeInput {
+  id?: string;
+  endpoint?: string;
+  p256dh?: string;
+  auth?: string;
+  label?: string;
+  topics?: PushTopic[];
+}
+
+export interface PushSubscribeResult {
+  subscription: PushSubscriptionView;
+  created: boolean;
+}
+
+export interface PushUnsubscribeResult {
+  deleted: boolean;
+  id: string;
+}
+
+export interface PushDeliveryOutcome {
+  id: string;
+  label: string;
+  endpoint_host: string;
+  ok: boolean;
+  status_code?: number;
+  removed?: boolean;
+  error?: string;
+}
+
+export interface PushTestResult {
+  sent: number;
+  failed: number;
+  removed: number;
+  outcomes: PushDeliveryOutcome[];
 }

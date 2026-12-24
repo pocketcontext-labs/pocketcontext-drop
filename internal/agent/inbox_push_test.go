@@ -136,3 +136,92 @@ func TestSplitProcessHostServicesToAgentInboxBridge(t *testing.T) {
 	<-hsDone
 	<-bridgeDone
 }
+
+func TestSplitProcessWakeRingBridgeEndToEnd(t *testing.T) {
+	dir := t.TempDir()
+	appID := "d-wake12345678901"
+	depID := appID + "-dep-2"
+
+	appsPath := filepath.Join(dir, HostServicesAppsFile)
+	if err := hostservices.WriteAppsFile(appsPath, []hostservices.AppEntry{
+		{AppID: appID, DeploymentID: depID, WakeStream: true},
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	bridgeSock := filepath.Join(dir, InboxPushSocketFile)
+	a := &Agent{reportNow: make(chan struct{}, 1)}
+	bridgeDone := make(chan struct{})
+	go func() {
+		defer close(bridgeDone)
+		_ = serveInboxPushBridgeWithWake(ctx, bridgeSock, uint32(os.Geteuid()), a.handleInboxPush, a.handleWakeRing, nil)
+	}()
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		if _, err := os.Lstat(bridgeSock); err == nil {
+			break
+		}
+		time.Sleep(15 * time.Millisecond)
+	}
+
+	hsSock := filepath.Join(dir, "host-services.sock")
+	reg := &hostservices.Registry{AppsPath: appsPath}
+	var localRings int
+	hsSrv := &hostservices.Server{
+		Socket:  hsSock,
+		PeerUID: uint32(os.Geteuid()),
+		Lookup:  reg.LookupApp,
+		WakeRing: func(_ context.Context, gotApp, gotTopic string) error {
+			localRings++
+			return nil
+		},
+		WakeForward: newWakeRingForwarder(bridgeSock),
+	}
+	l, err := hsSrv.Listen()
+	if err != nil {
+		t.Fatal(err)
+	}
+	hsDone := make(chan struct{})
+	go func() {
+		defer close(hsDone)
+		_ = hsSrv.Serve(ctx, l)
+	}()
+
+	// Send two rapid guest POST /_drop/wake rings and verify coalescing.
+	for i := 0; i < 2; i++ {
+		payload := `{"topic":"form_lead"}`
+		conn, err := net.Dial("unix", hsSock)
+		if err != nil {
+			t.Fatal(err)
+		}
+		fmt.Fprintf(conn, "CONNECT %s %s\nPOST /_drop/wake HTTP/1.1\r\nHost: host\r\nContent-Length: %d\r\n\r\n%s", appID, depID, len(payload), payload)
+		resp, err := http.ReadResponse(bufio.NewReader(conn), nil)
+		_ = conn.Close()
+		if err != nil || resp.StatusCode != http.StatusNoContent {
+			t.Fatalf("ring %d: resp=%v err=%v", i, resp, err)
+		}
+	}
+	if localRings != 2 {
+		t.Fatalf("local WakeRing called %d times, want 2", localRings)
+	}
+
+	select {
+	case <-a.reportNow:
+	case <-time.After(time.Second):
+		t.Fatal("expected drop-agent to nudgeReport() after wake ring")
+	}
+	batch, more := a.wakeRings.takeBatch()
+	if len(batch) != 1 || more || batch[0].AppID != appID || batch[0].DeploymentID != depID || batch[0].Topic != "form_lead" || batch[0].Count != 2 {
+		t.Fatalf("unexpected wake ring batch: %+v more=%v", batch, more)
+	}
+	if a.wakeRings.ack(batch, []string{appID}) {
+		t.Fatal("expected wake ring buffer empty after ack")
+	}
+
+	cancel()
+	<-hsDone
+	<-bridgeDone
+}

@@ -202,6 +202,7 @@ type Agent struct {
 	jobSeq      int64
 	jobs        jobPool
 	inboxPushes inboxPushBuffer
+	wakeRings   wakeRingBuffer
 	schedStore  *nodescheduler.Store
 	scheduler   *nodescheduler.Runner
 }
@@ -890,6 +891,10 @@ func (a *Agent) report(ctx context.Context) error {
 	if len(pushedInbox) > 0 {
 		body.InboxSnapshots = pushedInbox
 	}
+	pushedWakes, moreWakes := a.wakeRings.takeBatch()
+	if len(pushedWakes) > 0 {
+		body.WakeRings = pushedWakes
+	}
 	res, err := a.client.Report(ctx, body)
 	if err != nil {
 		if statusOf(err) == http.StatusConflict && codeOf(err) == "host_mismatch" {
@@ -903,6 +908,12 @@ func (a *Agent) report(ctx context.Context) error {
 	if len(pushedInbox) > 0 {
 		hasMore := a.inboxPushes.ack(pushedInbox, res.AcceptedInbox)
 		if hasMore || moreInbox {
+			a.nudgeReport()
+		}
+	}
+	if len(pushedWakes) > 0 {
+		hasMore := a.wakeRings.ack(pushedWakes, res.AcceptedWakeRings)
+		if hasMore || moreWakes {
 			a.nudgeReport()
 		}
 	}

@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import {
   Activity,
   BarChart3,
+  Bell,
   BookOpen,
   Clock,
   CreditCard,
@@ -42,6 +43,7 @@ import Backups from "./Backups";
 import InboxPage from "./Inbox";
 import Schedules from "./Schedules";
 import Connect from "./Connect";
+import PushNotifications, { PushQuickBanner } from "./PushNotifications";
 import Guide from "./Guide";
 import Support from "./Support";
 import AdminSupport, { IncidentsPanel } from "./AdminSupport";
@@ -118,7 +120,7 @@ function Status({ children }: { children: React.ReactNode }) {
   const [scheme, setScheme] = useColorScheme();
   return (
     <main className="sign-in">
-      <div className="fixed top-4 right-4 z-10">
+      <div className="sign-in-theme-btn">
         <ThemeButton
           scheme={scheme}
           onToggle={() => setScheme(scheme === "dark" ? "light" : "dark")}
@@ -496,6 +498,7 @@ function Workspace({
     else if (view === "credits")
       page = <Credits admin legal={legal} enterpriseDemo={me.enterprise_demo} billingMode={me.billing_mode} />;
     else if (view === "connect") page = <Connect />;
+    else if (view === "notifications") page = <PushNotifications role={me.role} />;
     else if (view === "guide") page = <Guide hash={hash} billingMode={me.billing_mode} />;
     else page = <NotFound admin />;
   } else if (
@@ -509,6 +512,7 @@ function Workspace({
   ) {
     page = <NotFound />;
   } else if (view === "incidents") {
+    const incParams = new URLSearchParams(hash.split("?")[1]);
     page = developer ? (
       <section className="flex flex-col gap-4" aria-labelledby="dev-incidents-title">
         <div>
@@ -517,7 +521,11 @@ function Workspace({
             Runtime, memory, storage, and schedule incidents detected for your custom apps.
           </p>
         </div>
-        <IncidentsPanel mode="developer" />
+        <PushQuickBanner context="incidents" />
+        <IncidentsPanel
+          mode="developer"
+          focusIncidentId={incParams.get("incident") || ""}
+        />
       </section>
     ) : (
       <NotFound />
@@ -533,9 +541,11 @@ function Workspace({
       <NotFound />
     );
   } else if (view === "inbox") {
+    const inboxParams = new URLSearchParams(hash.split("?")[1]);
     page = (
       <InboxPage
-        initialApp={new URLSearchParams(hash.split("?")[1]).get("app") || ""}
+        initialApp={inboxParams.get("app") || ""}
+        initialItem={inboxParams.get("item") || ""}
         developer={developer}
       />
     );
@@ -559,6 +569,8 @@ function Workspace({
     page = <Credits admin={false} legal={legal} enterpriseDemo={me.enterprise_demo} billingMode={me.billing_mode} />;
   } else if (view === "connect") {
     page = <Connect />;
+  } else if (view === "notifications") {
+    page = <PushNotifications role={me.role} />;
   } else if (view === "catalog") {
     const selectedProduct = catalogProductFromHash(hash);
     page = (
@@ -671,6 +683,12 @@ function Workspace({
           icon: <Plug size={16} aria-hidden="true" />,
         },
         {
+          href: viewHashes.notifications,
+          label: "Notifications",
+          active: view === "notifications",
+          icon: <Bell size={16} aria-hidden="true" />,
+        },
+        {
           href: viewHashes.guide,
           label: "Guide",
           active: view === "guide",
@@ -725,6 +743,12 @@ function Workspace({
           label: "Connect",
           active: view === "connect",
           icon: <Plug size={16} aria-hidden="true" />,
+        },
+        {
+          href: viewHashes.notifications,
+          label: "Notifications",
+          active: view === "notifications",
+          icon: <Bell size={16} aria-hidden="true" />,
         },
         ...(developer
           ? [
@@ -1073,7 +1097,37 @@ export default function App() {
       setHash(location.hash);
     };
     window.addEventListener("hashchange", receive);
-    return () => window.removeEventListener("hashchange", receive);
+    const onSWMessage = (event: MessageEvent) => {
+      const data = event.data as { type?: unknown; hash?: unknown } | null;
+      if (data?.type === "drop-navigate" && typeof data.hash === "string" && data.hash.startsWith("#/")) {
+        if (location.hash !== data.hash) {
+          location.hash = data.hash;
+        }
+      }
+    };
+    const sw = typeof navigator !== "undefined" ? navigator.serviceWorker : undefined;
+    sw?.addEventListener?.("message", onSWMessage);
+    let lastSWUpdate = 0;
+    const checkSWUpdate = () => {
+      if (!sw?.getRegistration || document.visibilityState === "hidden") return;
+      const now = Date.now();
+      if (now - lastSWUpdate < 60_000) return;
+      lastSWUpdate = now;
+      void sw
+        .getRegistration()
+        .then((reg) => reg?.update?.())
+        .catch(() => {});
+    };
+    checkSWUpdate();
+    const onVisibility = () => {
+      if (document.visibilityState === "visible") checkSWUpdate();
+    };
+    document.addEventListener("visibilitychange", onVisibility);
+    return () => {
+      window.removeEventListener("hashchange", receive);
+      sw?.removeEventListener?.("message", onSWMessage);
+      document.removeEventListener("visibilitychange", onVisibility);
+    };
   }, []);
   // The link's credentials never stay in the address bar.
   useEffect(() => {

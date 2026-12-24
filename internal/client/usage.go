@@ -54,6 +54,8 @@ Accounts and nodes (admins; Drop emails admin invitations):
                                      call any operation (docs/ops.md)
   watch [--url URL] [--wake-token TOKEN] [--topic support,incidents] [--runner ...]
                                      watch admin support/incident wake events without polling
+  vapid-keygen [--subject SUB] [--env]
+                                     generate a P-256 VAPID keypair for Web Push notifications
   On a hosted server of this machine these act as the owner through the
   private socket.
 

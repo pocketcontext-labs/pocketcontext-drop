@@ -40,6 +40,7 @@ import (
 	"github.com/pocketcontext-labs/pocketcontext-drop/internal/dropapi"
 	"github.com/pocketcontext-labs/pocketcontext-drop/internal/dropserver"
 	"github.com/pocketcontext-labs/pocketcontext-drop/internal/polarx"
+	"github.com/pocketcontext-labs/pocketcontext-drop/internal/webpush"
 )
 
 // Domain is the synthetic hosted domain; OwnerEmail its OWNER_EMAIL;
@@ -93,6 +94,9 @@ type Options struct {
 	BillingMode dropapi.BillingMode
 	// EnterpriseDemo configures Enterprise / Enterprise Demo settings on the test server.
 	EnterpriseDemo dropserver.EnterpriseDemoConfig
+	// WebPush enables first-party VAPID Web Push notifications on the test server.
+	WebPush       *webpush.Config
+	WebPushClient *webpush.Client
 }
 
 // UsageConfig is the synthetic metering configuration of Options.Usage.
@@ -314,6 +318,15 @@ func NewHosted(t *testing.T, opts Options) *Hosted {
 	}
 	if opts.EnterpriseDemo.Enabled || len(opts.EnterpriseDemo.JITDomains) > 0 || opts.EnterpriseDemo.OrgName != "" || opts.EnterpriseDemo.AppLimit > 0 {
 		services.EnterpriseDemo = opts.EnterpriseDemo
+	}
+	if opts.WebPush != nil {
+		services.WebPush = opts.WebPush
+	}
+	if opts.WebPushClient != nil {
+		services.WebPushClient = opts.WebPushClient
+		if services.WebPush == nil {
+			services.WebPush = opts.WebPushClient.Config
+		}
 	}
 	if existing, ok := app.Store().Get("dropServices").(dropserver.Services); ok && existing.GuestIdentity != nil {
 		services.GuestIdentity = existing.GuestIdentity

@@ -305,6 +305,7 @@ func finishAgentJob(re *core.RequestEvent) error {
 		if len(in.ActionResult) > 16<<10 {
 			return writeError(re, Invalid("action_result", "Action result exceeds size bounds."))
 		}
+		var inboxNotice *inboxPushNotice
 		err = re.App.RunInTransaction(func(tx core.App) error {
 			if err := backupNodeStillActive(tx, re.Auth); err != nil {
 				return err
@@ -341,7 +342,20 @@ func finishAgentJob(re *core.RequestEvent) error {
 				return nil
 			}
 			if hasSnap {
-				return reconcileInboxSnapshot(tx, appRec, parsedSnap, now)
+				newItems, rerr := reconcileInboxSnapshot(tx, appRec, parsedSnap, now)
+				if rerr != nil {
+					return rerr
+				}
+				if len(newItems) > 0 {
+					inboxNotice = &inboxPushNotice{
+						Owner:    appRec.GetString("owner"),
+						AppID:    appRec.Id,
+						AppSlug:  appRec.GetString("slug"),
+						AppName:  appRec.GetString("name"),
+						NewItems: newItems,
+					}
+				}
+				return nil
 			}
 			if !in.Success && inboxJob.Kind == "inbox_sync" {
 				return recordInboxSyncError(tx, appRec, reason, now)
@@ -350,6 +364,9 @@ func finishAgentJob(re *core.RequestEvent) error {
 		})
 		if err != nil {
 			return writeError(re, err)
+		}
+		if inboxNotice != nil {
+			notifyPushInbox(re.App, *inboxNotice)
 		}
 		notifyInboxJob(jobID)
 		return re.NoContent(http.StatusNoContent)
@@ -375,6 +392,7 @@ func finishAgentJob(re *core.RequestEvent) error {
 				hasSnap = false
 			}
 		}
+		var cronInboxNotice *inboxPushNotice
 		err = re.App.RunInTransaction(func(tx core.App) error {
 			if err := backupNodeStillActive(tx, re.Auth); err != nil {
 				return err
@@ -403,13 +421,24 @@ func finishAgentJob(re *core.RequestEvent) error {
 			}
 			if hasSnap {
 				if appRec, aerr := tx.FindRecordById("apps", cronRow.App); aerr == nil && actionInboxSupported(tx, appRec) == nil {
-					_ = reconcileInboxSnapshot(tx, appRec, parsedSnap, now)
+					if newItems, rerr := reconcileInboxSnapshot(tx, appRec, parsedSnap, now); rerr == nil && len(newItems) > 0 {
+						cronInboxNotice = &inboxPushNotice{
+							Owner:    appRec.GetString("owner"),
+							AppID:    appRec.Id,
+							AppSlug:  appRec.GetString("slug"),
+							AppName:  appRec.GetString("name"),
+							NewItems: newItems,
+						}
+					}
 				}
 			}
 			return nil
 		})
 		if err != nil {
 			return writeError(re, err)
+		}
+		if cronInboxNotice != nil {
+			notifyPushInbox(re.App, *cronInboxNotice)
 		}
 		return re.NoContent(http.StatusNoContent)
 	}
