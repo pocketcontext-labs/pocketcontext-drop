@@ -416,7 +416,9 @@ func supportCreate(c *Ctx, in *dropapi.SupportCreateInput) (any, error) {
 			"notify_email": notifyEmail != 0,
 		},
 	})
+	ownerID := c.Auth.Id
 	c.afterCommit = func(app core.App) {
+		broadcastSupportChange(app, ticketID, ownerID, false)
 		notifyWakeSupport(app, "support.ticket.created", ticketID, "New "+kind+" ticket")
 	}
 
@@ -754,9 +756,13 @@ func supportReply(c *Ctx, in *dropapi.SupportReplyInput) (any, error) {
 			"email_queued":  emailQueued,
 		},
 	})
-	if !c.Admin {
-		tid := row.ID
-		c.afterCommit = func(app core.App) {
+	tid := row.ID
+	ownerID := row.Owner
+	isInternal := in.InternalNote
+	wakeUserReply := !c.Admin
+	c.afterCommit = func(app core.App) {
+		broadcastSupportChange(app, tid, ownerID, isInternal)
+		if wakeUserReply {
 			notifyWakeSupport(app, "support.ticket.replied", tid, "User replied to ticket")
 		}
 	}
@@ -825,6 +831,10 @@ func supportUpdate(c *Ctx, in *dropapi.SupportUpdateInput) (any, error) {
 			"notify_email": nextNotify != 0,
 		},
 	})
+	tid, ownerID := row.ID, row.Owner
+	c.afterCommit = func(app core.App) {
+		broadcastSupportChange(app, tid, ownerID, false)
+	}
 	row.Status = nextStatus
 	row.NotifyEmail = nextNotify
 	row.Updated = now

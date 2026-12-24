@@ -90,7 +90,7 @@ export function WorkspaceDetail({
     [renameError, setRenameError] = useState("");
 
   const startedMeta = readDeploymentStarted(app.id);
-  const { status, stream, refresh, transitions } = useRuntimeStatusDetail(app.id, app.deployment_id);
+  const { status, stream, transitions } = useRuntimeStatusDetail(app.id, app.deployment_id);
   const deploying = status
     ? deploymentInProgress(status)
     : status === undefined && Boolean(startedMeta || (app.product && !app.installed_version && !app.archived));
@@ -464,7 +464,6 @@ export function WorkspaceDetail({
             stream={stream}
             transitions={transitions}
             startedAt={startedAt}
-            onRefresh={refresh}
           />
         )}
         {showSettings && app.desired_state === "on-request" && !app.archived && (

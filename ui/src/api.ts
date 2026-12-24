@@ -211,6 +211,70 @@ export async function watchAppRuntime(
   };
 }
 
+export type CustomRealtimeTopic = "drop_incidents" | "drop_support";
+
+/**
+ * Subscribe to a custom Drop /api/realtime topic backed by raw SQLite tables
+ * (drop_incidents or drop_support_tickets/messages).
+ */
+export async function watchCustomTopic(
+  topic: CustomRealtimeTopic,
+  notify: () => void,
+): Promise<() => void> {
+  if (!pb.authStore.isValid || typeof EventSource === "undefined") {
+    return () => {};
+  }
+  const generation = sessionGeneration;
+  const stop = await pb.realtime.subscribe(topic, () => {
+    if (generation === sessionGeneration) notify();
+  });
+  return () => {
+    void stop().catch(() => {});
+  };
+}
+
+/**
+ * Subscribe to real-time updates affecting the admin Apps directory
+ * (apps, placements, node_reports, and drop_incidents).
+ */
+export async function watchAdminDirectory(notify: () => void): Promise<() => void> {
+  if (!pb.authStore.isValid || typeof EventSource === "undefined") {
+    return () => {};
+  }
+  const generation = sessionGeneration;
+  const emit = () => {
+    if (generation === sessionGeneration) notify();
+  };
+  const stops: Array<() => Promise<void>> = [];
+  const subscribeCollection = async (collection: string) => {
+    try {
+      const stop = await pb.collection(collection).subscribe("*", emit);
+      stops.push(stop);
+    } catch {
+      // Individual topics may be unavailable during reconnect; fallback polling remains active.
+    }
+  };
+  const subscribeCustom = async (topic: CustomRealtimeTopic) => {
+    try {
+      const stop = await pb.realtime.subscribe(topic, emit);
+      stops.push(stop);
+    } catch {
+      // Fallback polling remains active.
+    }
+  };
+  await Promise.all([
+    subscribeCollection("apps"),
+    subscribeCollection("placements"),
+    subscribeCollection("node_reports"),
+    subscribeCustom("drop_incidents"),
+  ]);
+  return () => {
+    for (const stop of stops) {
+      void stop().catch(() => {});
+    }
+  };
+}
+
 let pendingSignIn: { cancel: (message?: string) => void } | null = null;
 /**
  * Run one sign-in exchange on an isolated client, then save its result only if
@@ -467,6 +531,8 @@ export const api = {
   watchApps,
   watchAppRuntime,
   watchInbox,
+  watchCustomTopic,
+  watchAdminDirectory,
   connection,
   connectedApps,
   revokeConnectedApp,

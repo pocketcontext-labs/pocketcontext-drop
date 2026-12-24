@@ -9,12 +9,13 @@ import {
   LifeBuoy,
   Lock,
   MessageSquare,
-  RefreshCw,
   Send,
   Webhook,
 } from "lucide-react";
+import { api } from "./api";
 import { formatDate } from "./Apps";
 import CopyButton from "./CopyButton";
+import { useLiveRefresh } from "./liveRefresh";
 import SupportThread from "./SupportThread";
 import {
   dropApi,
@@ -196,15 +197,19 @@ function AdminTicketDetail({ ticketId }: { ticketId: string }) {
   const [nextStatus, setNextStatus] = useState<SupportStatus | "">("");
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState("");
+  const loadedTicketRef = useRef("");
 
-  const load = useCallback(async () => {
-    setLoading(true);
+  const load = useCallback(async (silent = false) => {
+    if (!silent || loadedTicketRef.current !== ticketId) {
+      setLoading(true);
+    }
     setError("");
     try {
       const res = await dropApi.getSupportTicket(ticketId);
       setTicket(res.ticket);
       setMessages(res.messages);
       setLive(res.live_context || null);
+      loadedTicketRef.current = ticketId;
     } catch (e) {
       setError(message(e));
     } finally {
@@ -215,6 +220,14 @@ function AdminTicketDetail({ ticketId }: { ticketId: string }) {
   useEffect(() => {
     void load();
   }, [load]);
+
+  useLiveRefresh({
+    subscriptionKey: `admin-ticket:${ticketId}`,
+    subscribe: (notify) => api.watchCustomTopic("drop_support", notify),
+    onRefresh: () => load(true),
+    debounceMs: 300,
+    pollMs: 30_000,
+  });
 
   const postReply = async (overrideStatus?: SupportStatus) => {
     if (!reply.trim()) return;
@@ -775,7 +788,6 @@ function incidentHighlights(summary: string, detail?: Record<string, unknown>): 
   return out.slice(0, 4);
 }
 
-const MIN_REFRESH_SPIN_MS = 650;
 
 type IncidentQuickFilter = "all" | "critical" | "degraded" | "http_5xx";
 
@@ -807,18 +819,13 @@ export function IncidentsPanel({
   const [categoryFilter, setCategoryFilter] = useState<IncidentCategory>("all");
   const [quickFilter, setQuickFilter] = useState<IncidentQuickFilter>("all");
   const [loading, setLoading] = useState(true);
-  const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState("");
   const [busyId, setBusyId] = useState("");
   const hasLoadedRef = useRef(false);
 
-  const load = useCallback(async (manual = false) => {
-    const started = Date.now();
+  const load = useCallback(async () => {
     if (!hasLoadedRef.current) {
       setLoading(true);
-    }
-    if (manual) {
-      setRefreshing(true);
     }
     setError("");
     try {
@@ -836,19 +843,20 @@ export function IncidentsPanel({
       setError(message(e));
     } finally {
       setLoading(false);
-      if (manual) {
-        const remaining = Math.max(0, MIN_REFRESH_SPIN_MS - (Date.now() - started));
-        if (remaining > 0) {
-          await new Promise((resolve) => setTimeout(resolve, remaining));
-        }
-        setRefreshing(false);
-      }
     }
   }, [mode, originFilter, appId, statusFilter, onSummaryChange]);
 
   useEffect(() => {
     void load();
   }, [load]);
+
+  useLiveRefresh({
+    subscriptionKey: `incidents:${mode}:${appId ?? ""}`,
+    subscribe: (notify) => api.watchCustomTopic("drop_incidents", notify),
+    onRefresh: load,
+    debounceMs: 300,
+    pollMs: 30_000,
+  });
 
   const setStatus = async (id: string, status: IncidentStatus) => {
     setBusyId(id);
@@ -1132,16 +1140,6 @@ export function IncidentsPanel({
               </button>
             ))}
           </div>
-          <Button
-            variant="ghost"
-            size="sm"
-            disabled={refreshing}
-            aria-busy={refreshing}
-            onClick={() => void load(true)}
-          >
-            <RefreshCw size={13} className={refreshing ? "pc-refresh-spin" : ""} aria-hidden="true" />
-            Refresh
-          </Button>
         </div>
 
         <div className="flex items-center gap-1.5 flex-wrap">
@@ -1652,7 +1650,6 @@ export default function AdminSupport({
   const [incidentsOpen, setIncidentsOpen] = useState<number>(badges?.incidents_open ?? 0);
   const [statusFilter, setStatusFilter] = useState<string>("open");
   const [loading, setLoading] = useState(true);
-  const [refreshingTickets, setRefreshingTickets] = useState(false);
   const [error, setError] = useState("");
   const ticketsLoadedRef = useRef(false);
 
@@ -1676,13 +1673,9 @@ export default function AdminSupport({
     setIncidentsOpen(summary.open);
   }, []);
 
-  const loadTickets = useCallback(async (manual = false) => {
-    const started = Date.now();
+  const loadTickets = useCallback(async () => {
     if (!ticketsLoadedRef.current) {
       setLoading(true);
-    }
-    if (manual) {
-      setRefreshingTickets(true);
     }
     setError("");
     try {
@@ -1698,13 +1691,6 @@ export default function AdminSupport({
       setError(message(e));
     } finally {
       setLoading(false);
-      if (manual) {
-        const remaining = Math.max(0, MIN_REFRESH_SPIN_MS - (Date.now() - started));
-        if (remaining > 0) {
-          await new Promise((resolve) => setTimeout(resolve, remaining));
-        }
-        setRefreshingTickets(false);
-      }
     }
   }, [statusFilter]);
 
@@ -1713,6 +1699,15 @@ export default function AdminSupport({
       void loadTickets();
     }
   }, [ticketId, tab, loadTickets]);
+
+  useLiveRefresh({
+    enabled: !ticketId && tab === "tickets",
+    subscriptionKey: "admin-tickets",
+    subscribe: (notify) => api.watchCustomTopic("drop_support", notify),
+    onRefresh: loadTickets,
+    debounceMs: 300,
+    pollMs: 30_000,
+  });
 
   return (
     <section className="panel flex flex-col gap-5" aria-labelledby="admin-support-title">
@@ -1790,16 +1785,6 @@ export default function AdminSupport({
                 </button>
               ))}
             </div>
-            <Button
-              variant="ghost"
-              size="sm"
-              disabled={refreshingTickets}
-              aria-busy={refreshingTickets}
-              onClick={() => void loadTickets(true)}
-            >
-              <RefreshCw size={13} className={refreshingTickets ? "pc-refresh-spin" : ""} aria-hidden="true" />
-              Refresh
-            </Button>
           </div>
 
           {error && (

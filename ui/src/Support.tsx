@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import {
   ArrowLeft,
   BarChart3,
@@ -14,7 +14,9 @@ import {
   Sparkles,
   Wallet,
 } from "lucide-react";
+import { api } from "./api";
 import { formatDate } from "./Apps";
+import { useLiveRefresh } from "./liveRefresh";
 import {
   dropApi,
   type App,
@@ -406,14 +408,18 @@ function TicketThread({ ticketId, metered = false }: { ticketId: string; metered
   const [error, setError] = useState("");
   const [reply, setReply] = useState("");
   const [busy, setBusy] = useState(false);
+  const loadedTicketRef = useRef("");
 
-  const load = useCallback(async () => {
-    setLoading(true);
+  const load = useCallback(async (silent = false) => {
+    if (!silent || loadedTicketRef.current !== ticketId) {
+      setLoading(true);
+    }
     setError("");
     try {
       const res = await dropApi.getSupportTicket(ticketId);
       setTicket(res.ticket);
       setMessages(res.messages);
+      loadedTicketRef.current = ticketId;
     } catch (e) {
       setError(message(e));
     } finally {
@@ -424,6 +430,14 @@ function TicketThread({ ticketId, metered = false }: { ticketId: string; metered
   useEffect(() => {
     void load();
   }, [load]);
+
+  useLiveRefresh({
+    subscriptionKey: `support-ticket:${ticketId}`,
+    subscribe: (notify) => api.watchCustomTopic("drop_support", notify),
+    onRefresh: () => load(true),
+    debounceMs: 300,
+    pollMs: 30_000,
+  });
 
   const sendReply = async (event: FormEvent) => {
     event.preventDefault();
@@ -602,9 +616,12 @@ export default function Support({
   const [statusFilter, setStatusFilter] = useState<string>("");
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
+  const hasLoadedRef = useRef(false);
 
-  const loadList = useCallback(async () => {
-    setLoading(true);
+  const loadList = useCallback(async (silent = false) => {
+    if (!silent || !hasLoadedRef.current) {
+      setLoading(true);
+    }
     setError("");
     try {
       const res = await dropApi.listSupportTickets({
@@ -613,6 +630,7 @@ export default function Support({
       });
       setTickets(res.tickets);
       setCounts(res.counts);
+      hasLoadedRef.current = true;
     } catch (e) {
       setError(message(e));
     } finally {
@@ -625,6 +643,15 @@ export default function Support({
       void loadList();
     }
   }, [route.mode, loadList]);
+
+  useLiveRefresh({
+    enabled: route.mode === "list",
+    subscriptionKey: "support-list",
+    subscribe: (notify) => api.watchCustomTopic("drop_support", notify),
+    onRefresh: () => loadList(true),
+    debounceMs: 300,
+    pollMs: 30_000,
+  });
 
   if (route.mode === "new") {
     return (

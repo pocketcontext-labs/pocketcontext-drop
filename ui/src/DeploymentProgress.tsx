@@ -273,14 +273,12 @@ export default function DeploymentProgress({
   stream,
   transitions,
   startedAt,
-  onRefresh,
 }: {
   app: App;
   status?: AppStatus | null;
   stream: StreamConnection;
   transitions: RuntimeTransition[];
   startedAt: number;
-  onRefresh: () => void;
 }) {
   const [detailsOpen, setDetailsOpen] = useState(true);
   const [logsOpen, setLogsOpen] = useState(true);
@@ -426,11 +424,6 @@ export default function DeploymentProgress({
           <div className="deploy-meta">
             <span>{completedSteps} / {totalSteps}</span>
             {!restoring && <span className="deploy-clock">{displayElapsed}</span>}
-            {deploying && (
-              <button type="button" className="deploy-ghost-btn" onClick={onRefresh}>
-                Refresh
-              </button>
-            )}
             <button
               type="button"
               className="deploy-ghost-btn"
@@ -520,9 +513,6 @@ export default function DeploymentProgress({
                   </span>
                 )}
               </div>
-              <button type="button" className="secondary" onClick={onRefresh}>
-                Check again
-              </button>
             </div>
           )}
 

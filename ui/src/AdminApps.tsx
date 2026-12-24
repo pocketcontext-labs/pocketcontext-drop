@@ -1,5 +1,6 @@
-import { useEffect, useState } from "react";
-import { RefreshCw, ShieldAlert, ShieldCheck } from "lucide-react";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { ShieldAlert, ShieldCheck } from "lucide-react";
+import { api } from "./api";
 import { formatDate, stateLabels } from "./Apps";
 import { phaseLabels } from "./AppPage";
 import { productName } from "./Catalog";
@@ -15,6 +16,7 @@ import {
   type BillingMode,
 } from "./dropApi";
 import { message } from "./errors";
+import { useLiveRefresh } from "./liveRefresh";
 
 type AppFilters = {
   search: string;
@@ -37,7 +39,6 @@ const initialFilters: AppFilters = {
 };
 
 const pageSizeOptions = [25, 50, 100];
-const MIN_REFRESH_SPIN_MS = 650;
 
 interface InspectedApp {
   detail: AppDetail;
@@ -87,7 +88,6 @@ export default function AdminApps({ billingMode }: { billingMode?: BillingMode }
   const [results, setResults] = useState<AppDirectoryResult>();
   const [summary, setSummary] = useState<AppDirectorySummary>();
   const [revision, setRevision] = useState(0);
-  const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const [selected, setSelected] = useState<AppDirectoryRow>();
@@ -108,7 +108,7 @@ export default function AdminApps({ billingMode }: { billingMode?: BillingMode }
     return () => window.removeEventListener("hashchange", syncOwner);
   }, []);
 
-  function buildRequest(): AppDirectoryInput {
+  const buildRequest = useCallback((): AppDirectoryInput => {
     const req: AppDirectoryInput = {
       offset,
       limit: pageSize,
@@ -121,7 +121,10 @@ export default function AdminApps({ billingMode }: { billingMode?: BillingMode }
     if (filters.owner) req.owner = filters.owner;
     if (filters.sort) req.sort = filters.sort;
     return req;
-  }
+  }, [filters, offset, pageSize]);
+
+  const selectedIdRef = useRef<string | undefined>(undefined);
+  selectedIdRef.current = selected?.id;
 
   useEffect(() => {
     let active = true;
@@ -145,30 +148,37 @@ export default function AdminApps({ billingMode }: { billingMode?: BillingMode }
       active = false;
       clearTimeout(timer);
     };
-  }, [filters, offset, pageSize, revision]);
+  }, [buildRequest, revision]);
 
-  async function manualRefresh() {
-    if (refreshing) return;
-    const started = Date.now();
-    setRefreshing(true);
-    setError("");
-    try {
-      const res = await dropApi.appDirectory(buildRequest());
-      setResults(res);
-      setSummary(res.summary);
-      setSelected((prev) =>
-        prev ? res.apps.find((a) => a.id === prev.id) ?? prev : undefined,
-      );
-    } catch (e) {
-      setError(message(e));
-    } finally {
-      const remaining = Math.max(0, MIN_REFRESH_SPIN_MS - (Date.now() - started));
-      if (remaining > 0) {
-        await new Promise((resolve) => setTimeout(resolve, remaining));
+  const liveRefresh = useCallback(async () => {
+    const res = await dropApi.appDirectory(buildRequest());
+    setResults(res);
+    setSummary(res.summary);
+    setSelected((prev) =>
+      prev ? res.apps.find((a) => a.id === prev.id) ?? prev : undefined,
+    );
+    const inspectedId = selectedIdRef.current;
+    if (inspectedId) {
+      try {
+        const [detail, status] = await Promise.all([
+          dropApi.getApp(inspectedId),
+          dropApi.appStatus(inspectedId),
+        ]);
+        if (selectedIdRef.current === inspectedId) {
+          setInspected({ detail, status });
+        }
+      } catch {
+        // Keep current inspected snapshot if background refresh fails transiently.
       }
-      setRefreshing(false);
     }
-  }
+  }, [buildRequest]);
+
+  useLiveRefresh({
+    subscribe: (notify) => api.watchAdminDirectory(notify),
+    onRefresh: liveRefresh,
+    debounceMs: 800,
+    pollMs: 45_000,
+  });
 
   function updateFilter<K extends keyof AppFilters>(key: K, value: AppFilters[K]) {
     setFilters((prev) => {
@@ -272,16 +282,6 @@ export default function AdminApps({ billingMode }: { billingMode?: BillingMode }
             Search and inspect catalog and custom apps across all accounts (secret values are never readable) and suspend or resume a single app without affecting its owner.
           </p>
         </div>
-        <button
-          type="button"
-          className="secondary inline-flex items-center gap-1.5"
-          disabled={refreshing}
-          aria-busy={refreshing}
-          onClick={() => void manualRefresh()}
-        >
-          <RefreshCw size={13} className={refreshing ? "pc-refresh-spin" : ""} aria-hidden="true" />
-          Refresh
-        </button>
       </div>
 
       {summary && (

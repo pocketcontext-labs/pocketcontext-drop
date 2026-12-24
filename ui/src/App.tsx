@@ -376,6 +376,8 @@ function Workspace({
   useEffect(() => {
     if (!me) return;
     let active = true;
+    let debounceTimer: ReturnType<typeof setTimeout> | undefined;
+    const stops: Array<() => void> = [];
     const update = () => {
       void dropApi
         .me()
@@ -384,20 +386,21 @@ function Workspace({
         })
         .catch(() => {});
     };
-    let debounceTimer: number | null = null;
     const scheduleUpdate = () => {
-      if (!active || debounceTimer !== null) return;
-      debounceTimer = window.setTimeout(() => {
-        debounceTimer = null;
+      if (!active || document.hidden) return;
+      clearTimeout(debounceTimer);
+      debounceTimer = setTimeout(() => {
         if (active) update();
-      }, 250);
+      }, 300);
     };
-    let stopInboxWatch: (() => void) | null = null;
-    if (!me.admin) {
+    const onVisibility = () => {
+      if (active && !document.hidden) update();
+    };
+    if (!me.admin && typeof api.watchInbox === "function") {
       void api
         .watchInbox(scheduleUpdate)
         .then((stop) => {
-          if (active) stopInboxWatch = stop;
+          if (active) stops.push(stop);
           else stop();
         })
         .catch(() => {});
@@ -407,15 +410,34 @@ function Workspace({
     }, 30_000);
     window.addEventListener("drop-credits-changed", update);
     window.addEventListener("drop-badges-changed", update);
+    document.addEventListener("visibilitychange", onVisibility);
+    window.addEventListener("online", onVisibility);
+    const topics: Array<"drop_support" | "drop_incidents"> =
+      me.admin || me.role === "developer"
+        ? ["drop_support", "drop_incidents"]
+        : ["drop_support"];
+    if (typeof api.watchCustomTopic === "function") {
+      for (const topic of topics) {
+        void api
+          .watchCustomTopic(topic, scheduleUpdate)
+          .then((stop) => {
+            if (active) stops.push(stop);
+            else stop();
+          })
+          .catch(() => {});
+      }
+    }
     return () => {
       active = false;
-      if (debounceTimer !== null) window.clearTimeout(debounceTimer);
-      stopInboxWatch?.();
+      clearTimeout(debounceTimer);
       window.clearInterval(timer);
       window.removeEventListener("drop-credits-changed", update);
       window.removeEventListener("drop-badges-changed", update);
+      document.removeEventListener("visibilitychange", onVisibility);
+      window.removeEventListener("online", onVisibility);
+      for (const stop of stops) stop();
     };
-  }, [me?.id, me?.admin]);
+  }, [me?.id, me?.admin, me?.role]);
 
   const handleSwitchDemoRole = async (nextRole: Role) => {
     if (!me?.enterprise_demo?.can_switch_role || switchingRole || me.role === nextRole) return;

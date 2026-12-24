@@ -85,7 +85,11 @@ import (
 //	             operations; the STS session never leaves the agent           TestParseRequestAllowsOnlyTheAppsOperations (internal/hostservices)
 //	Realtime     A's subscriptions never deliver B's records; N1's never     TestRealtimeIsolation
 //	             deliver N2's record or placements, or any app, release,
-//	             event or report; anonymous subscriptions deliver nothing
+//	             event or report; anonymous subscriptions deliver nothing;
+//	             custom topics drop_incidents (admin + own custom dev) and   TestRealtimeCustomTopicAuthorizationAndIsolation
+//	             drop_support (admin + own public user, never internal_note) (realtime_topics_test.go)
+//	             refuse unauthorized subscribes (403) and re-check live DB   
+//	             suspension/role on broadcast                                
 //	MCP          drop_read/drop_write: B's app 404 for A (apps, releases,     TestMCPIsolation (internal/client/drop_mcp_test.go)
 //	             secrets, status, events, upload links, deploys); admin ops
 //	             refused for users; node tokens are not OAuth grants

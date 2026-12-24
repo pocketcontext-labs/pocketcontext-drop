@@ -1837,12 +1837,6 @@
       width: 100%;
     }
   }
-  .app-status-card .status-refresh {
-    background: transparent;
-    color: var(--pc-text-muted);
-    padding: 0.4rem 0;
-    font-size: 0.85rem;
-  }
   .app-status-card .workspace-checks {
     margin-top: 0.5rem;
     padding: 0.75rem;
@@ -4437,25 +4431,12 @@
     color: var(--pc-danger);
   }
 
-  @keyframes pc-refresh-spin {
-    from {
-      transform: rotate(0deg);
-    }
-    to {
-      transform: rotate(360deg);
-    }
-  }
-  .pc-refresh-spin {
-    animation: pc-refresh-spin 650ms cubic-bezier(0.4, 0, 0.2, 1) infinite;
-  }
-
   @media (prefers-reduced-motion: reduce) {
     .deploy-spinner,
     .live-dot-halo,
     .cell-bar-seg.is-active,
     .open-app-unlocked,
-    .open-app-wrap.is-nudge,
-    .pc-refresh-spin {
+    .open-app-wrap.is-nudge {
       animation: none !important;
     }
   }

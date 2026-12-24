@@ -194,6 +194,7 @@ func recordIncident(app core.App, in incidentInput) {
 	now := time.Now().UTC().Unix()
 	var wokeID string
 	var wokeEvent string
+	var changedID string
 
 	err := app.RunInTransaction(func(tx core.App) error {
 		var existing struct {
@@ -235,6 +236,7 @@ func recordIncident(app core.App, in incidentInput) {
 			}); err != nil {
 				return err
 			}
+			changedID = id
 			if shouldNotifyAdmin {
 				wokeID = id
 				wokeEvent = "incident.opened"
@@ -244,6 +246,7 @@ func recordIncident(app core.App, in incidentInput) {
 		if err != nil {
 			return err
 		}
+		changedID = existing.ID
 		shouldWake := shouldNotifyAdmin && existing.Status == dropapi.IncidentStatusOpen && now-existing.LastWokeAt >= incidentWakeCooldownSeconds
 		nextWoke := existing.LastWokeAt
 		if shouldWake {
@@ -271,6 +274,9 @@ func recordIncident(app core.App, in incidentInput) {
 		app.Logger().Error("Failed to record incident", "kind", in.Kind, "error", err.Error())
 		return
 	}
+	if changedID != "" {
+		broadcastIncidentChange(app, changedID, origin, owner)
+	}
 	if wokeID != "" && shouldNotifyAdmin {
 		notifyWakeIncident(app, wokeEvent, wokeID, in.Kind+": "+severity)
 	}
@@ -280,14 +286,25 @@ func resolveIncidentByKey(app core.App, dedupKey, by string) {
 	if app == nil || strings.TrimSpace(dedupKey) == "" {
 		return
 	}
+	var existing struct {
+		ID     string `db:"id"`
+		Origin string `db:"origin"`
+		Owner  string `db:"owner"`
+	}
+	if err := app.DB().NewQuery("SELECT id, origin, owner FROM drop_incidents WHERE dedup_key={:key} AND status != 'resolved' LIMIT 1").
+		Bind(dbx.Params{"key": dedupKey}).One(&existing); err != nil {
+		return
+	}
 	now := time.Now().UTC().Unix()
-	_ = waitExec(app, `UPDATE drop_incidents
+	if err := waitExec(app, `UPDATE drop_incidents
 		SET status='resolved', resolved_by={:by}, resolved_at={:now}
-		WHERE dedup_key={:key} AND status != 'resolved'`, dbx.Params{
+		WHERE id={:id} AND status != 'resolved'`, dbx.Params{
 		"by":  by,
 		"now": now,
-		"key": dedupKey,
-	})
+		"id":  existing.ID,
+	}); err == nil {
+		broadcastIncidentChange(app, existing.ID, existing.Origin, existing.Owner)
+	}
 }
 
 func incidentList(c *Ctx, in *dropapi.IncidentListInput) (any, error) {
@@ -547,6 +564,10 @@ func incidentUpdate(c *Ctx, in *dropapi.IncidentUpdateInput) (any, error) {
 			"status":   status,
 		},
 	})
+	incID, incOrigin, incOwner := row.ID, row.Origin, row.Owner
+	c.afterCommit = func(app core.App) {
+		broadcastIncidentChange(app, incID, incOrigin, incOwner)
+	}
 	row.Status, row.AckBy, row.AckAt, row.ResolvedBy, row.ResolvedAt = status, ackBy, ackAt, resBy, resAt
 	out := row.out()
 	if c.Admin && out.Owner != "" {

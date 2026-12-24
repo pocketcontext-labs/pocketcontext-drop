@@ -172,6 +172,8 @@ it("keeps Open app disabled on failed deployment and displays the failure alert"
   expect(screen.getByRole("button", { name: /Open app/ })).toBeDisabled();
   expect(screen.queryByRole("link", { name: /Open app/ })).toBeNull();
   expect(screen.getByRole("alert")).toHaveTextContent(/Process exited during startup/);
+  expect(screen.queryByRole("button", { name: /^Refresh$/i })).toBeNull();
+  expect(screen.queryByRole("button", { name: /^Check again$/i })).toBeNull();
 });
 
 it("locks Open in the Apps list while an app is deploying and unlocks once running", async () => {

@@ -218,4 +218,39 @@ describe("AdminApps high-cardinality directory", () => {
     expect(link).toHaveAttribute("href", "#/credits?account=dev111111111111");
     expect(screen.queryByRole("link", { name: /View credits/i })).not.toBeInTheDocument();
   });
+
+  it("refreshes automatically on SSE directory events without a manual Refresh button", async () => {
+    let pushUpdate: (() => void) | undefined;
+    const { api: apiMod } = await import("./api");
+    vi.spyOn(apiMod, "watchAdminDirectory").mockImplementation(async (cb) => {
+      pushUpdate = cb;
+      return () => {};
+    });
+    const dirSpy = vi
+      .spyOn(api.dropApi, "appDirectory")
+      .mockResolvedValueOnce({
+        apps: [sampleRows[0]],
+        total: 1,
+        summary: baseSummary,
+      })
+      .mockResolvedValueOnce({
+        apps: sampleRows,
+        total: 2,
+        summary: { ...baseSummary, total: 1001 },
+      });
+
+    render(<AdminApps />);
+    expect(await screen.findByText("Lead Triage Flow")).toBeVisible();
+    expect(screen.queryByRole("button", { name: /^Refresh$/i })).toBeNull();
+    expect(pushUpdate).toBeDefined();
+
+    pushUpdate?.();
+    await waitFor(
+      () => {
+        expect(dirSpy.mock.calls.length).toBeGreaterThanOrEqual(2);
+      },
+      { timeout: 2500 },
+    );
+    expect(await screen.findByText("My Atlas")).toBeVisible();
+  });
 });

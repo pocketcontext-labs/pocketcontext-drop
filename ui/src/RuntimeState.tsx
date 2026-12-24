@@ -172,7 +172,12 @@ export function useRuntimeStatusDetail(id: string, deployment?: string) {
         void read();
         return;
       }
-      const nextDelay = !status || deploymentInProgress(status) ? 3000 : 30000;
+      const nextDelay =
+        !status || deploymentInProgress(status)
+          ? 3000
+          : deploymentFailed(status)
+            ? 12000
+            : 30000;
       timer = setTimeout(() => {
         if (!active) return;
         if (document.hidden) {
@@ -184,12 +189,19 @@ export function useRuntimeStatusDetail(id: string, deployment?: string) {
     }
 
     const onVisibility = () => {
-      if (!document.hidden && pendingRead && active) {
+      if (!document.hidden && active) {
+        pendingRead = false;
+        void read();
+      }
+    };
+    const onOnline = () => {
+      if (!document.hidden && active) {
         pendingRead = false;
         void read();
       }
     };
     document.addEventListener("visibilitychange", onVisibility);
+    window.addEventListener("online", onOnline);
 
     triggerRef.current = () => {
       void read();
@@ -221,6 +233,7 @@ export function useRuntimeStatusDetail(id: string, deployment?: string) {
       triggerRef.current = null;
       clearTimeout(timer);
       document.removeEventListener("visibilitychange", onVisibility);
+      window.removeEventListener("online", onOnline);
       stopRealtime?.();
     };
   }, [id, deployment]);

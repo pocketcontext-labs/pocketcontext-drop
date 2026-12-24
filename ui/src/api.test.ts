@@ -7,8 +7,10 @@ import {
   refreshSession,
   validName,
   validSlug,
+  watchAdminDirectory,
   watchApps,
   watchAppRuntime,
+  watchCustomTopic,
 } from "./api";
 
 const user = { id: "user00000000001", collectionId: "_pb_users_auth_", collectionName: "users" };
@@ -121,6 +123,58 @@ describe("writes", () => {
       expect(notify).toHaveBeenCalledTimes(1);
       stop();
       expect(unsubscribe).toHaveBeenCalledTimes(3);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+  it("subscribes to custom realtime topics and ignores events after sign-out", async () => {
+    vi.stubGlobal("EventSource", class {});
+    try {
+      let handler: (() => void) | undefined;
+      const unsubscribe = vi.fn().mockResolvedValue(undefined);
+      const subscribe = vi.fn(async (_topic: string, callback: () => void) => {
+        handler = callback;
+        return unsubscribe;
+      });
+      vi.spyOn(pb.realtime, "subscribe").mockImplementation(subscribe as never);
+      const notify = vi.fn();
+      const stop = await watchCustomTopic("drop_support", notify);
+      expect(subscribe).toHaveBeenCalledWith("drop_support", expect.any(Function));
+      handler?.();
+      expect(notify).toHaveBeenCalledTimes(1);
+      logout();
+      handler?.();
+      expect(notify).toHaveBeenCalledTimes(1);
+      stop();
+      expect(unsubscribe).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+  it("subscribes to admin directory collections and drop_incidents", async () => {
+    vi.stubGlobal("EventSource", class {});
+    try {
+      const handlers: Array<() => void> = [];
+      const unsubscribe = vi.fn().mockResolvedValue(undefined);
+      const subscribeCol = vi.fn(async (_topic: string, callback: () => void) => {
+        handlers.push(callback);
+        return unsubscribe;
+      });
+      const collection = vi.spyOn(pb, "collection").mockReturnValue({ subscribe: subscribeCol } as never);
+      const subscribeCustom = vi.spyOn(pb.realtime, "subscribe").mockImplementation((async (_topic: string, callback: () => void) => {
+        handlers.push(callback);
+        return unsubscribe;
+      }) as never);
+      const notify = vi.fn();
+      const stop = await watchAdminDirectory(notify);
+      expect(collection).toHaveBeenCalledWith("apps");
+      expect(collection).toHaveBeenCalledWith("placements");
+      expect(collection).toHaveBeenCalledWith("node_reports");
+      expect(subscribeCustom).toHaveBeenCalledWith("drop_incidents", expect.any(Function));
+      handlers[3]?.();
+      expect(notify).toHaveBeenCalledTimes(1);
+      stop();
+      expect(unsubscribe).toHaveBeenCalledTimes(4);
     } finally {
       vi.unstubAllGlobals();
     }

@@ -31,6 +31,7 @@ func Hooks() appserver.Hooks {
 				return err
 			}
 			bindWake(app, ctx.LivePath, hostedDomain)
+			bindRealtimeTopics(app)
 			bindAccounts(app)
 			bindBetaTerms(app)
 			bindPlatformMail(app)

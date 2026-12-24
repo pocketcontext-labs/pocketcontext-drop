@@ -780,5 +780,55 @@ describe("Support UI", () => {
     expect(screen.queryByText(/Node /i)).toBeNull();
     expect(screen.getByRole("button", { name: "Acknowledge" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Resolve" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /^Refresh$/i })).toBeNull();
+  });
+
+  it("updates AdminSupport tickets live on SSE topic events without Refresh buttons", async () => {
+    const callbacks = new Map<string, () => void>();
+    const { api: apiMod } = await import("./api");
+    vi.spyOn(apiMod, "watchCustomTopic").mockImplementation(async (topic, cb) => {
+      callbacks.set(topic, cb);
+      return () => {};
+    });
+    const listTickets = vi
+      .spyOn(dropApi, "listSupportTickets")
+      .mockResolvedValueOnce({
+        tickets: [],
+        counts: { open: 0, waiting_on_user: 0, resolved: 0, closed: 0 },
+        has_more: false,
+      })
+      .mockResolvedValueOnce({
+        tickets: [
+          {
+            id: "sup000000000099",
+            owner: "u1",
+            owner_email: "alice@example.test",
+            kind: "help",
+            status: "open",
+            subject: "Live ticket arrived",
+            notify_email: true,
+            message_count: 1,
+            last_actor: "user",
+            last_message_at: "2026-12-24T05:00:00Z",
+            created: "2026-12-24T05:00:00Z",
+            updated: "2026-12-24T05:00:00Z",
+          },
+        ],
+        counts: { open: 1, waiting_on_user: 0, resolved: 0, closed: 0 },
+        has_more: false,
+      });
+
+    render(<AdminSupport hash="#/admin/support" initialTab="tickets" />);
+    expect(await screen.findByText(/No tickets in this queue/i)).toBeVisible();
+    expect(screen.queryByRole("button", { name: /^Refresh$/i })).toBeNull();
+
+    callbacks.get("drop_support")?.();
+    await waitFor(
+      () => {
+        expect(listTickets).toHaveBeenCalledTimes(2);
+      },
+      { timeout: 2000 },
+    );
+    expect(await screen.findByText("Live ticket arrived")).toBeVisible();
   });
 });
