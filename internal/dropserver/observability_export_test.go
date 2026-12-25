@@ -6,6 +6,7 @@ import (
 
 	"ganigeorgiev.com/pocketbase/pocketbase/core"
 
+	"github.com/pocketcontext-labs/pocketcontext-drop/internal/dropapi"
 	"github.com/pocketcontext-labs/pocketcontext-drop/internal/usage"
 )
 
@@ -43,4 +44,16 @@ func ExportInternalErrorKind(err error) string {
 
 func ExportRetryBusyTransaction(ctx context.Context, backoffs []time.Duration, run func() error) error {
 	return retryBusyTransaction(ctx, backoffs, run)
+}
+
+func ExportCheckUsageReconcileDrift(app core.App, now time.Time) {
+	checkUsageReconcileDrift(app, now)
+}
+
+func ExportObserveLiveS3(app core.App, appID string, u *dropapi.HostUsage, baselineDep string, baselineSeq int64, baseline dropapi.UsageCounters, now time.Time) {
+	liveS3Of(app).Observe(appID, u, baselineDep, baselineSeq, baseline, now)
+}
+
+func ExportLiveS3CoversFullDay(app core.App, dayStart time.Time) bool {
+	return liveS3Of(app).CoversFullDay(dayStart)
 }

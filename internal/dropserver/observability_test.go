@@ -697,3 +697,126 @@ func TestNodeRebootedStickyIncident(t *testing.T) {
 		t.Fatalf("expected 400 for invalid boot_id, got %d %s", w.Code, w.Body)
 	}
 }
+
+func TestUsageReconcileDriftMidDayRestartAndLowTrafficResolution(t *testing.T) {
+	day1 := time.Date(2026, 12, 24, 0, 0, 0, 0, time.UTC)
+	day2 := day1.AddDate(0, 0, 1)
+	day3 := day2.AddDate(0, 0, 1)
+	day4 := day3.AddDate(0, 0, 1)
+
+	// 1. Control plane started mid-UTC-day (13:35:10Z > 00:00:00Z): proxy saw 0
+	//    requests while access logs recorded 633 -> skips check, 0 incidents.
+	t.Run("mid_day_restart_skips_partial_day", func(t *testing.T) {
+		h := droptest.NewHosted(t, droptest.Options{})
+		ownerTok := h.Token(h.Owner())
+		appID := newApp(t, h, ownerTok, "reconcile-restart")
+
+		restartAt := day1.Add(13*time.Hour + 35*time.Minute + 10*time.Second)
+		dropserver.SetAgentClock(h.App, func() time.Time { return restartAt })
+		if dropserver.ExportLiveS3CoversFullDay(h.App, day1) {
+			t.Fatalf("expected CoversFullDay(%s) == false when started at %s", day1, restartAt)
+		}
+
+		// Sleeping app heartbeat after restart seeds a 0-request entry for day1.
+		dep := "d-" + appID + "-dep-1"
+		base := dropapi.UsageCounters{WriteRequests: 100, ReadRequests: 533}
+		dropserver.ExportObserveLiveS3(h.App, appID, &dropapi.HostUsage{
+			DeploymentID: dep,
+			Seq:          1,
+			Counters:     base,
+		}, dep, 1, base, restartAt.Add(time.Minute))
+
+		if err := dropserver.ExportAddHourly(h.App, appID, usage.HourOf(day1.Add(8*time.Hour)), usage.Counts{ClassA: 100, ClassB: 533}); err != nil {
+			t.Fatal(err)
+		}
+
+		// Next day past grace window (02:06Z): must skip partial day1 cleanly.
+		dropserver.ExportCheckUsageReconcileDrift(h.App, day2.Add(2*time.Hour+6*time.Minute))
+		open := decodeMap[dropapi.IncidentListResult](t, h.MustOp(ownerTok, "incident.list", map[string]any{
+			"status": "open", "kind": "usage_reconcile_drift",
+		}))
+		if len(open.Incidents) != 0 {
+			t.Fatalf("expected 0 usage_reconcile_drift incidents after mid-day restart, got %+v", open.Incidents)
+		}
+	})
+
+	// 2. Control plane running for the full UTC day (startedAt <= day1):
+	//    - Full day with proxyReqs=0 and logReqs=633 opens usage_reconcile_drift.
+	//    - Subsequent full day with low traffic (<500) where proxyReqs=0 & logReqs>0 keeps it open.
+	//    - Subsequent full day with low traffic (<500) where proxyReqs>0 & diff<=0.30 auto-resolves it.
+	t.Run("full_day_drift_and_low_traffic_resolution", func(t *testing.T) {
+		h := droptest.NewHosted(t, droptest.Options{})
+		ownerTok := h.Token(h.Owner())
+		appID := newApp(t, h, ownerTok, "reconcile-full")
+
+		startedAt := day1.Add(-time.Hour)
+		dropserver.SetAgentClock(h.App, func() time.Time { return startedAt })
+		if !dropserver.ExportLiveS3CoversFullDay(h.App, day1) {
+			t.Fatalf("expected CoversFullDay(%s) == true when started at %s", day1, startedAt)
+		}
+
+		dep := "d-" + appID + "-dep-1"
+		base := dropapi.UsageCounters{WriteRequests: 100, ReadRequests: 533}
+
+		// Day 1: proxy sees 0 new requests, logs see 633 -> opens incident on day2.
+		dropserver.ExportObserveLiveS3(h.App, appID, &dropapi.HostUsage{
+			DeploymentID: dep,
+			Seq:          1,
+			Counters:     base,
+		}, dep, 1, base, day1.Add(10*time.Hour))
+		if err := dropserver.ExportAddHourly(h.App, appID, usage.HourOf(day1.Add(10*time.Hour)), usage.Counts{ClassA: 100, ClassB: 533}); err != nil {
+			t.Fatal(err)
+		}
+		dropserver.ExportCheckUsageReconcileDrift(h.App, day2.Add(2*time.Hour+6*time.Minute))
+		open1 := decodeMap[dropapi.IncidentListResult](t, h.MustOp(ownerTok, "incident.list", map[string]any{
+			"status": "open", "kind": "usage_reconcile_drift",
+		}))
+		if len(open1.Incidents) != 1 || open1.Incidents[0].App != appID {
+			t.Fatalf("expected 1 open usage_reconcile_drift incident on full day, got %+v", open1.Incidents)
+		}
+
+		// Day 2: low traffic (<500) with silent proxy (proxyReqs=0, logReqs=120) -> stays open.
+		dropserver.ExportObserveLiveS3(h.App, appID, &dropapi.HostUsage{
+			DeploymentID: dep,
+			Seq:          1,
+			Counters:     base,
+		}, dep, 1, base, day2.Add(12*time.Hour))
+		if err := dropserver.ExportAddHourly(h.App, appID, usage.HourOf(day2.Add(12*time.Hour)), usage.Counts{ClassA: 40, ClassB: 80}); err != nil {
+			t.Fatal(err)
+		}
+		dropserver.ExportCheckUsageReconcileDrift(h.App, day3.Add(2*time.Hour+6*time.Minute))
+		stillOpen := decodeMap[dropapi.IncidentListResult](t, h.MustOp(ownerTok, "incident.list", map[string]any{
+			"status": "open", "kind": "usage_reconcile_drift",
+		}))
+		if len(stillOpen.Incidents) != 1 || stillOpen.Incidents[0].ID != open1.Incidents[0].ID {
+			t.Fatalf("expected open usage_reconcile_drift to stay open when proxyReqs=0 and logReqs=120, got %+v", stillOpen.Incidents)
+		}
+
+		// Day 3: low traffic (<500) where proxyReqs=100 and logReqs=95 (diff=5% <= 30%) -> auto-resolves!
+		afterDay3 := dropapi.UsageCounters{
+			WriteRequests: base.WriteRequests + 40,
+			ReadRequests:  base.ReadRequests + 60,
+		}
+		dropserver.ExportObserveLiveS3(h.App, appID, &dropapi.HostUsage{
+			DeploymentID: dep,
+			Seq:          2,
+			Counters:     afterDay3,
+		}, dep, 1, base, day3.Add(12*time.Hour))
+		if err := dropserver.ExportAddHourly(h.App, appID, usage.HourOf(day3.Add(12*time.Hour)), usage.Counts{ClassA: 38, ClassB: 57}); err != nil {
+			t.Fatal(err)
+		}
+		dropserver.ExportCheckUsageReconcileDrift(h.App, day4.Add(2*time.Hour+6*time.Minute))
+		openAfter := decodeMap[dropapi.IncidentListResult](t, h.MustOp(ownerTok, "incident.list", map[string]any{
+			"status": "open", "kind": "usage_reconcile_drift",
+		}))
+		if len(openAfter.Incidents) != 0 {
+			t.Fatalf("expected usage_reconcile_drift auto-resolved on clean low-traffic day, got %+v", openAfter.Incidents)
+		}
+		resolved := decodeMap[dropapi.IncidentListResult](t, h.MustOp(ownerTok, "incident.list", map[string]any{
+			"status": "resolved", "kind": "usage_reconcile_drift",
+		}))
+		if len(resolved.Incidents) != 1 || resolved.Incidents[0].ResolvedBy != "system" {
+			t.Fatalf("expected 1 system-resolved usage_reconcile_drift incident, got %+v", resolved.Incidents)
+		}
+	})
+}

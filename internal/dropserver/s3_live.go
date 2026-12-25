@@ -51,8 +51,9 @@ type liveS3Entry struct {
 // (~120 bytes/app; ~6 MB at 50,000 apps) with zero SQLite writes. Official
 // daily charges always come from S3 access logs + S3 Inventory in s3_billing.go.
 type liveS3Tracker struct {
-	mu      sync.RWMutex
-	entries map[string]*liveS3Entry
+	mu        sync.RWMutex
+	startedAt time.Time
+	entries   map[string]*liveS3Entry
 }
 
 type liveS3Snapshot struct {
@@ -62,9 +63,30 @@ type liveS3Snapshot struct {
 }
 
 func liveS3Of(app core.App) *liveS3Tracker {
+	if existing, ok := app.Store().Get(liveS3StoreKey).(*liveS3Tracker); ok && existing != nil {
+		return existing
+	}
+	// Resolve the clock before GetOrSet so we never re-enter app.Store()'s
+	// mutex via agentStateOf(app).
+	startedAt := agentStateOf(app).clock().UTC()
 	return app.Store().GetOrSet(liveS3StoreKey, func() any {
-		return &liveS3Tracker{entries: make(map[string]*liveS3Entry)}
+		return &liveS3Tracker{
+			startedAt: startedAt,
+			entries:   make(map[string]*liveS3Entry),
+		}
 	}).(*liveS3Tracker)
+}
+
+// CoversFullDay reports whether this tracker has been active since at or before
+// the start of the UTC day beginning at dayStart. When the control plane
+// restarts mid-day, in-RAM proxy totals are incomplete for that UTC day.
+func (t *liveS3Tracker) CoversFullDay(dayStart time.Time) bool {
+	t.mu.RLock()
+	defer t.mu.RUnlock()
+	if t.startedAt.IsZero() {
+		return false
+	}
+	return !t.startedAt.After(dayStart.UTC())
 }
 
 // Observe ingests a node report's host S3 proxy counters into RAM. baselineDep,

@@ -930,7 +930,11 @@ func checkUsageReconcileDrift(app core.App, now time.Time) {
 	st.reconcileCheckedOn = yesterday
 	st.mu.Unlock()
 
-	proxyDays := liveS3Of(app).CompletedDaySnapshots(yesterday)
+	tracker := liveS3Of(app)
+	if !tracker.CoversFullDay(dayStart) {
+		return
+	}
+	proxyDays := tracker.CompletedDaySnapshots(yesterday)
 	if len(proxyDays) == 0 {
 		return
 	}
@@ -953,10 +957,16 @@ func checkUsageReconcileDrift(app core.App, now time.Time) {
 		proxyReqs := snap.ClassA + snap.ClassB
 		logReqs := logsByApp[appID]
 		peak := max(proxyReqs, logReqs)
-		if peak < reconcileDriftMinRequests {
+		if peak == 0 {
 			continue
 		}
 		diff := math.Abs(float64(proxyReqs-logReqs)) / float64(peak)
+		if peak < reconcileDriftMinRequests {
+			if proxyReqs > 0 && diff <= reconcileDriftMinRatio {
+				resolveIncidentByKey(app, "usage_reconcile_drift:"+appID, "system")
+			}
+			continue
+		}
 		if diff > reconcileDriftMinRatio {
 			appRec, err := app.FindRecordById("apps", appID)
 			if err != nil {
