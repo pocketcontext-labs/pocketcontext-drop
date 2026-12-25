@@ -311,11 +311,6 @@ Resources:
             Effect: Allow
             Action: ssm:GetParameter
             Resource: !Sub 'arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter/drop-ax41/apps/*'
-  NodeSr24:
-    Type: AWS::IAM::User
-    Properties:
-      UserName: drop-ax41-node-sr24
-      ManagedPolicyArns: [!Ref NodeReader]
   NodeEx44:
     Type: AWS::IAM::User
     Properties:
