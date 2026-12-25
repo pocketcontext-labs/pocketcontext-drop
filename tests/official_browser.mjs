@@ -299,7 +299,7 @@ try {
     assert.equal(removed.status(), 400);
     const denied = await page.request.post(origin + "/api/drop/op", {
       headers: { Authorization: fixture.customer },
-      data: { op: "developer.build_upload", input: {} },
+      data: { op: "builder.build_upload", input: {} },
     });
     assert.equal(denied.status(), 403);
     await page.context().close();

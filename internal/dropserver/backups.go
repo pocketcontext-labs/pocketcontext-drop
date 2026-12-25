@@ -111,7 +111,7 @@ func backupList(c *Ctx, _ *dropapi.MeInput) (any, error) {
 		Product           string `json:"product"`
 		MinimumMultiplier int    `json:"minimum_multiplier,omitempty"`
 	}
-	showSizing := isDeveloper(c.Auth) || hostedAdmin(c.App, c.Auth)
+	showSizing := isBuilder(c.Auth) || hostedAdmin(c.App, c.Auth)
 	eligible := []eligibleApp{}
 	importProducts := []importProduct{}
 	if servicesOf(c.App).Backups != nil {
@@ -182,7 +182,7 @@ func backupConfigure(c *Ctx, in *dropapi.BackupPolicyInput) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	if a.GetBool("developer_private") && !isDeveloper(c.Auth) {
+	if a.GetBool("developer_private") && !isBuilder(c.Auth) {
 		return nil, Forbidden("Only developer accounts can manage custom apps.")
 	}
 	now := agentStateOf(c.App).clock()
@@ -249,7 +249,7 @@ func backupCreate(c *Ctx, in *dropapi.BackupAppInput) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	if a.GetBool("developer_private") && !isDeveloper(c.Auth) {
+	if a.GetBool("developer_private") && !isBuilder(c.Auth) {
 		return nil, Forbidden("Only developer accounts can manage custom apps.")
 	}
 	result, err := queueCapture(c.App, a)
@@ -376,7 +376,7 @@ func autoBackupMultiplier(minMult int, archiveBytes int64) int {
 
 func applyBackupRestore(c *Ctx, b backupRow, sameApp, targetApp, newName string, multiplier *int) (any, error) {
 	if multiplier != nil {
-		if !isDeveloper(c.Auth) {
+		if !isBuilder(c.Auth) {
 			return nil, Forbidden("Only developer accounts can choose an explicit app size.")
 		}
 		if !slices.Contains(resourceMultipliers, *multiplier) {
@@ -416,7 +416,7 @@ func applyBackupRestore(c *Ctx, b backupRow, sameApp, targetApp, newName string,
 	if err != nil {
 		return nil, err
 	}
-	if a.GetBool("developer_private") && !isDeveloper(c.Auth) {
+	if a.GetBool("developer_private") && !isBuilder(c.Auth) {
 		return nil, Forbidden("Only developer accounts can manage custom apps.")
 	}
 	if a.GetBool("archived") || a.GetBool("deleting") {

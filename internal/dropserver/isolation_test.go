@@ -50,9 +50,9 @@ import (
 //	             app.suspend (403 non-admin, 409 app_suspended for blocked    (internal/client/drop_mcp_test.go)
 //	             owner writes); new custom uploads store plaintext at
 //	             releases/<sha256> while legacy privateblob remains readable;
-//	             developer.build_status is developer-only (403 user/admin) and
+//	             builder.build_status is developer-only (403 user/admin) and
 //	             returns only the caller's own pending upload / inspected build;
-//	             developer.upload_complete & developer.build_complete are       TestPrivateBuildCreateFromInspection (private_build_test.go),
+//	             builder.upload_complete & builder.build_complete are       TestPrivateBuildCreateFromInspection (private_build_test.go),
 //	             developer-only (403 user/admin, 404 other developer), and      TestDirectS3PresignedReleaseAndBuildComplete (release_staging_test.go)
 //	             chunked Content-Range staging always purges releases/staging/* TestChunkedReleaseUploadAndOffsetResume (release_staging_test.go)
 //	Upload       a link is scoped to one app by its token; A cannot mint one  TestIsolationMatrix, TestUploadLink* (releases_test.go)
@@ -177,11 +177,11 @@ func listCount(t *testing.T, h *droptest.Hosted, path, token string) int {
 func TestUserAndInviteIsolation(t *testing.T) {
 	h := droptest.NewHosted(t, droptest.Options{})
 	owner := h.Token(h.Owner())
-	a, aToken := h.User("a@example.test", "developer")
-	b, bToken := h.User("b@example.test", "developer")
+	a, aToken := h.User("a@example.test", "builder")
+	b, bToken := h.User("b@example.test", "builder")
 	invite := h.MustOp(owner, "invite.create", map[string]any{"email": "c@example.test"})["invite"].(map[string]any)["id"].(string)
 	h.MustOp(owner, "user.set", map[string]any{"user": b.Id, "role": "user"})
-	h.MustOp(owner, "user.set", map[string]any{"user": b.Id, "role": "developer"})
+	h.MustOp(owner, "user.set", map[string]any{"user": b.Id, "role": "builder"})
 	// An app of A and an event about it, written as an operation would.
 	appA := createApp(t, h, a.Id, "app-of-a")
 	if err := dropserver.WriteEvent(h.App, dropserver.EventRecord{Actor: a.Id, App: appA, Action: "app.set", Detail: map[string]any{"changed": []string{"name"}}}); err != nil {
@@ -265,7 +265,7 @@ func TestUserAndInviteIsolation(t *testing.T) {
 			}
 		}
 	}
-	if fresh, _ := h.App.FindRecordById("users", a.Id); fresh.GetString("role") != "developer" {
+	if fresh, _ := h.App.FindRecordById("users", a.Id); fresh.GetString("role") != "builder" {
 		t.Fatal("A changed its own role")
 	}
 }
@@ -286,8 +286,8 @@ func createApp(t *testing.T, h *droptest.Hosted, owner, slug string) string {
 // change only their own.
 func TestAppAndSecretIsolation(t *testing.T) {
 	h := droptest.NewHosted(t, droptest.Options{})
-	_, a := h.User("a@example.test", "developer")
-	_, b := h.User("b@example.test", "developer")
+	_, a := h.User("a@example.test", "builder")
+	_, b := h.User("b@example.test", "builder")
 	owner := h.Token(h.Owner())
 	appA := newAppWith(t, h, a, "app-of-a", map[string]any{"name": "A"})
 	appB := newAppWith(t, h, b, "app-of-b", map[string]any{"name": "B"})
@@ -369,7 +369,7 @@ func TestAppAndSecretIsolation(t *testing.T) {
 func TestNodeIsolation(t *testing.T) {
 	h := droptest.NewHosted(t, droptest.Options{})
 	owner := h.Token(h.Owner())
-	userA, tokenA := h.User("a@example.test", "developer")
+	userA, tokenA := h.User("a@example.test", "builder")
 	n1, _, t1 := h.Node("node-one", hostA)
 	n2, _, t2 := h.Node("node-two", hostB)
 	app1 := deployedApp(t, h, tokenA, "app-one", 1)
@@ -475,8 +475,8 @@ func TestNodeIsolation(t *testing.T) {
 func TestIsolationMatrix(t *testing.T) {
 	h := droptest.NewHosted(t, droptest.Options{})
 	owner := h.Token(h.Owner())
-	userA, a := h.User("a@example.test", "developer")
-	userB, b := h.User("b@example.test", "developer")
+	userA, a := h.User("a@example.test", "builder")
+	userB, b := h.User("b@example.test", "builder")
 	n1, _, t1 := h.Node("node-one", hostA)
 	n2, _, t2 := h.Node("node-two", hostB)
 	appA := deployedApp(t, h, a, "app-of-a", 1)
@@ -611,7 +611,7 @@ func TestIsolationMatrix(t *testing.T) {
 	// Operations on B's app: 404 for A, by id and by slug, for every app op.
 	for _, ref := range []string{appB, "app-of-b"} {
 		for op, input := range map[string]map[string]any{
-			"release.list": {}, "developer.upload_link": {}, "developer.deploy": {"release": releaseB}, "app.status": {},
+			"release.list": {}, "builder.upload_link": {}, "builder.deploy": {"release": releaseB}, "app.status": {},
 			"event.list": {}, "app.get": {}, "secret.list": {}, "usage.get": {},
 		} {
 			input["app"] = ref
@@ -619,7 +619,7 @@ func TestIsolationMatrix(t *testing.T) {
 		}
 	}
 	// A deploys B's release on A's own app: the release is not found.
-	wantError(t, h.Op(a, "developer.deploy", map[string]any{"app": appA, "release": releaseB}), 404, "not_found")
+	wantError(t, h.Op(a, "builder.deploy", map[string]any{"app": appA, "release": releaseB}), 404, "not_found")
 	// Node and placement operations are admin only.
 	for op, input := range map[string]map[string]any{
 		"node.list": nil, "node.create": {"name": "mine", "host_id": "h-1"}, "node.rotate_secret": {"node": n1},
@@ -786,8 +786,8 @@ func TestRealtimeIsolation(t *testing.T) {
 	t.Cleanup(server.Close) // after the streams close (cleanups run last first)
 	base := server.URL
 	owner := h.Token(h.Owner())
-	userB, b := h.User("b@example.test", "developer")
-	_, a := h.User("a@example.test", "developer")
+	userB, b := h.User("b@example.test", "builder")
+	_, a := h.User("a@example.test", "builder")
 	n1, _, t1 := h.Node("node-one", hostA)
 	n2, _, t2 := h.Node("node-two", hostB)
 	everything := []string{"apps", "releases", "app_secret_names", "node_reports", "events", "nodes", "placements", "invites", "users", "app_usage_hourly", "app_usage_daily"}
@@ -876,8 +876,8 @@ func TestCrewSignInProvisioning(t *testing.T) {
 	}
 	const alice = "alice+crew@example.test"
 	const bob = "bob@example.test"
-	h.Invite(alice, "developer")
-	h.Invite(bob, "developer")
+	h.Invite(alice, "builder")
+	h.Invite(bob, "builder")
 	a := h.SignIn(alice)
 	b := h.SignIn(bob)
 	ordinaryID := newApp(t, h, a.Token, "plain-app")

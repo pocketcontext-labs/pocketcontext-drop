@@ -326,7 +326,7 @@ func demoSetRole(c *Ctx, in *dropapi.DemoSetRoleInput) (any, error) {
 		return nil, Forbidden("Role switching is only available to Enterprise Demo accounts.")
 	}
 	if !validRole(in.Role) {
-		return nil, Invalid("role", "Choose user, developer or admin.")
+		return nil, Invalid("role", "Choose user, builder or admin.")
 	}
 	from := dropapi.Role(c.Auth.GetString("role"))
 	if in.Role != from {
@@ -343,7 +343,7 @@ func demoSetRole(c *Ctx, in *dropapi.DemoSetRoleInput) (any, error) {
 			return nil, err
 		}
 		// Revoke unused one-time upload links belonging to the outgoing role.
-		if from == dropapi.RoleDeveloper {
+		if from == dropapi.RoleBuilder {
 			for _, statement := range []string{
 				"DELETE FROM upload_links WHERE created_by={:id} AND used_at=''",
 				"DELETE FROM drop_private_build_links WHERE owner={:id}",

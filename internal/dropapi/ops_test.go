@@ -54,7 +54,7 @@ func TestBuildChecksTheInputType(t *testing.T) {
 
 func TestNamesByRole(t *testing.T) {
 	user, admin := Names(RoleUser), Names(RoleAdmin)
-	if !slices.Contains(user, "me") || slices.Contains(user, "invite.create") || slices.Contains(admin, "developer.build_create") || !slices.Contains(admin, "app.list") {
+	if !slices.Contains(user, "me") || slices.Contains(user, "invite.create") || slices.Contains(admin, "builder.build_create") || !slices.Contains(admin, "app.list") {
 		t.Fatalf("user %v admin %v", user, admin)
 	}
 	for _, s := range Specs() {
@@ -70,19 +70,19 @@ func TestAppAndSecretSpecs(t *testing.T) {
 	for _, s := range Specs() {
 		if strings.HasPrefix(s.Name, "app.") || strings.HasPrefix(s.Name, "secret.") {
 			if s.Name == "app.suspend" {
-				if s.Role != RoleAdmin || s.Allows(RoleUser) || s.Allows(RoleDeveloper) || !s.Allows(RoleAdmin) || !s.MCP {
+				if s.Role != RoleAdmin || s.Allows(RoleUser) || s.Allows(RoleBuilder) || !s.Allows(RoleAdmin) || !s.MCP {
 					t.Errorf("app.suspend has incorrect admin permissions: %+v", s)
 				}
 				continue
 			}
 			if s.Name == "app.directory" {
-				if s.Role != RoleAdmin || !s.Read || s.Allows(RoleUser) || s.Allows(RoleDeveloper) || !s.Allows(RoleAdmin) {
+				if s.Role != RoleAdmin || !s.Read || s.Allows(RoleUser) || s.Allows(RoleBuilder) || !s.Allows(RoleAdmin) {
 					t.Errorf("app.directory has incorrect admin permissions: %+v", s)
 				}
 				continue
 			}
 			wantUser := s.Name != "app.resize"
-			if s.Allows(RoleUser) != wantUser || !s.Allows(RoleDeveloper) {
+			if s.Allows(RoleUser) != wantUser || !s.Allows(RoleBuilder) {
 				t.Errorf("%s has incorrect tenant permissions", s.Name)
 			}
 			if s.SecretInput != (s.Name == "secret.set") {
@@ -92,7 +92,7 @@ func TestAppAndSecretSpecs(t *testing.T) {
 	}
 	for _, name := range []string{"incident.list", "incident.update"} {
 		s, ok := Lookup(name)
-		if !ok || s.Allows(RoleUser) || !s.Allows(RoleDeveloper) || !s.Allows(RoleAdmin) {
+		if !ok || s.Allows(RoleUser) || !s.Allows(RoleBuilder) || !s.Allows(RoleAdmin) {
 			t.Errorf("%s has incorrect role permissions: %+v %v", name, s, ok)
 		}
 	}
@@ -105,9 +105,9 @@ func TestAppAndSecretSpecs(t *testing.T) {
 }
 
 func TestReleaseSpecs(t *testing.T) {
-	for _, name := range []string{"release.list", "developer.upload_link", "developer.deploy"} {
+	for _, name := range []string{"release.list", "builder.upload_link", "builder.deploy"} {
 		s, ok := Lookup(name)
-		if !ok || s.Allows(RoleUser) != (name == "release.list") || !s.Allows(RoleDeveloper) || s.SecretInput || s.Read != (name == "release.list") || s.OnceResult != (name == "developer.upload_link") {
+		if !ok || s.Allows(RoleUser) != (name == "release.list") || !s.Allows(RoleBuilder) || s.SecretInput || s.Read != (name == "release.list") || s.OnceResult != (name == "builder.upload_link") {
 			t.Errorf("%s: %+v %v", name, s, ok)
 		}
 	}

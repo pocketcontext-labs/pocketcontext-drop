@@ -185,7 +185,7 @@ func TestNodeCreateSignInAndSecrets(t *testing.T) {
 func TestDesiredSeqBumps(t *testing.T) {
 	h := droptest.NewHosted(t, droptest.Options{ProbeSocket: droptest.StartFakeProbe(t)})
 	owner := h.Token(h.Owner())
-	_, tokenA := h.User("a@example.test", "developer")
+	_, tokenA := h.User("a@example.test", "builder")
 	n1, _, t1 := readyBetaNode(t, h, "node-one", hostA)
 	n2, _, _ := h.Node("node-two", hostB)
 	app := deployedApp(t, h, tokenA, "app-one", 1)
@@ -225,7 +225,7 @@ func TestDesiredSeqBumps(t *testing.T) {
 		}
 		firstDevRel = a.Result.Release.ID
 	}, false, false)
-	step("developer.deploy first", op(tokenA, "developer.deploy", map[string]any{"app": devApp, "release": firstDevRel}), true, false)
+	step("builder.deploy first", op(tokenA, "builder.deploy", map[string]any{"app": devApp, "release": firstDevRel}), true, false)
 	step("upload second release", func() {
 		path := uploadLink(t, h, tokenA, devApp, nil)
 		a := upload(t, h, path, droptest.ELF(4096, 10))
@@ -234,7 +234,7 @@ func TestDesiredSeqBumps(t *testing.T) {
 		}
 		secondDevRel = a.Result.Release.ID
 	}, false, false)
-	step("developer.deploy second", op(tokenA, "developer.deploy", map[string]any{"app": devApp, "release": secondDevRel}), true, false)
+	step("builder.deploy second", op(tokenA, "builder.deploy", map[string]any{"app": devApp, "release": secondDevRel}), true, false)
 	step("move to node two: the source stops with a handoff", op(owner, "placement.set", map[string]any{"app": app, "node": n2}), true, false)
 	step("the source's fence commits the move", func() { finishMove(t, h, t1, hostA, app) }, true, true)
 	step("an app without a release moves at once", op(owner, "placement.set", map[string]any{"app": bare, "node": n2}), false, false)
@@ -247,7 +247,7 @@ func TestDesiredSeqBumps(t *testing.T) {
 func TestDesiredDocument(t *testing.T) {
 	h := droptest.NewHosted(t, droptest.Options{})
 	owner := h.Token(h.Owner())
-	_, tokenA := h.User("a@example.test", "developer")
+	_, tokenA := h.User("a@example.test", "builder")
 	_, _, t1 := h.Node("node-one", hostA)
 	app := deployedApp(t, h, tokenA, "app-one", 1)
 	h.MustOp(tokenA, "app.set", map[string]any{"app": app, "env": map[string]any{"set": map[string]string{"MODE_NAME": "demo"}}})
@@ -327,7 +327,7 @@ func newAppPlaced(t *testing.T, h *droptest.Hosted, token string) string {
 func TestDiskLockedAfterFirstPlacement(t *testing.T) {
 	h := droptest.NewHosted(t, droptest.Options{})
 	owner := h.Token(h.Owner())
-	_, tokenA := h.User("a@example.test", "developer")
+	_, tokenA := h.User("a@example.test", "builder")
 	h.Node("node-one", hostA)
 	app := newApp(t, h, tokenA, "app-one")
 	h.MustOp(tokenA, "app.set", map[string]any{"app": app, "disk_mib": 2048})
@@ -381,7 +381,7 @@ func (c *writeCounter) take() map[string]int {
 func TestHeartbeatWritesAtMostEveryFiveMinutes(t *testing.T) {
 	h := droptest.NewHosted(t, droptest.Options{})
 	owner := h.Token(h.Owner())
-	_, tokenA := h.User("a@example.test", "developer")
+	_, tokenA := h.User("a@example.test", "builder")
 	n1, _, t1 := h.Node("node-one", hostA)
 	app := deployedApp(t, h, tokenA, "app-one", 1)
 	h.MustOp(owner, "placement.set", map[string]any{"app": app, "node": n1})
@@ -460,8 +460,8 @@ func TestHeartbeatWritesAtMostEveryFiveMinutes(t *testing.T) {
 func TestStatusPhases(t *testing.T) {
 	h := droptest.NewHosted(t, droptest.Options{})
 	owner := h.Token(h.Owner())
-	_, tokenA := h.User("a@example.test", "developer")
-	_, tokenB := h.User("b@example.test", "developer")
+	_, tokenA := h.User("a@example.test", "builder")
+	_, tokenB := h.User("b@example.test", "builder")
 	_, _, t1 := h.Node("node-one", hostA)
 	app := newApp(t, h, tokenA, "app-one")
 	phase := func(token string) map[string]any {
@@ -514,7 +514,7 @@ func TestStatusPhases(t *testing.T) {
 func TestNodeDelete(t *testing.T) {
 	h := droptest.NewHosted(t, droptest.Options{})
 	owner := h.Token(h.Owner())
-	_, userToken := h.User("a@example.test", "developer")
+	_, userToken := h.User("a@example.test", "builder")
 	nodeID, _, nodeToken := h.Node("legacy-node", hostA)
 	appID := deployedApp(t, h, userToken, "app-on-legacy", 1)
 	h.MustOp(owner, "placement.set", map[string]any{"app": appID, "node": "legacy-node"})

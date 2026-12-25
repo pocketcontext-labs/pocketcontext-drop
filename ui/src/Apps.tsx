@@ -1,5 +1,6 @@
-import { ChevronDown, Inbox, Plus } from "lucide-react";
+import { ArrowRight, ChevronDown, ExternalLink, Inbox, Plus, Workflow } from "lucide-react";
 import { AppLimitBanner, getAppLimitState } from "./AppLimitBanner";
+import { ENTERPRISE_BUILDER_ROLE_HASH, ENTERPRISE_TRIAL_URL } from "./FlowPage";
 import GetStarted from "./GetStarted";
 import Help from "./Help";
 import { helpIds, PageExplainer } from "./HideHelp";
@@ -96,26 +97,28 @@ function CreateAppAction({
           Create app
         </a>
       )}
-      {developer && (
-        <>
-          <button
-            className="button primary create-toggle"
-            type="button"
-            ref={toggle}
-            disabled={disabled}
-            aria-disabled={disabled || undefined}
-            aria-label="More app creation options"
-            aria-expanded={open}
-            aria-controls="create-options"
-            onClick={() => !disabled && setOpen(!open)}
-          >
-            <ChevronDown size={15} aria-hidden="true" />
-          </button>
-          <div id="create-options" hidden={!open || disabled}>
-            <a href={viewHashes["custom-new"]}>Create custom app</a>
-          </div>
-        </>
-      )}
+      <button
+        className="button primary create-toggle"
+        type="button"
+        ref={toggle}
+        disabled={disabled}
+        aria-disabled={disabled || undefined}
+        aria-label="More app creation options"
+        aria-expanded={open}
+        aria-controls="create-options"
+        onClick={() => !disabled && setOpen(!open)}
+      >
+        <ChevronDown size={15} aria-hidden="true" />
+      </button>
+      <div id="create-options" hidden={!open || disabled}>
+        {developer ? (
+          <a href={viewHashes["custom-new"]}>Create custom app</a>
+        ) : (
+          <a href={viewHashes.developer}>
+            Build custom workflow (Flow · Enterprise)
+          </a>
+        )}
+      </div>
     </div>
   );
 }
@@ -279,6 +282,7 @@ export default function Apps({
       {apps !== null && (
         <GetStarted
           apps={apps}
+          developer={developer}
           credits={credits}
           enterpriseDemo={enterpriseDemo}
           billingMode={billingMode}
@@ -291,7 +295,7 @@ export default function Apps({
           onSubmit={async (e) => {
             e.preventDefault();
             try {
-              await op("developer.submit", { commit_url: commitURL.trim() });
+              await op("builder.submit", { commit_url: commitURL.trim() });
               setSubmission("Submitted for catalog review.");
               setError("");
             } catch (err) {
@@ -332,6 +336,64 @@ export default function Apps({
           ))}
         </ol>
       )}
+      {!developer && apps !== null && (() => {
+        const enterprise = billingMode === "metered" || Boolean(enterpriseDemo?.enabled);
+        return (
+        <aside className="panel apps-flow-callout" aria-label="PocketContext Flow and Drop Enterprise">
+          <div className="apps-flow-callout-copy">
+            <Workflow size={18} className="text-[var(--pc-accent)] shrink-0 mt-0.5" aria-hidden="true" />
+            <div>
+              <strong>Coming from n8n? Build AI-driven automations with PocketContext Flow.</strong>
+              <p>
+                {enterprise ? (
+                  <>
+                    Your account currently has the <strong>User</strong> role (stock apps).{" "}
+                    {enterpriseDemo?.can_switch_role ? (
+                      <>
+                        Switch to <strong>Builder</strong> in the top bar (or explore Flow) to deploy custom automations that pair with Forms, Schedules, and Action Inbox.
+                      </>
+                    ) : (
+                      <>
+                        Ask your workspace Admin for the <strong>Builder</strong> role to deploy custom automations that pair with Forms, Schedules, and Action Inbox.
+                      </>
+                    )}
+                  </>
+                ) : (
+                  <>
+                    Pay-As-You-Go runs our 5 vetted stock apps out of the box. Custom Flow workflows and the{" "}
+                    <strong>Builder</strong> role run on your own dedicated{" "}
+                    <strong>Drop Enterprise</strong> server (<code>company.pocketcontext.com</code>) — pairing with Forms, Schedules, and Action Inbox.
+                  </>
+                )}
+              </p>
+            </div>
+          </div>
+          <div className="apps-flow-callout-actions">
+            <a className="button secondary" href={viewHashes.developer}>
+              See how Flow replaces n8n
+              <ArrowRight size={14} aria-hidden="true" />
+            </a>
+            {enterprise ? (
+              !enterpriseDemo?.can_switch_role && (
+                <a className="button primary" href={ENTERPRISE_BUILDER_ROLE_HASH}>
+                  Request Builder role
+                </a>
+              )
+            ) : (
+              <a
+                className="button primary"
+                href={ENTERPRISE_TRIAL_URL}
+                target="_blank"
+                rel="noopener noreferrer"
+              >
+                Request Enterprise trial
+                <ExternalLink size={13} aria-hidden="true" />
+              </a>
+            )}
+          </div>
+        </aside>
+        );
+      })()}
     </section>
   );
 }

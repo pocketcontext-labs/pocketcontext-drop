@@ -492,7 +492,7 @@ describe("Support UI", () => {
           created: "2026-12-14T00:00:00Z",
         },
       ],
-      live_context: { account_role: "developer" },
+      live_context: { account_role: "builder" },
     });
     const updateSpy = vi.spyOn(dropApi, "updateSupportTicket").mockResolvedValue({
       ticket: { ...ticket, status: "waiting_on_user" },
@@ -627,7 +627,7 @@ describe("Support UI", () => {
           created: "2026-12-14T07:48:00Z",
         },
       ],
-      live_context: { account_role: "developer" },
+      live_context: { account_role: "builder" },
     });
 
     render(<AdminSupport hash={`#/admin/support/${ticket.id}`} initialTab="tickets" />);
@@ -701,7 +701,7 @@ describe("Support UI", () => {
         },
       ],
       live_context: {
-        account_role: "developer",
+        account_role: "builder",
         account_limits: {
           apps_count: 10,
           app_limit: 10,
@@ -850,7 +850,7 @@ describe("Support UI", () => {
       has_more: false,
       summary: { open: 1, acknowledged: 0, resolved: 0, critical: 1, offline_nodes: 0, degraded_apps: 0, recent_http_5xx: 0 },
     });
-    render(<IncidentsPanel mode="developer" />);
+    render(<IncidentsPanel mode="builder" />);
     await waitFor(() => {
       expect(screen.getByText("App dev-mytool hit memory limit on 1×")).toBeInTheDocument();
     });
@@ -950,7 +950,7 @@ describe("Support UI", () => {
       summary: { open: 1, acknowledged: 0, resolved: 1, critical: 1, offline_nodes: 0, degraded_apps: 0, recent_http_5xx: 0 },
     });
 
-    render(<IncidentsPanel mode="developer" focusIncidentId="inc000000000002" />);
+    render(<IncidentsPanel mode="builder" focusIncidentId="inc000000000002" />);
 
     expect(await screen.findByText("Linked second custom incident")).toBeVisible();
     expect(screen.queryByText("First custom incident")).toBeNull();

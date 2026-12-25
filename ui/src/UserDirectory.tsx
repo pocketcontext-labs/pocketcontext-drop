@@ -1,4 +1,4 @@
-import { accountRoles, RoleOptions, WaitlistInvitation } from "./AccountRoles";
+import { accountRoles, roleLabel, RoleOptions, WaitlistInvitation } from "./AccountRoles";
 import { useEffect, useState } from "react";
 import CopyButton from "./CopyButton";
 import { dropApi, op, type Me, type Role } from "./dropApi";
@@ -475,7 +475,7 @@ export default function UserDirectory({
               <option value="">All</option>
               {options.map((o) => (
                 <option key={o} value={o}>
-                  {o[0].toUpperCase() + o.slice(1)}
+                  {key === "role" ? roleLabel(o) : o[0].toUpperCase() + o.slice(1)}
                 </option>
               ))}
             </select>
@@ -537,7 +537,7 @@ export default function UserDirectory({
           </div>
           <div className="row directory-detail-meta">
             <p>
-              <span className={"directory-state " + detail.status}>{detail.status}</span> · {detail.role}
+              <span className={"directory-state " + detail.status}>{detail.status}</span> · {roleLabel(detail.role)}
               {detail.account && (
                 <>
                   {" "}
@@ -844,7 +844,7 @@ export default function UserDirectory({
                           {r.status}
                         </span>
                       </td>
-                      <td>{r.role}</td>
+                      <td>{roleLabel(r.role)}</td>
                       <td>{r.apps}</td>
                       <td>
                         <CreditCell

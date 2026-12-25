@@ -17,8 +17,8 @@ import (
 
 func TestGuestIdentityRequiresCurrentWorkspaceOwner(t *testing.T) {
 	h := droptest.NewHosted(t, droptest.Options{})
-	_, token := h.User("workspace-owner@example.test", "developer")
-	other, otherToken := h.User("other-owner@example.test", "developer")
+	_, token := h.User("workspace-owner@example.test", "builder")
+	other, otherToken := h.User("other-owner@example.test", "builder")
 	id := deployedApp(t, h, token, "identity-guest", 1)
 	workspace := appRecord(t, h, id)
 	const hostname = "identity-guest.example.test"
@@ -104,8 +104,8 @@ func TestGuestIdentityRequiresCurrentWorkspaceOwner(t *testing.T) {
 
 func TestManifestDrivenGuestIdentityForCustomAppAndEnvProtection(t *testing.T) {
 	h := droptest.NewHosted(t, droptest.Options{})
-	_, token := h.User("dev-identity@example.test", "developer")
-	_, otherToken := h.User("other-dev@example.test", "developer")
+	_, token := h.User("dev-identity@example.test", "builder")
+	_, otherToken := h.User("other-dev@example.test", "builder")
 	id := deployedApp(t, h, token, "dev-identity", 1)
 	workspace := appRecord(t, h, id)
 	const hostname = "dev-identity.example.test"

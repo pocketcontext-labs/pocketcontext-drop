@@ -203,23 +203,78 @@ function NewTicketForm({
     }
   };
 
+  const isBuilderRoleRequest =
+    initialSource === "enterprise_builder" || /builder role/i.test(subject);
+  const isEnterpriseFlowRequest =
+    !isBuilderRoleRequest &&
+    (initialSource === "enterprise_flow" ||
+      initialSource === "developer_flow" ||
+      /enterprise trial|pocketcontext flow/i.test(subject));
+
   return (
     <section className="panel flex flex-col gap-5" aria-labelledby="support-new-title">
       <div className="flex flex-col gap-1.5">
         <a
-          href={viewHashes.support}
+          href={
+            isBuilderRoleRequest || isEnterpriseFlowRequest
+              ? viewHashes.developer
+              : viewHashes.support
+          }
           className="inline-flex items-center gap-1.5 text-xs font-medium text-[var(--pc-text-muted)] hover:text-[var(--pc-text)] no-underline w-fit"
         >
           <ArrowLeft size={13} aria-hidden="true" />
-          Back to Support
+          {isBuilderRoleRequest
+            ? "Back to Flow & Builder"
+            : isEnterpriseFlowRequest
+              ? "Back to Flow & Enterprise"
+              : "Back to Support"}
         </a>
         <h2 id="support-new-title" className="m-0">
-          Report a bug or ask for help
+          {isBuilderRoleRequest
+            ? "Request Builder role (PocketContext Flow)"
+            : isEnterpriseFlowRequest
+              ? "Request a Drop Enterprise trial (PocketContext Flow)"
+              : "Report a bug or ask for help"}
         </h2>
         <p className="text-sm text-[var(--pc-text-muted)] m-0">
-          For Drop and any of your PocketContext apps.
+          {isBuilderRoleRequest
+            ? "Ask your Drop Enterprise Admins to grant your account the Builder role so you can deploy custom Flow automations."
+            : isEnterpriseFlowRequest
+              ? "Tell us about your team and the n8n automations you want to replace so we can spin up your dedicated company.pocketcontext.com trial."
+              : "For Drop and any of your PocketContext apps."}
         </p>
       </div>
+
+      {isBuilderRoleRequest && (
+        <div className="rounded-xl border border-[var(--pc-border)] bg-[var(--pc-surface-subtle)] p-3.5 text-xs sm:text-sm text-[var(--pc-text-muted)] space-y-1.5">
+          <strong className="block text-[var(--pc-text)]">
+            Include in your request to Admins:
+          </strong>
+          <ul className="m-0 pl-4 list-disc space-y-1">
+            <li>Which internal workflow or n8n automation you want to build with PocketContext Flow.</li>
+            <li>Which tools/APIs it will connect to (for example Forms, Slack, CRM, or ERP).</li>
+          </ul>
+        </div>
+      )}
+
+      {isEnterpriseFlowRequest && (
+        <div className="rounded-xl border border-[var(--pc-border)] bg-[var(--pc-surface-subtle)] p-3.5 text-xs sm:text-sm text-[var(--pc-text-muted)] space-y-1.5">
+          <strong className="block text-[var(--pc-text)]">
+            What helps us set up your trial quickly:
+          </strong>
+          <ul className="m-0 pl-4 list-disc space-y-1">
+            <li>
+              Your company email domain (for example <code>@yourcompany.com</code>) for your dedicated <code>company.pocketcontext.com</code> sandbox.
+            </li>
+            <li>
+              1–3 automations you currently run in n8n, Make, or Zapier that you’d like to test on Flow.
+            </li>
+            <li>
+              Roughly how many teammates (Users &amp; Builders) will try the sandbox.
+            </li>
+          </ul>
+        </div>
+      )}
 
       <form className="flex flex-col gap-4" onSubmit={submit}>
         <div className="flex flex-col gap-2" role="group" aria-label="Ticket category">
@@ -290,9 +345,11 @@ function NewTicketForm({
             value={body}
             onChange={(e) => setBody(e.target.value)}
             placeholder={
-              kind === "billing" && /limit/i.test(subject)
-                ? "How many apps or what limit do you need, and what will you run?"
-                : "What were you trying to do, and what happened instead?"
+              isEnterpriseFlowRequest
+                ? "Example: Domain @acme.com. We want to replace 3 n8n workflows (lead triage, daily sales digest, CRM sync) with ~4 teammates testing."
+                : kind === "billing" && /limit/i.test(subject)
+                  ? "How many apps or what limit do you need, and what will you run?"
+                  : "What were you trying to do, and what happened instead?"
             }
             className="font-sans!"
           />

@@ -12,6 +12,6 @@ When this assistant has Drop's MCP connector (a hosted Drop at `https://HOST/mcp
 
 The official catalog is always active. Read `what: "catalog"` and use `catalog.install {product, name}` (or with `multiplier` for developers) for Crew, Atlas or other published products (1–8, recommended 4, 1 credit per unit per awake hour). Upgrade forward on the owner's selection through `app.upgrade {app, sha256}`, manage backups (`backup.*`) and cron schedules (`schedule.*`), and resize through `app.resize` (developers).
 
-Developers can also inspect a custom `--drop-manifest` executable (`developer.build_upload` or `developer.build_import`), create a custom app (`developer.build_create`), deploy updates (`developer.upload_link`, `developer.deploy`), and submit a reviewed GitHub commit (`developer.submit`).
+Developers can also inspect a custom `--drop-manifest` executable (`builder.build_upload` or `builder.build_import`), create a custom app (`builder.build_create`), deploy updates (`builder.upload_link`, `builder.deploy`), and submit a reviewed GitHub commit (`builder.submit`).
 
 Prefer that the user sets secrets in Drop's reader; use `secret.set` only when the user gives you the value for that purpose and never repeat it. Details: [commands](references/commands.md).

@@ -33,8 +33,8 @@ func TestCatalogWorkspaceLifecycle(t *testing.T) {
 	defer ln.Close()
 	h := droptest.NewHosted(t, droptest.Options{ProbeSocket: sock})
 	admin := h.Token(h.Owner())
-	_, alice := h.User("alice@example.test", "developer")
-	_, bob := h.User("bob@example.test", "developer")
+	_, alice := h.User("alice@example.test", "builder")
+	_, bob := h.User("bob@example.test", "builder")
 	_, standardUser := h.User("standard@example.test", "user")
 	node := h.MustOp(admin, "node.create", map[string]any{"name": "official-node", "host_id": hostA})
 	_, nodeToken := h.NodeLogin("official-node", node["password"].(string))
@@ -217,7 +217,7 @@ func TestCatalogWorkspaceLifecycle(t *testing.T) {
 			t.Fatal("customer saw retired atlas release without a newer forward release")
 		}
 	}
-	_, eve := h.User("eve@example.test", "developer")
+	_, eve := h.User("eve@example.test", "builder")
 	choose := map[string]any{"product": "atlas", "name": "Selected version", "multiplier": 1, "sha256": crew}
 	wantError(t, h.Op(eve, "catalog.install", choose), 409, "release_unavailable")
 	choose["sha256"] = newVersion
@@ -298,7 +298,7 @@ func TestCatalogEmptyActivation(t *testing.T) {
 	h := droptest.NewHosted(t, droptest.Options{ProbeSocket: sock})
 	admin := h.Token(h.Owner())
 	_, alice := h.User("alice@example.test", "user")
-	_, dev := h.User("dev@example.test", "developer")
+	_, dev := h.User("dev@example.test", "builder")
 
 	node := h.MustOp(admin, "node.create", map[string]any{"name": "official-node", "host_id": hostA})
 	_, nodeToken := h.NodeLogin("official-node", node["password"].(string))
@@ -357,9 +357,9 @@ func TestCatalogEmptyActivation(t *testing.T) {
 	wantError(t, h.Op(alice, "app.create", map[string]any{"name": "Legacy3", "slug": "legacy-3"}), http.StatusBadRequest, dropapi.CodeUnknownOp)
 	wantError(t, h.Op(alice, "developer.create", map[string]any{"name": "Legacy3", "slug": "legacy-3"}), http.StatusBadRequest, dropapi.CodeUnknownOp)
 
-	// developer.submit remains available to developer accounts on an empty catalog.
+	// builder.submit remains available to developer accounts on an empty catalog.
 	const commitURL = "https://github.com/example/product/commit/0123456789abcdef0123456789abcdef01234567"
-	h.MustOp(dev, "developer.submit", map[string]string{"commit_url": commitURL})
+	h.MustOp(dev, "builder.submit", map[string]string{"commit_url": commitURL})
 
 	// b) Restart persistence on the same database.
 	snapshot := filepath.Join(t.TempDir(), "drop.db")
@@ -467,7 +467,7 @@ func TestCatalogAdminForceUpgrade(t *testing.T) {
 	})
 	admin := h.Token(h.Owner())
 	aliceRec, alice := h.User("alice@example.test", "user")
-	_, dev := h.User("dev@example.test", "developer")
+	_, dev := h.User("dev@example.test", "builder")
 
 	node := h.MustOp(admin, "node.create", map[string]any{"name": "force-node", "host_id": hostA})
 	_, nodeToken := h.NodeLogin("force-node", node["password"].(string))
@@ -557,7 +557,7 @@ func TestCatalogAdminForceUpgrade(t *testing.T) {
 	privBody := droptest.ELF(4096, 49)
 	privDigest := sha(privBody)
 	privManifest := `{"schema":"drop.manifest/v1","app":"my-private","version":"1.0.0","http_port":8080,"health":"tcp","minimum":{"memory_mib":256,"cpu_quarters":1,"disk_mib":2048}}`
-	privPath := h.MustOp(dev, "developer.build_upload", nil)["path"].(string)
+	privPath := h.MustOp(dev, "builder.build_upload", nil)["path"].(string)
 	privCh := serveProbe(privBody, privManifest)
 	if res := h.Upload(privPath, privBody); res.Code != http.StatusOK {
 		t.Fatalf("private upload: %d %s", res.Code, res.Body)
@@ -565,7 +565,7 @@ func TestCatalogAdminForceUpgrade(t *testing.T) {
 	if err := <-privCh; err != nil {
 		t.Fatal(err)
 	}
-	privApp := appOf(t, h.MustOp(dev, "developer.build_create", map[string]any{
+	privApp := appOf(t, h.MustOp(dev, "builder.build_create", map[string]any{
 		"sha256":     privDigest,
 		"name":       "Private Tool",
 		"multiplier": 1,

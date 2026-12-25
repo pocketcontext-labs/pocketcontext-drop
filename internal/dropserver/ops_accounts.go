@@ -43,7 +43,7 @@ func me(c *Ctx) (dropapi.Me, error) {
 	if hidden, err := loadHiddenHelp(c.App, c.Auth.Id); err == nil && len(hidden) > 0 {
 		out.HiddenHelp = hidden
 	}
-	if domain := servicesOf(c.App).AppDomain; isDeveloper(c.Auth) && ValidAppDomain(domain) {
+	if domain := servicesOf(c.App).AppDomain; isBuilder(c.Auth) && ValidAppDomain(domain) {
 		out.AppDomain = domain
 	}
 	if isEnterpriseEdition(c.App) {
@@ -120,7 +120,7 @@ func me(c *Ctx) (dropapi.Me, error) {
 			WHERE i.owner={:o} AND NOT a.archived AND NOT a.deleting
 			AND i.kind IN ('approval','needs_attention') AND i.status IN ('pending','needs_attention')`).
 			Bind(dbx.Params{"o": c.Auth.Id}).Row(&badges.InboxOpen)
-		if out.Role == dropapi.RoleDeveloper {
+		if out.Role == dropapi.RoleBuilder {
 			_ = c.App.DB().NewQuery("SELECT COUNT(*) FROM drop_incidents WHERE status='open' AND origin='custom' AND owner={:o}").
 				Bind(dbx.Params{"o": c.Auth.Id}).Row(&badges.IncidentsOpen)
 		}
@@ -230,7 +230,7 @@ func findUser(app core.App, ref string) (*core.Record, error) {
 }
 
 func validRole(role dropapi.Role) bool {
-	return role == dropapi.RoleAdmin || role == dropapi.RoleUser || role == dropapi.RoleDeveloper
+	return role == dropapi.RoleAdmin || role == dropapi.RoleUser || role == dropapi.RoleBuilder
 }
 
 func userSet(c *Ctx, in *dropapi.UserSetInput) (any, error) {
@@ -244,13 +244,13 @@ func userSet(c *Ctx, in *dropapi.UserSetInput) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	wasDeveloper := isDeveloper(target)
+	wasBuilder := isBuilder(target)
 	self, owner := target.Id == c.Auth.Id, isOwner(c.App, target)
 	changes := map[string]any{}
 	recordChanged := false
 	if in.Role != nil {
 		if !validRole(*in.Role) {
-			return nil, Invalid("role", "Choose user, developer or admin.")
+			return nil, Invalid("role", "Choose user, builder or admin.")
 		}
 		from := dropapi.Role(target.GetString("role"))
 		if *in.Role != from {
@@ -354,7 +354,7 @@ func userSet(c *Ctx, in *dropapi.UserSetInput) (any, error) {
 				}
 			}
 		}
-		if (changes["role"] != nil && (wasDeveloper || hostedAdmin(c.App, target))) || (changes["suspended"] != nil && target.GetBool("suspended")) {
+		if (changes["role"] != nil && (wasBuilder || hostedAdmin(c.App, target))) || (changes["suspended"] != nil && target.GetBool("suspended")) {
 			if err := invalidatePrivateAccountAccess(c.App, target); err != nil {
 				return nil, err
 			}

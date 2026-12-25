@@ -95,7 +95,7 @@ func TestWebPushLifecycleIsolationAndLeakScan(t *testing.T) {
 	})
 	ownerToken := h.Token(h.Owner())
 	userA, tokenA := h.User("push-a@example.test", "user")
-	devB, tokenB := h.User("push-b@example.test", "developer")
+	devB, tokenB := h.User("push-b@example.test", "builder")
 	_, _, nodeToken := h.Node("push-node", "host-push-1")
 	_, _, node2Token := h.Node("push-node-2", "host-push-2")
 

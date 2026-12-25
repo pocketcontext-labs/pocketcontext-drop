@@ -12,7 +12,7 @@ import (
 func TestOfficialDiskResizeKeepsSourceUntilMatchingTerminalReceipt(t *testing.T) {
 	h := droptest.NewHosted(t, droptest.Options{})
 	admin := h.Token(h.Owner())
-	_, user := h.User("resize@example.test", "developer")
+	_, user := h.User("resize@example.test", "builder")
 	id := deployedApp(t, h, user, "resizing", 1)
 	other := deployedApp(t, h, user, "waiting", 2)
 	dropserver.SetServices(h.App, dropserver.Services{Releases: h.Releases, Secrets: h.Secrets, AppDomain: droptest.AppDomain})
@@ -99,7 +99,7 @@ func TestOfficialDiskResizeKeepsSourceUntilMatchingTerminalReceipt(t *testing.T)
 func TestAutoScaleLocalDiskAt80PercentAndAppDetailMetrics(t *testing.T) {
 	h := droptest.NewHosted(t, droptest.Options{Usage: true})
 	admin := h.Token(h.Owner())
-	userRec, user := h.User("autoscale@example.test", "developer")
+	userRec, user := h.User("autoscale@example.test", "builder")
 	id := deployedApp(t, h, user, "autoscaled", 1)
 	a := appRecord(t, h, id)
 	a.Set("official_product", "atlas")

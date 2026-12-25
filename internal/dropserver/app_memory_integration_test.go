@@ -61,8 +61,8 @@ func TestAppMemoryTelemetryIsolationIncidentsAndLeakscan(t *testing.T) {
 	dropserver.SetAgentClock(h.App, func() time.Time { return now })
 
 	ownerTok := h.Token(h.Owner())
-	_, devTok := h.User("dev@example.test", "developer")
-	_, otherDevTok := h.User("other-dev@example.test", "developer")
+	_, devTok := h.User("dev@example.test", "builder")
+	_, otherDevTok := h.User("other-dev@example.test", "builder")
 	userRec, userTok := h.User("plain-user@example.test", "user")
 
 	n1Tok := authNodeForMemoryTest(t, h, ownerTok, "node-mem-1", "host-mem-1")

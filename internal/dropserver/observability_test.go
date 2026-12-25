@@ -53,7 +53,7 @@ func postObsReport(t *testing.T, h *droptest.Hosted, nodeTok, hostID string, hs 
 func TestObservabilityHostS3SMTPAndRuntimeIncidents(t *testing.T) {
 	h := droptest.NewHosted(t, droptest.Options{})
 	ownerTok := h.Token(h.Owner())
-	_, devTok := h.User("obs-dev@example.test", "developer")
+	_, devTok := h.User("obs-dev@example.test", "builder")
 	nodeTok := authNodeForMemoryTest(t, h, ownerTok, "obs-node", "host-obs-1")
 
 	app1ID := newApp(t, h, devTok, "obs-public")
@@ -349,7 +349,7 @@ func TestObservabilityAccessLogInventoryAndWorkers(t *testing.T) {
 func TestObservabilityHookDedupAndPrivateAppIsolation(t *testing.T) {
 	h := droptest.NewHosted(t, droptest.Options{})
 	ownerTok := h.Token(h.Owner())
-	_, devTok := h.User("hook-dev@example.test", "developer")
+	_, devTok := h.User("hook-dev@example.test", "builder")
 	nodeTok := authNodeForMemoryTest(t, h, ownerTok, "hook-node", "host-hook-1")
 
 	pubID := newApp(t, h, devTok, "hook-public")
@@ -500,7 +500,7 @@ func postBootReport(t *testing.T, h *droptest.Hosted, nodeTok, hostID, bootID st
 func TestNodeRebootedStickyIncident(t *testing.T) {
 	h := droptest.NewHosted(t, droptest.Options{})
 	ownerTok := h.Token(h.Owner())
-	_, devTok := h.User("reboot-dev@example.test", "developer")
+	_, devTok := h.User("reboot-dev@example.test", "builder")
 	nodeTok := authNodeForMemoryTest(t, h, ownerTok, "firebat-test", "host-firebat-1")
 
 	nodesBefore := decodeMap[dropapi.NodeList](t, h.MustOp(ownerTok, "node.list", map[string]any{}))

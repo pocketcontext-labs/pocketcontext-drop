@@ -63,8 +63,8 @@ func TestRealtimeCustomTopicAuthorizationAndIsolation(t *testing.T) {
 	adminTok := h.Token(h.Owner())
 	alice, aliceTok := h.User("alice@example.test", "user")
 	_, bobTok := h.User("bob@example.test", "user")
-	dev1, dev1Tok := h.User("dev1@example.test", "developer")
-	_, dev2Tok := h.User("dev2@example.test", "developer")
+	dev1, dev1Tok := h.User("dev1@example.test", "builder")
+	_, dev2Tok := h.User("dev2@example.test", "builder")
 
 	// 1. Subscription-time authorization checks.
 	if _, code := registerRealtimeClient(t, h, "", "drop_incidents"); code != http.StatusForbidden {

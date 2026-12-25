@@ -64,7 +64,7 @@ func mcpUserForbidden() *toolError {
 	return &toolError{Status: http.StatusForbidden, Code: "forbidden", Message: "This operation is unavailable for your account role."}
 }
 
-// userInputFields filters out developer-only sizing parameters (multiplier) from
+// userInputFields filters out builder-only sizing parameters (multiplier) from
 // MCP op signatures presented to standard user accounts.
 func userInputFields(fields []inputField) []inputField {
 	out := make([]inputField, 0, len(fields))

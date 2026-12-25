@@ -68,9 +68,9 @@ func testPrivateDeveloperRelease(t *testing.T, withManifest bool) {
 	admin := h.Token(owner)
 	joe, user := h.User("private-developer@example.test", "user")
 	_, other := h.User("other-private@example.test", "user")
-	wantError(t, h.Op(user, "developer.build_upload", nil), 403, dropapi.CodeForbidden)
-	wantError(t, h.Op(admin, "developer.build_upload", nil), 403, dropapi.CodeForbidden)
-	h.MustOp(admin, "user.set", map[string]any{"user": joe.Id, "role": "developer"})
+	wantError(t, h.Op(user, "builder.build_upload", nil), 403, dropapi.CodeForbidden)
+	wantError(t, h.Op(admin, "builder.build_upload", nil), 403, dropapi.CodeForbidden)
+	h.MustOp(admin, "user.set", map[string]any{"user": joe.Id, "role": "builder"})
 	fields := map[string]any{"name": "Developer build"}
 	if withManifest {
 		fields["executable_name"] = "crew"
@@ -85,7 +85,7 @@ func testPrivateDeveloperRelease(t *testing.T, withManifest bool) {
 		t.Fatal(app)
 	}
 	ref := map[string]any{"app": id}
-	path := h.MustOp(user, "developer.upload_link", ref)["path"].(string)
+	path := h.MustOp(user, "builder.upload_link", ref)["path"].(string)
 	raw := droptest.ELF(8192, 67)
 	res := upload(t, h, path, raw)
 	if res.Status != 200 {
@@ -107,12 +107,12 @@ func testPrivateDeveloperRelease(t *testing.T, withManifest bool) {
 	}
 	wantError(t, h.Op(other, "release.list", ref), 404, dropapi.CodeNotFound)
 	deploy := map[string]any{"app": id, "release": rel.ID}
-	wantError(t, h.Op(other, "developer.deploy", deploy), 403, dropapi.CodeForbidden)
+	wantError(t, h.Op(other, "builder.deploy", deploy), 403, dropapi.CodeForbidden)
 	_, _, oldNode := h.Node("old-node", hostA)
 	if code, _ := report(t, h, oldNode, reportOf(hostA)); code != 200 {
 		t.Fatal(code)
 	}
-	wantError(t, h.Op(user, "developer.deploy", deploy), 409, "no_capacity")
+	wantError(t, h.Op(user, "builder.deploy", deploy), 409, "no_capacity")
 	_, _, node := h.Node("new-node", hostB)
 	ready := reportOf(hostB)
 	versions := ready["nibrunner"].(map[string]any)["versions"].(map[string]any)
@@ -120,7 +120,7 @@ func testPrivateDeveloperRelease(t *testing.T, withManifest bool) {
 	if code, _ := report(t, h, node, ready); code != 200 {
 		t.Fatal(code)
 	}
-	h.MustOp(user, "developer.deploy", deploy)
+	h.MustOp(user, "builder.deploy", deploy)
 	if withManifest {
 		// A resize must continue to honor the installed private manifest.
 		wantError(t, h.Op(user, "app.set", map[string]any{"app": id, "http_port": 9090}), 400, dropapi.CodeInvalidInput)
@@ -165,11 +165,11 @@ func testPrivateDeveloperRelease(t *testing.T, withManifest bool) {
 	if err != nil || !bytes.Equal(got, raw) {
 		t.Fatal("staged bytes differ", err)
 	}
-	wantError(t, h.Op(user, "developer.submit", deploy), 400, dropapi.CodeInvalidInput)
-	path = h.MustOp(user, "developer.upload_link", ref)["path"].(string)
+	wantError(t, h.Op(user, "builder.submit", deploy), 400, dropapi.CodeInvalidInput)
+	path = h.MustOp(user, "builder.upload_link", ref)["path"].(string)
 	h.MustOp(admin, "user.set", map[string]any{"user": joe.Id, "role": "user"})
 	wantUploadError(t, upload(t, h, path, raw), 404, dropapi.CodeUploadLinkInvalid)
-	wantError(t, h.Op(user, "developer.deploy", deploy), 403, dropapi.CodeForbidden)
+	wantError(t, h.Op(user, "builder.deploy", deploy), 403, dropapi.CodeForbidden)
 	if withManifest {
 		testCatalogSourceDeletion(t, h, user, node, id, rel)
 	}
@@ -179,13 +179,13 @@ func TestDeveloperUploadActivateAndLogTailIsolation(t *testing.T) {
 	h := droptest.NewHosted(t, droptest.Options{ProbeSocket: droptest.StartFakeProbe(t)})
 	_, _, nodeToken := readyBetaNode(t, h, "dev-fast-node", hostA)
 	admin := h.Token(h.Owner())
-	dev, devToken := h.User("fast-dev@example.test", "developer")
-	_, otherToken := h.User("other-dev@example.test", "developer")
+	dev, devToken := h.User("fast-dev@example.test", "builder")
+	_, otherToken := h.User("other-dev@example.test", "builder")
 
 	appID := newDevApp(t, h, devToken, "dev-fast-app")
 
-	// One-shot developer.upload_link with activate:true places and deploys on upload.
-	link := h.MustOp(devToken, "developer.upload_link", map[string]any{
+	// One-shot builder.upload_link with activate:true places and deploys on upload.
+	link := h.MustOp(devToken, "builder.upload_link", map[string]any{
 		"app":      appID,
 		"note":     "dev iteration 1",
 		"activate": true,
@@ -203,8 +203,8 @@ func TestDeveloperUploadActivateAndLogTailIsolation(t *testing.T) {
 		t.Fatalf("expected non-empty deployment_id: %+v", res.Result)
 	}
 
-	// Second one-shot upload with new bytes immediately bumps deployment without calling developer.deploy.
-	link2 := h.MustOp(devToken, "developer.upload_link", map[string]any{
+	// Second one-shot upload with new bytes immediately bumps deployment without calling builder.deploy.
+	link2 := h.MustOp(devToken, "builder.upload_link", map[string]any{
 		"app":      appID,
 		"note":     "dev iteration 2",
 		"activate": true,

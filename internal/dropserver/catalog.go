@@ -304,7 +304,7 @@ func selectedCatalogRelease(app core.App, in *dropapi.CatalogInstall) (catalogRe
 }
 
 func catalogInstall(c *Ctx, in *dropapi.CatalogInstall) (any, error) {
-	if !isDeveloper(c.Auth) && (in.Multiplier != nil || in.SHA256 != "" || in.AllowArchived) {
+	if !isBuilder(c.Auth) && (in.Multiplier != nil || in.SHA256 != "" || in.AllowArchived) {
 		return nil, Forbidden("Only developer accounts can choose an explicit release or app size.")
 	}
 	if in.Multiplier != nil && !slices.Contains(resourceMultipliers, *in.Multiplier) {

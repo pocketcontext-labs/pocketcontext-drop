@@ -68,7 +68,7 @@ func pendingDeletions(t *testing.T, h *droptest.Hosted) int {
 // version stays committed and readable in the store.
 func TestSecretSetAnswersAfterReplica(t *testing.T) {
 	h := droptest.NewHosted(t, droptest.Options{})
-	_, owner := h.User("barrier-owner@example.test", "developer")
+	_, owner := h.User("barrier-owner@example.test", "builder")
 	id := newApp(t, h, owner, "barrier")
 	b := &fakeBarrier{}
 	useBarrier(h, b)
@@ -104,7 +104,7 @@ func TestSecretSetAnswersAfterReplica(t *testing.T) {
 // inside its transaction, and the cleanup worker finishes once the replica answers.
 func TestSecretDeleteWaitsForReplica(t *testing.T) {
 	h := droptest.NewHosted(t, droptest.Options{})
-	_, owner := h.User("barrier-delete@example.test", "developer")
+	_, owner := h.User("barrier-delete@example.test", "builder")
 	id := newApp(t, h, owner, "barrier-delete")
 	b := &fakeBarrier{}
 	useBarrier(h, b)

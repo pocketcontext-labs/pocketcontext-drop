@@ -200,7 +200,7 @@ def scenario(binary, root):
     node = None
     try:
         check(hosted_request(server.port, 'GET', '/up', host='127.0.0.1')[0] == 200, 'the hosted server answers /up')
-        server.owner('invite', 'create', 'invitee@example.test', '--role', 'developer')
+        server.owner('invite', 'create', 'invitee@example.test', '--role', 'builder')
         user = InvitedUser(server.port, server_root)
         # Platform credentials: stored KMS-encrypted (the fake KMS in the
         # --fake-aws directory) through `drop op NAME -` on stdin, so no value
@@ -244,7 +244,7 @@ def scenario(binary, root):
               and not Path(str(node.desired) + '.drop-prev').exists(), 'check writes nothing')
         check(list(node.work.iterdir()) == [], 'the agent creates nothing in its working directory (no project, no database)')
 
-        # 2. run: agent reports ready, developer.build_create places app, agent stages, resolves, writes.
+        # 2. run: agent reports ready, builder.build_create places app, agent stages, resolves, writes.
         node.start()
         wait_for('the node to report online', lambda: (lambda ns: ns and ns[0]['online'])(server.owner('node', 'list')['nodes']))
         app = user.create_custom_app('Agent app', hello)
@@ -253,7 +253,7 @@ def scenario(binary, root):
         user.op('secret.set', app=slug, name='API_KEY', value=SENTINEL)
         uploaded = user.upload(slug, hello)
         check(uploaded['release']['sha256'] == hello_sha, 'the release is uploaded')
-        deployed = user.op('developer.deploy', app=slug, release=uploaded['release']['id'])
+        deployed = user.op('builder.deploy', app=slug, release=uploaded['release']['id'])
         wait_for('the app in desired.json', lambda: (lambda d: d and [i['appId'] for i in d['instances']] == [app_id] and d['instances'][0]['config']['command']['environment'].get('API_KEY') == SENTINEL)(read_json(node.desired)))
         doc = read_json(node.desired)
         mode = stat.S_IMODE(node.desired.stat().st_mode)

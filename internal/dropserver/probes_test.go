@@ -155,12 +155,12 @@ func probeJobRows(t *testing.T, h *droptest.Hosted) int {
 
 func probeUploadPath(t *testing.T, h *droptest.Hosted, user string) string {
 	t.Helper()
-	return h.MustOp(user, "developer.build_upload", nil)["path"].(string)
+	return h.MustOp(user, "builder.build_upload", nil)["path"].(string)
 }
 
 func TestManifestProbeOnNode(t *testing.T) {
 	h := droptest.NewHosted(t, droptest.Options{})
-	_, user := h.User("probe@example.test", "developer")
+	_, user := h.User("probe@example.test", "builder")
 	body := droptest.ELF(4096, 4)
 	var got []byte
 	node := startProbeNode(t, h, "probe-node", hostA, func(data []byte) (string, json.RawMessage, string) {
@@ -207,7 +207,7 @@ func TestManifestProbeOnNode(t *testing.T) {
 
 func TestManifestProbeInvalidIsDefinite(t *testing.T) {
 	h := droptest.NewHosted(t, droptest.Options{})
-	_, user := h.User("probe@example.test", "developer")
+	_, user := h.User("probe@example.test", "builder")
 	body := droptest.ELF(4096, 6)
 	startProbeNode(t, h, "probe-node", hostA, func([]byte) (string, json.RawMessage, string) { return dropapi.ProbeInvalid, nil, "" })
 	a := upload(t, h, probeUploadPath(t, h, user), body)
@@ -219,7 +219,7 @@ func TestManifestProbeInvalidIsDefinite(t *testing.T) {
 
 func TestManifestProbeFailuresAreRetriable(t *testing.T) {
 	h := droptest.NewHosted(t, droptest.Options{})
-	_, user := h.User("probe@example.test", "developer")
+	_, user := h.User("probe@example.test", "builder")
 	body := droptest.ELF(4096, 7)
 	owner := h.Token(h.Owner())
 
@@ -267,7 +267,7 @@ func TestManifestProbeFailuresAreRetriable(t *testing.T) {
 func TestManifestProbeTimeoutAndStaleNodes(t *testing.T) {
 	defer dropserver.SetProbeWaitForTest(400 * time.Millisecond)()
 	h := droptest.NewHosted(t, droptest.Options{})
-	_, user := h.User("probe@example.test", "developer")
+	_, user := h.User("probe@example.test", "builder")
 	body := droptest.ELF(4096, 9)
 	node := startProbeNode(t, h, "silent-node", hostA, nil)
 	before := seqOf(t, h, node.id)
@@ -298,7 +298,7 @@ func TestManifestProbeTimeoutAndStaleNodes(t *testing.T) {
 func TestManifestProbeIsolation(t *testing.T) {
 	defer dropserver.SetProbeWaitForTest(3 * time.Second)()
 	h := droptest.NewHosted(t, droptest.Options{})
-	_, user := h.User("probe@example.test", "developer")
+	_, user := h.User("probe@example.test", "builder")
 	body := droptest.ELF(4096, 10)
 	n1 := startProbeNode(t, h, "node-one", hostA, nil)
 	_, _, n2 := h.Node("node-two", hostB)

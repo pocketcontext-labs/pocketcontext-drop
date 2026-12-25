@@ -105,3 +105,70 @@ func TestOwnerOnlyPrivateAppsMigration(t *testing.T) {
 		t.Fatalf("tester table remains after migration: %d, err %v", tables, err)
 	}
 }
+
+func TestBuilderRoleMigration(t *testing.T) {
+	app := newHookApp(t)
+	const filename = "1820003900_builder_role.js"
+	var old, upgrade core.MigrationsList
+	for _, m := range core.AppMigrations.Items() {
+		if m.File < filename {
+			old.Add(m)
+		} else if m.File == filename {
+			upgrade.Add(m)
+		}
+	}
+	if _, err := core.NewMigrationsRunner(app, old).Up(); err != nil {
+		t.Fatal(err)
+	}
+	for _, q := range []string{
+		`INSERT INTO users(id,email,role,tokenKey) VALUES
+			('adm000000000001','admin@example.test','admin','a'),
+			('bld000000000001','builder@example.test','developer','b'),
+			('usr000000000001','user@example.test','user','u')`,
+		`INSERT INTO invites(id,email,email_lower,role,invited_by,expires_at) VALUES
+			('inv000000000001','pending@example.test','pending@example.test','developer','adm000000000001','2099-01-01 00:00:00.000Z')`,
+	} {
+		if _, err := app.DB().NewQuery(q).Execute(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := core.NewMigrationsRunner(app, upgrade).Up(); err != nil {
+		t.Fatal(err)
+	}
+	for id, want := range map[string]string{
+		"adm000000000001": "admin",
+		"bld000000000001": "builder",
+		"usr000000000001": "user",
+	} {
+		r, err := app.FindRecordById("users", id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if r.GetString("role") != want {
+			t.Fatalf("user %s role = %q, want %q", id, r.GetString("role"), want)
+		}
+	}
+	inv, err := app.FindRecordById("invites", "inv000000000001")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if inv.GetString("role") != "builder" {
+		t.Fatalf("invite role = %q, want builder", inv.GetString("role"))
+	}
+	// Verify new builder accounts trigger automatic credit account creation.
+	users, err := app.FindCollectionByNameOrId("users")
+	if err != nil {
+		t.Fatal(err)
+	}
+	fresh := core.NewRecord(users)
+	fresh.SetEmail("fresh-builder@example.test")
+	fresh.SetRandomPassword()
+	fresh.Set("role", "builder")
+	if err := app.Save(fresh); err != nil {
+		t.Fatalf("saving fresh builder user: %v", err)
+	}
+	var creditCount int
+	if err := app.DB().NewQuery("SELECT count(*) FROM drop_credit_accounts WHERE owner={:owner}").Bind(map[string]any{"owner": fresh.Id}).Row(&creditCount); err != nil || creditCount != 1 {
+		t.Fatalf("expected 1 credit account for fresh builder, got %d (err=%v)", creditCount, err)
+	}
+}

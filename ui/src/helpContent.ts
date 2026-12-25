@@ -202,8 +202,8 @@ const glossaryEntries = {
   "custom-app": {
     name: "Custom apps",
     question: "What is a custom app?",
-    what: "A private single-binary Linux (amd64) app uploaded by a developer instead of installed from the official Catalog. Drop inspects its manifest, allocates an isolated microVM and disk, and runs it on demand.",
-    action: "Upload a static Linux ELF executable, review the detected port and size requirements, and launch it with its own private URL.",
+    what: "A private workflow or micro-app uploaded by a Builder on Drop Enterprise instead of installed from the official Catalog. Drop verifies its manifest, allocates an isolated microVM and disk, and runs it on demand.",
+    action: "Upload a packaged app (or let your AI assistant deploy via Drop MCP), review the detected settings, and launch it with its own private URL.",
   },
   "env-vars": {
     name: "Environment variables",
@@ -295,7 +295,7 @@ const adminEntries = {
   "admin-users": {
     name: "Users, roles & invites",
     question: "How does user management work?",
-    what: "Directory of every account, invite, and waitlist entry with role controls (user, developer, admin), app quotas, credit/usage status, and account suspension.",
+    what: "Directory of every account, invite, and waitlist entry with role controls (User, Builder, Admin), app quotas, credit/usage status, and account suspension.",
     action: "Click Invite someone to generate a direct sign-in link, inspect any user row to adjust roles or personal app limits, or toggle the Waiting list mode.",
   },
   waitlist: {
@@ -313,7 +313,7 @@ const adminEntries = {
   "admin-releases": {
     name: "Catalog releases",
     question: "How do Catalog releases work?",
-    what: "Manage official PocketContext product binaries (Crew, Atlas, Forms, Links, Sites) across their lifecycle: Stage a candidate, review developer submissions, Publish for new installs, or Force upgrade existing apps.",
+    what: "Manage official PocketContext product binaries (Crew, Atlas, Forms, Links, Sites) across their lifecycle: Stage a candidate, review Builder submissions, Publish for new installs, or Force upgrade existing apps.",
     action: "Stage a verified binary first, test it, then Publish to make it the default version for catalog installs and user upgrades.",
   },
   "admin-support": {

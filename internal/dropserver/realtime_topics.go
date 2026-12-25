@@ -41,7 +41,7 @@ func bindRealtimeTopics(app core.App) {
 				return e.ForbiddenError("Realtime subscription requires an active user session.", nil)
 			}
 			role := e.Auth.GetString("role")
-			if wantsIncidents && role != string(dropapi.RoleAdmin) && role != string(dropapi.RoleDeveloper) {
+			if wantsIncidents && role != string(dropapi.RoleAdmin) && role != string(dropapi.RoleBuilder) {
 				return e.ForbiddenError("Incidents realtime subscription requires an admin or developer account.", nil)
 			}
 		}
@@ -143,7 +143,7 @@ func broadcastIncidentChange(app core.App, incidentID, origin, owner string) {
 		if role == string(dropapi.RoleAdmin) {
 			return true
 		}
-		return role == string(dropapi.RoleDeveloper) &&
+		return role == string(dropapi.RoleBuilder) &&
 			origin == dropapi.IncidentOriginCustom &&
 			owner != "" &&
 			user.Id == owner

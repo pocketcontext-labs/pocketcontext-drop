@@ -27,7 +27,7 @@ func sendReleaseChunk(h *droptest.Hosted, path string, start, end, total int, ch
 
 func TestChunkedReleaseUploadAndOffsetResume(t *testing.T) {
 	h := droptest.NewHosted(t, droptest.Options{ProbeSocket: droptest.StartManifestProbe(t)})
-	_, dev := h.User("chunk-dev@example.test", "developer")
+	_, dev := h.User("chunk-dev@example.test", "builder")
 	_, _, node := h.Node("node-a", hostA)
 	ready := reportOf(hostA)
 	versions := ready["nibrunner"].(map[string]any)["versions"].(map[string]any)
@@ -39,17 +39,17 @@ func TestChunkedReleaseUploadAndOffsetResume(t *testing.T) {
 
 	// Create custom app via standard build upload first.
 	initBody := droptest.ELF(4096, 1)
-	initLink := h.MustOp(dev, "developer.build_upload", nil)
+	initLink := h.MustOp(dev, "builder.build_upload", nil)
 	if w := h.Upload(initLink["path"].(string), initBody); w.Code != http.StatusOK {
 		t.Fatalf("init build upload: %d %s", w.Code, w.Body)
 	}
-	app := appOf(t, h.MustOp(dev, "developer.build_create", map[string]any{
+	app := appOf(t, h.MustOp(dev, "builder.build_create", map[string]any{
 		"sha256": sha(initBody), "name": "Chunked App", "multiplier": 1,
 	}))
 	appID := app["id"].(string)
 
 	// Request upload link with activate: true and upload in sequential Content-Range chunks.
-	link := h.MustOp(dev, "developer.upload_link", map[string]any{
+	link := h.MustOp(dev, "builder.upload_link", map[string]any{
 		"app": appID, "note": "chunked v2", "activate": true,
 	})
 	if int64(num(link["max_bytes"])) != dropapi.MaxReleaseBytes || int64(num(link["single_max_bytes"])) != dropapi.MaxSingleUploadBytes || int64(num(link["chunk_bytes"])) != dropapi.ReleaseChunkBytes || link["upload_id"] == "" {
@@ -108,9 +108,9 @@ func TestChunkedReleaseUploadAndOffsetResume(t *testing.T) {
 
 func TestChunkedPrivateBuildUpload(t *testing.T) {
 	h := droptest.NewHosted(t, droptest.Options{ProbeSocket: droptest.StartManifestProbe(t)})
-	_, dev := h.User("chunk-builder@example.test", "developer")
+	_, dev := h.User("chunk-builder@example.test", "builder")
 
-	link := h.MustOp(dev, "developer.build_upload", nil)
+	link := h.MustOp(dev, "builder.build_upload", nil)
 	path := link["path"].(string)
 	uploadID := link["upload_id"].(string)
 	body := droptest.ELF(8192, 9)
@@ -132,7 +132,7 @@ func TestChunkedPrivateBuildUpload(t *testing.T) {
 	if _, err := h.Releases.Head(t.Context(), stagingKey); err == nil {
 		t.Fatalf("staging object %s was not purged", stagingKey)
 	}
-	st := h.MustOp(dev, "developer.build_status", nil)
+	st := h.MustOp(dev, "builder.build_status", nil)
 	if st["pending_upload"] != false || st["build"].(map[string]any)["sha256"] != sha(body) {
 		t.Fatalf("build_status after chunked upload = %v", st)
 	}
@@ -150,8 +150,8 @@ func TestDirectS3PresignedReleaseAndBuildComplete(t *testing.T) {
 		ProbeSocket: droptest.StartManifestProbe(t),
 	})
 
-	_, dev := h.User("s3-dev@example.test", "developer")
-	_, otherDev := h.User("s3-other@example.test", "developer")
+	_, dev := h.User("s3-dev@example.test", "builder")
+	_, otherDev := h.User("s3-other@example.test", "builder")
 	_, user := h.User("s3-user@example.test", "user")
 	admin := h.Token(h.Owner())
 
@@ -164,26 +164,26 @@ func TestDirectS3PresignedReleaseAndBuildComplete(t *testing.T) {
 		t.Fatal(resp)
 	}
 
-	// 1. Direct S3 presigned build upload -> developer.build_complete -> developer.build_create
+	// 1. Direct S3 presigned build upload -> builder.build_complete -> builder.build_create
 	buildBody := droptest.ELF(6144, 7)
-	buildLink := h.MustOp(dev, "developer.build_upload", nil)
+	buildLink := h.MustOp(dev, "builder.build_upload", nil)
 	directBuild, _ := buildLink["direct_upload"].(map[string]any)
 	if directBuild == nil || directBuild["url"] == "" || buildLink["upload_id"] == "" {
-		t.Fatalf("expected direct_upload from developer.build_upload: %v", buildLink)
+		t.Fatalf("expected direct_upload from builder.build_upload: %v", buildLink)
 	}
 	buildUploadID := buildLink["upload_id"].(string)
 
-	// Role and tenant isolation on developer.build_complete
-	wantError(t, h.Op(user, "developer.build_complete", map[string]any{"upload_id": buildUploadID}), 403, dropapi.CodeForbidden)
-	wantError(t, h.Op(admin, "developer.build_complete", map[string]any{"upload_id": buildUploadID}), 403, dropapi.CodeForbidden)
-	wantError(t, h.Op(otherDev, "developer.build_complete", map[string]any{"upload_id": buildUploadID}), 404, dropapi.CodeNotFound)
+	// Role and tenant isolation on builder.build_complete
+	wantError(t, h.Op(user, "builder.build_complete", map[string]any{"upload_id": buildUploadID}), 403, dropapi.CodeForbidden)
+	wantError(t, h.Op(admin, "builder.build_complete", map[string]any{"upload_id": buildUploadID}), 403, dropapi.CodeForbidden)
+	wantError(t, h.Op(otherDev, "builder.build_complete", map[string]any{"upload_id": buildUploadID}), 404, dropapi.CodeNotFound)
 	// Before uploading to S3, build_complete answers 409 upload_missing.
-	wantError(t, h.Op(dev, "developer.build_complete", map[string]any{"upload_id": buildUploadID}), 409, "upload_missing")
+	wantError(t, h.Op(dev, "builder.build_complete", map[string]any{"upload_id": buildUploadID}), 409, "upload_missing")
 
 	// Direct PUT to presigned S3 URL (bypassing Drop's upload route completely).
 	putToPresigned(t, directBuild, buildBody)
 
-	completedBuild := h.MustOp(dev, "developer.build_complete", map[string]any{"upload_id": buildUploadID})
+	completedBuild := h.MustOp(dev, "builder.build_complete", map[string]any{"upload_id": buildUploadID})
 	if completedBuild["sha256"] != sha(buildBody) || completedBuild["product"] == "" {
 		t.Fatalf("unexpected build_complete result: %v", completedBuild)
 	}
@@ -192,33 +192,33 @@ func TestDirectS3PresignedReleaseAndBuildComplete(t *testing.T) {
 	if _, err := memReleases.Head(t.Context(), buildStagingKey); err == nil {
 		t.Fatalf("build staging object %s was not purged", buildStagingKey)
 	}
-	wantError(t, h.Op(dev, "developer.build_complete", map[string]any{"upload_id": buildUploadID}), 404, dropapi.CodeNotFound)
+	wantError(t, h.Op(dev, "builder.build_complete", map[string]any{"upload_id": buildUploadID}), 404, dropapi.CodeNotFound)
 
-	app := appOf(t, h.MustOp(dev, "developer.build_create", map[string]any{
+	app := appOf(t, h.MustOp(dev, "builder.build_create", map[string]any{
 		"sha256": sha(buildBody), "name": "Direct S3 App", "multiplier": 1,
 	}))
 	appID := app["id"].(string)
 
-	// 2. Direct S3 presigned release upload -> developer.upload_complete (with activate: true)
+	// 2. Direct S3 presigned release upload -> builder.upload_complete (with activate: true)
 	relBody := droptest.ELF(8192, 11)
-	relLink := h.MustOp(dev, "developer.upload_link", map[string]any{
+	relLink := h.MustOp(dev, "builder.upload_link", map[string]any{
 		"app": appID, "note": "direct s3 v2", "activate": true, "bytes": len(relBody), "sha256": sha(relBody),
 	})
 	directRel, _ := relLink["direct_upload"].(map[string]any)
 	if directRel == nil || directRel["url"] == "" || relLink["upload_id"] == "" {
-		t.Fatalf("expected direct_upload from developer.upload_link: %v", relLink)
+		t.Fatalf("expected direct_upload from builder.upload_link: %v", relLink)
 	}
 	relUploadID := relLink["upload_id"].(string)
 
-	// Role and tenant isolation on developer.upload_complete
-	wantError(t, h.Op(user, "developer.upload_complete", map[string]any{"upload_id": relUploadID}), 403, dropapi.CodeForbidden)
-	wantError(t, h.Op(admin, "developer.upload_complete", map[string]any{"upload_id": relUploadID}), 403, dropapi.CodeForbidden)
-	wantError(t, h.Op(otherDev, "developer.upload_complete", map[string]any{"upload_id": relUploadID}), 404, dropapi.CodeNotFound)
-	wantError(t, h.Op(dev, "developer.upload_complete", map[string]any{"upload_id": relUploadID}), 409, "upload_missing")
+	// Role and tenant isolation on builder.upload_complete
+	wantError(t, h.Op(user, "builder.upload_complete", map[string]any{"upload_id": relUploadID}), 403, dropapi.CodeForbidden)
+	wantError(t, h.Op(admin, "builder.upload_complete", map[string]any{"upload_id": relUploadID}), 403, dropapi.CodeForbidden)
+	wantError(t, h.Op(otherDev, "builder.upload_complete", map[string]any{"upload_id": relUploadID}), 404, dropapi.CodeNotFound)
+	wantError(t, h.Op(dev, "builder.upload_complete", map[string]any{"upload_id": relUploadID}), 409, "upload_missing")
 
 	putToPresigned(t, directRel, relBody)
 
-	completedRel := h.MustOp(dev, "developer.upload_complete", map[string]any{"upload_id": relUploadID})
+	completedRel := h.MustOp(dev, "builder.upload_complete", map[string]any{"upload_id": relUploadID})
 	rel := completedRel["release"].(map[string]any)
 	if rel["sha256"] != sha(relBody) || rel["note"] != "direct s3 v2" || completedRel["created"] != true || completedRel["deployed"] != true {
 		t.Fatalf("unexpected upload_complete result: %v", completedRel)
@@ -230,7 +230,7 @@ func TestDirectS3PresignedReleaseAndBuildComplete(t *testing.T) {
 	if _, err := memReleases.Head(t.Context(), "releases/"+sha(relBody)); err != nil {
 		t.Fatalf("promoted release missing: %v", err)
 	}
-	wantError(t, h.Op(dev, "developer.upload_complete", map[string]any{"upload_id": relUploadID}), 404, dropapi.CodeNotFound)
+	wantError(t, h.Op(dev, "builder.upload_complete", map[string]any{"upload_id": relUploadID}), 404, dropapi.CodeNotFound)
 }
 
 func putToPresigned(t *testing.T, signed map[string]any, body []byte) {

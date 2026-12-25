@@ -13,7 +13,7 @@ drop app delete APP_ID --confirm-slug SLUG
 
 APP is an app's id or slug; another account's app is "not found" (exit 1). The host-local CLI acts as the instance owner/admin; tenant app configuration (`app.set`, `app.start`/`app.stop`, `secret.set`/`secret.delete`) is performed by account owners in the web reader or MCP.
 
-- Apps are created from the catalog (`catalog.install`) or by developers from an inspected `--drop-manifest` executable (`developer.build_upload` / `developer.build_import` + `developer.build_create`).
+- Apps are created from the catalog (`catalog.install`) or by developers from an inspected `--drop-manifest` executable (`builder.build_upload` / `builder.build_import` + `builder.build_create`).
 - An app: `id`, `name`, `slug`, `owner`, `owner_email`, `product`, `target_sha256`, `installed_version`, `developer_private`, `nib_app_id` (`d-<id>`), `volume_id`, `hostname` (`SLUG.<app domain>`), `desired_state`, `idle_timeout_ms`, `vcpu`, `memory_mib`, `disk_mib`, `http_port`, `hook_port`, `executable_name`, `args`, `env` (plain values only), `health_kind`, `health_path`, `deployment_seq`, `deployment_id`, `current_release`, `archived`, `archived_at`, `created`, `updated`.
 - `app list` prints `{"apps", "has_more", "quota"}` newest first; `quota` is retained disk MiB `{"used", "limit", "unlimited"}`. `--archived` lists archived apps; `--all` (admins) every account's.
 - `app delete` permanently removes an app after confirming its exact slug (`app.delete`).
@@ -32,17 +32,17 @@ drop secret list APP
 drop release list APP [--limit N]
 ```
 
-- For custom developer apps, uploads go through `developer.upload_link` and `developer.deploy` (or the web reader / developer MCP).
+- For custom developer apps, uploads go through `builder.upload_link` and `builder.deploy` (or the web reader / developer MCP).
 - For catalog apps, admins browse and filter apps/releases through `catalog.apps` and `catalog.releases`, stage and publish forward-compatible releases through `catalog.upload` and `catalog.publish`, and retire a current release with `catalog.archive`; owners upgrade forward from any prior version through `app.upgrade`.
 
 ## Invites and accounts (admins)
 
 ```sh
-drop invite create friend@example.com [--role user|developer|admin] [--expires-days N]
+drop invite create friend@example.com [--role user|builder|admin] [--expires-days N]
 drop invite list [--state all|open] [--limit N]
 drop invite revoke INVITE_ID
 drop user list [--limit N]
-drop user set USER_ID|EMAIL [--role user|developer] [--suspend | --unsuspend]
+drop user set USER_ID|EMAIL [--role user|builder] [--suspend | --unsuspend]
 ```
 
 - `invite create` lower-cases the address (plain ASCII, at most 254 characters); role `user` by default, valid 7 days (1-30). Prints `{"invite", "sign_in_url"}`; Drop emails admin invitations; share customer invitation links directly. An address with an account (`account_exists`) or an open invite (`invite_exists`) exits 4.

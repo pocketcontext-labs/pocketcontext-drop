@@ -46,7 +46,7 @@ func NewGuestIdentityIssuer(app core.App, origin, keyID string, key *rsa.Private
 		if err != nil || workspace.GetString("owner") != subject {
 			return false
 		}
-		if workspace.GetBool("developer_private") && !isDeveloper(account) {
+		if workspace.GetBool("developer_private") && !isBuilder(account) {
 			return false
 		}
 		callback := guestIdentityCallback(app, workspace)

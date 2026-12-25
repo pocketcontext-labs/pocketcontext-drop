@@ -549,6 +549,15 @@ export default function Login({
         {!demoMode && deployAccess && waitlistEnabled && <p className="hint">
           Drop is invite-only. <a href="#/waitlist">Join waitlist</a>
         </p>}
+        {!enterpriseMode && !deployAccess && !waitlist && (
+          <div className="login-flow-hint" role="note">
+            <strong>Pay-As-You-Go:</strong> Try 5 ready-to-run stock apps
+            (Forms, Links, Sites, Atlas, Crew) at €0/hr while sleeping.{" "}
+            <strong>Moving off n8n?</strong> Sign in to explore{" "}
+            <strong>PocketContext Flow</strong> &amp; request a free{" "}
+            <code>company.pocketcontext.com</code> Drop Enterprise trial.
+          </div>
+        )}
       </>
     );
   }

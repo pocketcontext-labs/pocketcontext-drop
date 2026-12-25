@@ -33,8 +33,8 @@ func TestAdminVisibilityKillSwitchAndLegacyPrivateBlob(t *testing.T) {
 	h := droptest.NewHosted(t, droptest.Options{ProbeSocket: socket})
 	operator := h.Token(h.Owner())
 	account, developer := h.User("owner-preview@example.test", "user")
-	_, otherDev := h.User("other-dev@example.test", "developer")
-	h.MustOp(operator, "user.set", map[string]any{"user": account.Id, "role": "developer"})
+	_, otherDev := h.User("other-dev@example.test", "builder")
+	h.MustOp(operator, "user.set", map[string]any{"user": account.Id, "role": "builder"})
 	_, _, nodeToken := h.Node("preview-node", hostA)
 	ready := reportOf(hostA)
 	versions := ready["nibrunner"].(map[string]any)["versions"].(map[string]any)
@@ -67,14 +67,14 @@ func TestAdminVisibilityKillSwitchAndLegacyPrivateBlob(t *testing.T) {
 		_, err = io.WriteString(c, `{"outcome":"success","manifest":{"schema":"drop.manifest/v1","app":"private-preview","version":"1.0.0","http_port":8080,"hook_port":0,"health":"tcp","hooks":[],"requires":[],"minimum":{"cpu_quarters":1,"memory_mib":256,"disk_mib":512}}}`)
 		done <- err
 	}()
-	link := h.MustOp(developer, "developer.build_upload", nil)
+	link := h.MustOp(developer, "builder.build_upload", nil)
 	if reply := h.Upload(link["path"].(string), body); reply.Code != 200 {
 		t.Fatal(reply.Body)
 	}
 	if err := <-done; err != nil {
 		t.Fatal(err)
 	}
-	created := appOf(t, h.MustOp(developer, "developer.build_create", map[string]any{"sha256": digest, "name": "Private Preview", "multiplier": 1}))
+	created := appOf(t, h.MustOp(developer, "builder.build_create", map[string]any{"sha256": digest, "name": "Private Preview", "multiplier": 1}))
 	id := created["id"].(string)
 	slug := created["slug"].(string)
 	releaseID := created["current_release"].(string)
@@ -123,8 +123,8 @@ func TestAdminVisibilityKillSwitchAndLegacyPrivateBlob(t *testing.T) {
 		{"app.stop", ref},
 		{"secret.set", map[string]any{"app": id, "name": "CUSTOM_TOKEN", "value": "x"}},
 		{"secret.delete", map[string]any{"app": id, "name": "CUSTOM_TOKEN"}},
-		{"developer.upload_link", ref},
-		{"developer.deploy", map[string]any{"app": id, "release": releaseID}},
+		{"builder.upload_link", ref},
+		{"builder.deploy", map[string]any{"app": id, "release": releaseID}},
 	} {
 		wantError(t, h.Op(operator, writeCase.op, writeCase.input), 403, dropapi.CodeForbidden)
 	}
@@ -161,10 +161,10 @@ func TestAdminVisibilityKillSwitchAndLegacyPrivateBlob(t *testing.T) {
 	if n := listCount(t, h, "/api/collections/placements/records?filter="+url.QueryEscape("app='"+id+"'"), operator); n != 1 {
 		t.Fatalf("admin sees %d placements for custom app, want 1", n)
 	}
-	if n := listCount(t, h, "/api/collections/events/records?filter="+url.QueryEscape("action='developer.build_create'"), operator); n != 1 {
+	if n := listCount(t, h, "/api/collections/events/records?filter="+url.QueryEscape("action='builder.build_create'"), operator); n != 1 {
 		t.Fatalf("admin sees %d custom creation events, want 1", n)
 	}
-	if n := listCount(t, h, "/api/collections/events/records?filter="+url.QueryEscape("action='developer.build_create'"), otherDev); n != 0 {
+	if n := listCount(t, h, "/api/collections/events/records?filter="+url.QueryEscape("action='builder.build_create'"), otherDev); n != 0 {
 		t.Fatalf("other developer sees %d custom creation events, want 0", n)
 	}
 
@@ -223,8 +223,8 @@ func TestAdminVisibilityKillSwitchAndLegacyPrivateBlob(t *testing.T) {
 	// Owner cannot start, deploy, or create upload links on the suspended app (409 app_suspended),
 	// while owner CAN still interact with their other non-suspended app!
 	wantError(t, h.Op(developer, "app.start", ref), 409, dropapi.CodeAppSuspended)
-	wantError(t, h.Op(developer, "developer.upload_link", ref), 409, dropapi.CodeAppSuspended)
-	wantError(t, h.Op(developer, "developer.deploy", map[string]any{"app": id, "release": releaseID}), 409, dropapi.CodeAppSuspended)
+	wantError(t, h.Op(developer, "builder.upload_link", ref), 409, dropapi.CodeAppSuspended)
+	wantError(t, h.Op(developer, "builder.deploy", map[string]any{"app": id, "release": releaseID}), 409, dropapi.CodeAppSuspended)
 	h.MustOp(developer, "app.rename", map[string]any{"app": public, "name": "Still Active"})
 
 	// Resume via app.suspend(suspended=false): desired state returns to on-request and owner can start/upload again.

@@ -344,7 +344,7 @@ func incidentList(c *Ctx, in *dropapi.IncidentListInput) (any, error) {
 			return nil, Forbidden("Only admins filter incidents by node.")
 		}
 		if originFilter != "" && originFilter != dropapi.IncidentOriginCustom {
-			return nil, Forbidden("Developers can only inspect incidents for their own custom apps.")
+			return nil, Forbidden("Builders can only inspect incidents for their own custom apps.")
 		}
 		where = append(where, "origin = 'custom' AND owner = {:owner}")
 		params["owner"] = c.Auth.Id

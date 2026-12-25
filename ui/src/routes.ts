@@ -11,6 +11,7 @@
 
 export type View =
   | "catalog"
+  | "developer"
   | "apps"
   | "inbox"
   | "custom-new"
@@ -32,6 +33,7 @@ export type View =
   | "admin-incidents";
 export const viewHashes: Record<Exclude<View, "app">, string> = {
   catalog: "#/catalog",
+  developer: "#/flow",
   apps: "#/apps",
   inbox: "#/inbox",
   "custom-new": "#/custom/new",
@@ -178,6 +180,7 @@ export function viewFromHash(hash: string): View {
   if (/^#\/admin\/users(?:\?.*)?$/.test(hash)) return "admin-users";
   if (/^#\/admin\/apps(?:\?.*)?$/.test(hash)) return "admin-apps";
   if (/^#\/admin\/nodes(?:\?.*)?$/.test(hash)) return "admin-nodes";
+  if (/^#\/developer(?:\?.*)?$/.test(hash) || /^#\/flow(?:\?.*)?$/.test(hash)) return "developer";
   if (
     hash === viewHashes.catalog ||
     hash === "#/apps/new" ||
@@ -323,6 +326,7 @@ export function rememberLoginReturn(hash: string) {
 function isStoredReturn(hash: string): boolean {
   if (
     hash === viewHashes.catalog ||
+    hash === viewHashes.developer ||
     hash === viewHashes.inbox ||
     hash === viewHashes["custom-new"] ||
     hash === viewHashes.backups ||

@@ -17,7 +17,7 @@ import (
 var githubCommit = regexp.MustCompile(`^https://github\.com/[A-Za-z0-9][A-Za-z0-9-]{0,38}/[A-Za-z0-9_.-]{1,100}/commit/[0-9a-f]{40}$`)
 
 func init() {
-	register("developer.submit", submitCommit)
+	register("builder.submit", submitCommit)
 	register("catalog.submissions", listCatalogSubmissions)
 }
 

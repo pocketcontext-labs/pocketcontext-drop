@@ -25,7 +25,7 @@ Use this skill when the user asks to create, configure, start, stop, resize, upg
 When this assistant has Drop's MCP connector (a hosted Drop at `https://HOST/mcp`, added by the user and approved in their browser; you cannot approve it for them), it has exactly two tools, acting with the account that approved the connection:
 
 - `drop_read {what, app?, all?, archived?, limit?, offset?}` reads: start with `what: "me"` (the account and its role), then `catalog` (published catalog releases), `apps`, `app` (with `app`, an id or slug), `releases`, `secrets`, `backups`, `schedules`, `credits` (credit balance, burn and ledger), `status` (an app's runtime phase), `usage` (an app's S3 usage against its monthly limits, with an estimated cost), `events`; admins also `users`, `invites`, `nodes`, and `control_plane`. `all: true` gives admins everyone's apps or events.
-- `drop_write {op, input, idempotency_key?}` calls one of Drop's operations, listed with their inputs in the tool's description (users install, upgrade and manage catalog apps with `catalog.install`, `app.upgrade`, `app.delete`, `backup.*`, and `schedule.*`; developers also resize, configure settings/secrets, build and deploy custom `--drop-manifest` apps with `app.resize`, `app.set`, `secret.*`, `developer.build_upload`, `developer.build_import`, `developer.build_create`, `developer.upload_link`, `developer.deploy`, and `developer.submit`; admins manage invitations, accounts, nodes and placement). The result is `{op, result}`; reuse the same `idempotency_key` when you retry a write whose result you did not see.
+- `drop_write {op, input, idempotency_key?}` calls one of Drop's operations, listed with their inputs in the tool's description (users install, upgrade and manage catalog apps with `catalog.install`, `app.upgrade`, `app.delete`, `backup.*`, and `schedule.*`; developers also resize, configure settings/secrets, build and deploy custom `--drop-manifest` apps with `app.resize`, `app.set`, `secret.*`, `builder.build_upload`, `builder.build_import`, `builder.build_create`, `builder.upload_link`, `builder.deploy`, and `builder.submit`; admins manage invitations, accounts, nodes and placement). The result is `{op, result}`; reuse the same `idempotency_key` when you retry a write whose result you did not see.
 
 The server checks the account's role and ownership on every call: another account's app answers `not_found`, an admin operation from a user `forbidden`. Do not try operations the tool does not list. Errors come back as `{"error": {status, code, message, field}}`: fix the input named by `field`, and stop on `forbidden`.
 
@@ -37,7 +37,7 @@ The MCP tools and this CLI reach Drop differently: the tools act as the connecte
 
 The official catalog is always active. Read `what: "catalog"` (or `op catalog.list`) and install Crew, Atlas or other published products with `catalog.install {product, name, multiplier}` (1–8, recommended 4; each unit is a hard limit of 256 MiB RAM and 2 GiB disk, a 1× proportional CPU share bursting up to 1 vCPU for 1×–4× or 2 vCPU for 5×–8×, and 1 credit per awake hour). Resize through `app.resize` and upgrade only on the owner's selection through `app.upgrade {app, sha256}`.
 
-Developers can also deploy custom static linux/amd64 executables implementing `--drop-manifest`: inspect with `developer.build_upload` or `developer.build_import`, create with `developer.build_create {sha256, name, multiplier}`, update releases with `developer.upload_link` and `developer.deploy`, and submit a GitHub commit for catalog review with `developer.submit {commit_url}`.
+Developers can also deploy custom static linux/amd64 executables implementing `--drop-manifest`: inspect with `builder.build_upload` or `builder.build_import`, create with `builder.build_create {sha256, name, multiplier}`, update releases with `builder.upload_link` and `builder.deploy`, and submit a GitHub commit for catalog review with `builder.submit {commit_url}`.
 
 ```sh
 "{{BINARY}}" app list --db "{{DB}}"
@@ -58,7 +58,7 @@ Never open, copy or edit the database file or `storage/` directly. App names and
 
 ## Accounts, invites, nodes and placement (admins)
 
-Drop is invite-only, and every account has one role: `user`, `developer` or `admin`. The owner is always an admin.
+Drop is invite-only, and every account has one role: `user`, `builder` or `admin`. The owner is always an admin.
 
 ```sh
 "{{BINARY}}" invite create friend@example.com --role user --db "{{DB}}"

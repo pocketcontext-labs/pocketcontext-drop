@@ -58,10 +58,10 @@ func TestActionInboxLifecycleIsolationAndLeakScan(t *testing.T) {
 	sum := sha256.Sum256(binBody)
 	digest := hex.EncodeToString(sum[:])
 
-	_, aliceToken := h.User("alice@acme.test", "developer")
-	_, bobToken := h.User("bob@acme.test", "developer")
+	_, aliceToken := h.User("alice@acme.test", "builder")
+	_, bobToken := h.User("bob@acme.test", "builder")
 
-	upPath := h.MustOp(aliceToken, "developer.build_upload", nil)["path"].(string)
+	upPath := h.MustOp(aliceToken, "builder.build_upload", nil)["path"].(string)
 	probeDone := make(chan error, 1)
 	go func() {
 		c, err := ln.Accept()
@@ -86,7 +86,7 @@ func TestActionInboxLifecycleIsolationAndLeakScan(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	created := h.MustOp(aliceToken, "developer.build_create", map[string]any{
+	created := h.MustOp(aliceToken, "builder.build_create", map[string]any{
 		"sha256":     digest,
 		"name":       "Lead Router",
 		"multiplier": 1,
@@ -464,7 +464,7 @@ func TestActionInboxLifecycleIsolationAndLeakScan(t *testing.T) {
 
 	// 7. Enterprise Demo instant role switch preserves session and cached inbox items.
 	h.MustOp(aliceToken, "demo.set_role", map[string]any{"role": "admin"})
-	h.MustOp(aliceToken, "demo.set_role", map[string]any{"role": "developer"})
+	h.MustOp(aliceToken, "demo.set_role", map[string]any{"role": "builder"})
 	afterSwitch := h.MustOp(aliceToken, "inbox.list", nil)
 	if afterSwitch["counts"].(map[string]any)["total"].(float64) != 2 {
 		t.Fatalf("expected inbox preserved after demo role switch, got %+v", afterSwitch["counts"])

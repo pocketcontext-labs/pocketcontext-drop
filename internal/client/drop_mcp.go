@@ -67,11 +67,11 @@ var dropReads = []dropRead{
 	{"nodes", "node.list", dropapi.RoleAdmin, "hosts, their state, and kernel boot_id"},
 	{"control_plane", "control_plane.status", dropapi.RoleAdmin, "control-plane health and observability (version, uptime, host RAM/disk, SQLite/WAL, Litestream barrier, SSE/wake clients, subsystems)"},
 	{"catalog_releases", "catalog.releases", dropapi.RoleAdmin, "catalog releases across one product or all products (optional product, state, search, limit, offset)"},
-	{"catalog_submissions", "catalog.submissions", dropapi.RoleAdmin, "pending developer GitHub commit submissions for catalog review (optional search, limit, offset)"},
+	{"catalog_submissions", "catalog.submissions", dropapi.RoleAdmin, "pending builder GitHub commit submissions for catalog review (optional search, limit, offset)"},
 	{"billing_accounts", "billing.accounts", dropapi.RoleAdmin, "customer credit accounts, personal app limits, fleet summary, and credit settings including overdraft_limit and default app limits (optional search, status, sort, limit, offset)"},
 	{"waitlist_settings", "waitlist.settings", dropapi.RoleAdmin, "whether the waitlist is enabled (invite-only) or disabled (open email sign-in)"},
-	{"incidents", "incident.list", dropapi.RoleDeveloper, "detected incidents (admins: platform, catalog, and custom app incidents with optional origin, status, kind, app, node; developers: own custom app incidents with optional status, kind, app)"},
-	{"private_build", "developer.build_status", dropapi.RoleDeveloper, "your latest inspected custom executable ready for developer.build_create, and whether a one-time build upload link is pending"},
+	{"incidents", "incident.list", dropapi.RoleBuilder, "detected incidents (admins: platform, catalog, and custom app incidents with optional origin, status, kind, app, node; builders: own custom app incidents with optional status, kind, app)"},
+	{"private_build", "builder.build_status", dropapi.RoleBuilder, "your latest inspected custom executable ready for builder.build_create, and whether a one-time build upload link is pending"},
 	{"wake_status", "wake.status", dropapi.RoleAdmin, "admin wake_stream_v1 SSE doorbell status and active subscriber counts"},
 	{"wake_webhook", "wake_webhook.status", dropapi.RoleAdmin, "admin outbound wake webhook configuration status (never exposes secrets)"},
 }
@@ -92,7 +92,7 @@ func dropReadsFor(role dropapi.Role) []dropRead {
 		} else {
 			allowed = role == dropapi.RoleAdmin ||
 				r.Role == dropapi.RoleUser ||
-				(role == dropapi.RoleDeveloper && r.Role == dropapi.RoleDeveloper)
+				(role == dropapi.RoleBuilder && r.Role == dropapi.RoleBuilder)
 		}
 		if allowed && (role != dropapi.RoleUser || userCanRead(r.What)) {
 			out = append(out, r)
@@ -176,8 +176,8 @@ func opTableRow(spec dropapi.Spec) string {
 	role := ""
 	if spec.Role == dropapi.RoleAdmin {
 		role = " (admin)"
-	} else if spec.Role == dropapi.RoleDeveloper {
-		role = " (developer)"
+	} else if spec.Role == dropapi.RoleBuilder {
+		role = " (builder)"
 	}
 	return fmt.Sprintf("- %s%s %s: %s", spec.Name, role, opInputSignature(spec), spec.Summary)
 }
@@ -234,11 +234,11 @@ func dropReadDescriptionFor(role dropapi.Role, metered bool) string {
 		spec, registered := r.readSpec()
 		if r.Role == dropapi.RoleAdmin {
 			line += " (admin)"
-		} else if r.Role == dropapi.RoleDeveloper {
+		} else if r.Role == dropapi.RoleBuilder {
 			if !registered || spec.Allows(dropapi.RoleAdmin) {
-				line += " (developer/admin)"
+				line += " (builder/admin)"
 			} else {
-				line += " (developer)"
+				line += " (builder)"
 			}
 		}
 		if !registered {
@@ -261,7 +261,7 @@ func dropInstructionsFor(role dropapi.Role, demoSwitch, demoAdmin, metered bool)
 	}
 	demoGuide := ""
 	if demoSwitch {
-		demoGuide = " This instance is running in Enterprise Demo mode: you can switch your active role between user, developer, and admin at any time with drop_write (op=demo.set_role, input={role}) without ending the session; existing apps and metered usage history stay intact when viewing admin."
+		demoGuide = " This instance is running in Enterprise Demo mode: you can switch your active role between user, builder, and admin at any time with drop_write (op=demo.set_role, input={role}) without ending the session; existing apps and metered usage history stay intact when viewing admin."
 	}
 	if demoAdmin {
 		demoGuide += " As a demo administrator, infrastructure operations (node changes, platform credentials, waitlist configuration, wake webhooks, and global billing configuration) are restricted to the instance owner."
@@ -281,11 +281,11 @@ func dropInstructionsFor(role dropapi.Role, demoSwitch, demoAdmin, metered bool)
 		}
 	}
 	custom := ""
-	if role == dropapi.RoleDeveloper {
+	if role == dropapi.RoleBuilder {
 		if metered {
-			custom = " This Drop Enterprise instance tracks resource usage in credits under your organization's agreement — there is no personal balance, checkout, or credit pause. Before creating an app (catalog.install, developer.build_create, or restoring a backup as a new app), check me.credits.app_limit_reached; if true, share me.credits.app_limit_message and guide the person to delete an unused app or open a support ticket (support.create) to request a higher limit. For a custom app, obtain a one-time PUT URL with developer.build_upload or import a public HTTPS executable with developer.build_import. Keep executable bytes out of this conversation. After inspection, use developer.build_create with the returned sha256, app name and multiplier. Open the HTTPS root of the returned hostname directly. You can read your cached Action Inbox across action_inbox_v1 workflows with drop_read (what=inbox) and resolve approvals or retry/cancel runs with drop_write (op=inbox.act or inbox.sync), and inspect runtime, memory, and storage incidents for your own custom apps with drop_read (what=incidents) and acknowledge or resolve them with drop_write (op=incident.update)."
+			custom = " This Drop Enterprise instance tracks resource usage in credits under your organization's agreement — there is no personal balance, checkout, or credit pause. Before creating an app (catalog.install, builder.build_create, or restoring a backup as a new app), check me.credits.app_limit_reached; if true, share me.credits.app_limit_message and guide the person to delete an unused app or open a support ticket (support.create) to request a higher limit. For a custom app, obtain a one-time PUT URL with builder.build_upload or import a public HTTPS executable with builder.build_import. Keep executable bytes out of this conversation. After inspection, use builder.build_create with the returned sha256, app name and multiplier. Open the HTTPS root of the returned hostname directly. You can read your cached Action Inbox across action_inbox_v1 workflows with drop_read (what=inbox) and resolve approvals or retry/cancel runs with drop_write (op=inbox.act or inbox.sync), and inspect runtime, memory, and storage incidents for your own custom apps with drop_read (what=incidents) and acknowledge or resolve them with drop_write (op=incident.update)."
 		} else {
-			custom = " Before creating an app (catalog.install, developer.build_create, or restoring a backup as a new app), check me.credits.app_limit_reached; if true, share me.credits.app_limit_message and guide the person to add credits, delete an unused app, or open a billing support ticket (support.create, kind=billing) to request a higher limit. For a custom app, obtain a one-time PUT URL with developer.build_upload or import a public HTTPS executable with developer.build_import. Keep executable bytes out of this conversation. After inspection, use developer.build_create with the returned sha256, app name and multiplier. Open the HTTPS root of the returned hostname directly. You can read your cached Action Inbox across action_inbox_v1 workflows with drop_read (what=inbox) and resolve approvals or retry/cancel runs with drop_write (op=inbox.act or inbox.sync), and inspect runtime, memory, and storage incidents for your own custom apps with drop_read (what=incidents) and acknowledge or resolve them with drop_write (op=incident.update)."
+			custom = " Before creating an app (catalog.install, builder.build_create, or restoring a backup as a new app), check me.credits.app_limit_reached; if true, share me.credits.app_limit_message and guide the person to add credits, delete an unused app, or open a billing support ticket (support.create, kind=billing) to request a higher limit. For a custom app, obtain a one-time PUT URL with builder.build_upload or import a public HTTPS executable with builder.build_import. Keep executable bytes out of this conversation. After inspection, use builder.build_create with the returned sha256, app name and multiplier. Open the HTTPS root of the returned hostname directly. You can read your cached Action Inbox across action_inbox_v1 workflows with drop_read (what=inbox) and resolve approvals or retry/cancel runs with drop_write (op=inbox.act or inbox.sync), and inspect runtime, memory, and storage incidents for your own custom apps with drop_read (what=incidents) and acknowledge or resolve them with drop_write (op=incident.update)."
 		}
 	}
 	return "Drop runs people's apps (one Linux executable each) on PocketContext-managed hosts. Two tools, both with the account that approved this connection: drop_read reads (start with what=me, then apps), drop_write changes things through Drop's operations. Every call is checked on the server against your role and ownership." + admin + custom + customDomainGuide + demoGuide +
@@ -422,7 +422,7 @@ func mcpWriteNamesFor(role dropapi.Role, demoSwitch, demoAdmin, metered bool) []
 	names = append(names, userSupportWrites...)
 	names = append(names, userPushWrites...)
 	for _, spec := range dropapi.Specs() {
-		if role == dropapi.RoleDeveloper && (strings.HasPrefix(spec.Name, "developer.") || spec.PrivateOwnerWrite() || spec.Name == "incident.update") && spec.MCP && spec.Allows(role) && !slices.Contains(names, spec.Name) {
+		if role == dropapi.RoleBuilder && (strings.HasPrefix(spec.Name, "builder.") || spec.PrivateOwnerWrite() || spec.Name == "incident.update") && spec.MCP && spec.Allows(role) && !slices.Contains(names, spec.Name) {
 			names = append(names, spec.Name)
 		}
 	}

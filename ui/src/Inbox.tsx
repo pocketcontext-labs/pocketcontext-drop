@@ -26,6 +26,7 @@ import {
 } from "./dropApi";
 import { message } from "./errors";
 import { appHash, inboxHash, viewHashes } from "./routes";
+import { ENTERPRISE_BUILDER_ROLE_HASH, ENTERPRISE_TRIAL_URL } from "./FlowPage";
 import CopyButton from "./CopyButton";
 import Help from "./Help";
 import { helpIds, PageExplainer } from "./HideHelp";
@@ -212,10 +213,12 @@ export default function InboxPage({
   initialApp = "",
   initialItem = "",
   developer = false,
+  enterprise = false,
 }: {
   initialApp?: string;
   initialItem?: string;
   developer?: boolean;
+  enterprise?: boolean;
 }) {
   const [data, setData] = useState<InboxListResult | null>(null);
   const [error, setError] = useState("");
@@ -678,11 +681,27 @@ export default function InboxPage({
           <div className="inbox-empty-icon">
             <InboxIcon size={22} aria-hidden="true" />
           </div>
-          <h2>Connect a PocketContext Flow workflow</h2>
+          <h2>
+            {developer
+              ? "Connect a PocketContext Flow workflow"
+              : "Action Inbox is built for PocketContext Flow workflows"}
+          </h2>
           <p>
-            Workflow apps declaring <code>action_inbox_v1</code> push their human-in-the-loop
-            approvals, paused runs, and failures here in real time — served without waking
-            sleeping microVMs until you act.
+            {developer ? (
+              <>
+                Workflow apps declaring <code>action_inbox_v1</code> push their human-in-the-loop
+                approvals, paused runs, and failures here in real time — served without waking
+                sleeping microVMs until you act.
+              </>
+            ) : (
+              <>
+                Replace n8n with AI-built automations using <strong>PocketContext Flow</strong> and
+                handle 1-click approvals, partial replay, or AI error recovery right here — without
+                waking sleeping apps until you act. Custom Flow automations run on your own
+                dedicated <strong>Drop Enterprise</strong> server (
+                <code>company.pocketcontext.com</code>) with the <strong>Builder</strong> role.
+              </>
+            )}
           </p>
           <div className="flex flex-wrap items-center justify-center gap-2 mt-1">
             {developer ? (
@@ -690,9 +709,25 @@ export default function InboxPage({
                 Deploy a Flow workflow
               </a>
             ) : (
-              <a className="button primary" href={viewHashes.catalog}>
-                Browse Catalog
-              </a>
+              <>
+                <a className="button primary" href={viewHashes.developer}>
+                  {enterprise ? "Explore Flow & Builder" : "Explore Flow & Enterprise"}
+                </a>
+                {enterprise ? (
+                  <a className="button secondary" href={ENTERPRISE_BUILDER_ROLE_HASH}>
+                    Request Builder role
+                  </a>
+                ) : (
+                  <a
+                    className="button secondary"
+                    href={ENTERPRISE_TRIAL_URL}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                  >
+                    Request Enterprise trial
+                  </a>
+                )}
+              </>
             )}
             <a className="button secondary" href={viewHashes.apps}>
               View your apps

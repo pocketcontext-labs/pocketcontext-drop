@@ -95,7 +95,7 @@ func movingClock(h *droptest.Hosted) func(time.Duration) time.Time {
 func TestFencedMoveCommits(t *testing.T) {
 	h := droptest.NewHosted(t, droptest.Options{})
 	admin := h.Token(h.Owner())
-	_, user := h.User("user@example.test", "developer")
+	_, user := h.User("user@example.test", "builder")
 	n1, _, t1 := h.Node("node-one", hostA)
 	n2, _, t2 := h.Node("node-two", hostB)
 	withTunnel := func(host, tunnel string) map[string]any {
@@ -236,7 +236,7 @@ func TestFencedMoveCommits(t *testing.T) {
 func TestFencedMoveAbortsOnHookFailure(t *testing.T) {
 	h := droptest.NewHosted(t, droptest.Options{})
 	admin := h.Token(h.Owner())
-	_, user := h.User("user@example.test", "developer")
+	_, user := h.User("user@example.test", "builder")
 	n1, _, t1 := h.Node("node-one", hostA)
 	n2, _, t2 := h.Node("node-two", hostB)
 	app := deployedApp(t, h, user, "app-one", 1)
@@ -313,7 +313,7 @@ func TestFencedMoveAbortsOnHookFailure(t *testing.T) {
 func TestFencedMoveAbortsAtTheDeadline(t *testing.T) {
 	h := droptest.NewHosted(t, droptest.Options{})
 	admin := h.Token(h.Owner())
-	_, user := h.User("user@example.test", "developer")
+	_, user := h.User("user@example.test", "builder")
 	n1, _, t1 := h.Node("node-one", hostA)
 	n2, _, _ := h.Node("node-two", hostB)
 	advance := movingClock(h)
@@ -369,7 +369,7 @@ func TestFencedMoveAbortsAtTheDeadline(t *testing.T) {
 func TestMoveReservesTargetRoom(t *testing.T) {
 	h := droptest.NewHosted(t, droptest.Options{})
 	admin := h.Token(h.Owner())
-	_, user := h.User("user@example.test", "developer")
+	_, user := h.User("user@example.test", "builder")
 	h.Node("node-one", hostA)
 	_, _, t2 := h.Node("node-two", hostB)
 	small := reportOf(hostB)
@@ -390,8 +390,8 @@ func TestMoveReservesTargetRoom(t *testing.T) {
 func TestMoveIsolation(t *testing.T) {
 	h := droptest.NewHosted(t, droptest.Options{})
 	admin := h.Token(h.Owner())
-	_, tokenA := h.User("a@example.test", "developer")
-	_, tokenB := h.User("b@example.test", "developer")
+	_, tokenA := h.User("a@example.test", "builder")
+	_, tokenB := h.User("b@example.test", "builder")
 	_, _, t1 := h.Node("node-one", hostA)
 	n2, _, t2 := h.Node("node-two", hostB)
 	app1 := deployedApp(t, h, tokenA, "app-one", 1)

@@ -185,7 +185,7 @@ func usableLink(app core.App, hash string, now time.Time) (*core.Record, error) 
 }
 
 func canUploadRelease(tx core.App, app, account *core.Record) bool {
-	return isDeveloper(account)
+	return isBuilder(account)
 }
 
 func (u *uploader) serve(re *core.RequestEvent) error {

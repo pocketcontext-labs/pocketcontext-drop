@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { ArrowRight, BookOpen, Check, Sparkles } from "lucide-react";
+import { ArrowRight, BookOpen, Check, Sparkles, Workflow } from "lucide-react";
 import { api } from "./api";
 import type { App, BillingMode, EnterpriseDemoInfo, MeCredits } from "./dropApi";
 import Help from "./Help";
@@ -12,11 +12,13 @@ import { appHash, viewHashes } from "./routes";
  */
 export default function GetStarted({
   apps,
+  developer = false,
   credits,
   enterpriseDemo,
   billingMode,
 }: {
   apps: App[];
+  developer?: boolean;
   credits?: MeCredits;
   enterpriseDemo?: EnterpriseDemoInfo;
   billingMode?: BillingMode;
@@ -154,13 +156,24 @@ export default function GetStarted({
 
       <div className="flex items-center justify-between gap-3 flex-wrap pt-2 border-t border-[var(--pc-border)]">
         <HideHelp id={helpIds.getStarted} />
-        <a
-          href={viewHashes.guide}
-          className="inline-flex items-center gap-1.5 text-xs font-medium text-[var(--pc-accent)] hover:underline no-underline"
-        >
-          <BookOpen size={13} aria-hidden="true" />
-          Open full Guide &amp; glossary
-        </a>
+        <div className="flex items-center gap-4 flex-wrap">
+          {!developer && (
+            <a
+              href={viewHashes.developer}
+              className="inline-flex items-center gap-1.5 text-xs font-medium text-[var(--pc-accent)] hover:underline no-underline"
+            >
+              <Workflow size={13} aria-hidden="true" />
+              Moving from n8n? Explore Flow &amp; Enterprise
+            </a>
+          )}
+          <a
+            href={viewHashes.guide}
+            className="inline-flex items-center gap-1.5 text-xs font-medium text-[var(--pc-accent)] hover:underline no-underline"
+          >
+            <BookOpen size={13} aria-hidden="true" />
+            Open full Guide &amp; glossary
+          </a>
+        </div>
       </div>
     </section>
   );

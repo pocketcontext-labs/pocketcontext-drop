@@ -236,7 +236,7 @@ func desiredApp(app core.App, record *core.Record, services Services, publicCust
 	if err != nil {
 		return a, false, err
 	}
-	if record.GetBool("admin_suspended") || owner.GetBool("suspended") || (record.GetBool("developer_private") && !isDeveloper(owner)) {
+	if record.GetBool("admin_suspended") || owner.GetBool("suspended") || (record.GetBool("developer_private") && !isBuilder(owner)) {
 		a.DesiredState = appspec.StateStopped
 	}
 	host := appHostname(record, services.AppDomain)
@@ -348,7 +348,7 @@ func appEffectiveStopReason(app core.App, record *core.Record) (bool, string) {
 		if owner.GetBool("suspended") {
 			return true, "Stopped because the owner account is suspended."
 		}
-		if record.GetBool("developer_private") && !isDeveloper(owner) {
+		if record.GetBool("developer_private") && !isBuilder(owner) {
 			return true, "Stopped because developer access is disabled."
 		}
 	}

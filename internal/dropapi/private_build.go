@@ -9,7 +9,7 @@ type PrivateBuildUploadInput struct {
 
 // PrivateBuildCompleteInput finalizes a direct S3 presigned custom build
 // upload (verifying ELF/tar.gz and --drop-manifest) so it becomes ready for
-// developer.build_create.
+// builder.build_create.
 type PrivateBuildCompleteInput struct {
 	UploadID string `json:"upload_id,omitempty"`
 }
@@ -21,7 +21,7 @@ type PrivateBuildCreate struct {
 }
 
 // InspectedBuild summarizes the latest inspected custom executable cached in
-// memory for the calling developer and ready for developer.build_create.
+// memory for the calling builder and ready for builder.build_create.
 type InspectedBuild struct {
 	Product           string `json:"product"`
 	Version           string `json:"version"`
@@ -32,7 +32,7 @@ type InspectedBuild struct {
 	ExpiresAt         string `json:"expires_at"`
 }
 
-// PrivateBuildStatus reports whether the calling developer has an unused
+// PrivateBuildStatus reports whether the calling builder has an unused
 // one-time build upload link pending and, if available, their latest
 // inspected custom executable.
 type PrivateBuildStatus struct {

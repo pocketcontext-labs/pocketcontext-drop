@@ -34,7 +34,7 @@ func TestCatalogBrowser(t *testing.T) {
 	h := droptest.NewHosted(t, droptest.Options{ReaderDir: filepath.Join(root, "ui", "dist"), ProbeSocket: sock})
 	owner := h.Owner()
 	admin := h.Token(owner)
-	alice, customer := h.User("browser@example.test", "developer")
+	alice, customer := h.User("browser@example.test", "builder")
 	legacy := newAppWith(t, h, customer, "retained-workspace", map[string]any{"name": "Retained workspace"})
 	h.MustOp(admin, "user.set", map[string]any{"user": alice.Id, "role": "user"})
 	dropserver.SetServices(h.App, dropserver.Services{Releases: h.Releases, Secrets: h.Secrets, ProbeSocket: sock, AppDomain: droptest.AppDomain, ReplicaBucket: "crew-replica-fixture", AWSRegion: "eu-north-1"})

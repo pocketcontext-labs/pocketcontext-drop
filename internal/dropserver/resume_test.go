@@ -269,7 +269,7 @@ func (w *simWorld) checkConverged(h *droptest.Hosted, apps []string) {
 // simSetup: three nodes with agents, three placed apps, all converged.
 func simSetup(t *testing.T, h *droptest.Hosted) (*simWorld, string, string, []string) {
 	admin := h.Token(h.Owner())
-	_, user := h.User("user@example.test", "developer")
+	_, user := h.User("user@example.test", "builder")
 	w := &simWorld{t: t, content: map[string]string{}}
 	for i, host := range []string{"host-a-0001", "host-b-0002", "host-c-0003"} {
 		n := &simNode{name: fmt.Sprintf("node-%d", i+1), host: host, doc: map[string]simEntry{}, given: map[string]bool{}, vm: map[string]string{}, stopping: map[string]bool{}}
@@ -304,7 +304,7 @@ func (w *simWorld) restart(h *droptest.Hosted, snapshot string) *droptest.Hosted
 func TestResumeAdoptsALostMoveCommit(t *testing.T) {
 	h := droptest.NewHosted(t, droptest.Options{})
 	w, admin, user, apps := simSetup(t, h)
-	_, other := h.User("other@example.test", "developer")
+	_, other := h.User("other@example.test", "builder")
 	app := apps[0]
 	src, dst := w.nodes[0], w.nodes[1]
 	snapshot := filepath.Join(t.TempDir(), "drop.db")

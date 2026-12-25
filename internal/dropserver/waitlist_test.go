@@ -72,7 +72,7 @@ func TestWaitlistMembershipAndInvitation(t *testing.T) {
 		}
 	}
 	args := map[string]any{"id": id}
-	inviteArgs := map[string]any{"id": id, "role": "developer"}
+	inviteArgs := map[string]any{"id": id, "role": "builder"}
 	h.MustOp(owner, "waitlist.invite", inviteArgs)
 	h.MustOp(owner, "waitlist.invite", inviteArgs)
 	if got := h.Op(owner, "waitlist.invite", map[string]any{"id": id, "role": "admin"}).Status; got != 409 {
@@ -317,7 +317,7 @@ func TestDirectAdminInvitationAndCustomerCredits(t *testing.T) {
 	wantError(t, h.Op(admin, "billing.buy", nil, "admin-buy"), 403, "forbidden")
 	wantError(t, h.Op(owner, "billing.adjust", map[string]any{"account": adminID, "microcredits": 1}, "adjust-admin"), 404, "not_found")
 	wantError(t, h.Op(admin, "app.start", map[string]any{"app": "example"}), 403, "forbidden")
-	for _, role := range []string{"user", "developer"} {
+	for _, role := range []string{"user", "builder"} {
 		account, token := h.User(role+"@example.test", role)
 		if r := h.Op(token, "billing.buy", nil, "pack"); r.Status != 200 {
 			t.Fatal(r.Raw)
@@ -409,9 +409,9 @@ func TestWaitlistToggleAndOpenSignIn(t *testing.T) {
 	}
 
 	// Explicit developer invitations still grant the developer role while waitlist is disabled.
-	h.Invite("invited-dev@example.test", "developer")
+	h.Invite("invited-dev@example.test", "builder")
 	devAuth := h.SignIn("invited-dev@example.test")
-	if got := h.MustOp(devAuth.Token, "me", nil)["role"]; got != "developer" {
+	if got := h.MustOp(devAuth.Token, "me", nil)["role"]; got != "builder" {
 		t.Fatalf("invited developer role = %v, want developer", got)
 	}
 

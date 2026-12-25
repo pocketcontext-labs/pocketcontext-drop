@@ -14,7 +14,7 @@ Migration `1820001400_app_http_port.js` lowers the minimum guest HTTP port to 1.
 
   | Field | Type | Rules |
   | --- | --- | --- |
-  | `role` | select `user`, `developer` or `admin` | required; set at creation (below), changed only by `user.set` |
+  | `role` | select `user`, `builder` or `admin` | required; set at creation (below), changed only by `user.set` |
   | `app_quota` | number 0-100 | legacy app count (default 3), retained for API compatibility |
   | `suspended` | bool | changed by `user.set`; a suspended account cannot sign in or renew a session |
   | `invited_by` | relation to `users` | the admin whose invite created the account |
@@ -31,7 +31,7 @@ Migration `1820001400_app_http_port.js` lowers the minimum guest HTTP port to 1.
 | Field | Type | Rules |
 | --- | --- | --- |
 | `email`, `email_lower` | text, at most 254 | the canonical (trimmed, lower-cased ASCII) address |
-| `role` | select `user`, `developer` or `admin` | the role the account gets |
+| `role` | select `user`, `builder` or `admin` | the role the account gets |
 | `app_quota` | number 0-100 | legacy app-count metadata |
 | `invited_by` | relation to `users` | required: the admin who invited |
 | `expires_at` | date | required: 1-30 days after creation (default 7) |
@@ -130,7 +130,7 @@ Migration `1820002590_private_setup.js` adds the hidden `first_run` field. Like 
 - `app_usage_hourly`, one row per app, UTC hour and source: `app`, `hour` (`2026-11-25T14:00:00Z`), `source` (`s3log`), `class_a` (PUT, COPY, POST, LIST and the multipart create, part and complete requests), `class_b` (GET, HEAD and every other request), `deletes`, `bytes_in` (the object size of successful uploads), `bytes_out` (bytes sent), `status_4xx`, `status_5xx`, `denied` (requests S3 refused with 401 or 403: counted only here and in `status_4xx`, never in the classes, bytes or limits, because the key alone does not prove who sent them), `created`, `updated`. A unique index on `(app, hour, source)`.
 - `app_usage_daily`, one row per app and inventory day: `app`, `day` (`YYYY-MM-DD`), `current_bytes`, `noncurrent_bytes`, `objects` (current versions that are not delete markers), `versions` (all versions that are not delete markers), `created`, `updated`. A unique index on `(app, day)`; a report replaces its day's rows.
 
-The private tables (no collection API, no SQL reader): `drop_usage_log_objects` (the access-log objects already counted, with when and how many lines; the collector's cursor, pruned after 10 days), `drop_usage_state` (the last inventory manifest read) and `drop_usage_alerts` (one row per app, month, limit and level already raised). They hold object keys, counts and app ids only: never a requester, address or request id from a log. Migration `1820003190_app_memory.js` adds two private SQLite tables for per-app cgroup v2 memory telemetry: `drop_app_memory_cursors` (one cursor row per app tracking the last accepted monotonic deployment counters) and `drop_app_memory_hourly` (14-day hourly rollups keyed by `(app, tier_mib, hour)` holding working-set peak, limit, OOM/thrash kill counts, major page faults, and active sample seconds). Steady-state updates flush to SQLite at most every five minutes (or immediately on OOM/thrash or a significant peak jump). Neither table is exposed through collection routes or SQL reads; `app.get`, `app.status` and `usage.get` return the computed summary and rightsizing recommendation only to `developer` and `admin` roles (never to `user` accounts).
+The private tables (no collection API, no SQL reader): `drop_usage_log_objects` (the access-log objects already counted, with when and how many lines; the collector's cursor, pruned after 10 days), `drop_usage_state` (the last inventory manifest read) and `drop_usage_alerts` (one row per app, month, limit and level already raised). They hold object keys, counts and app ids only: never a requester, address or request id from a log. Migration `1820003190_app_memory.js` adds two private SQLite tables for per-app cgroup v2 memory telemetry: `drop_app_memory_cursors` (one cursor row per app tracking the last accepted monotonic deployment counters) and `drop_app_memory_hourly` (14-day hourly rollups keyed by `(app, tier_mib, hour)` holding working-set peak, limit, OOM/thrash kill counts, major page faults, and active sample seconds). Steady-state updates flush to SQLite at most every five minutes (or immediately on OOM/thrash or a significant peak jump). Neither table is exposed through collection routes or SQL reads; `app.get`, `app.status` and `usage.get` return the computed summary and rightsizing recommendation only to `builder` and `admin` roles (never to `user` accounts).
 
 ## Upload links
 
@@ -239,6 +239,8 @@ and required services before installation.
 For new custom releases (Drop 0.46.0+), `releases.sha256` and `size_bytes` describe the Linux executable and `s3_key` addresses the plaintext executable at `releases/<sha256>` (matching catalog releases so admins can inspect running artifacts). Legacy custom releases encrypted with per-app AES-256-GCM `privateblob` keys remain read-compatible: when `s3_key != "releases/" + sha256` and `private_release_master` is set, the control plane derives and supplies the content key in the node's authenticated desired document as before.
 
 Migration `1820003200_admin_visibility_and_incidents.js` adds per-app admin kill-switch columns (`admin_suspended`, `admin_suspended_reason`, `admin_suspended_at`, `admin_suspended_by`) to `apps`, restores read-only admin visibility rules across both catalog and custom apps (`apps`, `releases`, `app_secret_names`, `app_usage_hourly`, `app_usage_daily`, `node_reports`, `placements`, `events`; secret values remain strictly write-only in SSM and all collection writes stay closed), and adds `origin` (`'platform' | 'catalog' | 'custom'`) and `owner` (backfilled from `apps` / `drop_app_deletions`) plus index `drop_incidents_origin_owner_status_seen` on `drop_incidents`. Migration `1820003300_app_directory_indexes.js` adds `idx_apps_directory_active` and `idx_apps_directory_owner` on `apps` to keep `app.directory` fast across thousands of users and apps.
+
+Migration `1820003900_builder_role.js` renames the account and invitation `role` select option from `developer` to `builder` (`user`, `builder`, `admin`), migrates existing `users` and `invites` rows in place, and recreates the `drop_credit_create` SQLite trigger for `NEW.role IN ('user','builder')`.
 
 ### Migrating existing hosted roles
 

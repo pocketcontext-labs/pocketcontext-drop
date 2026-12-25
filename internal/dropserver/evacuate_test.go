@@ -90,7 +90,7 @@ func TestNodeEvacuateMaintenanceDryRunAndLive(t *testing.T) {
 
 	owner := h.Token(h.Owner())
 	userRec, userTok := h.User("evac-user@example.test", "user")
-	_, devTok := h.User("evac-dev@example.test", "developer")
+	_, devTok := h.User("evac-dev@example.test", "builder")
 
 	srcID, _, srcTok := h.Node("node-src", "host-src")
 	dstID, _, dstTok := h.Node("node-dst", "host-dst")

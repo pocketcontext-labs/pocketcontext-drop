@@ -19,6 +19,7 @@ import {
   Store,
   Sun,
   Users,
+  Workflow,
   X,
 } from "lucide-react";
 import { api, pb, type PublishedLegal, type SignInOptions } from "./api";
@@ -38,6 +39,7 @@ import AccountMenu from "./AccountMenu";
 import Brand from "./Brand";
 import CopyButton from "./CopyButton";
 import Credits from "./Credits";
+import FlowPage from "./FlowPage";
 import Help from "./Help";
 import { helpIds, PageExplainer } from "./HideHelp";
 import { computeRunway, formatCredits } from "./creditRunway";
@@ -178,7 +180,7 @@ function NotFound({ admin = false }: { admin?: boolean }) {
 
 const DEMO_ROLE_OPTIONS: { value: Role; label: string }[] = [
   { value: "user", label: "User" },
-  { value: "developer", label: "Developer" },
+  { value: "builder", label: "Builder" },
   { value: "admin", label: "Admin" },
 ];
 
@@ -197,6 +199,7 @@ const CUSTOMER_ONLY_VIEWS = new Set<View>([
   "inbox",
   "app",
   "catalog",
+  "developer",
   "custom-new",
   "backups",
   "schedules",
@@ -281,7 +284,7 @@ function DemoOnboardingBanner({
           <strong>Admin view</strong>
           <span>
             {" · "}
-            Admins inspect and govern the fleet rather than creating new apps. Your existing apps keep running and appear in Apps below — switch to <strong>Developer</strong> or <strong>User</strong> above to create or manage your own apps.
+            Admins inspect and govern the fleet rather than creating new apps. Your existing apps keep running and appear in Apps below — switch to <strong>Builder</strong> or <strong>User</strong> above to create or manage your own apps.
           </span>
         </div>
       )}
@@ -300,7 +303,7 @@ function DemoOnboardingBanner({
             </div>
             <div className="demo-onboarding-roles">
               <span><strong>User:</strong> install catalog apps</span>
-              <span><strong>Developer:</strong> deploy custom binaries &amp; MCP</span>
+              <span><strong>Builder:</strong> deploy custom Flow workflows &amp; apps</span>
               <span><strong>Admin:</strong> inspect fleet, suspend apps, triage incidents &amp; review fleet usage</span>
             </div>
           </div>
@@ -417,7 +420,7 @@ function Workspace({
     document.addEventListener("visibilitychange", onVisibility);
     window.addEventListener("online", onVisibility);
     const topics: Array<"drop_support" | "drop_incidents"> =
-      me.admin || me.role === "developer"
+      me.admin || me.role === "builder"
         ? ["drop_support", "drop_incidents"]
         : ["drop_support"];
     if (typeof api.watchCustomTopic === "function") {
@@ -485,7 +488,7 @@ function Workspace({
     ["", "#/", "#/login", "#/account"].includes(hash) ||
     hash.startsWith("#/invite?");
   let page;
-  const developer = me.role === "developer";
+  const developer = me.role === "builder";
   const metered = me.billing_mode === "metered";
   const app = view === "app" ? appRouteFromHash(hash) : null;
   if (me.admin) {
@@ -533,7 +536,7 @@ function Workspace({
         />
         <PushQuickBanner context="incidents" />
         <IncidentsPanel
-          mode="developer"
+          mode="builder"
           focusIncidentId={incParams.get("incident") || ""}
         />
       </section>
@@ -550,6 +553,16 @@ function Workspace({
     ) : (
       <NotFound />
     );
+  } else if (view === "developer") {
+    page = (
+      <FlowPage
+        builder={developer}
+        edition={me.edition}
+        billingMode={me.billing_mode}
+        enterpriseDemo={me.enterprise_demo}
+        onSwitchRole={(nextRole) => void handleSwitchDemoRole(nextRole)}
+      />
+    );
   } else if (view === "inbox") {
     const inboxParams = new URLSearchParams(hash.split("?")[1]);
     page = (
@@ -557,6 +570,7 @@ function Workspace({
         initialApp={inboxParams.get("app") || ""}
         initialItem={inboxParams.get("item") || ""}
         developer={developer}
+        enterprise={me.edition === "enterprise" || me.edition === "enterprise_demo" || me.billing_mode === "metered"}
       />
     );
   } else if (view === "backups") {
@@ -573,6 +587,8 @@ function Workspace({
       <Schedules
         key={hash}
         initialApp={new URLSearchParams(hash.split("?")[1]).get("app") || ""}
+        developer={developer}
+        enterprise={me.edition === "enterprise" || me.edition === "enterprise_demo" || me.billing_mode === "metered"}
       />
     );
   } else if (view === "credits") {
@@ -587,6 +603,7 @@ function Workspace({
       <OfficialCatalog
         releaseSelection={developer}
         credits={me.credits}
+        enterprise={me.edition === "enterprise" || me.edition === "enterprise_demo" || me.billing_mode === "metered"}
         selectedProduct={selectedProduct}
         onSelectProduct={(product, replace) => {
           const nextHash = product
@@ -634,6 +651,7 @@ function Workspace({
     icon: React.ReactNode;
     badge?: number;
     badgeTone?: "accent" | "alert" | "review";
+    pill?: string;
   }[] = me.admin
     ? [
         {
@@ -726,6 +744,17 @@ function Workspace({
           active: view === "catalog",
           icon: <Store size={16} aria-hidden="true" />,
         },
+        ...(!developer
+          ? [
+              {
+                href: viewHashes.developer,
+                label: "Flow",
+                active: view === "developer",
+                icon: <Workflow size={16} aria-hidden="true" />,
+                pill: "n8n → AI",
+              },
+            ]
+          : []),
         {
           href: viewHashes.credits,
           label: metered ? "Usage" : "Credits",
@@ -807,6 +836,9 @@ function Workspace({
         >
           {item.icon}
           <span>{item.label}</span>
+          {item.pill && !(item.badge && item.badge > 0) && (
+            <span className="drop-nav-pill">{item.pill}</span>
+          )}
           {(item.badge ?? 0) > 0 && (
             <span
               className={`drop-nav-badge${

@@ -209,8 +209,8 @@ func callerRole(c *Ctx) dropapi.Role {
 	if c.Admin {
 		return dropapi.RoleAdmin
 	}
-	if dropapi.Role(c.Auth.GetString("role")) == dropapi.RoleDeveloper {
-		return dropapi.RoleDeveloper
+	if dropapi.Role(c.Auth.GetString("role")) == dropapi.RoleBuilder {
+		return dropapi.RoleBuilder
 	}
 	return dropapi.RoleUser
 }
@@ -219,7 +219,7 @@ func availablePushTopics(role dropapi.Role) []string {
 	switch role {
 	case dropapi.RoleAdmin:
 		return []string{dropapi.PushTopicIncidents, dropapi.PushTopicSupport}
-	case dropapi.RoleDeveloper:
+	case dropapi.RoleBuilder:
 		return []string{dropapi.PushTopicInbox, dropapi.PushTopicDoorbell, dropapi.PushTopicIncidents, dropapi.PushTopicSupport}
 	default:
 		return []string{dropapi.PushTopicInbox, dropapi.PushTopicDoorbell, dropapi.PushTopicSupport}
@@ -239,7 +239,7 @@ func validatePushTopics(raw []string, role dropapi.Role) ([]string, error) {
 		topic := strings.TrimSpace(strings.ToLower(t))
 		switch topic {
 		case dropapi.PushTopicIncidents:
-			if role != dropapi.RoleAdmin && role != dropapi.RoleDeveloper {
+			if role != dropapi.RoleAdmin && role != dropapi.RoleBuilder {
 				return nil, Forbidden("Only developers and admins can subscribe to incident notifications.")
 			}
 		case dropapi.PushTopicInbox, dropapi.PushTopicDoorbell:
@@ -692,8 +692,8 @@ func activeUserRole(app core.App, userID string) (dropapi.Role, bool) {
 	if isOwner(app, u) || u.GetString("role") == string(dropapi.RoleAdmin) {
 		return dropapi.RoleAdmin, true
 	}
-	if u.GetString("role") == string(dropapi.RoleDeveloper) {
-		return dropapi.RoleDeveloper, true
+	if u.GetString("role") == string(dropapi.RoleBuilder) {
+		return dropapi.RoleBuilder, true
 	}
 	return dropapi.RoleUser, true
 }
@@ -735,7 +735,7 @@ func notifyPushDeveloperIncident(app core.App, ownerID, incidentID, appSlug, ded
 		return
 	}
 	role, ok := activeUserRole(app, ownerID)
-	if !ok || role != dropapi.RoleDeveloper {
+	if !ok || role != dropapi.RoleBuilder {
 		return
 	}
 	prefix := "App alert"

@@ -65,8 +65,8 @@ func TestCatalogRevocationAndPlacementHeadroom(t *testing.T) {
 
 	h := droptest.NewHosted(t, droptest.Options{ProbeSocket: sock})
 	admin := h.Token(h.Owner())
-	_, alice := h.User("alice@example.test", "developer")
-	_, bob := h.User("bob@example.test", "developer")
+	_, alice := h.User("alice@example.test", "builder")
+	_, bob := h.User("bob@example.test", "builder")
 	_, plainUser := h.User("plain@example.test", "user")
 	body := droptest.ELF(4096, 7)
 	digest := sha(body)

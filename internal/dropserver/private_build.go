@@ -24,11 +24,11 @@ import (
 const buildCacheKey = "dropInspectedPrivateBuilds"
 
 func init() {
-	register("developer.build_upload", privateBuildUpload)
-	register("developer.build_status", privateBuildStatus)
-	register("developer.build_import", privateBuildImport)
-	register("developer.build_create", privateBuildCreate)
-	registerPre("developer.build_create", privateBuildCreatePre)
+	register("builder.build_upload", privateBuildUpload)
+	register("builder.build_status", privateBuildStatus)
+	register("builder.build_import", privateBuildImport)
+	register("builder.build_create", privateBuildCreate)
+	registerPre("builder.build_create", privateBuildCreatePre)
 }
 
 // Keep only the latest inspected executable for each developer. Linux unlinks
@@ -168,7 +168,7 @@ func checkBuildOwner(app core.App, link buildLink) error {
 	if err != nil {
 		return err
 	}
-	if account.GetBool("suspended") || !isDeveloper(account) || tokenHash(account.TokenKey()) != link.AccountKey {
+	if account.GetBool("suspended") || !isBuilder(account) || tokenHash(account.TokenKey()) != link.AccountKey {
 		return uploadLinkInvalid()
 	}
 	return nil
@@ -283,7 +283,7 @@ func inspectPrivateBuildWithLimit(ctx context.Context, app core.App, link buildL
 				return uploadLinkInvalid()
 			}
 		}
-		if err := WriteEvent(tx, EventRecord{Actor: link.Owner, Action: "developer.build_checked"}); err != nil {
+		if err := WriteEvent(tx, EventRecord{Actor: link.Owner, Action: "builder.build_checked"}); err != nil {
 			return err
 		}
 		cache := app.Store().Get(buildCacheKey).(*privateBuildCache)

@@ -159,9 +159,9 @@ it("keeps the combined directory paginated and sends selected filters to the ser
       expect.objectContaining({ offset: 25, limit: 25 }),
     ),
   );
-  fireEvent.change(screen.getByLabelText("Role"), { target: { value: "developer" } });
+  fireEvent.change(screen.getByLabelText("Role"), { target: { value: "builder" } });
   await waitFor(() => expect(ops).toHaveBeenCalledWith(
-    "user.directory", expect.objectContaining({ role: "developer", offset: 0 }),
+    "user.directory", expect.objectContaining({ role: "builder", offset: 0 }),
   ));
   fireEvent.change(screen.getByLabelText("Status"), {
     target: { value: "waiting" },
@@ -330,7 +330,7 @@ it("selects the submitted revision from the review queue into the stage dialog",
   const commit_url = "https://github.com/example/tool/commit/" + "a".repeat(40);
   vi.spyOn(api, "op").mockImplementation(async (name) => {
     if (name === "catalog.submissions") {
-      return { submissions: [{ commit_url, submitted_by: "developer", submitted_by_email: "dev@example.test" }], total: 1 };
+      return { submissions: [{ commit_url, submitted_by: "builder", submitted_by_email: "dev@example.test" }], total: 1 };
     }
     if (name === "catalog.apps") {
       return {
@@ -350,15 +350,15 @@ it("selects the submitted revision from the review queue into the stage dialog",
 it("invites an account directly as a developer", async () => {
   vi.spyOn(api, "op").mockResolvedValue({ users: [], total: 0 });
   const invite = vi.spyOn(api.dropApi, "createInvite").mockResolvedValue({
-    invite: { id: "inv000000000001", email: "dev@example.test", role: "developer", state: "open", invited_by: "owner", created: "", expires_at: "", used_by: "", used_at: "", revoked_at: "" },
+    invite: { id: "inv000000000001", email: "dev@example.test", role: "builder", state: "open", invited_by: "owner", created: "", expires_at: "", used_by: "", used_at: "", revoked_at: "" },
     sign_in_url: "https://drop.example.test/#/invite",
   });
   render(<UserDirectory me={{ hosted: true, id: "owner", email: "admin@example.test", role: "admin", admin: true, owner: true }} />);
   fireEvent.click(screen.getByRole("button", { name: "Invite someone" }));
   fireEvent.change(screen.getByLabelText("Email"), { target: { value: "dev@example.test" } });
-  fireEvent.change(screen.getByLabelText("Invitation role"), { target: { value: "developer" } });
+  fireEvent.change(screen.getByLabelText("Invitation role"), { target: { value: "builder" } });
   fireEvent.click(screen.getByRole("button", { name: "Create invitation" }));
-  await waitFor(() => expect(invite).toHaveBeenCalledWith({ email: "dev@example.test", role: "developer" }));
+  await waitFor(() => expect(invite).toHaveBeenCalledWith({ email: "dev@example.test", role: "builder" }));
 });
 
 
@@ -371,7 +371,7 @@ it("checks an uploaded executable before enabling private creation", async () =>
   render(<CreateWorkspace privateBuild />);
   fireEvent.change(screen.getByLabelText("Linux executable"), {target: { files: [file] }});
   expect(await screen.findByText("Third Product · 0.1")).toBeVisible();
-  expect(ops).toHaveBeenCalledWith("developer.build_upload", {});
+  expect(ops).toHaveBeenCalledWith("builder.build_upload", {});
   expect(put).toHaveBeenCalledWith("/api/drop/upload/fixture", {method: "PUT", body: file, credentials: "omit", redirect: "error"});
   expect(screen.getByRole("button", {name:"Create app"})).toBeEnabled();
   fireEvent.change(screen.getByLabelText("Source"), {target: {value: "url"}});
@@ -386,7 +386,7 @@ it("supports creating a custom app from a one-time CLI upload URL and checking i
   const digest = "e".repeat(64);
   let statusCalls = 0;
   const ops = vi.spyOn(api, "op").mockImplementation(async (name) => {
-    if (name === "developer.build_upload") {
+    if (name === "builder.build_upload") {
       return {
         url: fullUrl,
         path: uploadPath,
@@ -397,7 +397,7 @@ it("supports creating a custom app from a one-time CLI upload URL and checking i
         example: "",
       };
     }
-    if (name === "developer.build_status") {
+    if (name === "builder.build_status") {
       statusCalls += 1;
       if (statusCalls === 1) {
         return { pending_upload: true };
@@ -415,7 +415,7 @@ it("supports creating a custom app from a one-time CLI upload URL and checking i
         },
       };
     }
-    if (name === "developer.build_create") {
+    if (name === "builder.build_create") {
       return { app: { id: "app000000000099", deployment_id: "d-app000000000099-dep-1" } };
     }
     throw new Error("unexpected op " + name);
@@ -434,7 +434,7 @@ it("supports creating a custom app from a one-time CLI upload URL and checking i
 
   fireEvent.click(screen.getByRole("button", { name: "Generate one-time upload URL" }));
   expect(await screen.findByLabelText("One-time build upload URL")).toHaveTextContent(fullUrl);
-  expect(ops).toHaveBeenCalledWith("developer.build_upload", {});
+  expect(ops).toHaveBeenCalledWith("builder.build_upload", {});
   expect(screen.getByLabelText("Build upload curl command")).toHaveTextContent(expectedCurl);
   expect(JSON.stringify(localStorage)).not.toContain(tokenStr);
   expect(JSON.stringify(sessionStorage)).not.toContain(tokenStr);
@@ -460,7 +460,7 @@ it("supports creating a custom app from a one-time CLI upload URL and checking i
   fireEvent.click(screen.getByRole("button", { name: "Create app" }));
   await waitFor(() =>
     expect(ops).toHaveBeenCalledWith(
-      "developer.build_create",
+      "builder.build_create",
       { name: "My Remote Tool", sha256: digest, multiplier: 3 },
       expect.any(String),
     ),
@@ -471,7 +471,7 @@ it("supports direct S3 presigned build upload and chunked browser build upload f
   const s3Url = "https://s3.eu-north-1.amazonaws.com/bucket/releases/staging/upbuild00000001?X-Amz-Signature=cafebabe";
   const digest = "d".repeat(64);
   const ops = vi.spyOn(api, "op").mockImplementation(async (name) => {
-    if (name === "developer.build_upload") {
+    if (name === "builder.build_upload") {
       return {
         url: window.location.origin + "/api/drop/upload/" + "B".repeat(32),
         path: "/api/drop/upload/" + "B".repeat(32),
@@ -493,7 +493,7 @@ it("supports direct S3 presigned build upload and chunked browser build upload f
         example: "",
       };
     }
-    if (name === "developer.build_complete") {
+    if (name === "builder.build_complete") {
       return { product: "huge-tool", version: "3.0.0", sha256: digest, minimum_multiplier: 2 };
     }
     throw new Error("unexpected op " + name);
@@ -507,7 +507,7 @@ it("supports direct S3 presigned build upload and chunked browser build upload f
   expect(screen.getByLabelText("One-time build upload URL")).toHaveTextContent(s3Url);
   fireEvent.click(screen.getByRole("button", { name: "Finish & inspect upload" }));
   expect(await screen.findByText("Huge Tool · 3.0.0")).toBeVisible();
-  expect(ops).toHaveBeenCalledWith("developer.build_complete", { upload_id: "upbuild00000001" });
+  expect(ops).toHaveBeenCalledWith("builder.build_complete", { upload_id: "upbuild00000001" });
   expect(screen.getByRole("button", { name: "Create app" })).toBeEnabled();
   unmount();
 

@@ -48,7 +48,7 @@ it("lists the apps and links each to its page", async () => {
 });
 
 it("shows custom apps with their tier, product, copy action and direct app link", async () => {
-  vi.spyOn(dropApi, "me").mockResolvedValue({ ...member, role: "developer" });
+  vi.spyOn(dropApi, "me").mockResolvedValue({ ...member, role: "builder" });
   const custom = { ...app, developer_private: true, private_tiered: true, executable_name: "field-notes", current_release: "release1" };
   vi.spyOn(dropApi, "listApps").mockResolvedValue({ apps: [custom], quota: { used: 0, limit: 0, unlimited: true }, has_more: false });
   render(<App />);
@@ -60,7 +60,7 @@ it("shows custom apps with their tier, product, copy action and direct app link"
 });
 
 it("offers developers one create action leading to both destinations", async () => {
-  vi.spyOn(dropApi, "me").mockResolvedValue({ ...member, role: "developer" });
+  vi.spyOn(dropApi, "me").mockResolvedValue({ ...member, role: "builder" });
   vi.spyOn(dropApi, "listApps").mockResolvedValue({ apps: [], quota: { used: 0, limit: 10240, unlimited: false }, has_more: false });
   render(<App />);
   const create = await screen.findByRole("link", { name: "Create app" });
@@ -184,19 +184,19 @@ it("checks a release file locally like the server", async () => {
 
 it("uploads a release through a one-time link with progress and deploys another", async () => {
   const apiModule = await import("./dropApi");
-  vi.spyOn(dropApi, "me").mockResolvedValue({ ...member, role: "developer" });
+  vi.spyOn(dropApi, "me").mockResolvedValue({ ...member, role: "builder" });
   history.replaceState(null, "", `/#/apps/${id}/releases`);
   vi.spyOn(dropApi, "getApp").mockResolvedValue({ app: { ...app, current_release: release.id }, secrets: [] });
   vi.spyOn(dropApi, "listReleases").mockResolvedValue({ releases: [release, older], current_release: release.id, has_more: false });
   const uploadPath = "/api/drop/upload/" + "T".repeat(32);
   const call = vi.spyOn(apiModule, "op").mockImplementation(async (name) => {
-    if (name === "developer.upload_link") {
+    if (name === "builder.upload_link") {
       return {
         url: "https://drop.example.test" + uploadPath, path: uploadPath, method: "PUT",
         max_bytes: 90 * 1024 * 1024, expires_at: "2026-11-19T10:15:00Z", activate: false, example: "curl -fT FILE URL",
       };
     }
-    if (name === "developer.deploy") {
+    if (name === "builder.deploy") {
       return { app, release: older, deployment_bumped: true, deployment_id: `d-${id}-dep-3` };
     }
     throw new Error("unexpected operation " + name);
@@ -218,12 +218,12 @@ it("uploads a release through a one-time link with progress and deploys another"
   fireEvent.change(screen.getByLabelText("Note (optional)"), { target: { value: " v2 " } });
   fireEvent.click(upload);
   expect(await screen.findByText("Uploaded cccccccccccc.")).toBeInTheDocument();
-  expect(call).toHaveBeenCalledWith("developer.upload_link", { app: id, note: "v2" });
+  expect(call).toHaveBeenCalledWith("builder.upload_link", { app: id, note: "v2" });
   expect(put).toHaveBeenCalledWith(uploadPath, expect.any(File), expect.any(Function));
   expect(screen.getByLabelText("App file upload progress")).toHaveAttribute("value", "256");
   fireEvent.click(screen.getByRole("button", { name: "Deploy" }));
   expect(await screen.findByText(`Deployed bbbbbbbbbbbb: new deployment d-${id}-dep-3.`)).toBeInTheDocument();
-  expect(call).toHaveBeenCalledWith("developer.deploy", { app: id, release: older.id });
+  expect(call).toHaveBeenCalledWith("builder.deploy", { app: id, release: older.id });
 });
 
 const counts = { class_a: 1200, class_b: 30000, deletes: 40, bytes_in: 1048576, bytes_out: 3 * 2 ** 30, status_4xx: 2, status_5xx: 0, denied: 1 };
@@ -320,10 +320,10 @@ it("can reopen a completed receipt after the original app is gone", async () => 
 
 it.each(["#/custom/new", "#/private/new"])("creates a custom app from the hosted developer route %s", async route => {
   const apiModule = await import("./dropApi");
-  vi.spyOn(dropApi, "me").mockResolvedValue({ ...member, role: "developer" });
+  vi.spyOn(dropApi, "me").mockResolvedValue({ ...member, role: "builder" });
   const digest = "c".repeat(64);
   const call = vi.spyOn(apiModule, "op").mockImplementation(async name => {
-    if (name === "developer.build_import") return { product: "new-tool", version: "1.2", sha256: digest, minimum_multiplier: 5 };
+    if (name === "builder.build_import") return { product: "new-tool", version: "1.2", sha256: digest, minimum_multiplier: 5 };
     return { app };
   });
   history.replaceState(null, "", "/" + route);
@@ -334,19 +334,19 @@ it.each(["#/custom/new", "#/private/new"])("creates a custom app from the hosted
   fireEvent.change(screen.getByLabelText("Executable URL"), { target: { value: "https://example.test/tool" } });
   fireEvent.click(screen.getByRole("button", { name: "Check build" }));
   expect(await screen.findByText("New Tool · 1.2")).toBeVisible();
-  expect(call).toHaveBeenCalledWith("developer.build_import", {url: "https://example.test/tool"});
+  expect(call).toHaveBeenCalledWith("builder.build_import", {url: "https://example.test/tool"});
   expect(screen.getByRole("radio", { name: /^5×/ })).toBeChecked();
   expect(screen.getAllByRole("radio")).toHaveLength(8);
   fireEvent.click(screen.getByRole("radio", { name: /^1×/ }));
   fireEvent.click(screen.getByRole("button", { name: "Create app" }));
-  await vi.waitFor(() => expect(call).toHaveBeenCalledWith("developer.build_create", { name: "My experiment", sha256: digest, multiplier: 1 }, expect.any(String)));
+  await vi.waitFor(() => expect(call).toHaveBeenCalledWith("builder.build_create", { name: "My experiment", sha256: digest, multiplier: 1 }, expect.any(String)));
   expect(location.hash).toBe(`#/apps/${id}`);
 });
 
 it("shows the workspace overview and resizes a custom app without opening its runtime", async () => {
   const apiModule = await import("./dropApi");
   const call = vi.spyOn(apiModule, "op").mockResolvedValue({});
-  vi.spyOn(dropApi, "me").mockResolvedValue({ ...member, role: "developer" });
+  vi.spyOn(dropApi, "me").mockResolvedValue({ ...member, role: "builder" });
   vi.spyOn(dropApi, "getApp").mockResolvedValue({ app: { ...app, developer_private: true,
     private_tiered: true, current_release: release.id, installed_version: "1.3", executable_name: "field-notes",
     disk_resize_supported: true }, secrets: [] });
@@ -357,7 +357,7 @@ it("shows the workspace overview and resizes a custom app without opening its ru
   expect(screen.getByText(/Installed · Field Notes 1.3/)).toBeVisible();
   expect(screen.getByRole("link", {name: "Open app"})).toHaveAttribute("href", "https://" + app.hostname);
   expect(screen.getByText("Custom")).toBeVisible();
-  expect(screen.getByRole("heading", { name: "Developer tools" })).toBeVisible();
+  expect(screen.getByRole("heading", { name: "Builder tools" })).toBeVisible();
   expect(screen.getByRole("button", { name: "Stop app" })).toBeVisible();
   expect(screen.getByRole("link", { name: "Releases" })).toHaveAttribute("aria-current", "page");
   expect(screen.getByRole("button", {name: "Copy app URL"})).toBeVisible();
@@ -375,13 +375,13 @@ it("shows the workspace overview and resizes a custom app without opening its ru
 
 it("uploads a private executable and deploys a selected release separately", async () => {
   const apiModule = await import("./dropApi");
-  vi.spyOn(dropApi, "me").mockResolvedValue({ ...member, role: "developer" });
+  vi.spyOn(dropApi, "me").mockResolvedValue({ ...member, role: "builder" });
   vi.spyOn(dropApi, "getApp").mockResolvedValue({ app: { ...app, developer_private: true }, secrets: [] });
   vi.spyOn(dropApi, "listReleases").mockResolvedValue({ releases: [older], current_release: "", has_more: false });
   const path = "/api/drop/upload/" + "T".repeat(32);
   const call = vi.spyOn(apiModule, "op").mockImplementation(async name => {
-    if (name === "developer.upload_link") return { path, max_bytes: 90000000 };
-    if (name === "developer.deploy") return { deployment_bumped: true, deployment_id: "new-private-deployment" };
+    if (name === "builder.upload_link") return { path, max_bytes: 90000000 };
+    if (name === "builder.deploy") return { deployment_bumped: true, deployment_id: "new-private-deployment" };
     throw new Error("unexpected operation " + name);
   });
   const put = vi.spyOn(dropApi, "uploadRelease").mockResolvedValue({ release, created: true, deployed: false, deployment_id: "" });
@@ -394,16 +394,16 @@ it("uploads a private executable and deploys a selected release separately", asy
   await vi.waitFor(() => expect(upload).toBeEnabled());
   fireEvent.click(upload);
   expect(await screen.findByText("Uploaded aaaaaaaaaaaa.")).toBeInTheDocument();
-  expect(call).toHaveBeenCalledWith("developer.upload_link", { app: id, note: "" });
+  expect(call).toHaveBeenCalledWith("builder.upload_link", { app: id, note: "" });
   expect(put).toHaveBeenCalledWith(path, expect.any(File), expect.any(Function));
   fireEvent.click(screen.getByRole("button", { name: "Deploy" }));
   expect(await screen.findByText(/Deployed bbbbbbbbbbbb/)).toBeInTheDocument();
-  expect(call).toHaveBeenCalledWith("developer.deploy", { app: id, release: older.id });
+  expect(call).toHaveBeenCalledWith("builder.deploy", { app: id, release: older.id });
 });
 
 it("generates a one-time CLI upload URL with copy actions, optional immediate deploy, refresh, and hide without persisting the token", async () => {
   const apiModule = await import("./dropApi");
-  vi.spyOn(dropApi, "me").mockResolvedValue({ ...member, role: "developer" });
+  vi.spyOn(dropApi, "me").mockResolvedValue({ ...member, role: "builder" });
   vi.spyOn(dropApi, "getApp").mockResolvedValue({ app: { ...app, developer_private: true, current_release: release.id }, secrets: [] });
   const uploadedRelease: Release = {
     ...release,
@@ -421,7 +421,7 @@ it("generates a one-time CLI upload URL with copy actions, optional immediate de
   const fullUrl = `${window.location.origin}${uploadPath}`;
   const expectedCurl = `curl -fsS -T ./path/to/binary "${fullUrl}"`;
   const call = vi.spyOn(apiModule, "op").mockImplementation(async (name) => {
-    if (name === "developer.upload_link") {
+    if (name === "builder.upload_link") {
       return {
         url: fullUrl,
         path: uploadPath,
@@ -448,7 +448,7 @@ it("generates a one-time CLI upload URL with copy actions, optional immediate de
   fireEvent.click(screen.getByRole("button", { name: "Generate one-time upload URL" }));
 
   expect(await screen.findByLabelText("One-time upload URL")).toHaveTextContent(fullUrl);
-  expect(call).toHaveBeenCalledWith("developer.upload_link", { app: id, note: "v2.1", activate: true });
+  expect(call).toHaveBeenCalledWith("builder.upload_link", { app: id, note: "v2.1", activate: true });
   expect(screen.getByLabelText("Upload curl command")).toHaveTextContent(expectedCurl);
   const cliRegion = screen.getByRole("region", { name: "One-time upload URL details" });
   expect(cliRegion).toHaveTextContent(/One-time link/i);
@@ -476,9 +476,9 @@ it("generates a one-time CLI upload URL with copy actions, optional immediate de
   expect(screen.queryByLabelText("One-time upload URL")).not.toBeInTheDocument();
 });
 
-it("switches to Direct S3 mode for > 90 MiB binaries and finishes via developer.upload_complete", async () => {
+it("switches to Direct S3 mode for > 90 MiB binaries and finishes via builder.upload_complete", async () => {
   const apiModule = await import("./dropApi");
-  vi.spyOn(dropApi, "me").mockResolvedValue({ ...member, role: "developer" });
+  vi.spyOn(dropApi, "me").mockResolvedValue({ ...member, role: "builder" });
   vi.spyOn(dropApi, "getApp").mockResolvedValue({ app: { ...app, developer_private: true, current_release: release.id }, secrets: [] });
   const bigRelease: Release = { ...release, id: "rel000000000009", sha256: "f".repeat(64), size_bytes: 140 * 1024 * 1024, note: "big", current: true };
   vi.spyOn(dropApi, "listReleases")
@@ -487,7 +487,7 @@ it("switches to Direct S3 mode for > 90 MiB binaries and finishes via developer.
   const uploadPath = `/api/drop/upload/${"S".repeat(32)}`;
   const s3Url = "https://s3.eu-north-1.amazonaws.com/bucket/releases/staging/up1234567890123?X-Amz-Signature=deadbeef";
   const call = vi.spyOn(apiModule, "op").mockImplementation(async (name) => {
-    if (name === "developer.upload_link") {
+    if (name === "builder.upload_link") {
       return {
         url: window.location.origin + uploadPath,
         path: uploadPath,
@@ -509,7 +509,7 @@ it("switches to Direct S3 mode for > 90 MiB binaries and finishes via developer.
         example: "",
       };
     }
-    if (name === "developer.upload_complete") {
+    if (name === "builder.upload_complete") {
       return { release: bigRelease, created: true, deployed: true, deployment_id: `d-${id}-dep-9` };
     }
     throw new Error("unexpected operation " + name);
@@ -526,13 +526,13 @@ it("switches to Direct S3 mode for > 90 MiB binaries and finishes via developer.
 
   fireEvent.click(screen.getByRole("button", { name: "Finish & verify upload" }));
   expect(await screen.findByText(`Uploaded ffffffffffff. Deployed: new deployment d-${id}-dep-9.`)).toBeVisible();
-  expect(call).toHaveBeenCalledWith("developer.upload_complete", { upload_id: "up1234567890123" });
+  expect(call).toHaveBeenCalledWith("builder.upload_complete", { upload_id: "up1234567890123" });
   expect(screen.queryByLabelText("One-time upload URL")).not.toBeInTheDocument();
 });
 
 it("accepts a commit without a deployed app",async()=>{
   const apiModule=await import("./dropApi");
-  vi.spyOn(dropApi,"me").mockResolvedValue({...member,role:"developer"});
+  vi.spyOn(dropApi,"me").mockResolvedValue({...member,role:"builder"});
   vi.spyOn(dropApi,"listApps").mockResolvedValue({apps:[],quota:{used:0,limit:10240,unlimited:false},has_more:false});
   const submit=vi.spyOn(apiModule,"op").mockResolvedValue({});
   history.replaceState(null,"","/#/apps");
@@ -540,7 +540,7 @@ it("accepts a commit without a deployed app",async()=>{
   const url="https://github.com/example/app/commit/"+"a".repeat(40);
   fireEvent.change(await screen.findByLabelText("GitHub commit URL"),{target:{value:url}});
   fireEvent.click(screen.getByRole("button",{name:"Submit for catalog review"}));
-  await vi.waitFor(()=>expect(submit).toHaveBeenCalledWith("developer.submit",{commit_url:url}));
+  await vi.waitFor(()=>expect(submit).toHaveBeenCalledWith("builder.submit",{commit_url:url}));
 });
 
 it("opens a registered official workspace through Drop sign-in and keeps the direct address", async () => {
@@ -609,7 +609,7 @@ it("lets users rename an official app inline and supports cancel and Escape", as
 });
 
 it("hides rename trigger for archived apps and lets developers rename custom apps", async () => {
-  vi.spyOn(dropApi, "me").mockResolvedValue({ ...member, role: "developer" });
+  vi.spyOn(dropApi, "me").mockResolvedValue({ ...member, role: "builder" });
   const custom = { ...app, developer_private: true, private_tiered: true, name: "Custom Tool" };
   const getApp = vi.spyOn(dropApi, "getApp").mockResolvedValue({ app: { ...custom, archived: true }, secrets: [] });
   history.replaceState(null, "", `/#/apps/${id}`);
@@ -630,7 +630,7 @@ it("hides rename trigger for archived apps and lets developers rename custom app
 });
 
 it("shows real memory telemetry and data-driven rightsizing to developers, and hides it from standard users", async () => {
-  vi.spyOn(dropApi, "me").mockResolvedValue({ ...member, role: "developer" });
+  vi.spyOn(dropApi, "me").mockResolvedValue({ ...member, role: "builder" });
   const custom = { ...app, developer_private: true, private_tiered: true, memory_mib: 256, disk_mib: 2048, name: "Mem Tool" };
   vi.spyOn(dropApi, "getApp").mockResolvedValue({
     app: custom,

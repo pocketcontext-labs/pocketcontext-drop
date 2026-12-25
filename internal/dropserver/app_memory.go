@@ -924,5 +924,5 @@ func canViewMemoryTelemetry(c *Ctx) bool {
 		return false
 	}
 	role := c.Auth.GetString("role")
-	return role == string(dropapi.RoleAdmin) || role == string(dropapi.RoleDeveloper)
+	return role == string(dropapi.RoleAdmin) || role == string(dropapi.RoleBuilder)
 }

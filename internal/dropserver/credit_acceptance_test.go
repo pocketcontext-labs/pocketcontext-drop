@@ -57,7 +57,7 @@ func TestCreditPurchases(t *testing.T) {
 
 func TestNegativeBalanceAndOverdraftSuspension(t *testing.T) {
 	h := droptest.NewHosted(t, droptest.Options{})
-	account, token := h.User("overdraft@example.test", "developer")
+	account, token := h.User("overdraft@example.test", "builder")
 	admin := h.Token(h.Owner())
 	node, _, agent := h.Node("overdraft-node", hostA)
 
@@ -150,7 +150,7 @@ func TestNewUserGetsS3Immediately(t *testing.T) {
 	h := droptest.NewHosted(t, droptest.Options{GuardedDB: true})
 	services := dropserver.Services{Releases: h.Releases, Secrets: h.Secrets, AppDomain: droptest.AppDomain, ReplicaBucket: "crew-replica-fixture", AWSRegion: "eu-north-1"}
 	dropserver.SetServices(h.App, services)
-	h.Invite("new-user@example.test", "developer")
+	h.Invite("new-user@example.test", "builder")
 	token := h.SignIn("new-user@example.test").Token
 	id := newCrewApp(t, h, token, "new-crew")
 	seedRelease(t, h, token, id, droptest.ELF(4096, 1), true)
@@ -175,7 +175,7 @@ func TestNewUserGetsS3Immediately(t *testing.T) {
 
 func TestCreditS3Collection(t *testing.T) {
 	h := droptest.NewHosted(t, droptest.Options{Usage: true})
-	user, token := h.User("s3-billing@example.test", "developer")
+	user, token := h.User("s3-billing@example.test", "builder")
 	id := createApp(t, h, user.Id, "s3-billing")
 	nib := appRecord(t, h, id).GetString("nib_app_id")
 	if r := h.Op(token, "billing.buy", nil, "pack"); r.Status != 200 {
@@ -203,7 +203,7 @@ func TestCreditS3Collection(t *testing.T) {
 
 func TestCreditHostCounterDelta(t *testing.T) {
 	h := droptest.NewHosted(t, droptest.Options{})
-	_, token := h.User("counter@example.test", "developer")
+	_, token := h.User("counter@example.test", "builder")
 	node, _, agent := h.Node("counter-node", hostA)
 	app := deployedApp(t, h, token, "counter-app", 1)
 	h.MustOp(h.Token(h.Owner()), "placement.set", map[string]any{"app": app, "node": node})
@@ -233,7 +233,7 @@ func TestCreditHostCounterDelta(t *testing.T) {
 
 func TestDeploymentRatesAndCounterBounds(t *testing.T) {
 	h := droptest.NewHosted(t, droptest.Options{})
-	_, token := h.User("rates@example.test", "developer")
+	_, token := h.User("rates@example.test", "builder")
 	node, _, agent := h.Node("rates-node", hostA)
 	if r := h.Op(token, "billing.buy", nil, "fund"); r.Status != 200 {
 		t.Fatal(r.Raw)
@@ -275,7 +275,7 @@ func TestDeploymentRatesAndCounterBounds(t *testing.T) {
 
 func TestHourlyComputeFlushingAndEarlyOverdraftEnforcement(t *testing.T) {
 	h := droptest.NewHosted(t, droptest.Options{})
-	_, token := h.User("hourly@example.test", "developer")
+	_, token := h.User("hourly@example.test", "builder")
 	admin := h.Token(h.Owner())
 	node, _, agent := h.Node("hourly-node", hostA)
 	cfg := map[string]any{"pack": 500, "cap": 10000, "starting": 0, "overdraft_limit": 1, "euro_micros_per_credit": 10000}

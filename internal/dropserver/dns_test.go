@@ -53,7 +53,7 @@ func TestNodeTunnelAndPool(t *testing.T) {
 func TestDNSSyncPointsPlacedAppsAtTheirNodeTunnel(t *testing.T) {
 	h := droptest.NewHosted(t, droptest.Options{})
 	admin := h.Token(h.Owner())
-	_, user := h.User("user@example.test", "developer")
+	_, user := h.User("user@example.test", "builder")
 	_, _, tokenA := h.Node("node-one", hostA)
 	_, _, tokenB := h.Node("node-two", hostB)
 	withTunnel := func(host, tunnel string) map[string]any {
@@ -124,7 +124,7 @@ func TestDNSSyncPointsPlacedAppsAtTheirNodeTunnel(t *testing.T) {
 func TestPlacementReachesDNSWithoutWaitingForTheInterval(t *testing.T) {
 	h := droptest.NewHosted(t, droptest.Options{})
 	admin := h.Token(h.Owner())
-	_, user := h.User("user@example.test", "developer")
+	_, user := h.User("user@example.test", "builder")
 	_, _, token := h.Node("node-one", hostA)
 	r := reportOf(hostA)
 	r["tunnel"] = tunnelA

@@ -8,7 +8,9 @@ import { useEffect, useState } from "react";
 import { op, type App, type MeCredits } from "./dropApi";
 import { message } from "./errors";
 import { markDeploymentStarted, RuntimeSpinner } from "./RuntimeState";
-import { appHash } from "./routes";
+import { appHash, viewHashes } from "./routes";
+import { ENTERPRISE_BUILDER_ROLE_HASH, ENTERPRISE_TRIAL_URL } from "./FlowPage";
+import { Workflow } from "lucide-react";
 
 export { OfficialReleases } from "./AdminReleases";
 export { OfficialWorkspace, WorkspaceDetail } from "./WorkspaceDetail";
@@ -269,11 +271,13 @@ export function useCatalog(allVersions = false, product = "") {
 export function OfficialCatalog({
   releaseSelection = true,
   credits,
+  enterprise = false,
   selectedProduct = "",
   onSelectProduct,
 }: {
   releaseSelection?: boolean;
   credits?: MeCredits;
+  enterprise?: boolean;
   selectedProduct?: string;
   onSelectProduct?: (product: string, replace?: boolean) => void;
 }) {
@@ -284,6 +288,7 @@ export function OfficialCatalog({
       loadError={loadError}
       releaseSelection={releaseSelection}
       credits={credits}
+      enterprise={enterprise}
       selectedProduct={selectedProduct}
       onSelectProduct={onSelectProduct}
     />
@@ -296,6 +301,7 @@ export function CreateWorkspace({
   releaseSelection = true,
   privateBuild = false,
   credits,
+  enterprise = false,
   selectedProduct = "",
   onSelectProduct,
 }: {
@@ -304,6 +310,7 @@ export function CreateWorkspace({
   releaseSelection?: boolean;
   privateBuild?: boolean;
   credits?: MeCredits;
+  enterprise?: boolean;
   selectedProduct?: string;
   onSelectProduct?: (product: string, replace?: boolean) => void;
 }) {
@@ -456,7 +463,7 @@ export function CreateWorkspace({
             try {
               const settings = { name: name.trim(), multiplier: size };
               const r = privateBuild
-                ? await op<{ app: App }>("developer.build_create", { ...settings, sha256: selected.sha256 }, key)
+                ? await op<{ app: App }>("builder.build_create", { ...settings, sha256: selected.sha256 }, key)
                 : await op<{ app: App }>("catalog.install", {
                     name: settings.name, product,
                     ...(releaseSelection && { multiplier: size, sha256: selected.sha256 }),
@@ -680,6 +687,102 @@ export function CreateWorkspace({
                   </li>
                   );
                 })}
+                {(!searchQuery ||
+                  /flow|n8n|automat|workflow|custom|builder|enterprise/i.test(searchQuery)) &&
+                  safeCatalogPage === totalCatalogPages - 1 && (
+                    <li className="catalog-card catalog-card--flow">
+                      <div className="catalog-card-top">
+                        <div className="catalog-card-identity">
+                          <span className="catalog-icon" aria-hidden="true" style={{ background: "var(--pc-accent-soft)", color: "var(--pc-accent)" }}>
+                            <Workflow size={20} />
+                          </span>
+                          <div>
+                            <span className="catalog-category">
+                              {releaseSelection
+                                ? "Custom automations · Builder"
+                                : enterprise
+                                  ? "Replace n8n · Builder role"
+                                  : "Replace n8n · Drop Enterprise"}
+                            </span>
+                            <h3>PocketContext Flow</h3>
+                          </div>
+                        </div>
+                        <small className="catalog-version">
+                          {releaseSelection
+                            ? "Builder unlocked"
+                            : enterprise
+                              ? "Builder role"
+                              : "Enterprise"}
+                        </small>
+                      </div>
+                      <div className="catalog-card-body">
+                        <p className="catalog-tagline">
+                          AI-built automations on your dedicated Drop Enterprise server.
+                        </p>
+                        <p className="catalog-description">
+                          Moving off n8n, Make, or Zapier? Describe your automation in plain English to your AI assistant — it builds, tests, and deploys it to your organization’s dedicated <code>company.pocketcontext.com</code> server with in-app secrets, Drop Action Inbox approvals, and sleep-to-zero.
+                        </p>
+                      </div>
+                      <ul className="catalog-highlights">
+                        <li>
+                          <span className="catalog-check" aria-hidden="true">✓</span>
+                          <span>Replace fragile 40-node canvases with reliable, AI-maintained workflows</span>
+                        </li>
+                        <li>
+                          <span className="catalog-check" aria-hidden="true">✓</span>
+                          <span>Pairs natively with PocketContext Forms, Drop Schedules &amp; Action Inbox</span>
+                        </li>
+                        <li>
+                          <span className="catalog-check" aria-hidden="true">✓</span>
+                          <span>Try locally with an AI prompt (MIT) or request a free company.pocketcontext.com trial</span>
+                        </li>
+                      </ul>
+                      <div className="catalog-card-footer">
+                        {releaseSelection ? (
+                          <a
+                            className="button primary catalog-choose-btn no-underline"
+                            href={viewHashes["custom-new"]}
+                          >
+                            Deploy Flow workflow
+                          </a>
+                        ) : (
+                          <a
+                            className="button primary catalog-choose-btn no-underline"
+                            href={viewHashes.developer}
+                          >
+                            {enterprise ? "Explore Flow & Builder" : "Explore Flow & Enterprise"}
+                          </a>
+                        )}
+                        {releaseSelection ? (
+                          <a
+                            className="catalog-learn-more"
+                            href={viewHashes.developer}
+                          >
+                            <span>Flow examples</span>
+                            <span className="catalog-learn-arrow" aria-hidden="true"><OpenArrow /></span>
+                          </a>
+                        ) : enterprise ? (
+                          <a
+                            className="catalog-learn-more"
+                            href={ENTERPRISE_BUILDER_ROLE_HASH}
+                          >
+                            <span>Request Builder role</span>
+                            <span className="catalog-learn-arrow" aria-hidden="true"><OpenArrow /></span>
+                          </a>
+                        ) : (
+                          <a
+                            className="catalog-learn-more"
+                            href={ENTERPRISE_TRIAL_URL}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                          >
+                            <span>Request trial</span>
+                            <span className="catalog-learn-arrow" aria-hidden="true"><OpenArrow /></span>
+                          </a>
+                        )}
+                      </div>
+                    </li>
+                  )}
               </ul>
               {totalCatalogPages > 1 && (
                 <div className="row heading" style={{ marginTop: 14 }}>

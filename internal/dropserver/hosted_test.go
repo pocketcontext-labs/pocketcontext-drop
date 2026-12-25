@@ -102,14 +102,14 @@ func TestLocalReadsAndWritesArePrivate(t *testing.T) {
 // own token, and app.create sets the owner to the caller.
 func TestAppRecordsAreReadOnly(t *testing.T) {
 	h := droptest.NewHosted(t, droptest.Options{})
-	owner, ownerToken := h.User("app-owner@example.test", "developer")
-	other, _ := h.User("other@example.test", "developer")
+	owner, ownerToken := h.User("app-owner@example.test", "builder")
+	other, _ := h.User("other@example.test", "builder")
 	id := newDevApp(t, h, ownerToken, "dev-owner-app")
 	created := appOf(t, h.MustOp(ownerToken, "app.get", map[string]any{"app": id}))
 	if created["owner"] != owner.Id {
 		t.Fatalf("app owner %v", created["owner"])
 	}
-	if r := h.Op(ownerToken, "developer.build_create", map[string]any{"name": "Theirs", "sha256": strings.Repeat("a", 64), "multiplier": 1, "owner": other.Id}); r.Status != 400 {
+	if r := h.Op(ownerToken, "builder.build_create", map[string]any{"name": "Theirs", "sha256": strings.Repeat("a", 64), "multiplier": 1, "owner": other.Id}); r.Status != 400 {
 		t.Fatalf("an owner field was accepted: %d %s", r.Status, r.Raw)
 	}
 	router := func(method, path, body string) int {

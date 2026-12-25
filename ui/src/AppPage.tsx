@@ -898,7 +898,7 @@ function AppDetailPage({
       <WorkspaceDetail app={app} credits={credits} memory={memory} reload={() => void load()} billingMode={billingMode}>
         <section className="panel workspace-tools" aria-labelledby="developer-tools-title">
           <div className="workspace-tools-header">
-            <h2 id="developer-tools-title">Developer tools</h2>
+            <h2 id="developer-tools-title">Builder tools</h2>
             {canDeployBinary && !app.archived && (
               <button
                 type="button"
@@ -928,7 +928,7 @@ function AppDetailPage({
             )}
           </div>
           {error && <p role="alert" className="error">{error}</p>}
-          <nav className="nav tabs" aria-label="Developer tools">
+          <nav className="nav tabs" aria-label="Builder tools">
             {devTabs.map((t) => (
               <a
                 key={t.tab}
@@ -954,7 +954,7 @@ function AppDetailPage({
             )}
             {activeDevTab === "usage" && <UsagePanel app={app} />}
             {activeDevTab === "incidents" && canDeployBinary && (
-              <IncidentsPanel mode="developer" appId={app.id} compact />
+              <IncidentsPanel mode="builder" appId={app.id} compact />
             )}
           </div>
         </section>
@@ -1009,7 +1009,7 @@ function AppDetailPage({
           )}
           {tab === "releases" && (canDeployBinary
             ? <Releases app={app} onChange={() => void load()} />
-            : <p>A Developer account is required to manage binary releases.</p>)}
+            : <p>A Builder account is required to manage custom app releases.</p>)}
           {tab === "usage" && <UsagePanel app={app} />}
           {tab === "env" && (
             <>

@@ -29,8 +29,8 @@ const (
 )
 
 func init() {
-	register("developer.upload_complete", developerUploadComplete)
-	register("developer.build_complete", developerBuildComplete)
+	register("builder.upload_complete", developerUploadComplete)
+	register("builder.build_complete", developerBuildComplete)
 }
 
 var (
@@ -661,7 +661,7 @@ func (u *uploader) releaseStagingChunkUpload(
 func developerUploadComplete(c *Ctx, in *dropapi.ReleaseUploadCompleteInput) (any, error) {
 	uploadID := strings.TrimSpace(in.UploadID)
 	if !recordID.MatchString(uploadID) {
-		return nil, Invalid("upload_id", "Provide the upload_id returned by developer.upload_link.")
+		return nil, Invalid("upload_id", "Provide the upload_id returned by builder.upload_link.")
 	}
 	var row releaseStagingRow
 	err := c.App.DB().NewQuery(`SELECT token_hash,kind,upload_id,owner,account_key,app,staging_key,expected_bytes,expected_sha256,max_bytes,expires_at,multipart_id,received_bytes,next_part,parts_json,used_at

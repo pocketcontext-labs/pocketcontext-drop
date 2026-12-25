@@ -187,12 +187,12 @@ class InvitedUser:
         return json.loads(data)['result']
 
     def create_custom_app(self, name, binary_path, multiplier=1):
-        link = self.op('developer.build_upload')
+        link = self.op('builder.build_upload')
         raw = Path(binary_path).read_bytes()
         status, body = hosted_request(self.port, 'PUT', link['path'], raw=raw)
         assert status == 200, (status, body)
         sha = json.loads(body)['sha256']
-        return self.op('developer.build_create', sha256=sha, name=name, multiplier=multiplier)['app']
+        return self.op('builder.build_create', sha256=sha, name=name, multiplier=multiplier)['app']
 
     def op_raw(self, op, **fields):
         status, data = hosted_request(self.port, 'POST', '/api/drop/op', {'op': op, 'input': fields},
@@ -200,7 +200,7 @@ class InvitedUser:
         return status, json.loads(data)
 
     def upload(self, app, executable, **settings):
-        link = self.op('developer.upload_link', app=app, **settings)
+        link = self.op('builder.upload_link', app=app, **settings)
         status, data = hosted_request(self.port, 'PUT', link['path'], raw=executable.read_bytes())
         assert status == 200, (status, data)
         return json.loads(data)
@@ -286,12 +286,12 @@ def hosted_scenario(binary, root):
             return json.loads(result.stdout) if expect == 0 else result
 
         check(owner('status')['running'], 'drop status reports the hosted server running')
-        invited = owner('invite', 'create', 'invitee@example.test', '--role', 'developer')
+        invited = owner('invite', 'create', 'invitee@example.test', '--role', 'builder')
         check(invited['sign_in_url'] == f'https://{HOSTED_DOMAIN}/#/invite?email=invitee%40example.test',
               'the sign-in URL is on the hosted domain')
         user = InvitedUser(port, hosted)
 
-        # Register an active node before developer.build_create so placement succeeds.
+        # Register an active node before builder.build_create so placement succeeds.
         host_id = 'host-e2e-0001'
         created = owner('node', 'create', 'node-one', '--host-id', host_id)
         password = created['password']
@@ -311,7 +311,7 @@ def hosted_scenario(binary, root):
             empty = agent.pull()
             check(empty['apps'] == [] and empty['rejected'] == [], 'a new node has an empty desired document')
             status, _ = agent.report(agent.report_body(empty))
-            check(status == 200, 'node reports ready before developer.build_create')
+            check(status == 200, 'node reports ready before builder.build_create')
 
             hello = build_hello(hosted)
             hello_bytes = hello.read_bytes()
@@ -319,7 +319,7 @@ def hosted_scenario(binary, root):
             app = user.create_custom_app('Hosted app', hello)
             slug = app['slug']
             check(slug.startswith('dev-') and app['hostname'] == slug + '.' + APP_DOMAIN,
-                  f"developer.build_create assigns dev- slug and hostname under DROP_APP_DOMAIN: {app['hostname']}")
+                  f"builder.build_create assigns dev- slug and hostname under DROP_APP_DOMAIN: {app['hostname']}")
             set_result = user.op('secret.set', app=slug, name='API_KEY', value=SECRET_SENTINEL)
             check(set_result['secret']['version'] == 1 and set_result['secret']['length'] == len(SECRET_SENTINEL),
                   'secret set stores a version and bumps the deployment')
@@ -331,7 +331,7 @@ def hosted_scenario(binary, root):
                   'the value is in the secret store at <prefix>/apps/<app id>/<NAME>')
             user.op('secret.delete', app=slug, name='API_KEY')
 
-            # Releases: upload tests/fixtures/hello through developer.upload_link and PUT.
+            # Releases: upload tests/fixtures/hello through builder.upload_link and PUT.
             uploaded = user.upload(slug, hello, note='e2e build')
             check(not uploaded['deployed'] and uploaded['release']['sha256'] == hello_sha
                   and uploaded['release']['size_bytes'] == len(hello_bytes)
@@ -339,10 +339,10 @@ def hosted_scenario(binary, root):
                   f'the developer upload stores a plaintext release at releases/<sha256>: {uploaded}')
             blob = hosted / 'fake-aws' / 'blobs' / uploaded['release']['s3_key']
             check(blob.is_file() and blob.read_bytes() == hello_bytes, 'the plaintext release is in the fake store')
-            link = user.op('developer.upload_link', app=slug)
+            link = user.op('builder.upload_link', app=slug)
             check(link['url'] == f'https://{HOSTED_DOMAIN}' + link['path'] and link['method'] == 'PUT'
                   and link['max_bytes'] == 512 << 20 and link['single_max_bytes'] == 90 << 20 and link['chunk_bytes'] == 16 << 20,
-                  f'developer.upload_link returns a one-time URL on the hosted domain: {link["max_bytes"]} / {link.get("single_max_bytes")}')
+                  f'builder.upload_link returns a one-time URL on the hosted domain: {link["max_bytes"]} / {link.get("single_max_bytes")}')
             status, body = hosted_request(port, 'PUT', link['path'], raw=b'not an executable')
             check(status == 400 and json.loads(body)['code'] == 'invalid_release', 'the public upload route refuses a non-ELF body')
             status, body = hosted_request(port, 'PUT', link['path'], raw=hello_bytes)
@@ -373,7 +373,7 @@ def hosted_scenario(binary, root):
     with closing(sqlite3.connect(db)) as conn:
         users = conn.execute('SELECT email, role FROM users ORDER BY created').fetchall()
         used = conn.execute("SELECT count(*) FROM invites WHERE used_by != ''").fetchone()[0]
-    check(users == [('owner@example.test', 'admin'), ('invitee@example.test', 'developer')] and used == 1,
+    check(users == [('owner@example.test', 'admin'), ('invitee@example.test', 'builder')] and used == 1,
           f'only the owner (an admin) and the invited address (with the invite\'s role) got accounts: {users}')
     with closing(sqlite3.connect(db)) as conn:
         dump = '\n'.join(str(row) for table in [t[0] for t in conn.execute("SELECT name FROM sqlite_master WHERE type = 'table'")]
@@ -397,7 +397,7 @@ def nodes_scenario(owner, user, port, hosted, app, release_id, agent, password, 
     before = agent.pull()
     set_secret = user.op('secret.set', app=slug, name='API_KEY', value=SECRET_SENTINEL)
     dep_id = set_secret['deployment_id']
-    same = user.op('developer.deploy', app=slug, release=release_id)
+    same = user.op('builder.deploy', app=slug, release=release_id)
     check(not same['deployment_bumped'] and same['deployment_id'] == dep_id,
           'deploying the current release again starts no deployment')
     seq = agent.next_seq(before['desiredSeq'])

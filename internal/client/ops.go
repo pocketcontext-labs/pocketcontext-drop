@@ -114,7 +114,7 @@ func runOps(c *Client, command string, a *args) (any, error) {
 	}
 	switch command + " " + sub {
 	case "invite create":
-		if err := a.need(2, "invite create EMAIL [--role user|developer|admin] [--expires-days N]"); err != nil {
+		if err := a.need(2, "invite create EMAIL [--role user|builder|admin] [--expires-days N]"); err != nil {
 			return nil, err
 		}
 		in := dropapi.InviteCreateInput{Email: a.pos[1], Role: dropapi.Role(a.flags["role"])}
@@ -148,7 +148,7 @@ func runOps(c *Client, command string, a *args) (any, error) {
 		}
 		return c.Op("user.list", dropapi.UserListInput{Limit: limit}, "")
 	case "user set":
-		if err := a.need(2, "user set USER_ID|EMAIL [--role user|developer] [--suspend | --unsuspend]"); err != nil {
+		if err := a.need(2, "user set USER_ID|EMAIL [--role user|builder] [--suspend | --unsuspend]"); err != nil {
 			return nil, err
 		}
 		in := dropapi.UserSetInput{User: a.pos[1]}
@@ -164,7 +164,7 @@ func runOps(c *Client, command string, a *args) (any, error) {
 			in.Suspended = &suspended
 		}
 		if in.Role == nil && in.Suspended == nil {
-			return nil, fail(2, "usage: drop user set USER_ID|EMAIL [--role user|developer] [--suspend | --unsuspend]")
+			return nil, fail(2, "usage: drop user set USER_ID|EMAIL [--role user|builder] [--suspend | --unsuspend]")
 		}
 		return c.Op("user.set", in, "")
 	}

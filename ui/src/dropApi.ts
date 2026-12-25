@@ -28,7 +28,7 @@ export const OPS = [
   "catalog.upload",
   "catalog.archive",
   "catalog.submissions",
-  "developer.submit",
+  "builder.submit",
   "catalog.publish",
   "catalog.upgrade_app",
   "catalog.install",
@@ -39,14 +39,14 @@ export const OPS = [
 
   "billing.accounts",
   "billing.get",
-  "developer.build_upload",
-  "developer.build_complete",
-  "developer.build_status",
-  "developer.build_import",
-  "developer.build_create",
-  "developer.upload_link",
-  "developer.upload_complete",
-  "developer.deploy",
+  "builder.build_upload",
+  "builder.build_complete",
+  "builder.build_status",
+  "builder.build_import",
+  "builder.build_create",
+  "builder.upload_link",
+  "builder.upload_complete",
+  "builder.deploy",
   "billing.buy",
   "billing.checkout",
   "billing.withdraw",
@@ -128,7 +128,7 @@ export const OPS = [
 ] as const;
 export type Op = (typeof OPS)[number];
 
-export type Role = "admin" | "developer" | "user";
+export type Role = "admin" | "builder" | "user";
 export type Edition = "standard" | "enterprise" | "enterprise_demo";
 export type BillingMode = "prepaid" | "metered";
 export interface MeCredits {
@@ -354,7 +354,7 @@ export interface UploadLink {
   activate: boolean;
   example: string;
 }
-/** Latest inspected custom executable cached for the developer. */
+/** Latest inspected custom executable cached for the builder. */
 export interface InspectedBuild {
   product: string;
   version: string;

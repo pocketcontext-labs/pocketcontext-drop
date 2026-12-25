@@ -88,7 +88,7 @@ type ReleaseUploadLinkInput struct {
 }
 
 // ReleaseUploadCompleteInput finalizes a direct S3 presigned release upload
-// by opaque upload_id (returned by developer.upload_link), verifying ELF and
+// by opaque upload_id (returned by builder.upload_link), verifying ELF and
 // --drop-manifest before promoting it to releases/<sha256>.
 type ReleaseUploadCompleteInput struct {
 	UploadID string `json:"upload_id"`

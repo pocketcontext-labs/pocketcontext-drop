@@ -14,7 +14,7 @@ import (
 func TestCPUWeightPlacementAndDesiredEmission(t *testing.T) {
 	h := droptest.NewHosted(t, droptest.Options{})
 	admin := h.Token(h.Owner())
-	_, dev := h.User("weights@example.test", "developer")
+	_, dev := h.User("weights@example.test", "builder")
 
 	n, _, tok := h.Node("weight-node", hostA)
 
@@ -81,7 +81,7 @@ func TestCPUWeightPlacementAndDesiredEmission(t *testing.T) {
 func TestPeakBasedRAMOversubscriptionAndAlwaysRunningCap(t *testing.T) {
 	h := droptest.NewHosted(t, droptest.Options{})
 	admin := h.Token(h.Owner())
-	_, dev := h.User("ram@example.test", "developer")
+	_, dev := h.User("ram@example.test", "builder")
 
 	now := time.Date(2026, 12, 5, 12, 0, 0, 0, time.UTC)
 	dropserver.SetAgentClock(h.App, func() time.Time { return now })
@@ -139,7 +139,7 @@ func TestPeakBasedRAMOversubscriptionAndAlwaysRunningCap(t *testing.T) {
 func TestDiskHardLimitOnPlacementResizeAndAutoResize(t *testing.T) {
 	h := droptest.NewHosted(t, droptest.Options{})
 	admin := h.Token(h.Owner())
-	_, dev := h.User("disk@example.test", "developer")
+	_, dev := h.User("disk@example.test", "builder")
 
 	now := time.Date(2026, 12, 5, 13, 0, 0, 0, time.UTC)
 	dropserver.SetAgentClock(h.App, func() time.Time { return now })
@@ -206,7 +206,7 @@ func TestDiskHardLimitOnPlacementResizeAndAutoResize(t *testing.T) {
 
 func TestPrivateTieredCreditBillingUnits(t *testing.T) {
 	h := droptest.NewHosted(t, droptest.Options{})
-	_, dev := h.User("tiered-billing@example.test", "developer")
+	_, dev := h.User("tiered-billing@example.test", "builder")
 
 	// Create two private_tiered apps: 3x (768 MiB, 1 vCPU) and 6x (1536 MiB, 2 vCPU).
 	id3 := newApp(t, h, dev, "tiered-3x")

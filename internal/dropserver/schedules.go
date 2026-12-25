@@ -203,7 +203,7 @@ func scheduleCreate(c *Ctx, in *dropapi.ScheduleCreateInput) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	if a.GetBool("developer_private") && !isDeveloper(c.Auth) {
+	if a.GetBool("developer_private") && !isBuilder(c.Auth) {
 		return nil, Forbidden("Only developer accounts can manage custom apps.")
 	}
 	if err := cronSupported(c.App, a); err != nil {
@@ -286,7 +286,7 @@ func scheduleUpdate(c *Ctx, in *dropapi.ScheduleUpdateInput) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	if a, aerr := c.LoadOwned("apps", cur.App, "owner", "App"); aerr == nil && a.GetBool("developer_private") && !isDeveloper(c.Auth) {
+	if a, aerr := c.LoadOwned("apps", cur.App, "owner", "App"); aerr == nil && a.GetBool("developer_private") && !isBuilder(c.Auth) {
 		return nil, Forbidden("Only developer accounts can manage custom apps.")
 	}
 	now := agentStateOf(c.App).clock()
@@ -362,7 +362,7 @@ func scheduleDelete(c *Ctx, in *dropapi.ScheduleDeleteInput) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	if a, aerr := c.LoadOwned("apps", appID, "owner", "App"); aerr == nil && a.GetBool("developer_private") && !isDeveloper(c.Auth) {
+	if a, aerr := c.LoadOwned("apps", appID, "owner", "App"); aerr == nil && a.GetBool("developer_private") && !isBuilder(c.Auth) {
 		return nil, Forbidden("Only developer accounts can manage custom apps.")
 	}
 	if err := waitExec(c.App, "DELETE FROM drop_schedules WHERE id={:id} AND owner={:o} AND kind='cron'", dbx.Params{"id": in.Schedule, "o": c.Auth.Id}); err != nil {
@@ -396,7 +396,7 @@ func scheduleRun(c *Ctx, in *dropapi.ScheduleRunInput) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	if a.GetBool("developer_private") && !isDeveloper(c.Auth) {
+	if a.GetBool("developer_private") && !isBuilder(c.Auth) {
 		return nil, Forbidden("Only developer accounts can manage custom apps.")
 	}
 	if err := cronSupported(c.App, a); err != nil {

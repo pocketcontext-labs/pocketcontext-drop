@@ -29,7 +29,7 @@ func num(v any) int {
 // TestAppValidation: the server refuses what the node's renderer would.
 func TestAppValidation(t *testing.T) {
 	h := droptest.NewHosted(t, droptest.Options{})
-	_, token := h.User("app-owner@example.test", "developer")
+	_, token := h.User("app-owner@example.test", "builder")
 	newDevApp(t, h, token, "dev-valid-app")
 	for _, c := range []struct {
 		field string
@@ -89,7 +89,7 @@ func TestAppValidation(t *testing.T) {
 
 func TestRetainedDisk(t *testing.T) {
 	h := droptest.NewHosted(t, droptest.Options{})
-	_, token := h.User("disk@example.test", "developer")
+	_, token := h.User("disk@example.test", "builder")
 	newDevAppWith(t, h, token, "dev-large", map[string]any{"disk_mib": 8192})
 	h.MustOp(token, "app.archive", map[string]any{"app": "dev-large"})
 	newDevAppWith(t, h, token, "dev-small", map[string]any{"disk_mib": 2048})
@@ -104,7 +104,7 @@ func TestRetainedDisk(t *testing.T) {
 // deployment; the name, start, stop and the disk do not.
 func TestDeploymentBumps(t *testing.T) {
 	h := droptest.NewHosted(t, droptest.Options{})
-	_, token := h.User("user@example.test", "developer")
+	_, token := h.User("user@example.test", "builder")
 	newDevAppWith(t, h, token, "dev-bump", map[string]any{"name": "Bump", "env": map[string]string{"A": "1"}, "args": []string{"x"}})
 	seq := 1
 	for _, c := range []struct {
@@ -164,7 +164,7 @@ func TestDeploymentBumps(t *testing.T) {
 // had before it stopped.
 func TestStartStopKeepsTheMode(t *testing.T) {
 	h := droptest.NewHosted(t, droptest.Options{})
-	_, token := h.User("user@example.test", "developer")
+	_, token := h.User("user@example.test", "builder")
 	newDevAppWith(t, h, token, "dev-mode", map[string]any{"name": "Mode", "desired_state": "running", "start_state": "running"})
 	state := func(op string) any {
 		return appOf(t, h.MustOp(token, op, map[string]any{"app": "dev-mode"}))["desired_state"]
@@ -187,7 +187,7 @@ func TestStartStopKeepsTheMode(t *testing.T) {
 // deployment, and names follow the renderer's rules.
 func TestSecretOperations(t *testing.T) {
 	h := droptest.NewHosted(t, droptest.Options{})
-	user, token := h.User("user@example.test", "developer")
+	user, token := h.User("user@example.test", "builder")
 	id := newDevAppWith(t, h, token, "dev-secret-app", map[string]any{"name": "Secret", "env": map[string]string{"PLAIN": "x"}})
 	app := appOf(t, h.MustOp(token, "app.get", map[string]any{"app": id}))
 	nib := app["nib_app_id"].(string)
@@ -253,12 +253,12 @@ func TestSecretOperations(t *testing.T) {
 // failing store answers 502 and changes nothing.
 func TestSecretStoreUnavailable(t *testing.T) {
 	h := droptest.NewHosted(t, droptest.Options{NoSecrets: true})
-	_, token := h.User("app-owner@example.test", "developer")
+	_, token := h.User("app-owner@example.test", "builder")
 	newDevApp(t, h, token, "dev-no-store")
 	wantError(t, h.Op(token, "secret.set", map[string]any{"app": "dev-no-store", "name": "A", "value": "v"}), 503, "secrets_unavailable")
 
 	failing := droptest.NewHosted(t, droptest.Options{Secrets: failingStore{}})
-	_, token = failing.User("app-owner@example.test", "developer")
+	_, token = failing.User("app-owner@example.test", "builder")
 	newDevApp(t, failing, token, "dev-failing")
 	wantError(t, failing.Op(token, "secret.set", map[string]any{"app": "dev-failing", "name": "A", "value": "v"}), 502, "secret_store_failed")
 	if n, _ := failing.App.CountRecords("app_secret_names"); n != 0 {

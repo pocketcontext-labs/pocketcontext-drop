@@ -796,7 +796,7 @@ func inboxSync(c *Ctx, in *dropapi.InboxSyncInput) (any, error) {
 		if err != nil {
 			return nil, err
 		}
-		if a.GetBool("developer_private") && !isDeveloper(c.Auth) {
+		if a.GetBool("developer_private") && !isBuilder(c.Auth) {
 			return nil, Forbidden("Only developer accounts can manage custom apps.")
 		}
 		if err := actionInboxSupported(c.App, a); err != nil {
@@ -810,7 +810,7 @@ func inboxSync(c *Ctx, in *dropapi.InboxSyncInput) (any, error) {
 			return nil, err
 		}
 		for _, a := range allApps {
-			if a.GetBool("developer_private") && !isDeveloper(c.Auth) {
+			if a.GetBool("developer_private") && !isBuilder(c.Auth) {
 				continue
 			}
 			if actionInboxSupported(c.App, a) == nil {
@@ -903,7 +903,7 @@ func inboxAct(c *Ctx, in *dropapi.InboxActInput) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	if a.GetBool("developer_private") && !isDeveloper(c.Auth) {
+	if a.GetBool("developer_private") && !isBuilder(c.Auth) {
 		return nil, Forbidden("Only developer accounts can manage custom apps.")
 	}
 	if err := actionInboxSupported(c.App, a); err != nil {

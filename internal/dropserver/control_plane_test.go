@@ -14,7 +14,7 @@ func TestControlPlaneStatusIsolationAndTelemetry(t *testing.T) {
 	h := droptest.NewHosted(t, droptest.Options{})
 	admin := h.Token(h.Owner())
 	_, userTok := h.User("member@example.test", "user")
-	_, devTok := h.User("dev@example.test", "developer")
+	_, devTok := h.User("dev@example.test", "builder")
 
 	wantError(t, h.Op("", "control_plane.status", nil), 401, "unauthenticated")
 	wantError(t, h.Op(userTok, "control_plane.status", nil), 403, "forbidden")

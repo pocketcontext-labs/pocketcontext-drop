@@ -39,7 +39,7 @@ func TestEnterpriseDemoModeDisabledByDefault(t *testing.T) {
 	h := droptest.NewHosted(t, droptest.Options{})
 	ownerTok := h.Token(h.Owner())
 	_, userTok := h.User("alice@zalando.de", "user")
-	_, devTok := h.User("bob@zalando.de", "developer")
+	_, devTok := h.User("bob@zalando.de", "builder")
 
 	w := h.Request(http.MethodGet, "/api/bundle/auth-mode", "", "")
 	if w.Code != http.StatusOK {
@@ -49,7 +49,7 @@ func TestEnterpriseDemoModeDisabledByDefault(t *testing.T) {
 		t.Fatalf("unexpected enterprise headers when standard: %v", w.Header())
 	}
 
-	for name, tok := range map[string]string{"owner": ownerTok, "user": userTok, "developer": devTok} {
+	for name, tok := range map[string]string{"owner": ownerTok, "user": userTok, "builder": devTok} {
 		var me dropapi.Me
 		decodeOpResult(t, h.MustOp(tok, "me", nil), &me)
 		if me.EnterpriseDemo != nil {
@@ -115,7 +115,7 @@ func TestEnterpriseDemoJITSignInAndSilentRejection(t *testing.T) {
 	aliceToken := h.SignIn("alice@zalando.de").Token
 	var aliceMe dropapi.Me
 	decodeOpResult(t, h.MustOp(aliceToken, "me", nil), &aliceMe)
-	if aliceMe.Role != dropapi.RoleDeveloper || aliceMe.Admin || aliceMe.Owner {
+	if aliceMe.Role != dropapi.RoleBuilder || aliceMe.Admin || aliceMe.Owner {
 		t.Fatalf("JIT me role = %+v, want developer non-admin non-owner", aliceMe)
 	}
 	if aliceMe.EnterpriseDemo == nil || !aliceMe.EnterpriseDemo.Enabled || !aliceMe.EnterpriseDemo.CanSwitchRole || aliceMe.EnterpriseDemo.DemoAdmin {
@@ -135,7 +135,7 @@ func TestEnterpriseDemoJITSignInAndSilentRejection(t *testing.T) {
 	if !ownerMe.Owner || !ownerMe.Admin || ownerMe.EnterpriseDemo == nil || ownerMe.EnterpriseDemo.CanSwitchRole || ownerMe.EnterpriseDemo.DemoAdmin {
 		t.Fatalf("owner me = %+v", ownerMe)
 	}
-	if res := h.Op(ownerToken, "demo.set_role", map[string]any{"role": "developer"}); res.Status != http.StatusForbidden {
+	if res := h.Op(ownerToken, "demo.set_role", map[string]any{"role": "builder"}); res.Status != http.StatusForbidden {
 		t.Fatalf("owner demo.set_role = %d %s, want 403", res.Status, res.Raw)
 	}
 }
@@ -167,7 +167,7 @@ func TestEnterpriseDemoRoleSwitchingPreservesAppsWalletAndSession(t *testing.T) 
 	// Alice switches developer -> admin WITHOUT losing her session token.
 	var sw dropapi.DemoSetRoleResult
 	decodeOpResult(t, h.MustOp(aliceTok, "demo.set_role", map[string]any{"role": "admin"}), &sw)
-	if sw.Role != dropapi.RoleAdmin || sw.PreviousRole != dropapi.RoleDeveloper || !sw.Me.Admin || sw.Me.Owner || sw.Me.EnterpriseDemo == nil || !sw.Me.EnterpriseDemo.DemoAdmin {
+	if sw.Role != dropapi.RoleAdmin || sw.PreviousRole != dropapi.RoleBuilder || !sw.Me.Admin || sw.Me.Owner || sw.Me.EnterpriseDemo == nil || !sw.Me.EnterpriseDemo.DemoAdmin {
 		t.Fatalf("switch to admin result = %+v", sw)
 	}
 
@@ -179,8 +179,8 @@ func TestEnterpriseDemoRoleSwitchingPreservesAppsWalletAndSession(t *testing.T) 
 	}
 
 	// Admin invariant holds: while in admin view, Alice cannot create new apps.
-	if res := h.Op(aliceTok, "developer.build_upload", map[string]any{}); res.Status != http.StatusForbidden {
-		t.Fatalf("developer.build_upload while admin = %d %s, want 403", res.Status, res.Raw)
+	if res := h.Op(aliceTok, "builder.build_upload", map[string]any{}); res.Status != http.StatusForbidden {
+		t.Fatalf("builder.build_upload while admin = %d %s, want 403", res.Status, res.Raw)
 	}
 	if res := h.Op(aliceTok, "catalog.install", map[string]any{"product": "crew", "name": "Nope"}); res.Status != http.StatusForbidden {
 		t.Fatalf("catalog.install while admin = %d %s, want 403", res.Status, res.Raw)
@@ -251,12 +251,12 @@ func TestEnterpriseDemoRoleSwitchingPreservesAppsWalletAndSession(t *testing.T) 
 	}
 
 	// Switch user -> developer: same session token, full developer capabilities restored.
-	decodeOpResult(t, h.MustOp(aliceTok, "demo.set_role", map[string]any{"role": "developer"}), &sw)
-	if sw.Role != dropapi.RoleDeveloper || sw.Me.Credits == nil || sw.Me.Credits.AppLimit != 20 {
+	decodeOpResult(t, h.MustOp(aliceTok, "demo.set_role", map[string]any{"role": "builder"}), &sw)
+	if sw.Role != dropapi.RoleBuilder || sw.Me.Credits == nil || sw.Me.Credits.AppLimit != 20 {
 		t.Fatalf("switch back to developer = %+v", sw)
 	}
-	if res := h.Op(aliceTok, "developer.build_upload", map[string]any{}); res.Status != http.StatusOK {
-		t.Fatalf("developer.build_upload after returning to developer = %d %s", res.Status, res.Raw)
+	if res := h.Op(aliceTok, "builder.build_upload", map[string]any{}); res.Status != http.StatusOK {
+		t.Fatalf("builder.build_upload after returning to developer = %d %s", res.Status, res.Raw)
 	}
 
 	// Bob's session remained untouched throughout.
@@ -269,7 +269,7 @@ func TestEnterpriseDemoRoleSwitchingPreservesAppsWalletAndSession(t *testing.T) 
 	// Explicitly invited corporate admin switching to developer gets metered app limits automatically.
 	h.MustOp(ownerTok, "invite.create", map[string]any{"email": "admin-invite@zalando.de", "role": "admin"})
 	invAdminTok := h.SignIn("admin-invite@zalando.de").Token
-	decodeOpResult(t, h.MustOp(invAdminTok, "demo.set_role", map[string]any{"role": "developer"}), &sw)
+	decodeOpResult(t, h.MustOp(invAdminTok, "demo.set_role", map[string]any{"role": "builder"}), &sw)
 	if sw.Me.Credits == nil || sw.Me.Credits.AppLimit != 20 || sw.Me.Credits.Blocked {
 		t.Fatalf("invited corporate admin switched to developer credits = %+v, want limit 20 unblocked", sw.Me.Credits)
 	}
@@ -332,10 +332,10 @@ func TestEnterpriseDemoAdminGuardrailsAndOwnerProtection(t *testing.T) {
 	}
 
 	// demo_admin cannot invite external domains, but can invite corporate domain addresses.
-	if res := h.Op(aliceTok, "invite.create", map[string]any{"email": "outsider@gmail.com", "role": "developer"}); res.Status != http.StatusForbidden {
+	if res := h.Op(aliceTok, "invite.create", map[string]any{"email": "outsider@gmail.com", "role": "builder"}); res.Status != http.StatusForbidden {
 		t.Fatalf("demo_admin invite external = %d %s, want 403", res.Status, res.Raw)
 	}
-	if res := h.Op(aliceTok, "invite.create", map[string]any{"email": "carol@zalando.com", "role": "developer"}); res.Status != http.StatusOK {
+	if res := h.Op(aliceTok, "invite.create", map[string]any{"email": "carol@zalando.com", "role": "builder"}); res.Status != http.StatusOK {
 		t.Fatalf("demo_admin invite corporate = %d %s, want 200", res.Status, res.Raw)
 	}
 
@@ -348,7 +348,7 @@ func TestEnterpriseDemoAdminGuardrailsAndOwnerProtection(t *testing.T) {
 		{"platform_credential.list", map[string]any{}},
 		{"waitlist.configure", map[string]any{"enabled": true}},
 		{"billing.configure", map[string]any{"overdraft_limit": 50}},
-		{"invite.create", map[string]any{"email": "vip-guest@partner.example", "role": "developer"}},
+		{"invite.create", map[string]any{"email": "vip-guest@partner.example", "role": "builder"}},
 	} {
 		if res := h.Op(ownerTok, tc.op, tc.input); res.Status != http.StatusOK {
 			t.Errorf("owner %s = %d %s, want 200", tc.op, res.Status, res.Raw)
@@ -384,7 +384,7 @@ func TestMeteredBillingModeStandalone(t *testing.T) {
 	if res := h.Op(jitTok, "demo.set_role", map[string]any{"role": "admin"}); res.Status != http.StatusForbidden {
 		t.Fatalf("demo.set_role in production enterprise = %d %s, want 403", res.Status, res.Raw)
 	}
-	aliceRec, aliceTok := h.User("alice@enterprise.example", "developer")
+	aliceRec, aliceTok := h.User("alice@enterprise.example", "builder")
 
 	var aliceMe dropapi.Me
 	decodeOpResult(t, h.MustOp(aliceTok, "me", nil), &aliceMe)

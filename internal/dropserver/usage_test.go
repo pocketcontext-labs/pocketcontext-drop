@@ -78,8 +78,8 @@ func usageEvents(t *testing.T, h *droptest.Hosted, app, action string) int {
 func TestUsageCollectEndToEnd(t *testing.T) {
 	h := droptest.NewHosted(t, droptest.Options{Usage: true})
 	owner := h.Token(h.Owner())
-	_, a := h.User("a@example.test", "developer")
-	_, b := h.User("b@example.test", "developer")
+	_, a := h.User("a@example.test", "builder")
+	_, b := h.User("b@example.test", "builder")
 	n1, _, _ := h.Node("node-one", hostA)
 	appA := deployedApp(t, h, a, "app-of-a", 1)
 	appB := deployedApp(t, h, b, "app-of-b", 2)
@@ -209,7 +209,7 @@ func TestUsageCollectEndToEnd(t *testing.T) {
 func TestUsageCollectUnavailable(t *testing.T) {
 	h := droptest.NewHosted(t, droptest.Options{})
 	wantError(t, h.Op(h.Token(h.Owner()), "usage.collect", nil), 503, "usage_unavailable")
-	_, a := h.User("a@example.test", "developer")
+	_, a := h.User("a@example.test", "builder")
 	app := createApp(t, h, mustUser(t, h, "a@example.test"), "plain-app")
 	if got := h.MustOp(a, "usage.get", map[string]any{"app": app}); got["metered"] != false || got["stored"] != nil {
 		t.Fatalf("usage %v", got)
@@ -230,7 +230,7 @@ func gz(t *testing.T, text string) []byte {
 func TestUsageInventory(t *testing.T) {
 	h := droptest.NewHosted(t, droptest.Options{Usage: true})
 	owner := h.Token(h.Owner())
-	_, a := h.User("a@example.test", "developer")
+	_, a := h.User("a@example.test", "builder")
 	appA := createApp(t, h, mustUser(t, h, "a@example.test"), "app-of-a")
 	nibA := appRecord(t, h, appA).GetString("nib_app_id")
 	h.MustOp(a, "app.set", map[string]any{"app": appA, "desired_state": "running"})
@@ -273,7 +273,7 @@ func TestUsageInventory(t *testing.T) {
 func TestUsageMetricsFilters(t *testing.T) {
 	h := droptest.NewHosted(t, droptest.Options{Usage: true})
 	const alice = "alice@example.test"
-	h.Invite(alice, "developer")
+	h.Invite(alice, "builder")
 	a := h.SignIn(alice).Token
 	plainID := newApp(t, h, a, "plain-app")
 	crewID := newCrewApp(t, h, a, "crew-app")
@@ -324,9 +324,9 @@ func TestUsageMetricsFilters(t *testing.T) {
 func TestReplicaSyncIntervalSetting(t *testing.T) {
 	h := droptest.NewHosted(t, droptest.Options{ProbeSocket: droptest.StartFakeProbe(t)})
 	const alice = "alice@example.test"
-	h.Invite(alice, "developer")
+	h.Invite(alice, "builder")
 	a := h.SignIn(alice).Token
-	_, b := h.User("b@example.test", "developer")
+	_, b := h.User("b@example.test", "builder")
 	crewID := newCrewApp(t, h, a, "crew-app")
 	plainID := newApp(t, h, a, "plain-app")
 	crew := appOf(t, h.MustOp(a, "app.get", map[string]any{"app": crewID}))

@@ -42,8 +42,8 @@ func TestTenantReader(t *testing.T) {
 	}
 	var tenants []tenant
 	for i, name := range []string{"first-tenant", "second-tenant"} {
-		user, token := h.User(name+"@example.test", "developer")
-		link := h.MustOp(token, "developer.build_upload", nil)
+		user, token := h.User(name+"@example.test", "builder")
+		link := h.MustOp(token, "builder.build_upload", nil)
 		up := h.Upload(link["path"].(string), droptest.ELF(4096, byte(i+1)))
 		if up.Code != http.StatusOK {
 			t.Fatalf("build upload: %d %s", up.Code, up.Body)
@@ -54,7 +54,7 @@ func TestTenantReader(t *testing.T) {
 		if err := json.Unmarshal(up.Body.Bytes(), &info); err != nil {
 			t.Fatal(err)
 		}
-		created := h.MustOp(token, "developer.build_create", map[string]any{"sha256": info.SHA256, "name": name, "multiplier": 1})
+		created := h.MustOp(token, "builder.build_create", map[string]any{"sha256": info.SHA256, "name": name, "multiplier": 1})
 		app := created["app"].(map[string]any)
 		tenants = append(tenants, tenant{token, user.Id, app["id"].(string), name})
 	}

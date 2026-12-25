@@ -31,6 +31,8 @@ describe("routes", () => {
     expect(viewFromHash("#/admin/other")).toBe("apps");
     expect(viewFromHash("")).toBe("apps");
     expect(viewFromHash("#/catalog")).toBe("catalog");
+    expect(viewFromHash("#/flow")).toBe("developer");
+    expect(viewFromHash("#/developer")).toBe("developer");
     expect(viewFromHash("#/catalog/sites")).toBe("catalog");
     expect(viewFromHash("#/catalog/sites?ref=web")).toBe("catalog");
     expect(viewFromHash("#/catalog/INVALID")).toBe("apps");
@@ -86,6 +88,7 @@ describe("routes", () => {
     expect(loginReturnHash(signin)).toBe(signin);
     expect(loginReturnHash("#/connect")).toBe("#/connect");
     expect(loginReturnHash("#/catalog")).toBe("#/catalog");
+    expect(loginReturnHash("#/flow")).toBe("#/flow");
     expect(loginReturnHash("#/catalog/sites")).toBe("#/catalog/sites");
     expect(loginReturnHash("#/catalog/sites?ref=web")).toBe("#/catalog/sites");
     expect(loginReturnHash("#/catalog/INVALID")).toBeNull();

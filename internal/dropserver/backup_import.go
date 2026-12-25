@@ -118,7 +118,7 @@ func backupImportBegin(c *Ctx, in *dropapi.BackupImportBeginInput) (any, error) 
 		if err != nil {
 			return nil, err
 		}
-		if a.GetBool("developer_private") && !isDeveloper(c.Auth) {
+		if a.GetBool("developer_private") && !isBuilder(c.Auth) {
 			return nil, Forbidden("Only developer accounts can manage custom apps.")
 		}
 		if err := backupSupported(c.App, a); err != nil {
@@ -153,7 +153,7 @@ func backupImportBegin(c *Ctx, in *dropapi.BackupImportBeginInput) (any, error) 
 		product = r.Product
 		releaseSHA = r.Digest
 		if in.Multiplier != nil {
-			if !isDeveloper(c.Auth) {
+			if !isBuilder(c.Auth) {
 				return nil, Forbidden("Only developer accounts can choose an explicit app size.")
 			}
 			if !slices.Contains(resourceMultipliers, *in.Multiplier) {

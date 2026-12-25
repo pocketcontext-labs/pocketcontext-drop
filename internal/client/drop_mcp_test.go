@@ -161,10 +161,10 @@ func hostedMCP(t *testing.T) *droptest.Hosted {
 
 func mcpCreateCustomApp(t *testing.T, h *droptest.Hosted, bearer, name string, seed byte, key ...string) (map[string]any, string) {
 	t.Helper()
-	link := mustTool(t, h, bearer, "drop_write", map[string]any{"op": "developer.build_upload", "input": map[string]any{}})
+	link := mustTool(t, h, bearer, "drop_write", map[string]any{"op": "builder.build_upload", "input": map[string]any{}})
 	path, _ := dig(link, "result", "path").(string)
 	if !strings.HasPrefix(path, dropapi.UploadRoutePrefix) {
-		t.Fatalf("developer.build_upload: %v", link)
+		t.Fatalf("builder.build_upload: %v", link)
 	}
 	res := h.Upload(path, droptest.ELF(4096, seed))
 	if res.Code != http.StatusOK {
@@ -177,7 +177,7 @@ func mcpCreateCustomApp(t *testing.T, h *droptest.Hosted, bearer, name string, s
 		t.Fatalf("build upload body: %s", res.Body)
 	}
 	args := map[string]any{
-		"op":    "developer.build_create",
+		"op":    "builder.build_create",
 		"input": map[string]any{"sha256": info.SHA256, "name": name, "multiplier": 1},
 	}
 	if len(key) > 0 {
@@ -207,13 +207,13 @@ func sortedCopy(s []string) []string {
 func TestMCPToolsByRole(t *testing.T) {
 	h := hostedMCP(t)
 	_, user := h.User("user@example.test", "user")
-	_, dev := h.User("dev@example.test", "developer")
+	_, dev := h.User("dev@example.test", "builder")
 	_, admin := h.User("admin@example.test", "admin")
 	enums := map[string][2][]string{}
-	for name, session := range map[string]string{"user": user, "developer": dev, "admin": admin, "owner": h.Token(h.Owner())} {
+	for name, session := range map[string]string{"user": user, "builder": dev, "admin": admin, "owner": h.Token(h.Owner())} {
 		role := dropapi.RoleUser
-		if name == "developer" {
-			role = dropapi.RoleDeveloper
+		if name == "builder" {
+			role = dropapi.RoleBuilder
 		} else if name != "user" {
 			role = dropapi.RoleAdmin
 		}
@@ -251,16 +251,16 @@ func TestMCPToolsByRole(t *testing.T) {
 		if role == dropapi.RoleUser && strings.Contains(write.Description, "multiplier") {
 			t.Errorf("user drop_write description leaked multiplier: %s", write.Description)
 		}
-		if role == dropapi.RoleDeveloper && (!strings.Contains(write.Description, "backup.restore") || !strings.Contains(write.Description, "multiplier")) {
+		if role == dropapi.RoleBuilder && (!strings.Contains(write.Description, "backup.restore") || !strings.Contains(write.Description, "multiplier")) {
 			t.Errorf("developer drop_write description missing backup/multiplier controls: %s", write.Description)
 		}
-		if role == dropapi.RoleDeveloper && (!strings.Contains(write.Description, "passes through this conversation") || !strings.Contains(write.Description, "reader")) {
+		if role == dropapi.RoleBuilder && (!strings.Contains(write.Description, "passes through this conversation") || !strings.Contains(write.Description, "reader")) {
 			t.Errorf("%s drop_write lacks the secret warning", name)
 		}
 		if role == dropapi.RoleAdmin && strings.Contains(write.Description, "passes through this conversation") {
 			t.Errorf("%s drop_write should not include the secret warning", name)
 		}
-		if role == dropapi.RoleDeveloper {
+		if role == dropapi.RoleBuilder {
 			if _, hasAll := read.InputSchema.Properties["all"]; hasAll {
 				t.Errorf("developer drop_read schema should not expose admin-only 'all' property")
 			}
@@ -271,13 +271,13 @@ func TestMCPToolsByRole(t *testing.T) {
 		t.Errorf("enums by role: %v", enums)
 	}
 	for _, op := range []string{"invite.create", "user.set", "catalog.upload", "catalog.publish", "catalog.archive", "catalog.upgrade_app", "catalog.approve", "catalog.revoke", "waitlist.invite", "waitlist.resend", "waitlist.revoke", "billing.adjust", "billing.reconcile_polar", "node.delete", "node.evacuate"} {
-		if slices.Contains(enums["user"][1], op) || slices.Contains(enums["developer"][1], op) || !slices.Contains(enums["admin"][1], op) {
+		if slices.Contains(enums["user"][1], op) || slices.Contains(enums["builder"][1], op) || !slices.Contains(enums["admin"][1], op) {
 			t.Errorf("%s in the wrong enums", op)
 		}
 	}
 	for _, op := range []string{"app.rename", "backup.delete", "backup.job_cancel"} {
-		if !slices.Contains(enums["user"][1], op) || !slices.Contains(enums["developer"][1], op) || slices.Contains(enums["admin"][1], op) {
-			t.Errorf("%s in the wrong enums: user=%v dev=%v admin=%v", op, enums["user"][1], enums["developer"][1], enums["admin"][1])
+		if !slices.Contains(enums["user"][1], op) || !slices.Contains(enums["builder"][1], op) || slices.Contains(enums["admin"][1], op) {
+			t.Errorf("%s in the wrong enums: user=%v dev=%v admin=%v", op, enums["user"][1], enums["builder"][1], enums["admin"][1])
 		}
 	}
 	adminInstructions := dropInstructions(dropapi.RoleAdmin)
@@ -301,7 +301,7 @@ func TestMCPToolsByRole(t *testing.T) {
 // exactly the registered operations with MCP set that the role may call,
 // each row generated from its spec, and nothing else.
 func TestMCPWriteTableMatchesRegistry(t *testing.T) {
-	for _, role := range []dropapi.Role{dropapi.RoleUser, dropapi.RoleDeveloper, dropapi.RoleAdmin} {
+	for _, role := range []dropapi.Role{dropapi.RoleUser, dropapi.RoleBuilder, dropapi.RoleAdmin} {
 		var want []string
 		for _, s := range dropapi.Specs() {
 			if s.MCP && s.Allows(role) {
@@ -406,7 +406,7 @@ func TestDropReadTable(t *testing.T) {
 // TestMCPReadsAndWrites: the user flow through both tools.
 func TestMCPReadsAndWrites(t *testing.T) {
 	h := hostedMCP(t)
-	_, session := h.User("user@example.test", "developer")
+	_, session := h.User("user@example.test", "builder")
 	bearer := h.OAuthToken(session)
 	me := mustTool(t, h, bearer, "drop_read", map[string]any{"what": "me"})
 	if me["email"] != "user@example.test" || me["admin"] != false {
@@ -414,14 +414,14 @@ func TestMCPReadsAndWrites(t *testing.T) {
 	}
 	created, sha256Val := mcpCreateCustomApp(t, h, bearer, "Hello", 1, "create-1")
 	slug, _ := dig(created, "result", "app", "slug").(string)
-	if created["op"] != "developer.build_create" || !strings.HasPrefix(slug, "dev-") {
-		t.Fatalf("developer.build_create %v", created)
+	if created["op"] != "builder.build_create" || !strings.HasPrefix(slug, "dev-") {
+		t.Fatalf("builder.build_create %v", created)
 	}
 	renamed := mustTool(t, h, bearer, "drop_write", map[string]any{"op": "app.rename", "input": map[string]any{"app": slug, "name": "Hello Renamed"}})
 	if dig(renamed, "result", "app", "name") != "Hello Renamed" || dig(renamed, "result", "app", "slug") != slug {
 		t.Fatalf("developer app.rename %v", renamed)
 	}
-	replay := mustTool(t, h, bearer, "drop_write", map[string]any{"op": "developer.build_create", "input": map[string]any{"sha256": sha256Val, "name": "Hello", "multiplier": 1}, "idempotency_key": "create-1"})
+	replay := mustTool(t, h, bearer, "drop_write", map[string]any{"op": "builder.build_create", "input": map[string]any{"sha256": sha256Val, "name": "Hello", "multiplier": 1}, "idempotency_key": "create-1"})
 	if replay["replayed"] != true {
 		t.Errorf("replay %v", replay)
 	}
@@ -469,7 +469,7 @@ func TestMCPReadsAndWrites(t *testing.T) {
 		wantToolError(t, callTool(t, h, bearer, "drop_write", args), 0, "invalid_arguments")
 	}
 	// The server's own refusals come back with their status and code.
-	wantToolError(t, callTool(t, h, bearer, "drop_write", map[string]any{"op": "developer.build_create", "input": map[string]any{"sha256": "bad", "name": "Bad", "multiplier": 1}}), 400, "invalid_input")
+	wantToolError(t, callTool(t, h, bearer, "drop_write", map[string]any{"op": "builder.build_create", "input": map[string]any{"sha256": "bad", "name": "Bad", "multiplier": 1}}), 400, "invalid_input")
 	wantToolError(t, callTool(t, h, bearer, "drop_write", map[string]any{"op": "app.set", "input": map[string]any{"app": slug, "bogus": 1}}), 400, "invalid_input")
 }
 
@@ -497,7 +497,7 @@ func TestMCPAdminOpAsUserForbidden(t *testing.T) {
 		wantToolError(t, callTool(t, h, bearer, "drop_read", args), 403, "forbidden")
 	}
 	// Developers are also refused admin billing/waitlist/catalog controls.
-	_, devSession := h.User("dev-forbidden@example.test", "developer")
+	_, devSession := h.User("dev-forbidden@example.test", "builder")
 	devBearer := h.OAuthToken(devSession)
 	wantToolError(t, callTool(t, h, devBearer, "drop_read", map[string]any{"what": "billing_accounts"}), 403, "forbidden")
 	wantToolError(t, callTool(t, h, devBearer, "drop_read", map[string]any{"what": "waitlist_settings"}), 403, "forbidden")
@@ -611,8 +611,8 @@ func TestMCPAdminOpAsUserForbidden(t *testing.T) {
 // admins read everything and change only their own.
 func TestMCPIsolation(t *testing.T) {
 	h := hostedMCP(t)
-	_, sessionA := h.User("a@example.test", "developer")
-	_, sessionB := h.User("b@example.test", "developer")
+	_, sessionA := h.User("a@example.test", "builder")
+	_, sessionB := h.User("b@example.test", "builder")
 	a, b, o := h.OAuthToken(sessionA), h.OAuthToken(sessionB), h.OAuthToken(h.Token(h.Owner()))
 	createdA, _ := mcpCreateCustomApp(t, h, a, "A", 11)
 	createdB, _ := mcpCreateCustomApp(t, h, b, "B", 12)
@@ -710,7 +710,7 @@ func TestMCPIsolation(t *testing.T) {
 		t.Errorf("%d secret names", n)
 	}
 	// Releases, status, upload links and deploys on B's app: 404 for A.
-	link := mustTool(t, h, b, "drop_write", map[string]any{"op": "developer.upload_link", "input": map[string]any{"app": appB}})
+	link := mustTool(t, h, b, "drop_write", map[string]any{"op": "builder.upload_link", "input": map[string]any{"app": appB}})
 	path, _ := dig(link, "result", "path").(string)
 	if w := h.Upload(path, droptest.ELF(4096, 3)); w.Code != http.StatusOK {
 		t.Fatalf("B's upload: %d %s", w.Code, w.Body)
@@ -722,13 +722,13 @@ func TestMCPIsolation(t *testing.T) {
 			wantToolError(t, callTool(t, h, a, "drop_read", map[string]any{"what": what, "app": ref}), 404, "not_found")
 		}
 		for op, input := range map[string]map[string]any{
-			"developer.upload_link": {}, "developer.deploy": {"release": releaseB},
+			"builder.upload_link": {}, "builder.deploy": {"release": releaseB},
 		} {
 			input["app"] = ref
 			wantToolError(t, callTool(t, h, a, "drop_write", map[string]any{"op": op, "input": input}), 404, "not_found")
 		}
 	}
-	wantToolError(t, callTool(t, h, a, "drop_write", map[string]any{"op": "developer.deploy", "input": map[string]any{"app": appA, "release": releaseB}}), 404, "not_found")
+	wantToolError(t, callTool(t, h, a, "drop_write", map[string]any{"op": "builder.deploy", "input": map[string]any{"app": appA, "release": releaseB}}), 404, "not_found")
 	// Nodes and placements are admins' only.
 	n1, _, nodeToken := h.Node("node-one", "host-mcp-0001")
 	wantToolError(t, callTool(t, h, a, "drop_read", map[string]any{"what": "nodes"}), 403, "forbidden")
@@ -852,8 +852,8 @@ func TestMCPSecretSentinel(t *testing.T) {
 	_, _ = rand.Read(random)
 	sentinel := "SENTINEL-" + hex.EncodeToString(random)
 
-	_, session := h.User("user@example.test", "developer")
-	_, otherSession := h.User("other@example.test", "developer")
+	_, session := h.User("user@example.test", "builder")
+	_, otherSession := h.User("other@example.test", "builder")
 	bearer, other := h.OAuthToken(session), h.OAuthToken(otherSession)
 	var answers []string
 	call := func(bearer, tool string, args any) toolAnswer {
@@ -980,13 +980,13 @@ func TestMCPDeveloperAccess(t *testing.T) {
 	for _, role := range []string{"admin", "user"} {
 		account, session := h.User(role+"-developer@example.test", role)
 		token := h.OAuthToken(session)
-		uploadWrite := map[string]any{"op": "developer.build_upload", "input": map[string]any{}}
-		roles := []string{"user", "developer", "user"}
+		uploadWrite := map[string]any{"op": "builder.build_upload", "input": map[string]any{}}
+		roles := []string{"user", "builder", "user"}
 		if role == "admin" {
 			roles = []string{"admin"}
 		}
 		for _, assigned := range roles {
-			enabled := assigned == "developer"
+			enabled := assigned == "builder"
 			h.MustOp(admin, "user.set", map[string]any{"user": account.Id, "role": assigned})
 			tools := listTools(t, h, token)
 			if len(tools) != 2 || slices.Contains(tools[0].InputSchema.Properties["what"].Enum, "shared") {
@@ -997,7 +997,7 @@ func TestMCPDeveloperAccess(t *testing.T) {
 				t.Errorf("%s wrong exposure of what=private_build (developer %t): %v", role, enabled, readWhats)
 			}
 			names := tools[1].InputSchema.Properties["op"].Enum
-			for _, name := range []string{"developer.build_upload", "developer.build_complete", "developer.build_create", "developer.upload_link", "developer.upload_complete", "developer.deploy"} {
+			for _, name := range []string{"builder.build_upload", "builder.build_complete", "builder.build_create", "builder.upload_link", "builder.upload_complete", "builder.deploy"} {
 				if slices.Contains(names, name) != enabled || strings.Contains(tools[1].Description, "- "+name+" ") != enabled {
 					t.Errorf("%s wrong exposure of %s (developer %t): %v", role, name, enabled, names)
 				}
@@ -1005,7 +1005,7 @@ func TestMCPDeveloperAccess(t *testing.T) {
 			if slices.Contains(names, "node.create") != (role == "admin") || slices.Contains(names, "catalog.install") != (role == "user") {
 				t.Errorf("%s lost its ordinary schema: %v", role, names)
 			}
-			if self := mustTool(t, h, token, "drop_read", map[string]any{"what": "me"}); (self["role"] == "developer") != enabled {
+			if self := mustTool(t, h, token, "drop_read", map[string]any{"what": "me"}); (self["role"] == "builder") != enabled {
 				t.Fatalf("me did not reflect the grant: %v", self)
 			}
 			if !enabled {
@@ -1021,7 +1021,7 @@ func TestMCPDeveloperAccess(t *testing.T) {
 			if app["owner"] != account.Id || !strings.HasPrefix(app["slug"].(string), "dev-") {
 				t.Fatalf("%s created an unexpected app: %v", role, app)
 			}
-			upload := mustTool(t, h, token, "drop_write", map[string]any{"op": "developer.upload_link", "input": map[string]any{"app": app["id"]}})
+			upload := mustTool(t, h, token, "drop_write", map[string]any{"op": "builder.upload_link", "input": map[string]any{"app": app["id"]}})
 			if path, _ := dig(upload, "result", "path").(string); !strings.HasPrefix(path, dropapi.UploadRoutePrefix) {
 				t.Fatalf("missing one-time upload path for %s", role)
 			}
@@ -1254,7 +1254,7 @@ func TestMCPCreditsPaging(t *testing.T) {
 		role  string
 	}{
 		{"credits-paging-user@example.test", "user"},
-		{"credits-paging-dev@example.test", "developer"},
+		{"credits-paging-dev@example.test", "builder"},
 	} {
 		t.Run(tc.role, func(t *testing.T) {
 			rec, session := h.User(tc.email, tc.role)
@@ -1348,7 +1348,7 @@ func TestMCPAdminCatalogReleaseLifecycle(t *testing.T) {
 	adminBearer := h.OAuthToken(adminSession)
 	_, userSession := h.User("catalog-mcp-user@example.test", "user")
 	userBearer := h.OAuthToken(userSession)
-	_, devSession := h.User("catalog-mcp-dev@example.test", "developer")
+	_, devSession := h.User("catalog-mcp-dev@example.test", "builder")
 	devBearer := h.OAuthToken(devSession)
 
 	_, _, nodeToken := h.Node("mcp-cat-node", "host-mcp-cat")
@@ -1615,7 +1615,7 @@ func TestMCPMemoryTelemetryRoleVisibility(t *testing.T) {
 	h := hostedMCP(t)
 	adminSession := h.Token(h.Owner())
 	adminTok := h.OAuthToken(adminSession)
-	_, devSession := h.User("dev-mem-mcp@example.test", "developer")
+	_, devSession := h.User("dev-mem-mcp@example.test", "builder")
 	devTok := h.OAuthToken(devSession)
 	userRec, userSession := h.User("user-mem-mcp@example.test", "user")
 	userTok := h.OAuthToken(userSession)
@@ -1805,7 +1805,7 @@ func TestMCPMemoryTelemetryRoleVisibility(t *testing.T) {
 func TestMCPEnterpriseDemoRoleSwitchAndGuardrails(t *testing.T) {
 	// 1. Demo Mode OFF: demo.set_role is NOT advertised in MCP tools/list and is refused.
 	hOff := hostedMCP(t)
-	_, devSessionOff := hOff.User("alice@zalando.de", "developer")
+	_, devSessionOff := hOff.User("alice@zalando.de", "builder")
 	devTokOff := hOff.OAuthToken(devSessionOff)
 	for _, tool := range listTools(t, hOff, devTokOff) {
 		if tool.Name == "drop_write" && slices.Contains(tool.InputSchema.Properties["op"].Enum, "demo.set_role") {
@@ -1902,7 +1902,7 @@ func TestActionInboxMCPParityAcrossRoles(t *testing.T) {
 	adminTok := h.OAuthToken(h.Token(h.Owner()))
 	_, userSession := h.User("inbox-user@example.test", "user")
 	userTok := h.OAuthToken(userSession)
-	_, devSession := h.User("inbox-dev@example.test", "developer")
+	_, devSession := h.User("inbox-dev@example.test", "builder")
 	devTok := h.OAuthToken(devSession)
 
 	toolsOf := func(tok string) (readWhats []string, writeOps []string) {
@@ -2071,7 +2071,7 @@ func TestMCPPushParityAndIsolation(t *testing.T) {
 func TestMCPProfileAliases(t *testing.T) {
 	h := hostedMCP(t)
 	adminSession := h.Token(h.Owner())
-	_, devSession := h.User("dev-alias@example.test", "developer")
+	_, devSession := h.User("dev-alias@example.test", "builder")
 
 	for _, label := range []string{"admin", "dev-1"} {
 		prm := h.Request("GET", "/.well-known/oauth-protected-resource/mcp/"+label, "", "")
@@ -2124,7 +2124,7 @@ func TestMCPProfileAliases(t *testing.T) {
 		t.Fatalf("admin /mcp/admin me = %+v", adminMe)
 	}
 	devMe := callAt("/mcp/dev-1", devTok, "drop_read", map[string]any{"what": "me"})
-	if devMe.IsError || devMe.Data["role"] != "developer" || devMe.Data["admin"] != false {
+	if devMe.IsError || devMe.Data["role"] != "builder" || devMe.Data["admin"] != false {
 		t.Fatalf("developer /mcp/dev-1 me = %+v", devMe)
 	}
 	// The URL label is purely an opaque slot and never grants privileges.

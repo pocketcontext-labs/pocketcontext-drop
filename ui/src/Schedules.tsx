@@ -6,6 +6,7 @@ import { op } from "./dropApi";
 import Help from "./Help";
 import { helpIds, PageExplainer } from "./HideHelp";
 import { viewHashes } from "./routes";
+import { ENTERPRISE_BUILDER_ROLE_HASH, ENTERPRISE_TRIAL_URL } from "./FlowPage";
 import "./backups.css";
 
 interface EligibleApp {
@@ -377,7 +378,15 @@ function OutcomePill({ state, error }: { state: string; error?: string }) {
   );
 }
 
-export default function Schedules({ initialApp = "" }: { initialApp?: string }) {
+export default function Schedules({
+  initialApp = "",
+  developer = false,
+  enterprise = false,
+}: {
+  initialApp?: string;
+  developer?: boolean;
+  enterprise?: boolean;
+}) {
   const [filterApp, setFilterApp] = useState(initialApp);
   const { data, error: loadError, refresh } = useSchedules();
   const [busy, setBusy] = useState(false);
@@ -552,16 +561,51 @@ export default function Schedules({ initialApp = "" }: { initialApp?: string }) 
             </div>
             <h2>No scheduled tasks yet</h2>
             <p className="quiet">
-              None of your current apps include scheduled automations. When you
-              install an app that supports scheduled tasks, you can configure
-              its schedule and inspect every run here.
+              {developer ? (
+                <>
+                  None of your current apps include scheduled automations. When you
+                  deploy a PocketContext Flow workflow with scheduled jobs or
+                  install a scheduled app, you can configure its schedule and
+                  inspect every run here.
+                </>
+              ) : (
+                <>
+                  None of your current stock apps include scheduled automations.
+                  Want cron-triggered workflows like n8n that wake on time and sleep
+                  when idle? Run <strong>PocketContext Flow</strong> on your own
+                  dedicated <strong>Drop Enterprise</strong> server (
+                  <code>company.pocketcontext.com</code>).
+                </>
+              )}
             </p>
             <div className="backup-actions schedule-empty-actions">
-              <a className="button primary" href={viewHashes.catalog}>
+              {developer ? (
+                <a className="button primary" href={viewHashes["custom-new"]}>
+                  Deploy a Flow workflow
+                </a>
+              ) : (
+                <>
+                  <a className="button primary" href={viewHashes.developer}>
+                    {enterprise ? "Explore Flow & Builder" : "Explore Flow & Enterprise"}
+                  </a>
+                  {enterprise ? (
+                    <a className="button secondary" href={ENTERPRISE_BUILDER_ROLE_HASH}>
+                      Request Builder role
+                    </a>
+                  ) : (
+                    <a
+                      className="button secondary"
+                      href={ENTERPRISE_TRIAL_URL}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                    >
+                      Request Enterprise trial
+                    </a>
+                  )}
+                </>
+              )}
+              <a className="button secondary" href={viewHashes.catalog}>
                 Browse catalog
-              </a>
-              <a className="button secondary" href={viewHashes.apps}>
-                View your apps
               </a>
             </div>
           </div>

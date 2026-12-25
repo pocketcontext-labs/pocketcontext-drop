@@ -76,7 +76,7 @@ func TestPlatformCredentialSentinel(t *testing.T) {
 	owner := h.Token(h.Owner())
 	_, admin := h.User("second-admin@example.test", "admin")
 	_, user := h.User("user@example.test", "user")
-	_, developer := h.User("dev@example.test", "developer")
+	_, developer := h.User("dev@example.test", "builder")
 	var answers []leakscan.Source
 	call := func(auth, op string, input any, key ...string) droptest.OpResult {
 		r := h.Op(auth, op, input, key...)
@@ -142,7 +142,7 @@ func TestPlatformCredentialSentinel(t *testing.T) {
 		t.Fatalf("list after: %s", list.Raw)
 	}
 	// MCP offers none of them, and the events show metadata only.
-	for _, role := range []dropapi.Role{dropapi.RoleAdmin, dropapi.RoleUser, dropapi.RoleDeveloper} {
+	for _, role := range []dropapi.Role{dropapi.RoleAdmin, dropapi.RoleUser, dropapi.RoleBuilder} {
 		for _, name := range dropapi.MCPWriteNames(role) {
 			if strings.HasPrefix(name, "platform_credential.") {
 				t.Fatalf("MCP offers %s", name)

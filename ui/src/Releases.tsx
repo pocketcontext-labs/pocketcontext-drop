@@ -141,7 +141,7 @@ export default function Releases({
     setStatus("");
     setProgress({ loaded: 0, total: file.size });
     try {
-      const link = await op<UploadLink>("developer.upload_link", { app: app.id, note: note.trim() });
+      const link = await op<UploadLink>("builder.upload_link", { app: app.id, note: note.trim() });
       if (file.size > link.max_bytes) {
         setError(`The app file size limit is ${mib(link.max_bytes)}.`);
         return;
@@ -173,7 +173,7 @@ export default function Releases({
     setError("");
     setStatus("");
     try {
-      const link = await op<UploadLink>("developer.upload_link", {
+      const link = await op<UploadLink>("builder.upload_link", {
         app: app.id,
         note: note.trim(),
         ...(deployOnUpload && { activate: true }),
@@ -203,7 +203,7 @@ export default function Releases({
     setError("");
     setStatus("");
     try {
-      const result = await op<UploadResult>("developer.upload_complete", {
+      const result = await op<UploadResult>("builder.upload_complete", {
         upload_id: cliLink.upload_id,
       });
       const short = result.release.sha256.slice(0, 12);
@@ -228,7 +228,7 @@ export default function Releases({
     setStatus("");
     try {
       const result = await op<{ deployment_bumped: boolean; deployment_id: string }>(
-        "developer.deploy",
+        "builder.deploy",
         { app: app.id, release: release.id },
       );
       setStatus(

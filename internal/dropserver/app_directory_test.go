@@ -15,7 +15,7 @@ import (
 func TestAppDirectoryScaleFiltersPaginationAndRBAC(t *testing.T) {
 	h := droptest.NewHosted(t, droptest.Options{})
 	adminTok := h.Token(h.Owner())
-	devRec, devTok := h.User("dir-dev@example.test", "developer")
+	devRec, devTok := h.User("dir-dev@example.test", "builder")
 	userRec, userTok := h.User("dir-user@example.test", "user")
 
 	// Non-admins are strictly forbidden from app.directory.

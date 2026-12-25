@@ -141,7 +141,7 @@ def check_drop(stack, args, root, mail, env):
         return token
 
     admin = check_login(ADMIN, "admin")
-    for role, address in (("user", USER), ("developer", DEV)):
+    for role, address in (("user", USER), ("builder", DEV)):
         op(admin, "invite.create", role=role, email=address)
         check_login(address, role)
 

@@ -98,7 +98,7 @@ func (c *Ctx) writableApp(ref string) (*core.Record, error) {
 	if appHasPendingRestore(c.App, app.Id) {
 		return nil, restoreBusy()
 	}
-	if app.GetBool("developer_private") && !isDeveloper(c.Auth) {
+	if app.GetBool("developer_private") && !isBuilder(c.Auth) {
 		return nil, Forbidden("Developer access is required to change this custom app.")
 	}
 	if err := allowCreditDeployment(c.App, app.GetString("owner")); err != nil {
@@ -585,7 +585,7 @@ func createApp(c *Ctx, in *dropapi.AppCreateInput, features runtimeFeatures) (an
 		return nil, Invalid("slug", "The slug "+in.Slug+" is reserved.")
 	}
 
-	private := c.Spec.Name == "developer.build_create"
+	private := c.Spec.Name == "builder.build_create"
 	var taken bool
 	err = c.App.DB().NewQuery(`SELECT EXISTS (SELECT 1 FROM apps WHERE slug={:slug}
 		UNION ALL SELECT 1 FROM drop_private_slugs WHERE slug={:slug}
@@ -697,7 +697,7 @@ func appRename(c *Ctx, in *dropapi.AppRenameInput) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	if app.GetBool("developer_private") && !isDeveloper(c.Auth) {
+	if app.GetBool("developer_private") && !isBuilder(c.Auth) {
 		return nil, Forbidden("Developer access is required to change this custom app.")
 	}
 	if app.GetBool("archived") {
@@ -1002,7 +1002,7 @@ func appRestore(c *Ctx, in *dropapi.AppRestoreInput) (any, error) {
 		return nil, err
 	}
 	if app.GetBool("developer_private") {
-		if !isDeveloper(c.Auth) {
+		if !isBuilder(c.Auth) {
 			return nil, Forbidden("Developer access is required to restore a custom app.")
 		}
 		if err := checkInstalledPrivateManifest(c.App, app); err != nil {

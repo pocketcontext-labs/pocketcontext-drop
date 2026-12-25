@@ -56,7 +56,7 @@ func TestCustomDomainLifecycleBillingGraceAndProtocol(t *testing.T) {
 	dropserver.SetServices(h.App, s)
 
 	ownerTok := h.Token(h.Owner())
-	userA, tokA := h.User("creator-a@example.test", "developer")
+	userA, tokA := h.User("creator-a@example.test", "builder")
 	_, tokB := h.User("creator-b@example.test", "user")
 
 	// Give user A €5.00 (500 credits = 500_000_000 microcredits).
@@ -349,7 +349,7 @@ func TestCustomDomainLeakProtections(t *testing.T) {
 	dropserver.SetServices(h.App, s)
 
 	ownerTok := h.Token(h.Owner())
-	userA, tokA := h.User("leak-check@example.test", "developer")
+	userA, tokA := h.User("leak-check@example.test", "builder")
 	if r := h.Op(ownerTok, "billing.adjust", map[string]any{
 		"account": userA.Id, "microcredits": int64(500_000_000),
 	}, "topup-leak"); r.Status != http.StatusOK {
@@ -440,7 +440,7 @@ func TestCustomDomainManageURLAndNoGuestToken(t *testing.T) {
 	s.GuestIdentity = issuer
 	dropserver.SetServices(h.App, s)
 
-	userA, tokA := h.User("guest-manage@example.test", "developer")
+	userA, tokA := h.User("guest-manage@example.test", "builder")
 
 	_, _, nodeTok := h.Node("node-gman", "host-gman")
 	reportBody, _ := json.Marshal(dropapi.Report{
@@ -590,7 +590,7 @@ func TestCustomDomainUXMetadataProviderDetectionAndApexCheck(t *testing.T) {
 	dropserver.SetServices(h.App, s)
 
 	ownerTok := h.Token(h.Owner())
-	userA, tokA := h.User("ux-test@example.test", "developer")
+	userA, tokA := h.User("ux-test@example.test", "builder")
 	if r := h.Op(ownerTok, "billing.adjust", map[string]any{
 		"account": userA.Id, "microcredits": int64(500_000_000),
 	}, "topup-ux-1"); r.Status != http.StatusOK {

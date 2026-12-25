@@ -88,7 +88,7 @@ export default function PrivateBuildSource({
     try {
       let build: Build;
       if (file) {
-        const link = await op<UploadLink>("developer.build_upload", {});
+        const link = await op<UploadLink>("builder.build_upload", {});
         const maxBytes = link.max_bytes || MAX_RELEASE_BYTES;
         if (file.size > maxBytes) {
           throw new Error(`The build file size limit is ${mib(maxBytes)}.`);
@@ -118,7 +118,7 @@ export default function PrivateBuildSource({
           build = result;
         }
       } else {
-        build = await op<Build>("developer.build_import", { url: url.trim() });
+        build = await op<Build>("builder.build_import", { url: url.trim() });
       }
       if (!build.sha256 || !build.product || !build.version)
         throw new Error("The build did not return a valid Drop manifest.");
@@ -140,7 +140,7 @@ export default function PrivateBuildSource({
     setCliBuild(null);
     setBusy(true);
     try {
-      const link = await op<UploadLink>("developer.build_upload", {});
+      const link = await op<UploadLink>("builder.build_upload", {});
       if (!link.path) throw new Error("The server did not return an upload path.");
       if (mounted.current) {
         const maxBytes = link.max_bytes || MAX_RELEASE_BYTES;
@@ -168,7 +168,7 @@ export default function PrivateBuildSource({
     setCliChecking(true);
     setError("");
     try {
-      const build = await op<Build>("developer.build_complete", {
+      const build = await op<Build>("builder.build_complete", {
         upload_id: cliLink.upload_id,
       });
       if (!build.sha256 || !build.product || !build.version) {
@@ -206,7 +206,7 @@ export default function PrivateBuildSource({
         setError("");
       }
       try {
-        const status = await op<PrivateBuildStatus>("developer.build_status", {});
+        const status = await op<PrivateBuildStatus>("builder.build_status", {});
         if (!mounted.current) return;
         if (status.pending_upload) {
           if (manual) {

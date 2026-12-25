@@ -27,9 +27,9 @@ const (
 type Role string
 
 const (
-	RoleUser      Role = "user"
-	RoleDeveloper Role = "developer"
-	RoleAdmin     Role = "admin"
+	RoleUser    Role = "user"
+	RoleBuilder Role = "builder"
+	RoleAdmin   Role = "admin"
 )
 
 // Request is the body of POST /api/drop/op. Input is the operation's own
@@ -114,25 +114,25 @@ var specs = []Spec{
 	{Name: "catalog.upload", Role: RoleAdmin, MCP: true, Input: &CatalogUpload{}, OnceResult: true, Summary: "Upload a candidate for product and version checks."},
 	{Name: "catalog.archive", Role: RoleAdmin, MCP: true, Input: &DigestInput{}, Summary: "Retire a published release from the catalog while retaining installed copies."},
 	{Name: "catalog.submissions", Role: RoleAdmin, Read: true, Input: &CatalogSubmissionsInput{}, Summary: "Review commits submitted for the catalog with search and pagination."},
-	{Name: "developer.submit", Role: RoleDeveloper, Input: &CommitSubmission{}, MCP: true, Summary: "Submit an exact GitHub commit for catalog review."},
+	{Name: "builder.submit", Role: RoleBuilder, Input: &CommitSubmission{}, MCP: true, Summary: "Submit an exact GitHub commit for catalog review."},
 	{Name: "catalog.publish", Role: RoleAdmin, MCP: true, Input: &CatalogPublish{}, Summary: "Publish a checked candidate as the current release for new installs and forward upgrades."},
 	{Name: "catalog.upgrade_app", Role: RoleAdmin, MCP: true, Input: &AppUpgrade{}, Summary: "Upgrade an official catalog app forward to the current release on behalf of its owner."},
 	{Name: "catalog.install", Role: RoleUser, Input: &CatalogInstall{}, MCP: true, Summary: "Provision an official app."},
-	{Name: "app.resize", Role: RoleDeveloper, Input: &AppResize{}, MCP: true, Summary: "Change app resources and resize the disk on a supported node."},
+	{Name: "app.resize", Role: RoleBuilder, Input: &AppResize{}, MCP: true, Summary: "Change app resources and resize the disk on a supported node."},
 	{Name: "app.upgrade", Role: RoleUser, Input: &AppUpgrade{}, MCP: true, Summary: "Upgrade an official app forward to the current release."},
 	{Name: "user.directory", Role: RoleAdmin, Input: &DirectoryInput{}, Read: true, Summary: "Search users and access requests with filters and pagination."},
 	{Name: "app.directory", Role: RoleAdmin, Input: &AppDirectoryInput{}, Read: true, Summary: "Search and paginate all catalog and custom apps across accounts with filters, live phase, node, incident counts, and fleet summary."},
 
 	{Name: "billing.accounts", Role: RoleAdmin, Read: true, Input: &CreditAccountListInput{}, Summary: "List account balances and simulated purchases for the administrator."},
 	{Name: "billing.get", Role: RoleUser, Read: true, Input: &CreditViewInput{}, Summary: "Read your balance and ledger. Administrators can select an account."},
-	{Name: "developer.build_upload", Role: RoleDeveloper, MCP: true, OnceResult: true, Input: &PrivateBuildUploadInput{}, Summary: "Get a one-time PUT URL (plus direct S3 presigned PUT when available) to inspect a custom executable up to 512 MiB."},
-	{Name: "developer.build_complete", Role: RoleDeveloper, MCP: true, Standalone: true, Input: &PrivateBuildCompleteInput{}, Summary: "Verify and inspect a custom executable uploaded to a direct S3 presigned build URL."},
-	{Name: "developer.build_status", Role: RoleDeveloper, Read: true, Input: &MeInput{}, Summary: "Check whether a one-time custom build upload is pending and return your latest inspected executable ready for developer.build_create."},
-	{Name: "developer.build_import", Role: RoleDeveloper, MCP: true, Standalone: true, Input: &ImportURLInput{}, Summary: "Download and inspect a custom executable from a public HTTPS URL."},
-	{Name: "developer.build_create", Role: RoleDeveloper, MCP: true, Input: &PrivateBuildCreate{}, Summary: "Create a custom app from your inspected executable and selected multiplier. Its hostname opens directly."},
-	{Name: "developer.upload_link", Role: RoleDeveloper, MCP: true, OnceResult: true, Input: &ReleaseUploadLinkInput{}, Summary: "Create a one-time PUT URL (plus direct S3 presigned PUT when available) for a custom app you own (up to 512 MiB). Pass activate:true to deploy immediately upon upload, or use developer.deploy afterwards."},
-	{Name: "developer.upload_complete", Role: RoleDeveloper, MCP: true, Standalone: true, Input: &ReleaseUploadCompleteInput{}, Summary: "Verify, store, and optionally deploy a custom app release uploaded to a direct S3 presigned URL."},
-	{Name: "developer.deploy", Role: RoleDeveloper, MCP: true, Input: &ReleaseDeployInput{}, Summary: "Place your custom app and deploy one of its uploaded releases by immutable release ID."},
+	{Name: "builder.build_upload", Role: RoleBuilder, MCP: true, OnceResult: true, Input: &PrivateBuildUploadInput{}, Summary: "Get a one-time PUT URL (plus direct S3 presigned PUT when available) to inspect a custom executable up to 512 MiB."},
+	{Name: "builder.build_complete", Role: RoleBuilder, MCP: true, Standalone: true, Input: &PrivateBuildCompleteInput{}, Summary: "Verify and inspect a custom executable uploaded to a direct S3 presigned build URL."},
+	{Name: "builder.build_status", Role: RoleBuilder, Read: true, Input: &MeInput{}, Summary: "Check whether a one-time custom build upload is pending and return your latest inspected executable ready for builder.build_create."},
+	{Name: "builder.build_import", Role: RoleBuilder, MCP: true, Standalone: true, Input: &ImportURLInput{}, Summary: "Download and inspect a custom executable from a public HTTPS URL."},
+	{Name: "builder.build_create", Role: RoleBuilder, MCP: true, Input: &PrivateBuildCreate{}, Summary: "Create a custom app from your inspected executable and selected multiplier. Its hostname opens directly."},
+	{Name: "builder.upload_link", Role: RoleBuilder, MCP: true, OnceResult: true, Input: &ReleaseUploadLinkInput{}, Summary: "Create a one-time PUT URL (plus direct S3 presigned PUT when available) for a custom app you own (up to 512 MiB). Pass activate:true to deploy immediately upon upload, or use builder.deploy afterwards."},
+	{Name: "builder.upload_complete", Role: RoleBuilder, MCP: true, Standalone: true, Input: &ReleaseUploadCompleteInput{}, Summary: "Verify, store, and optionally deploy a custom app release uploaded to a direct S3 presigned URL."},
+	{Name: "builder.deploy", Role: RoleBuilder, MCP: true, Input: &ReleaseDeployInput{}, Summary: "Place your custom app and deploy one of its uploaded releases by immutable release ID."},
 	{Name: "billing.buy", Role: RoleUser, Input: &MeInput{}, Summary: "Buy one simulated credit pack (development/fake-aws mode only)."},
 	{Name: "billing.checkout", Role: RoleUser, Standalone: true, Input: &BillingCheckoutInput{}, Summary: "Start a Polar hosted checkout session for a prepaid credit pack."},
 	{Name: "billing.withdraw", Role: RoleUser, Standalone: true, Input: &BillingWithdrawInput{}, Summary: "Exercise the 14-day statutory withdrawal right for unused credits of a Polar purchase."},
@@ -155,7 +155,7 @@ var specs = []Spec{
 	{Name: "waitlist.resend", Role: RoleAdmin, MCP: true, Input: &WaitlistID{}, Summary: "Resend an open waitlist invitation."},
 	{Name: "waitlist.revoke", Role: RoleAdmin, MCP: true, Input: &WaitlistID{}, Summary: "Revoke an open waitlist invitation."},
 	{Name: "invite.create", Role: RoleAdmin, MCP: true, Input: &InviteCreateInput{},
-		Summary: "Invite an email address (role user, developer or admin, 1-30 days, default 7). Returns the invite and a sign-in URL. Drop emails admin invitations."},
+		Summary: "Invite an email address (role user, builder or admin, 1-30 days, default 7). Returns the invite and a sign-in URL. Drop emails admin invitations."},
 	{Name: "invite.list", Role: RoleAdmin, Read: true, Input: &InviteListInput{},
 		Summary: "Invites, newest first, with their state (open, used, revoked or expired)."},
 	{Name: "invite.revoke", Role: RoleAdmin, MCP: true, Input: &InviteRevokeInput{},
@@ -240,10 +240,10 @@ var specs = []Spec{
 		Summary: "Add a reply to a support ticket (admins can add private internal notes and queue transactional user email notifications)."},
 	{Name: "support.update", Role: RoleUser, MCP: true, Input: &SupportUpdateInput{},
 		Summary: "Update a support ticket's status or email notification preference."},
-	{Name: "incident.list", Role: RoleDeveloper, Read: true, Input: &IncidentListInput{},
-		Summary: "List detected incidents (admins see platform, catalog, and custom app incidents; developers see incidents for their own custom apps)."},
-	{Name: "incident.update", Role: RoleDeveloper, MCP: true, Input: &IncidentUpdateInput{},
-		Summary: "Update an incident's status (open, acknowledged, resolved). Admins can update any incident; developers can update incidents for their own custom apps."},
+	{Name: "incident.list", Role: RoleBuilder, Read: true, Input: &IncidentListInput{},
+		Summary: "List detected incidents (admins see platform, catalog, and custom app incidents; builders see incidents for their own custom apps)."},
+	{Name: "incident.update", Role: RoleBuilder, MCP: true, Input: &IncidentUpdateInput{},
+		Summary: "Update an incident's status (open, acknowledged, resolved). Admins can update any incident; builders can update incidents for their own custom apps."},
 	{Name: "wake.status", Role: RoleAdmin, Read: true, Input: &MeInput{},
 		Summary: "Read Drop's admin wake_stream_v1 SSE doorbell status and active subscriber counts."},
 	{Name: "control_plane.status", Role: RoleAdmin, Read: true, Input: &MeInput{},
@@ -277,7 +277,7 @@ var specs = []Spec{
 func init() {
 	seen := map[string]bool{}
 	for _, s := range specs {
-		if !opName.MatchString(s.Name) || seen[s.Name] || (s.Role != RoleUser && s.Role != RoleAdmin && s.Role != RoleDeveloper) || s.Input == nil || s.Summary == "" || (s.Read && (s.SecretInput || s.MCP || s.Standalone)) || (s.Standalone && (s.SecretInput || s.OnceResult)) {
+		if !opName.MatchString(s.Name) || seen[s.Name] || (s.Role != RoleUser && s.Role != RoleAdmin && s.Role != RoleBuilder) || s.Input == nil || s.Summary == "" || (s.Read && (s.SecretInput || s.MCP || s.Standalone)) || (s.Standalone && (s.SecretInput || s.OnceResult)) {
 			panic(fmt.Sprintf("dropapi: invalid operation spec %q", s.Name))
 		}
 		seen[s.Name] = true
@@ -299,7 +299,7 @@ func Lookup(name string) (Spec, bool) {
 
 // Allows reports whether a hosted account may call this operation.
 func (s Spec) Allows(role Role) bool {
-	if role == RoleDeveloper && s.Role == RoleUser {
+	if role == RoleBuilder && s.Role == RoleUser {
 		return true
 	}
 	if role == RoleAdmin && s.Role == RoleUser {

@@ -657,14 +657,14 @@ function incidentMeta(kind: string): IncidentKindMeta {
 }
 
 /** Builds a self-contained agent investigation prompt for a single incident. */
-function buildIncidentAgentPrompt(inc: Incident, mode: "admin" | "developer" = "admin", origin?: string): string {
+function buildIncidentAgentPrompt(inc: Incident, mode: "admin" | "builder" = "admin", origin?: string): string {
   const meta = incidentMeta(inc.kind);
   const categoryLabel = INCIDENT_CATEGORY_LABELS[meta.category];
   const rawOrigin = origin ?? (typeof window !== "undefined" ? window.location.origin : "");
   const controlPlane = rawOrigin && rawOrigin !== "null" ? rawOrigin.trim() : "";
 
   const lines: string[] = [
-    mode === "developer"
+    mode === "builder"
       ? "Analyze this PocketContext Drop custom app incident, identify the root cause, and recommend how to proceed before making any live changes."
       : "Analyze this PocketContext Drop platform incident, identify the root cause, and recommend how to proceed before making any live changes.",
     "",
@@ -731,7 +731,7 @@ function buildIncidentAgentPrompt(inc: Incident, mode: "admin" | "developer" = "
     );
   } else if (nodeTarget) {
     readHints.push(`\`incidents\` (node="${nodeTarget}"), \`nodes\`, and \`events\``);
-  } else if (mode === "developer") {
+  } else if (mode === "builder") {
     readHints.push(`\`incidents\` (kind="${inc.kind}"), \`apps\`, and \`events\``);
   } else {
     readHints.push(`\`incidents\` (kind="${inc.kind}"), \`nodes\`, and \`events\``);
@@ -744,11 +744,11 @@ function buildIncidentAgentPrompt(inc: Incident, mode: "admin" | "developer" = "
     inc.kind === "node_rebooted"
       ? "Inspect host reboot reason (kernel/journald previous boot logs, power/hardware/OOM/panic signals), compare the node's previous and current boot_id, and verify whether affected apps recovered cleanly or remain failed."
       : meta.category === "storage"
-      ? mode === "developer"
+      ? mode === "builder"
         ? "Check Litestream/SQLite replication errors, S3 usage/storage anomalies, and recent app deployments."
         : "Check node S3/STS proxy health, Litestream/SQLite replication errors, S3 usage or inventory freshness, and related storage incidents."
       : meta.category === "runtime"
-        ? mode === "developer"
+        ? mode === "builder"
           ? "Check app phase/restarts, log_tail from status, recent deployments/releases, memory or HTTP 5xx telemetry, and cron schedules."
           : "Check app phase/restarts, recent deployments/releases, memory or HTTP 5xx telemetry, cron schedules, and whether other instances of the same product are affected."
         : "Check node health/reports, host services, SMTP/DNS/custom-domain sync, recent control-plane events, and related platform incidents.";
@@ -756,7 +756,7 @@ function buildIncidentAgentPrompt(inc: Incident, mode: "admin" | "developer" = "
   lines.push(
     "",
     "## Investigation checklist",
-    `1. Inspect live read-only state via ${mode === "developer" ? "Drop MCP" : "Drop admin MCP"} (\`drop_read\`: ${readHints.join("; plus ")}) and relevant code or logs. ${categoryFocus}`,
+    `1. Inspect live read-only state via ${mode === "builder" ? "Drop MCP" : "Drop admin MCP"} (\`drop_read\`: ${readHints.join("; plus ")}) and relevant code or logs. ${categoryFocus}`,
     "2. Explain the likely root cause, blast radius, and whether the issue is still active or self-healing.",
     `3. Recommend concrete next steps (verification checks, remediation, and whether to acknowledge or resolve incident \`${inc.id}\`). Do not run mutating or live-host actions until I confirm.`,
   );
@@ -818,7 +818,7 @@ export function IncidentsPanel({
   focusIncidentId = "",
   onSummaryChange,
 }: {
-  mode?: "admin" | "developer";
+  mode?: "admin" | "builder";
   appId?: string;
   compact?: boolean;
   focusIncidentId?: string;
@@ -1054,7 +1054,7 @@ export function IncidentsPanel({
         </div>
       )}
 
-      {!compact && summary && mode === "developer" && (
+      {!compact && summary && mode === "builder" && (
         <div className="credit-fleet-grid user-fleet-grid !my-0" role="group" aria-label="Custom app incidents overview">
           {[
             {
@@ -1199,7 +1199,7 @@ export function IncidentsPanel({
 
         <div className="flex items-center gap-1.5 flex-wrap">
           {(
-            mode === "developer"
+            mode === "builder"
               ? ([
                   { value: "all", label: `All categories (${categoryCounts.all})` },
                   { value: "runtime", label: `App Runtime (${categoryCounts.runtime})` },
@@ -1263,7 +1263,7 @@ export function IncidentsPanel({
           <CheckCircle2 size={24} className="text-[var(--pc-success)]" aria-hidden="true" />
           <div className="text-sm font-medium text-[var(--pc-text)]">No matching incidents</div>
           <p className="text-xs text-[var(--pc-text-muted)] m-0 max-w-lg">
-            {mode === "developer"
+            {mode === "builder"
               ? "Drop automatically monitors your custom apps for crashes, degraded phases, hook failures, memory OOMs & pressure, HTTP 5xx spikes, Litestream/SQLite/panic errors, S3 anomalies, backup failures, and failing cron schedules."
               : "Drop monitors host S3/STS proxy errors, S3 access logs & daily inventory anomalies, guest Litestream/SQLite/panic counters, node SMTP & host-services health, DNS/custom-domain sync, durability barriers, cron schedules, memory OOMs, and HTTP 5xx automatically."}
           </p>

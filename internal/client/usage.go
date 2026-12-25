@@ -31,12 +31,12 @@ Apps (owner/admin inspection & deletion through Drop's operations):
   release list APP                   uploaded executables, newest first
 
 Accounts and nodes (admins; Drop emails admin invitations):
-  invite create EMAIL [--role user|developer|admin] [--expires-days N]
+  invite create EMAIL [--role user|builder|admin] [--expires-days N]
                                      invite an address; prints the sign-in URL to share
   invite list [--state all|open]     invites, newest first, with their state
   invite revoke INVITE_ID            close an open invite
   user list                          accounts with role and suspension
-  user set USER_ID|EMAIL [--role user|developer] [--suspend | --unsuspend]
+  user set USER_ID|EMAIL [--role user|builder] [--suspend | --unsuspend]
                                      change an account
   node list                          nodes (hosts) with state, online and capacity
   node create NAME --host-id HOST_ID add a node; prints its agent password once

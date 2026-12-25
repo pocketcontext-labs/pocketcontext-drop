@@ -103,7 +103,7 @@ func TestCatalogAppsAndReleasesScaleAndIsolation(t *testing.T) {
 	h := droptest.NewHosted(t, droptest.Options{})
 	admin := h.Token(h.Owner())
 	aliceRec, alice := h.User("alice@example.test", "user")
-	_, dev := h.User("dev@example.test", "developer")
+	_, dev := h.User("dev@example.test", "builder")
 
 	// Bulk-seed 120 apps and 1,000 releases for "crew" (998 previous + 1 current + 1 staged)
 	// plus 1 retired app and 1 staged-only app to exercise pagination, filtering, and counts at scale.

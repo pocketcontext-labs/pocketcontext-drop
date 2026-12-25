@@ -77,7 +77,7 @@ func TestPolarCheckoutAuthAndValidation(t *testing.T) {
 	cfg := testPolarConfig()
 	h := droptest.NewHosted(t, droptest.Options{Polar: cfg})
 	alice, aliceTok := h.User("alice@example.test", "user")
-	_, bobTok := h.User("bob@example.test", "developer")
+	_, bobTok := h.User("bob@example.test", "builder")
 	adminTok := h.Token(h.Owner())
 	_, _, nodeTok := h.Node("polar-node", hostA)
 
@@ -171,7 +171,7 @@ func TestPolarWebhookOrderPaidIdempotentAndResumesHeldApps(t *testing.T) {
 	now := time.Unix(1765000000, 0).UTC()
 	dropserver.SetAgentClock(h.App, func() time.Time { return now })
 
-	user, userTok := h.User("payer@example.test", "developer")
+	user, userTok := h.User("payer@example.test", "builder")
 	adminTok := h.Token(h.Owner())
 	node, _, _ := h.Node("polar-resume-node", hostA)
 
@@ -271,7 +271,7 @@ func TestPolarWebhookOrderRefundedDeductsFlagsDisputedAndEnforcesOverdraft(t *te
 	now := time.Unix(1765001000, 0).UTC()
 	dropserver.SetAgentClock(h.App, func() time.Time { return now })
 
-	user, userTok := h.User("refunder@example.test", "developer")
+	user, userTok := h.User("refunder@example.test", "builder")
 	adminTok := h.Token(h.Owner())
 	node, _, _ := h.Node("polar-refund-node", hostA)
 
@@ -805,7 +805,7 @@ func TestAdminCreditsDirectoryScaleFiltersOrderSearchAndExpirySum(t *testing.T) 
 	dropserver.SetAgentClock(h.App, func() time.Time { return now })
 
 	alice, aliceTok := h.User("scale-alice@example.test", "user")
-	bob, _ := h.User("scale-bob@example.test", "developer")
+	bob, _ := h.User("scale-bob@example.test", "builder")
 	carol, _ := h.User("scale-carol@example.test", "user")
 	adminTok := h.Token(h.Owner())
 

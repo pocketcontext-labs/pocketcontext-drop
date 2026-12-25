@@ -183,7 +183,7 @@ func TestSupportLifecycleIsolationAndWake(t *testing.T) {
 func TestIncidentsFromNodeReportAndHTTP5xx(t *testing.T) {
 	h := droptest.NewHosted(t, droptest.Options{})
 	ownerTok := h.Token(h.Owner())
-	_, aliceTok := h.User("alice@example.test", "developer")
+	_, aliceTok := h.User("alice@example.test", "builder")
 
 	// Register a node and sign in as node.
 	nodeRes := h.MustOp(ownerTok, "node.create", map[string]any{"name": "node-inc", "host_id": "host-inc-1"})
@@ -269,7 +269,7 @@ func TestIncidentsFromNodeReportAndHTTP5xx(t *testing.T) {
 func TestSupportAndIncidentOpsAfterAppDeleted(t *testing.T) {
 	h := droptest.NewHosted(t, droptest.Options{})
 	ownerTok := h.Token(h.Owner())
-	_, aliceTok := h.User("alice@example.test", "developer")
+	_, aliceTok := h.User("alice@example.test", "builder")
 
 	appID := newApp(t, h, aliceTok, "ephemeral-app")
 	appRec, err := h.App.FindRecordById("apps", appID)
@@ -367,7 +367,7 @@ func TestSupportAndIncidentOpsAfterAppDeleted(t *testing.T) {
 func TestHTTPMetricsCursorPersistsAcrossRestart(t *testing.T) {
 	h := droptest.NewHosted(t, droptest.Options{})
 	ownerTok := h.Token(h.Owner())
-	_, aliceTok := h.User("alice-cursor@example.test", "developer")
+	_, aliceTok := h.User("alice-cursor@example.test", "builder")
 
 	nodeRes := h.MustOp(ownerTok, "node.create", map[string]any{"name": "node-cur", "host_id": "host-cur-1"})
 	authW := h.Request(http.MethodPost, dropapi.NodeAuthRoute, "", `{"identity":"node-cur","password":`+jsonString(nodeRes["password"].(string))+`}`)

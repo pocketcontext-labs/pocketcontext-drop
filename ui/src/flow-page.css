@@ -1,0 +1,797 @@
+@layer components {
+  .devflow-hero {
+    padding: 1.5rem;
+    background:
+      radial-gradient(
+        circle at 100% 0%,
+        color-mix(in srgb, var(--pc-accent) 9%, transparent),
+        transparent 52%
+      ),
+      var(--pc-surface);
+  }
+
+  .devflow-hero-top {
+    display: grid;
+    grid-template-columns: minmax(0, 1.45fr) minmax(270px, 1fr);
+    gap: 1.5rem;
+    align-items: start;
+  }
+
+  @media (max-width: 860px) {
+    .devflow-hero-top {
+      grid-template-columns: minmax(0, 1fr);
+    }
+  }
+
+  .devflow-hero-copy {
+    display: flex;
+    flex-direction: column;
+    gap: 0.75rem;
+  }
+
+  .devflow-kicker {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.4rem;
+    width: fit-content;
+    padding: 0.22rem 0.65rem;
+    border-radius: 999px;
+    background: var(--pc-accent-soft);
+    color: var(--pc-accent);
+    font-size: 0.7rem;
+    font-weight: 600;
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
+  }
+
+  .devflow-title {
+    margin: 0;
+    font-size: clamp(1.35rem, 2.1vw, 1.7rem);
+    line-height: 1.22;
+    letter-spacing: -0.02em;
+    color: var(--pc-text);
+  }
+
+  .devflow-lede {
+    margin: 0;
+    font-size: 0.9rem;
+    line-height: 1.6;
+    color: var(--pc-text-muted);
+    max-width: 60ch;
+  }
+
+  .devflow-lede strong {
+    color: var(--pc-text);
+  }
+
+  .devflow-cta-row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.55rem;
+    padding-top: 0.35rem;
+  }
+
+  .devflow-cta-row .button {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.42rem;
+    text-decoration: none;
+    white-space: nowrap;
+  }
+
+  .devflow-status-card {
+    border: 1px solid var(--pc-border);
+    border-radius: 12px;
+    padding: 1rem 1.05rem;
+    background: var(--pc-surface-subtle);
+    display: flex;
+    flex-direction: column;
+    gap: 0.75rem;
+  }
+
+  .devflow-status-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.5rem;
+    flex-wrap: wrap;
+    padding-bottom: 0.65rem;
+    border-bottom: 1px solid var(--pc-border);
+  }
+
+  .devflow-status-label {
+    font-size: 0.7rem;
+    font-weight: 700;
+    color: var(--pc-text-muted);
+    text-transform: uppercase;
+    letter-spacing: 0.05em;
+  }
+
+  .devflow-workspace-pill {
+    display: inline-flex;
+    align-items: center;
+    padding: 0.2rem 0.55rem;
+    border-radius: 999px;
+    font-size: 0.72rem;
+    font-weight: 600;
+    line-height: 1.2;
+    background: var(--pc-surface);
+    border: 1px solid var(--pc-border-strong);
+    color: var(--pc-text);
+    white-space: nowrap;
+  }
+
+  .devflow-workspace-pill.is-builder {
+    background: var(--pc-accent-soft);
+    border-color: transparent;
+    color: var(--pc-accent);
+  }
+
+  .devflow-status-list {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    display: grid;
+    gap: 0.55rem;
+    font-size: 0.81rem;
+    line-height: 1.4;
+    color: var(--pc-text);
+  }
+
+  .devflow-status-list li {
+    display: flex;
+    align-items: flex-start;
+    gap: 0.55rem;
+  }
+
+  .devflow-dot {
+    width: 19px;
+    height: 19px;
+    margin-top: 1px;
+    border-radius: 999px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    flex: none;
+  }
+
+  .devflow-dot.is-on {
+    background: var(--pc-accent-soft);
+    color: var(--pc-accent);
+  }
+
+  .devflow-dot.is-locked {
+    background: var(--pc-surface);
+    border: 1px solid var(--pc-border-strong);
+    color: var(--pc-text-muted);
+  }
+
+  .devflow-status-footnote {
+    margin: 0;
+    padding-top: 0.65rem;
+    border-top: 1px solid var(--pc-border);
+    font-size: 0.75rem;
+    line-height: 1.48;
+    color: var(--pc-text-muted);
+  }
+
+  .devflow-status-footnote strong {
+    color: var(--pc-text);
+  }
+
+  /* Section 2: Interactive Workflow Showcase */
+  .devflow-tabs {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.45rem;
+  }
+
+  .devflow-tab {
+    border: 1px solid var(--pc-border);
+    background: var(--pc-surface-subtle);
+    color: var(--pc-text-muted);
+    border-radius: 999px;
+    padding: 0.38rem 0.85rem;
+    font-size: 0.8125rem;
+    font-weight: 500;
+    cursor: pointer;
+    transition: border-color 120ms ease, background-color 120ms ease, color 120ms ease;
+  }
+
+  .devflow-tab:hover {
+    border-color: var(--pc-border-strong);
+    color: var(--pc-text);
+  }
+
+  .devflow-tab.is-active {
+    border-color: var(--pc-accent);
+    background: var(--pc-accent-soft);
+    color: var(--pc-accent);
+    font-weight: 600;
+  }
+
+  .devflow-example-grid {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1.05fr);
+    gap: 1rem;
+    align-items: start;
+  }
+
+  @media (max-width: 920px) {
+    .devflow-example-grid {
+      grid-template-columns: minmax(0, 1fr);
+    }
+  }
+
+  .devflow-example-notes {
+    display: flex;
+    flex-direction: column;
+    gap: 0.75rem;
+  }
+
+  .devflow-note-pair {
+    display: grid;
+    gap: 0.65rem;
+  }
+
+  .devflow-note-box {
+    border: 1px solid var(--pc-border);
+    border-radius: 10px;
+    padding: 0.75rem 0.9rem;
+    background: var(--pc-surface-subtle);
+  }
+
+  .devflow-note-box--after {
+    border-color: color-mix(in srgb, var(--pc-accent) 40%, var(--pc-border));
+    background: color-mix(in srgb, var(--pc-accent-soft) 32%, var(--pc-surface));
+  }
+
+  .devflow-note-label {
+    display: block;
+    font-size: 0.68rem;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.05em;
+    color: var(--pc-text-muted);
+    margin-bottom: 0.25rem;
+  }
+
+  .devflow-note-box--after .devflow-note-label {
+    color: var(--pc-accent);
+  }
+
+  .devflow-note-box p {
+    margin: 0;
+    font-size: 0.82rem;
+    line-height: 1.5;
+    color: var(--pc-text);
+  }
+
+  .devflow-prompt-card {
+    border: 1px dashed var(--pc-border-strong);
+    border-radius: 10px;
+    background: var(--pc-surface);
+    overflow: hidden;
+    display: flex;
+    flex-direction: column;
+  }
+
+  .devflow-prompt-card-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.5rem;
+    flex-wrap: wrap;
+    padding: 0.55rem 0.85rem;
+    border-bottom: 1px solid var(--pc-border);
+    background: var(--pc-surface-subtle);
+  }
+
+  .devflow-prompt-badge {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.4rem;
+    font-size: 0.76rem;
+    font-weight: 600;
+    color: var(--pc-text);
+  }
+
+  .devflow-prompt-text {
+    margin: 0;
+    padding: 0.85rem 0.9rem;
+    white-space: pre-wrap;
+    font-family: inherit;
+    font-size: 0.8rem;
+    line-height: 1.55;
+    color: var(--pc-text);
+  }
+
+  /* Visual Workflow Blueprint */
+  .devflow-blueprint {
+    border: 1px solid var(--pc-border);
+    border-radius: 12px;
+    background: var(--pc-surface-subtle);
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+  }
+
+  .devflow-blueprint-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.5rem;
+    flex-wrap: wrap;
+    padding: 0.65rem 0.9rem;
+    border-bottom: 1px solid var(--pc-border);
+    background: var(--pc-surface);
+  }
+
+  .devflow-blueprint-title {
+    font-size: 0.84rem;
+    font-weight: 600;
+    color: var(--pc-text);
+  }
+
+  .devflow-code-pill {
+    font-size: 0.68rem;
+    font-weight: 600;
+    padding: 0.16rem 0.55rem;
+    border-radius: 999px;
+    background: var(--pc-accent-soft);
+    color: var(--pc-accent);
+  }
+
+  .devflow-pipeline {
+    list-style: none;
+    margin: 0;
+    padding: 0.9rem;
+    display: flex;
+    flex-direction: column;
+    gap: 0.6rem;
+  }
+
+  .devflow-pipeline-step {
+    position: relative;
+    display: flex;
+    align-items: flex-start;
+    gap: 0.7rem;
+    border: 1px solid var(--pc-border);
+    border-radius: 10px;
+    padding: 0.65rem 0.8rem;
+    background: var(--pc-surface);
+  }
+
+  .devflow-pipeline-num {
+    width: 22px;
+    height: 22px;
+    margin-top: 2px;
+    border-radius: 999px;
+    background: var(--pc-surface-subtle);
+    border: 1px solid var(--pc-border-strong);
+    color: var(--pc-text-muted);
+    font-size: 0.7rem;
+    font-weight: 700;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    flex: none;
+  }
+
+  .devflow-pipeline-body {
+    min-width: 0;
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+    gap: 0.14rem;
+  }
+
+  .devflow-pipeline-meta {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.5rem;
+    flex-wrap: wrap;
+  }
+
+  .devflow-pipeline-badge {
+    font-size: 0.66rem;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.05em;
+    color: var(--pc-accent);
+  }
+
+  .devflow-pipeline-tag {
+    font-size: 0.66rem;
+    font-weight: 600;
+    padding: 0.08rem 0.45rem;
+    border-radius: 999px;
+    background: var(--pc-surface-subtle);
+    border: 1px solid var(--pc-border);
+    color: var(--pc-text-muted);
+  }
+
+  .devflow-pipeline-title {
+    font-size: 0.85rem;
+    font-weight: 600;
+    color: var(--pc-text);
+  }
+
+  .devflow-pipeline-body p {
+    margin: 0;
+    font-size: 0.78rem;
+    line-height: 1.45;
+    color: var(--pc-text-muted);
+  }
+
+  .devflow-blueprint-footer {
+    padding: 0.75rem 0.9rem;
+    border-top: 1px solid var(--pc-border);
+    background: var(--pc-surface);
+    display: grid;
+    gap: 0.55rem;
+  }
+
+  .devflow-config-group {
+    display: flex;
+    flex-direction: column;
+    gap: 0.3rem;
+  }
+
+  .devflow-config-label {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.35rem;
+    font-size: 0.68rem;
+    font-weight: 600;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+    color: var(--pc-text-muted);
+  }
+
+  .devflow-chip-row {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.35rem;
+  }
+
+  .devflow-config-chip {
+    font-size: 0.73rem;
+    padding: 0.16rem 0.52rem;
+    border-radius: 999px;
+    border: 1px solid var(--pc-border);
+    background: var(--pc-surface-subtle);
+    color: var(--pc-text);
+  }
+
+  /* Section 3: Clean Scannable Comparison Table (zero nested-box clutter) */
+  .devflow-table-wrap {
+    border: 1px solid var(--pc-border);
+    border-radius: 10px;
+    overflow-x: auto;
+    background: var(--pc-surface);
+  }
+
+  .devflow-table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 0.83rem;
+    line-height: 1.5;
+  }
+
+  .devflow-table thead th {
+    text-align: left;
+    padding: 0.65rem 0.9rem;
+    font-size: 0.7rem;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.05em;
+    color: var(--pc-text-muted);
+    background: var(--pc-surface-subtle);
+    border-bottom: 1px solid var(--pc-border);
+  }
+
+  .devflow-table thead th.is-flow-col {
+    color: var(--pc-accent);
+    background: color-mix(in srgb, var(--pc-accent-soft) 38%, var(--pc-surface));
+  }
+
+  .devflow-table tbody tr + tr {
+    border-top: 1px solid var(--pc-border);
+  }
+
+  .devflow-table tbody th,
+  .devflow-table tbody td {
+    padding: 0.75rem 0.9rem;
+    vertical-align: top;
+  }
+
+  .devflow-table tbody th {
+    text-align: left;
+    font-weight: 600;
+    color: var(--pc-text);
+    white-space: nowrap;
+    width: 1%;
+  }
+
+  .devflow-table tbody td.is-muted-col {
+    color: var(--pc-text-muted);
+    width: 44%;
+  }
+
+  .devflow-table tbody td.is-flow-col {
+    color: var(--pc-text);
+    background: color-mix(in srgb, var(--pc-accent-soft) 18%, var(--pc-surface));
+    width: 44%;
+  }
+
+  @media (max-width: 700px) {
+    .devflow-table thead {
+      display: none;
+    }
+    .devflow-table tbody,
+    .devflow-table tr,
+    .devflow-table th,
+    .devflow-table td {
+      display: block;
+      width: 100% !important;
+    }
+    .devflow-table tbody th {
+      white-space: normal;
+      padding-bottom: 0.25rem;
+    }
+    .devflow-table tbody td {
+      padding-top: 0.35rem;
+      padding-bottom: 0.55rem;
+    }
+  }
+
+  /* Section 4: Console Capabilities Grid */
+  .devflow-feature-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 0.8rem;
+  }
+
+  @media (max-width: 720px) {
+    .devflow-feature-grid {
+      grid-template-columns: minmax(0, 1fr);
+    }
+  }
+
+  .devflow-feature {
+    display: flex;
+    align-items: flex-start;
+    gap: 0.75rem;
+    border: 1px solid var(--pc-border);
+    border-radius: 10px;
+    padding: 0.9rem;
+    background: var(--pc-surface-subtle);
+  }
+
+  .devflow-feature-icon {
+    width: 30px;
+    height: 30px;
+    border-radius: 8px;
+    background: var(--pc-accent-soft);
+    color: var(--pc-accent);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    flex: none;
+  }
+
+  .devflow-feature-body {
+    min-width: 0;
+  }
+
+  .devflow-feature-title {
+    display: block;
+    font-size: 0.87rem;
+    font-weight: 600;
+    color: var(--pc-text);
+    margin-bottom: 0.2rem;
+  }
+
+  .devflow-feature-body p {
+    margin: 0;
+    font-size: 0.81rem;
+    line-height: 1.5;
+    color: var(--pc-text-muted);
+  }
+
+  .devflow-feature-body p strong {
+    color: var(--pc-text);
+  }
+
+  /* Section 5: 1 + 2 Balanced Steps Layout */
+  .devflow-steps-pair {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 0.9rem;
+  }
+
+  @media (max-width: 760px) {
+    .devflow-steps-pair {
+      grid-template-columns: minmax(0, 1fr);
+    }
+  }
+
+  .devflow-step {
+    border: 1px solid var(--pc-border);
+    border-radius: 12px;
+    padding: 1.05rem 1.15rem;
+    background: var(--pc-surface-subtle);
+    display: flex;
+    flex-direction: column;
+    gap: 0.75rem;
+  }
+
+  .devflow-step--highlight {
+    border-color: color-mix(in srgb, var(--pc-accent) 55%, var(--pc-border));
+    background: color-mix(in srgb, var(--pc-accent-soft) 24%, var(--pc-surface));
+  }
+
+  .devflow-step-head {
+    display: flex;
+    align-items: flex-start;
+    gap: 0.65rem;
+  }
+
+  .devflow-step-num {
+    width: 24px;
+    height: 24px;
+    border-radius: 999px;
+    background: var(--pc-accent);
+    color: var(--pc-accent-text);
+    font-size: 0.76rem;
+    font-weight: 700;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    flex: none;
+    margin-top: 1px;
+  }
+
+  .devflow-step-title {
+    display: block;
+    font-size: 0.92rem;
+    font-weight: 600;
+    line-height: 1.3;
+    color: var(--pc-text);
+  }
+
+  .devflow-step-tag {
+    display: block;
+    font-size: 0.73rem;
+    color: var(--pc-text-muted);
+    margin-top: 0.15rem;
+  }
+
+  .devflow-step-copy {
+    margin: 0;
+    font-size: 0.82rem;
+    line-height: 1.55;
+    color: var(--pc-text-muted);
+  }
+
+  .devflow-step-copy strong {
+    color: var(--pc-text);
+  }
+
+  .devflow-step-actions {
+    margin-top: auto;
+    padding-top: 0.35rem;
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.5rem;
+  }
+
+  .devflow-step-actions .button {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.4rem;
+    text-decoration: none;
+    font-size: 0.81rem;
+  }
+
+  /* Catalog Flow / Enterprise card */
+  .catalog-grid > li.catalog-card--flow {
+    border-style: dashed;
+    border-color: color-mix(in srgb, var(--pc-accent) 55%, var(--pc-border));
+    background:
+      radial-gradient(
+        circle at 100% 0%,
+        color-mix(in srgb, var(--pc-accent) 9%, transparent),
+        transparent 58%
+      ),
+      var(--pc-surface);
+  }
+
+  .catalog-card--flow .catalog-category {
+    color: var(--pc-accent);
+  }
+
+  /* Subtle Apps page Flow discovery callout for standard users */
+  .apps-flow-callout {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 1rem;
+    flex-wrap: wrap;
+    margin-top: 1.25rem;
+    border-style: dashed;
+    border-color: color-mix(in srgb, var(--pc-accent) 45%, var(--pc-border));
+    background: color-mix(in srgb, var(--pc-accent-soft) 20%, var(--pc-surface));
+  }
+
+  .apps-flow-callout-copy {
+    display: flex;
+    align-items: flex-start;
+    gap: 0.75rem;
+    min-width: 0;
+    flex: 1;
+  }
+
+  .apps-flow-callout-copy strong {
+    display: block;
+    font-size: 0.9rem;
+    color: var(--pc-text);
+  }
+
+  .apps-flow-callout-copy p {
+    margin: 0.2rem 0 0;
+    font-size: 0.82rem;
+    line-height: 1.45;
+    color: var(--pc-text-muted);
+  }
+
+  .apps-flow-callout-copy p strong {
+    display: inline;
+    font-size: inherit;
+  }
+
+  .apps-flow-callout-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.5rem;
+    align-items: center;
+  }
+
+  .apps-flow-callout-actions .button {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.4rem;
+    text-decoration: none;
+  }
+
+  /* Login screen Pay-As-You-Go + Flow scope note */
+  .login-flow-hint {
+    margin-top: 0.9rem;
+    padding: 0.75rem 0.85rem;
+    border-radius: 10px;
+    border: 1px solid var(--pc-border);
+    background: var(--pc-surface-subtle);
+    font-size: 0.78rem;
+    line-height: 1.5;
+    color: var(--pc-text-muted);
+  }
+
+  .login-flow-hint strong {
+    color: var(--pc-text);
+  }
+
+  /* Quiet sidebar pill for Flow */
+  .drop-nav-pill {
+    margin-left: auto;
+    font-size: 0.65rem;
+    font-weight: 600;
+    padding: 0.1rem 0.42rem;
+    border-radius: 999px;
+    background: var(--pc-accent-soft);
+    color: var(--pc-accent);
+    line-height: 1.3;
+  }
+}

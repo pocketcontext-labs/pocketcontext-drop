@@ -28,8 +28,8 @@ import (
 
 func init() {
 	register("release.list", releaseList)
-	register("developer.upload_link", releaseUploadLink)
-	register("developer.deploy", releaseDeploy)
+	register("builder.upload_link", releaseUploadLink)
+	register("builder.deploy", releaseDeploy)
 }
 
 // releasesUnavailable is the answer when the server has no release store.
@@ -116,7 +116,7 @@ func releaseUploadLink(c *Ctx, in *dropapi.ReleaseUploadLinkInput) (any, error) 
 	if err != nil {
 		return nil, err
 	}
-	if (c.Spec.Name == "developer.upload_link") != app.GetBool("developer_private") {
+	if (c.Spec.Name == "builder.upload_link") != app.GetBool("developer_private") {
 		return nil, NotFound("App")
 	}
 	if app.GetString("beta_digest") != "" && in.Activate {
@@ -169,7 +169,7 @@ func releaseDeploy(c *Ctx, in *dropapi.ReleaseDeployInput) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	if (c.Spec.Name == "developer.deploy") != app.GetBool("developer_private") {
+	if (c.Spec.Name == "builder.deploy") != app.GetBool("developer_private") {
 		return nil, NotFound("App")
 	}
 	if app.GetString("beta_digest") != "" {

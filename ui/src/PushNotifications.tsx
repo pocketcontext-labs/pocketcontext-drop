@@ -26,7 +26,7 @@ import { toast } from "./components/ui/toast";
 function topicMeta(topic: PushTopic, role?: Role): { label: string; description: string } {
   switch (topic) {
     case "incidents":
-      if (role === "developer") {
+      if (role === "builder") {
         return {
           label: "Custom app incidents",
           description:

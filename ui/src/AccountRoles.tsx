@@ -1,11 +1,19 @@
 import { useState } from "react";
 import type { Role } from "./dropApi";
 
-export const accountRoles = ["user", "developer", "admin"] as const satisfies readonly Role[];
+export const accountRoles = ["user", "builder", "admin"] as const satisfies readonly Role[];
+
+/** Human-friendly role label shown across the Drop UI. */
+export function roleLabel(role?: string): string {
+  if (role === "builder" || role === "developer") return "Builder";
+  if (role === "admin") return "Admin";
+  if (role === "user") return "User";
+  return role ? role[0].toUpperCase() + role.slice(1) : "";
+}
 
 export function RoleOptions({ includeAdmin = true }: { includeAdmin?: boolean }) {
   return accountRoles.filter(role => includeAdmin || role !== "admin").map(role => <option key={role} value={role}>
-    {role[0].toUpperCase() + role.slice(1)}
+    {roleLabel(role)}
   </option>);
 }
 

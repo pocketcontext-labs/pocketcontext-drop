@@ -154,10 +154,10 @@ func TestUserOperations(t *testing.T) {
 	if byEmail[droptest.OwnerEmail]["owner"] != true || byEmail["deputy@example.test"]["role"] != "admin" || byEmail["member@example.test"]["signed_in"] != true {
 		t.Fatalf("user list: %v", byEmail)
 	}
-	wantError(t, h.Op(owner, "user.set", map[string]any{"user": deputy.Id, "role": "developer"}), 403, "forbidden")
+	wantError(t, h.Op(owner, "user.set", map[string]any{"user": deputy.Id, "role": "builder"}), 403, "forbidden")
 	wantError(t, h.Op(deputyToken, "user.set", map[string]any{"user": member.Id, "role": "admin"}), 403, "forbidden")
-	set := h.MustOp(deputyToken, "user.set", map[string]any{"user": member.Id, "role": "developer"})["user"].(map[string]any)
-	if set["role"] != "developer" {
+	set := h.MustOp(deputyToken, "user.set", map[string]any{"user": member.Id, "role": "builder"})["user"].(map[string]any)
+	if set["role"] != "builder" {
 		t.Fatalf("set: %v", set)
 	}
 	wantError(t, h.Op(deputyToken, "user.set", map[string]any{"user": deputy.Id, "role": "user"}), 403, "forbidden")
@@ -210,13 +210,13 @@ func TestHostedRoleBoundaries(t *testing.T) {
 		for _, op := range []string{"app.create", "developer.create", "release.upload_link", "release.deploy", "beta.approve", "beta.revoke"} {
 			wantError(t, h.Op(token, op, nil), 400, "unknown_op")
 		}
-		for _, op := range []string{"developer.build_upload", "developer.build_create", "developer.upload_link", "developer.deploy"} {
+		for _, op := range []string{"builder.build_upload", "builder.build_create", "builder.upload_link", "builder.deploy"} {
 			wantError(t, h.Op(token, op, nil), 403, "forbidden")
 		}
 	}
 	wantError(t, h.Op(admin, "catalog.install", nil), 403, "forbidden")
-	wantError(t, h.Op(admin, "user.set", map[string]any{"user": h.Owner().Id, "role": "developer"}), 403, "forbidden")
-	for _, role := range []string{"developer", "user"} {
+	wantError(t, h.Op(admin, "user.set", map[string]any{"user": h.Owner().Id, "role": "builder"}), 403, "forbidden")
+	for _, role := range []string{"builder", "user"} {
 		target := map[string]any{"user": member.Id, "role": role}
 		wantError(t, h.Op(user, "user.set", target), 403, "forbidden")
 		h.MustOp(admin, "user.set", target)
@@ -233,13 +233,13 @@ func TestHostedRoleBoundaries(t *testing.T) {
 }
 func TestAccountWithWorkspacesCannotBecomeAdmin(t *testing.T) {
 	h := droptest.NewHosted(t, droptest.Options{ProbeSocket: droptest.StartFakeProbe(t)})
-	account, dev := h.User("builder@example.test", "developer")
+	account, dev := h.User("builder@example.test", "builder")
 	id := newDevApp(t, h, dev, "dev-existing-app")
 	link := uploadLink(t, h, dev, id, nil)
 	admin := h.Token(h.Owner())
 	wantError(t, h.Op(admin, "user.set", map[string]any{"user": account.Id, "role": "admin"}), 403, "forbidden")
 	h.MustOp(admin, "user.set", map[string]any{"user": account.Id, "role": "user"})
 	wantUploadError(t, upload(t, h, link, droptest.ELF(4096, 1)), 404, "upload_link_invalid")
-	h.MustOp(admin, "user.set", map[string]any{"user": account.Id, "role": "developer"})
+	h.MustOp(admin, "user.set", map[string]any{"user": account.Id, "role": "builder"})
 	wantUploadError(t, upload(t, h, link, droptest.ELF(4096, 1)), 404, "upload_link_invalid")
 }

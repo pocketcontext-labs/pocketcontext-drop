@@ -177,7 +177,7 @@ describe("PushNotifications", () => {
       mockStatus({ available_topics: ["inbox", "doorbell", "incidents", "support"] }),
     );
 
-    render(<PushNotifications role="developer" />);
+    render(<PushNotifications role="builder" />);
     expect(await screen.findByText(/App doorbell \(Forms, Sites, Crew\)/i)).toBeInTheDocument();
     expect(screen.getByText(/Custom app incidents/i)).toBeInTheDocument();
     expect(screen.getByText(/Action Inbox approvals & alerts/i)).toBeInTheDocument();

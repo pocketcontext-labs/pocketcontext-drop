@@ -51,10 +51,10 @@ type mcpServerVariant struct {
 func newMCPHandler(api http.Handler) http.Handler {
 	baseVariants := []mcpServerVariant{
 		{role: dropapi.RoleUser},
-		{role: dropapi.RoleDeveloper},
+		{role: dropapi.RoleBuilder},
 		{role: dropapi.RoleAdmin},
 		{role: dropapi.RoleUser, demoSwitch: true},
-		{role: dropapi.RoleDeveloper, demoSwitch: true},
+		{role: dropapi.RoleBuilder, demoSwitch: true},
 		{role: dropapi.RoleAdmin, demoSwitch: true, demoAdmin: true},
 		{role: dropapi.RoleAdmin, demoSwitch: false, demoAdmin: true},
 	}
@@ -71,8 +71,8 @@ func newMCPHandler(api http.Handler) http.Handler {
 		role := dropapi.RoleUser
 		if me.Admin {
 			role = dropapi.RoleAdmin
-		} else if me.Role == dropapi.RoleDeveloper {
-			role = dropapi.RoleDeveloper
+		} else if me.Role == dropapi.RoleBuilder {
+			role = dropapi.RoleBuilder
 		}
 		demoSwitch := me.EnterpriseDemo != nil && me.EnterpriseDemo.CanSwitchRole
 		demoAdmin := me.EnterpriseDemo != nil && me.EnterpriseDemo.DemoAdmin

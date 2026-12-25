@@ -90,11 +90,13 @@ function describeEvent(ev: EventEntry): { src: string; cat: LogCategory; msg: st
   const d = ev.detail ?? {};
   switch (ev.action) {
     case "catalog.install":
+    case "builder.build_create":
     case "developer.build_create":
       return { src: "[control]", cat: "deploy", msg: `Created app record (${ev.action})` };
     case "placement.set":
       return { src: "[node]", cat: "deploy", msg: "Placed app on compute node" };
     case "release.deploy":
+    case "builder.deploy":
     case "developer.deploy":
     case "app.upgrade":
     case "catalog.upgrade_app":

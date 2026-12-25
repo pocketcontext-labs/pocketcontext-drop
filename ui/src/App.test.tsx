@@ -193,7 +193,7 @@ it("shows Incidents in navigation for developers and hides it from standard user
   // Developer: sees Incidents link with badge and loads developer-scoped incidents page.
   vi.spyOn(dropApi, "me").mockResolvedValue({
     ...member,
-    role: "developer",
+    role: "builder",
     hosted: true,
     badges: { incidents_open: 2 },
   });
@@ -225,7 +225,7 @@ it("shows the official catalog to a hosted developer at #/catalog", async () => 
   const apiModule = await import("./dropApi");
   history.replaceState(null, "", "/#/catalog");
   pb.authStore.save(token, user);
-  vi.spyOn(dropApi, "me").mockResolvedValue({ ...member, hosted: true, role: "developer" });
+  vi.spyOn(dropApi, "me").mockResolvedValue({ ...member, hosted: true, role: "builder" });
   vi.spyOn(api, "refreshSession").mockResolvedValue();
   vi.spyOn(apiModule, "op").mockResolvedValue({
     releases: [{ product: "crew", version: "1.2", sha256: "abc", published: 1 }],
@@ -609,7 +609,7 @@ it("renders the Enterprise Demo role switcher, banner, and switches roles smooth
   const devMe: Me = {
     id: user.id,
     email: "alice@zalando.de",
-    role: "developer",
+    role: "builder",
     admin: false,
     owner: false,
     billing_mode: "metered",
@@ -657,7 +657,7 @@ it("renders the Enterprise Demo role switcher, banner, and switches roles smooth
   const refresh = vi.spyOn(api, "refreshSession").mockResolvedValue();
   const switchSpy = vi.spyOn(dropApi, "demoSetRole").mockResolvedValue({
     role: "admin",
-    previous_role: "developer",
+    previous_role: "builder",
     me: adminMe,
   });
 

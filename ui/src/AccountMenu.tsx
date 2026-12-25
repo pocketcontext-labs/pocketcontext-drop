@@ -1,13 +1,15 @@
 import { useEffect, useRef, useState } from "react";
-import { ChevronUp, LogOut, RotateCcw } from "lucide-react";
+import { ChevronUp, LogOut, RotateCcw, Workflow } from "lucide-react";
 import { api } from "./api";
 import type { EnterpriseDemoInfo, Role } from "./dropApi";
 import { Button } from "./components/ui/primitives";
 import { showAllHelp, useHelpPrefs } from "./helpPrefs";
+import { roleLabel } from "./AccountRoles";
+import { viewHashes } from "./routes";
 
 const DEMO_ROLES: { value: Role; label: string }[] = [
   { value: "user", label: "User" },
-  { value: "developer", label: "Developer" },
+  { value: "builder", label: "Builder" },
   { value: "admin", label: "Admin" },
 ];
 
@@ -85,8 +87,8 @@ export default function AccountMenu({
             {handle}
           </span>
           {role && (
-            <span className="block text-[11px] text-[var(--pc-text-muted)] capitalize">
-              {role}
+            <span className="block text-[11px] text-[var(--pc-text-muted)]">
+              {roleLabel(role)}
               {enterpriseDemo?.enabled ? " · Demo" : ""}
             </span>
           )}
@@ -128,6 +130,16 @@ export default function AccountMenu({
                 })}
               </div>
             </div>
+          )}
+          {role === "user" && !enterpriseDemo?.enabled && (
+            <a
+              href={viewHashes.developer}
+              onClick={() => setOpen(false)}
+              className="pc-btn pc-btn--secondary pc-btn--sm w-full no-underline"
+            >
+              <Workflow size={14} aria-hidden="true" />
+              Flow &amp; Drop Enterprise
+            </a>
           )}
           <Button
             variant="secondary"

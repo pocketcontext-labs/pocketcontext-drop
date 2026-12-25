@@ -37,7 +37,7 @@ func floorRat(r *big.Rat) int64 {
 func TestS3DailyBillingWithEgressAndInventory(t *testing.T) {
 	h := droptest.NewHosted(t, droptest.Options{Usage: true})
 	owner := h.Token(h.Owner())
-	_, tokA := h.User("s3-a@example.test", "developer")
+	_, tokA := h.User("s3-a@example.test", "builder")
 	n1, _, _ := h.Node("node-s3", hostA)
 	appA := deployedApp(t, h, tokA, "s3-app", 1)
 	h.MustOp(owner, "placement.set", map[string]any{"app": appA, "node": n1})
@@ -180,8 +180,8 @@ func TestS3DailyBillingWithEgressAndInventory(t *testing.T) {
 func TestBlockedAccountContinuesS3BillingAndRequiresPositiveToUnblock(t *testing.T) {
 	h := droptest.NewHosted(t, droptest.Options{Usage: true})
 	owner := h.Token(h.Owner())
-	userA, tokA := h.User("blocked-a@example.test", "developer")
-	_, tokB := h.User("healthy-b@example.test", "developer")
+	userA, tokA := h.User("blocked-a@example.test", "builder")
+	_, tokB := h.User("healthy-b@example.test", "builder")
 	_ = tokB
 	n1, _, _ := h.Node("node-blk", hostA)
 	appA := deployedApp(t, h, tokA, "blk-app", 1)
@@ -270,7 +270,7 @@ func TestBlockedAccountContinuesS3BillingAndRequiresPositiveToUnblock(t *testing
 func TestLiveS3InRAMEstimatorThrottleAndReset(t *testing.T) {
 	h := droptest.NewHosted(t, droptest.Options{Usage: true})
 	owner := h.Token(h.Owner())
-	_, tokA := h.User("live-a@example.test", "developer")
+	_, tokA := h.User("live-a@example.test", "builder")
 	n1, _, tokN1 := h.Node("node-live", hostA)
 	appA := deployedApp(t, h, tokA, "live-app", 1)
 	h.MustOp(owner, "placement.set", map[string]any{"app": appA, "node": n1})

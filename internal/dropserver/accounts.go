@@ -47,8 +47,8 @@ func isOwner(app core.App, record *core.Record) bool {
 	return rt != nil && rt.IsOwner(app, record)
 }
 
-func isDeveloper(account *core.Record) bool {
-	return account.GetString("role") == string(dropapi.RoleDeveloper)
+func isBuilder(account *core.Record) bool {
+	return account.GetString("role") == string(dropapi.RoleBuilder)
 }
 
 func hostedAdmin(app core.App, record *core.Record) bool {
@@ -162,7 +162,7 @@ func bindAccounts(app core.App) {
 					return err
 				}
 				if isEnterpriseDemoEnabled(e.App) {
-					e.Record.Set("role", string(dropapi.RoleDeveloper))
+					e.Record.Set("role", string(dropapi.RoleBuilder))
 				} else {
 					e.Record.Set("role", string(dropapi.RoleUser))
 				}
