@@ -299,35 +299,60 @@ func TestObservabilityAccessLogInventoryAndWorkers(t *testing.T) {
 		t.Fatalf("expected s3_unattributed_spike auto-resolved on clean batch, got %+v", resolvedSpike.Incidents)
 	}
 
-	// Healthy 7-day 1s-sync noncurrent churn (185 objects, 750 versions, 5 MiB noncurrent)
-	// must auto-resolve s3_version_bloat instead of false-alarming.
+	// Post-compaction delete wave within S3's 7-day NoncurrentDays window
+	// (1223 versions, 136 objects, 13 MiB noncurrent, 0 stale versions) must NOT
+	// false-alarm s3_version_bloat on a single day.
 	_ = dropserver.ExportSetDaily(h.App, app1ID, d0, usage.Stored{
-		CurrentBytes:    5 << 20,
-		NoncurrentBytes: 5 << 20,
-		Objects:         185,
-		Versions:        750,
+		CurrentBytes:    4 << 20,
+		NoncurrentBytes: 13 << 20,
+		Objects:         136,
+		Versions:        1223,
 	})
 	dropserver.ExportCheckStorageAnomalies(h.App, d0, now)
 	resolvedBloat := decodeMap[dropapi.IncidentListResult](t, h.MustOp(ownerTok, "incident.list", map[string]any{
 		"status": "resolved", "kind": "s3_version_bloat",
 	}))
 	if len(resolvedBloat.Incidents) != 1 {
-		t.Fatalf("expected s3_version_bloat auto-resolved for healthy 7-day churn, got %+v", resolvedBloat.Incidents)
+		t.Fatalf("expected s3_version_bloat auto-resolved for recent post-compaction wave within 7d retention, got %+v", resolvedBloat.Incidents)
 	}
 
-	// Real lifecycle breakage (>= 1000 versions and > 8x current objects) re-opens s3_version_bloat.
+	// Real S3 lifecycle breakage: noncurrent versions surviving past NoncurrentDays(7)+2d grace
+	// immediately re-open s3_version_bloat even when total versions < 1000.
 	_ = dropserver.ExportSetDaily(h.App, app1ID, d0, usage.Stored{
-		CurrentBytes:    5 << 20,
-		NoncurrentBytes: 10 << 20,
-		Objects:         120,
-		Versions:        1050,
+		CurrentBytes:            5 << 20,
+		NoncurrentBytes:         10 << 20,
+		Objects:                 120,
+		Versions:                320,
+		StaleNoncurrentVersions: 150,
+		StaleNoncurrentBytes:    4 << 20,
 	})
 	dropserver.ExportCheckStorageAnomalies(h.App, d0, now)
 	reopenedBloat := decodeMap[dropapi.IncidentListResult](t, h.MustOp(ownerTok, "incident.list", map[string]any{
 		"status": "open", "kind": "s3_version_bloat",
 	}))
-	if len(reopenedBloat.Incidents) != 1 {
-		t.Fatalf("expected s3_version_bloat re-opened on >8x/>=1000 versions, got %+v", reopenedBloat.Incidents)
+	if len(reopenedBloat.Incidents) != 1 || !strings.Contains(reopenedBloat.Incidents[0].Summary, "stale S3 noncurrent versions") {
+		t.Fatalf("expected s3_version_bloat re-opened on stale noncurrent versions, got %+v", reopenedBloat.Incidents)
+	}
+
+	// Sustained 10-day fallback (>= 1000 versions and > 8x current objects for 10 consecutive days)
+	// still catches lifecycle breakage even when LastModifiedDate is absent (stale=0).
+	_ = dropserver.ExportSetDaily(h.App, app1ID, d0, usage.Stored{CurrentBytes: 5 << 20, NoncurrentBytes: 5 << 20, Objects: 185, Versions: 750})
+	dropserver.ExportCheckStorageAnomalies(h.App, d0, now)
+	for i := 0; i < 10; i++ {
+		day := now.AddDate(0, 0, -i).Format(time.DateOnly)
+		_ = dropserver.ExportSetDaily(h.App, app1ID, day, usage.Stored{
+			CurrentBytes:    5 << 20,
+			NoncurrentBytes: 10 << 20,
+			Objects:         120,
+			Versions:        1050,
+		})
+	}
+	dropserver.ExportCheckStorageAnomalies(h.App, d0, now)
+	sustainedBloat := decodeMap[dropapi.IncidentListResult](t, h.MustOp(ownerTok, "incident.list", map[string]any{
+		"status": "open", "kind": "s3_version_bloat",
+	}))
+	if len(sustainedBloat.Incidents) != 1 {
+		t.Fatalf("expected s3_version_bloat re-opened on 10-day sustained >8x/>=1000 versions, got %+v", sustainedBloat.Incidents)
 	}
 
 	// Immutable <app>/files/ static assets (e.g., 200 site blobs out of 280 total

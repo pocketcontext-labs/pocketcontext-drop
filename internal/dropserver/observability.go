@@ -28,9 +28,12 @@ const (
 	objectGrowthMinObjects     = 250
 	objectGrowthDenseMinObj    = 150
 	objectGrowthDensePerMiB    = 15
-	versionBloatMinVersions    = 1000
-	versionBloatMinRatio       = 8
-	versionBloatMinBytes       = 50 << 20 // 50 MiB
+	versionBloatMinVersions      = 1000
+	versionBloatMinRatio         = 8
+	versionBloatMinDays          = 10       // exceed S3 NoncurrentDays (7d) + async expiry grace
+	versionBloatMinBytes         = 50 << 20 // 50 MiB
+	versionBloatStaleMinVersions = 100      // noncurrent versions surviving past 9d prove lifecycle breakage
+	versionBloatStaleMinBytes    = 10 << 20 // 10 MiB stale noncurrent bytes
 	egressAnomalyMinBytesOut   = 50 << 20  // 50 MiB/24h
 	egressAnomalyMaxStored     = 10 << 20  // 10 MiB stored
 	egressAnomalyMinClassA     = 100
@@ -784,16 +787,18 @@ func checkStorageAnomalies(app core.App, latestDay string, now time.Time) {
 		origin, owner := appIncidentOrigin(appRec)
 
 		var days []struct {
-			Day             string `db:"day"`
-			CurrentBytes    int64  `db:"current_bytes"`
-			NoncurrentBytes int64  `db:"noncurrent_bytes"`
-			Objects         int64  `db:"objects"`
-			Versions        int64  `db:"versions"`
-			AssetObjects    int64  `db:"asset_objects"`
-			AssetBytes      int64  `db:"asset_bytes"`
+			Day                     string `db:"day"`
+			CurrentBytes            int64  `db:"current_bytes"`
+			NoncurrentBytes         int64  `db:"noncurrent_bytes"`
+			Objects                 int64  `db:"objects"`
+			Versions                int64  `db:"versions"`
+			AssetObjects            int64  `db:"asset_objects"`
+			AssetBytes              int64  `db:"asset_bytes"`
+			StaleNoncurrentVersions int64  `db:"stale_noncurrent_versions"`
+			StaleNoncurrentBytes    int64  `db:"stale_noncurrent_bytes"`
 		}
-		if err := app.DB().NewQuery(`SELECT day, current_bytes, noncurrent_bytes, objects, versions, asset_objects, asset_bytes
-			FROM app_usage_daily WHERE app = {:app} ORDER BY day DESC LIMIT 4`).
+		if err := app.DB().NewQuery(`SELECT day, current_bytes, noncurrent_bytes, objects, versions, asset_objects, asset_bytes, stale_noncurrent_versions, stale_noncurrent_bytes
+			FROM app_usage_daily WHERE app = {:app} ORDER BY day DESC LIMIT 10`).
 			Bind(dbx.Params{"app": appID}).All(&days); err != nil || len(days) == 0 {
 			continue
 		}
@@ -847,10 +852,30 @@ func checkStorageAnomalies(app core.App, latestDay string, now time.Time) {
 			resolveIncidentByKey(app, "s3_object_growth:"+appID, "system")
 		}
 
-		// 2. Noncurrent version bloat (S3 lifecycle expiration rule broken/missing).
-		versionRatioBloat := cur.Versions >= versionBloatMinVersions && cur.Versions > versionBloatMinRatio*max(int64(1), cur.Objects)
+		// 2. Noncurrent version bloat (S3 lifecycle expiration rule broken/missing or runaway churn).
+		// Prefer direct stale-version detection (noncurrent versions surviving past S3's
+		// 7-day NoncurrentDays + 2-day grace window) so post-compaction delete waves inside
+		// the normal 7-day retention period do not false-alarm. Keep immediate byte-bloat
+		// protection (>= 50 MiB and > 5x current) and a 10-day sustained ratio fallback for
+		// inventories without LastModifiedDate.
+		staleBloat := cur.StaleNoncurrentVersions >= versionBloatStaleMinVersions ||
+			cur.StaleNoncurrentBytes >= versionBloatStaleMinBytes
 		bytesRatioBloat := cur.NoncurrentBytes >= versionBloatMinBytes && cur.NoncurrentBytes > 5*max(int64(1), cur.CurrentBytes)
-		if versionRatioBloat || bytesRatioBloat {
+		sustainedRatioBloat := len(days) >= versionBloatMinDays
+		if sustainedRatioBloat {
+			for i := 0; i < versionBloatMinDays; i++ {
+				if days[i].Versions < versionBloatMinVersions || days[i].Versions <= versionBloatMinRatio*max(int64(1), days[i].Objects) {
+					sustainedRatioBloat = false
+					break
+				}
+			}
+		}
+		if staleBloat || bytesRatioBloat || sustainedRatioBloat {
+			summary := fmt.Sprintf("App %s has %d S3 versions (%d current objects, %d MiB noncurrent)", slug, cur.Versions, cur.Objects, cur.NoncurrentBytes/(1<<20))
+			if staleBloat {
+				summary = fmt.Sprintf("App %s has %d stale S3 noncurrent versions older than 9d (%d MiB stale, %d total versions, %d current objects) — check S3 lifecycle expiration",
+					slug, cur.StaleNoncurrentVersions, cur.StaleNoncurrentBytes/(1<<20), cur.Versions, cur.Objects)
+			}
 			recordIncident(app, incidentInput{
 				DedupKey:       "s3_version_bloat:" + appID,
 				Origin:         origin,
@@ -861,13 +886,15 @@ func checkStorageAnomalies(app core.App, latestDay string, now time.Time) {
 				AppSlug:        slug,
 				Product:        product,
 				ProductVersion: version,
-				Summary:        fmt.Sprintf("App %s has %d S3 versions (%d current objects, %d MiB noncurrent)", slug, cur.Versions, cur.Objects, cur.NoncurrentBytes/(1<<20)),
+				Summary:        summary,
 				Detail: map[string]any{
-					"day":              cur.Day,
-					"objects":          cur.Objects,
-					"versions":         cur.Versions,
-					"current_bytes":    cur.CurrentBytes,
-					"noncurrent_bytes": cur.NoncurrentBytes,
+					"day":                       cur.Day,
+					"objects":                   cur.Objects,
+					"versions":                  cur.Versions,
+					"current_bytes":             cur.CurrentBytes,
+					"noncurrent_bytes":          cur.NoncurrentBytes,
+					"stale_noncurrent_versions": cur.StaleNoncurrentVersions,
+					"stale_noncurrent_bytes":    cur.StaleNoncurrentBytes,
 				},
 			})
 		} else {

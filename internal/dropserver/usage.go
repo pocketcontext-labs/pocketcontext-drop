@@ -351,6 +351,7 @@ func collectInventory(ctx context.Context, app core.App, s Services, apps map[st
 			return err
 		}
 	}
+	inv.FinalizeStaleNoncurrent(day, usage.DefaultNoncurrentStaleAge)
 	written := 0
 	err = app.RunInTransaction(func(tx core.App) error {
 		var previous []string
@@ -406,6 +407,8 @@ func setDaily(tx core.App, appID, day string, s usage.Stored) error {
 	record.Set("versions", s.Versions)
 	record.Set("asset_objects", s.AssetObjects)
 	record.Set("asset_bytes", s.AssetBytes)
+	record.Set("stale_noncurrent_versions", s.StaleNoncurrentVersions)
+	record.Set("stale_noncurrent_bytes", s.StaleNoncurrentBytes)
 	return tx.Save(record)
 }
 

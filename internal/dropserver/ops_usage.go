@@ -73,7 +73,9 @@ func usageGet(c *Ctx, in *dropapi.UsageGetInput) (any, error) {
 		out.Stored = &dropapi.UsageStored{Day: d.GetString("day"), Stored: usage.Stored{
 			CurrentBytes: int64(d.GetFloat("current_bytes")), NoncurrentBytes: int64(d.GetFloat("noncurrent_bytes")),
 			Objects: int64(d.GetFloat("objects")), Versions: int64(d.GetFloat("versions")),
-			AssetObjects: int64(d.GetFloat("asset_objects")), AssetBytes: int64(d.GetFloat("asset_bytes"))}}
+			AssetObjects: int64(d.GetFloat("asset_objects")), AssetBytes: int64(d.GetFloat("asset_bytes")),
+			StaleNoncurrentVersions: int64(d.GetFloat("stale_noncurrent_versions")),
+			StaleNoncurrentBytes:    int64(d.GetFloat("stale_noncurrent_bytes"))}}
 	}
 	out.LimitsOverride = appLimitsOverride(app)
 	limits := usage.Effective(out.LimitsOverride)

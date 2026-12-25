@@ -9,8 +9,10 @@ import (
 	"io"
 	"net/url"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
+	"time"
 )
 
 // S3 Inventory (CSV): each daily report is a manifest.json under
@@ -68,10 +70,10 @@ func ParseManifest(r io.Reader) (Manifest, error) {
 	return m, nil
 }
 
-type columns struct{ key, isLatest, isDeleteMarker, size int }
+type columns struct{ key, isLatest, isDeleteMarker, size, lastModified int }
 
 func schemaColumns(schema string) (columns, error) {
-	c := columns{-1, -1, -1, -1}
+	c := columns{-1, -1, -1, -1, -1}
 	for i, name := range strings.Split(schema, ",") {
 		switch strings.TrimSpace(name) {
 		case "Key":
@@ -82,6 +84,8 @@ func schemaColumns(schema string) (columns, error) {
 			c.isDeleteMarker = i
 		case "Size":
 			c.size = i
+		case "LastModifiedDate":
+			c.lastModified = i
 		}
 	}
 	if c.key < 0 || c.isLatest < 0 || c.size < 0 {
@@ -90,14 +94,21 @@ func schemaColumns(schema string) (columns, error) {
 	return c, nil
 }
 
+// DefaultNoncurrentStaleAge is the age past which a noncurrent version in a
+// bucket with NoncurrentDays=7 (plus AWS S3 midnight-UTC rounding and async
+// lifecycle execution grace) proves lifecycle expiration is missing or broken.
+const DefaultNoncurrentStaleAge = 9 * 24 * time.Hour
+
 // Stored is one app's storage in an inventory report.
 type Stored struct {
-	CurrentBytes    int64 `json:"current_bytes"`
-	NoncurrentBytes int64 `json:"noncurrent_bytes"`
-	Objects         int64 `json:"objects"`                 // current versions that are not delete markers
-	Versions        int64 `json:"versions"`                // every version that is not a delete marker
-	AssetObjects    int64 `json:"asset_objects,omitempty"` // current objects under <app>/files/ (immutable static/user assets)
-	AssetBytes      int64 `json:"asset_bytes,omitempty"`   // current bytes under <app>/files/
+	CurrentBytes            int64 `json:"current_bytes"`
+	NoncurrentBytes         int64 `json:"noncurrent_bytes"`
+	Objects                 int64 `json:"objects"`                             // current versions that are not delete markers
+	Versions                int64 `json:"versions"`                            // every version that is not a delete marker
+	AssetObjects            int64 `json:"asset_objects,omitempty"`             // current objects under <app>/files/ (immutable static/user assets)
+	AssetBytes              int64 `json:"asset_bytes,omitempty"`               // current bytes under <app>/files/
+	StaleNoncurrentVersions int64 `json:"stale_noncurrent_versions,omitempty"` // noncurrent data versions older than S3 lifecycle expiration + grace
+	StaleNoncurrentBytes    int64 `json:"stale_noncurrent_bytes,omitempty"`    // bytes of StaleNoncurrentVersions
 }
 
 // isAppAssetKey reports whether a replica-bucket key under an app prefix stores
@@ -109,6 +120,14 @@ func isAppAssetKey(key string) bool {
 	return ok && strings.HasPrefix(rest, "files/")
 }
 
+type inventoryKeyVersion struct {
+	app      string
+	size     int64
+	mod      int64 // Unix seconds
+	marker   bool
+	isLatest bool
+}
+
 // Inventory sums an inventory report per app. Rows whose key names no app
 // are counted in Unattributed; rows that do not parse in Malformed.
 type Inventory struct {
@@ -116,10 +135,19 @@ type Inventory struct {
 	Rows         int
 	Unattributed int
 	Malformed    int
+
+	latestMod map[string]int64
+	noncur    map[string][]inventoryKeyVersion
 }
 
 // NewInventory returns an empty report sum.
-func NewInventory() *Inventory { return &Inventory{Apps: map[string]*Stored{}} }
+func NewInventory() *Inventory {
+	return &Inventory{
+		Apps:      map[string]*Stored{},
+		latestMod: map[string]int64{},
+		noncur:    map[string][]inventoryKeyVersion{},
+	}
+}
 
 // AddFile reads one gzipped CSV data file of the report.
 func (inv *Inventory) AddFile(r io.Reader, schema string) error {
@@ -179,10 +207,31 @@ func (inv *Inventory) AddFile(r io.Reader, schema string) error {
 				continue
 			}
 		}
+		var mod int64
+		if cols.lastModified >= 0 && cols.lastModified < len(rec) && rec[cols.lastModified] != "" {
+			if ts, err := time.Parse(time.RFC3339Nano, rec[cols.lastModified]); err == nil {
+				mod = ts.UTC().Unix()
+			}
+		}
 		app := appPrefix(key)
 		if app == "" {
 			inv.Unattributed++
 			continue
+		}
+		if mod > 0 {
+			if latest {
+				if inv.latestMod == nil {
+					inv.latestMod = map[string]int64{}
+				}
+				inv.latestMod[key] = mod
+			} else {
+				if inv.noncur == nil {
+					inv.noncur = map[string][]inventoryKeyVersion{}
+				}
+				inv.noncur[key] = append(inv.noncur[key], inventoryKeyVersion{
+					app: app, size: size, mod: mod, marker: marker,
+				})
+			}
 		}
 		if marker {
 			continue
@@ -202,6 +251,62 @@ func (inv *Inventory) AddFile(r io.Reader, schema string) error {
 			}
 		} else {
 			s.NoncurrentBytes += size
+		}
+	}
+}
+
+// FinalizeStaleNoncurrent computes per-app StaleNoncurrentVersions and
+// StaleNoncurrentBytes from the LastModifiedDate timestamps observed across all
+// added inventory files. In S3 Versioning, a version becomes noncurrent at the
+// LastModifiedDate of the immediately newer version or delete marker for the
+// same key — not at its own creation timestamp. Versions that became noncurrent
+// strictly before (inventoryDay 00:00:00Z - maxAge) are counted as stale.
+func (inv *Inventory) FinalizeStaleNoncurrent(inventoryDay string, maxAge time.Duration) {
+	defer func() {
+		inv.latestMod = nil
+		inv.noncur = nil
+	}()
+	dayStart, err := time.Parse(time.DateOnly, inventoryDay)
+	if err != nil || maxAge <= 0 || len(inv.noncur) == 0 {
+		return
+	}
+	cutoff := dayStart.UTC().Add(-maxAge).Unix()
+	for key, list := range inv.noncur {
+		entries := make([]inventoryKeyVersion, len(list), len(list)+1)
+		copy(entries, list)
+		if lm, ok := inv.latestMod[key]; ok && lm > 0 {
+			entries = append(entries, inventoryKeyVersion{mod: lm, isLatest: true})
+		}
+		if len(entries) < 2 {
+			continue
+		}
+		slices.SortFunc(entries, func(a, b inventoryKeyVersion) int {
+			if a.mod != b.mod {
+				if a.mod < b.mod {
+					return -1
+				}
+				return 1
+			}
+			if a.isLatest != b.isLatest {
+				if a.isLatest {
+					return 1
+				}
+				return -1
+			}
+			return 0
+		})
+		for i := 0; i < len(entries)-1; i++ {
+			cur := entries[i]
+			if cur.marker || cur.isLatest {
+				continue
+			}
+			becameNoncurrent := entries[i+1].mod
+			if becameNoncurrent > 0 && becameNoncurrent < cutoff {
+				if s := inv.Apps[cur.app]; s != nil {
+					s.StaleNoncurrentVersions++
+					s.StaleNoncurrentBytes += cur.size
+				}
+			}
 		}
 	}
 }

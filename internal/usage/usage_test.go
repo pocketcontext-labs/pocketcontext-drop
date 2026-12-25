@@ -287,3 +287,55 @@ func TestInventorySeparatesAppFilesAssets(t *testing.T) {
 		t.Fatalf("unexpected asset breakdown: %+v", got)
 	}
 }
+
+func TestInventoryStaleNoncurrentVersions(t *testing.T) {
+	const schema = "Bucket, Key, VersionId, IsLatest, IsDeleteMarker, Size, LastModifiedDate, StorageClass, IsMultipartUploaded"
+	shard1 := strings.Join([]string{
+		// Created Dec 10, deleted Dec 19 (delete marker in shard2) -> noncurrent since Dec 19.
+		`"b","d-aaaaaaaaaaaaaaa/sites-drop/sqlite/0001.ltx","v1","false","false","4096","2026-12-10T11:25:49.000Z","STANDARD","false"`,
+		// Overwritten key: v1 (Dec 1) became noncurrent on Dec 5 (stale on Dec 25),
+		// v2 (Dec 5) became noncurrent on Dec 24 (fresh on Dec 25).
+		`"b","d-aaaaaaaaaaaaaaa/sites-drop/sqlite/overwritten.ltx","v1","false","false","1000","2026-12-01T10:00:00.000Z","STANDARD","false"`,
+		`"b","d-aaaaaaaaaaaaaaa/sites-drop/sqlite/overwritten.ltx","v2","false","false","2000","2026-12-05T10:00:00.000Z","STANDARD","false"`,
+		`"b","d-aaaaaaaaaaaaaaa/sites-drop/sqlite/overwritten.ltx","v3","true","false","3000","2026-12-24T10:00:00.000Z","STANDARD","false"`,
+		// Already-stale deleted object: created Dec 10, deleted Dec 12 (13d old on Dec 25).
+		`"b","d-aaaaaaaaaaaaaaa/sites-drop/sqlite/stale.ltx","v1","false","false","8192","2026-12-10T09:00:00.000Z","STANDARD","false"`,
+		`"b","d-aaaaaaaaaaaaaaa/sites-drop/sqlite/stale.ltx","v2","true","true","","2026-12-12T09:00:00.000Z","",""`,
+	}, "\n") + "\n"
+	shard2 := strings.Join([]string{
+		// Delete marker for 0001.ltx arrives in a separate shard.
+		`"b","d-aaaaaaaaaaaaaaa/sites-drop/sqlite/0001.ltx","v2","true","true","","2026-12-19T09:33:29.000Z","",""`,
+	}, "\n") + "\n"
+
+	run := func(day string) *Stored {
+		inv := NewInventory()
+		for _, csvData := range []string{shard1, shard2} {
+			var gz bytes.Buffer
+			w := gzip.NewWriter(&gz)
+			_, _ = w.Write([]byte(csvData))
+			_ = w.Close()
+			if err := inv.AddFile(&gz, schema); err != nil {
+				t.Fatal(err)
+			}
+		}
+		inv.FinalizeStaleNoncurrent(day, DefaultNoncurrentStaleAge)
+		return inv.Apps["d-aaaaaaaaaaaaaaa"]
+	}
+
+	// On 2026-12-25 (cutoff 2026-12-16T00:00:00Z):
+	// - 0001.ltx became noncurrent on Dec 19 (NOT stale yet despite Dec 10 creation date)
+	// - overwritten.ltx v1 became noncurrent on Dec 5 (stale: 1000 B)
+	// - overwritten.ltx v2 became noncurrent on Dec 24 (NOT stale)
+	// - stale.ltx v1 became noncurrent on Dec 12 (stale: 8192 B)
+	dec25 := run("2026-12-25")
+	if dec25 == nil || dec25.StaleNoncurrentVersions != 2 || dec25.StaleNoncurrentBytes != 1000+8192 {
+		t.Fatalf("2026-12-25 stale noncurrent = %+v, want versions=2 bytes=%d", dec25, 1000+8192)
+	}
+
+	// On 2026-12-29 (cutoff 2026-12-20T00:00:00Z):
+	// - 0001.ltx (deleted Dec 19) has now passed NoncurrentDays(7)+2d grace and counts as stale too.
+	dec29 := run("2026-12-29")
+	if dec29 == nil || dec29.StaleNoncurrentVersions != 3 || dec29.StaleNoncurrentBytes != 1000+8192+4096 {
+		t.Fatalf("2026-12-29 stale noncurrent = %+v, want versions=3 bytes=%d", dec29, 1000+8192+4096)
+	}
+}
