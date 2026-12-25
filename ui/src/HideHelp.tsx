@@ -41,7 +41,11 @@ export default function HideHelp({
 export function useHelpShown(id: string): boolean {
   const prefs = useHelpPrefs();
   const decided = useRef<boolean | null>(null);
-  if (decided.current === null && prefs.loaded) {
+  const lastReset = useRef(prefs.resetVersion);
+  if (lastReset.current !== prefs.resetVersion) {
+    lastReset.current = prefs.resetVersion;
+    decided.current = !isHelpHidden(prefs, id);
+  } else if (decided.current === null && prefs.loaded) {
     decided.current = !isHelpHidden(prefs, id);
   }
   return decided.current ?? false;
@@ -70,7 +74,7 @@ export function PageExplainer({
   const entry = helpContent[topic];
   return (
     <aside
-      className="rounded-xl border border-[var(--pc-border)] bg-[var(--pc-surface-subtle)] p-3.5 sm:p-4 flex flex-col gap-2.5"
+      className="drop-page-explainer rounded-xl border border-[var(--pc-border)] bg-[var(--pc-surface-subtle)] p-3.5 sm:p-4 flex flex-col gap-2.5"
       aria-label={`About ${title || entry.name}`}
     >
       <div className="flex items-start gap-2.5">

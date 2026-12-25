@@ -64,6 +64,12 @@ const pageEntries = {
     what: "Links an AI assistant (like Claude, ChatGPT, Codex, or Antigravity) to your Drop account using one address (MCP).",
     action: "Copy the MCP address into your assistant’s connectors settings, approve access once, and ask it to list or manage your apps.",
   },
+  notifications: {
+    name: "Push Notifications",
+    question: "What are Push Notifications?",
+    what: "First-party Web Push alerts delivered straight to your iPhone Home Screen Web App or desktop browser — no app store or third-party push relay required.",
+    action: "Enable notifications on this device, pick which topics matter to you (approvals, support, incidents), and send a test alert to verify delivery.",
+  },
   support: {
     name: "Support",
     question: "What is Support for?",
@@ -187,18 +193,162 @@ const glossaryEntries = {
     what: "Helpful metadata only — like app version, current status, recent event names, and account limits — so support can spot problems faster.",
     action: "You can preview the exact JSON before submitting or switch it off completely. Passwords, secrets, and private app data are never included.",
   },
+  "web-push": {
+    name: "Device notifications & topics",
+    question: "How do Web Push topics work?",
+    what: "Each browser or Home Screen Web App registers its own encrypted Web Push channel using standard VAPID keys. You choose per device which events should buzz you.",
+    action: "On iPhone/iPad, install Drop to your Home Screen first (Share → Add to Home Screen), then tap Enable notifications and pick your topics.",
+  },
+  "custom-app": {
+    name: "Custom apps",
+    question: "What is a custom app?",
+    what: "A private single-binary Linux (amd64) app uploaded by a developer instead of installed from the official Catalog. Drop inspects its manifest, allocates an isolated microVM and disk, and runs it on demand.",
+    action: "Upload a static Linux ELF executable, review the detected port and size requirements, and launch it with its own private URL.",
+  },
+  "env-vars": {
+    name: "Environment variables",
+    question: "What are environment variables for?",
+    what: "Plain-text configuration values passed to your app when it starts (such as feature flags or public URLs). Unlike secrets, they stay visible to you and admins.",
+    action: "Add or remove non-sensitive settings here. Updating an environment variable starts a fresh deployment automatically.",
+  },
+  secrets: {
+    name: "Secrets",
+    question: "How do Secrets work?",
+    what: "Sensitive credentials (API keys, passwords, tokens) stored encrypted in AWS SSM and injected as environment variables at runtime. Drop never displays a secret value again once saved.",
+    action: "Add a secret by name and value, or overwrite it with a new value to rotate it. Deleting or updating a secret triggers a new deployment.",
+  },
+  "app-releases": {
+    name: "App releases",
+    question: "How do custom app releases work?",
+    what: "Versioned Linux ELF executables uploaded for a custom app. Drop verifies each binary by SHA-256 digest and lets you roll forward or roll back cleanly.",
+    action: "Drag and drop a new binary (or use the one-time CLI upload link) to stage and deploy an update without losing your app’s persistent disk.",
+  },
+  "s3-usage": {
+    name: "Storage, bandwidth & limits",
+    question: "What do monthly usage and soft limits measure?",
+    what: "Tracks your app’s S3 replica requests (Class A writes and Class B reads), outbound bandwidth, and stored bytes over the current UTC month and last 24 hours.",
+    action: "Soft limits warn early if an app has runaway traffic or storage growth; hard limits protect your balance from unexpected spikes.",
+  },
+  "app-lifecycle": {
+    name: "Archive & permanent deletion",
+    question: "What is the difference between archiving and deleting an app?",
+    what: "Archiving stops an app while keeping its disk, data, secrets, and address intact so you can restore it later. Permanent deletion erases the disk, S3 replica versions, and secrets irreversibly.",
+    action: "Archive an app if you might come back to it; delete permanently only when you no longer need its data (or after downloading a backup).",
+  },
+  "backup-schedule": {
+    name: "Automatic backup schedules",
+    question: "How do automatic backups work?",
+    what: "Drop takes scheduled snapshots of your app’s SQLite database and files off the host machine into encrypted object storage and prunes old copies according to your retention count.",
+    action: "Choose daily or weekly cadence and how many snapshots to keep. You can still trigger manual snapshots anytime.",
+  },
+  "backup-import": {
+    name: "Import a backup (.zip)",
+    question: "When should I import a backup?",
+    what: "Lets you upload a portable PocketContext backup archive (.zip) exported from another machine or local run and restore it into a Drop app.",
+    action: "Upload the archive, let Drop verify its contents, and apply it to replace an app’s data or seed a fresh workspace.",
+  },
+  "connected-apps": {
+    name: "Connected AI assistants",
+    question: "What are Connected apps?",
+    what: "The AI clients (Claude, ChatGPT, Codex, Antigravity, etc.) that you have authorized via OAuth to access your Drop account over MCP.",
+    action: "Review when each assistant was connected and revoke access with one click whenever you stop using a tool.",
+  },
+  incidents: {
+    name: "Incidents",
+    question: "What are Incidents?",
+    what: "Automatic health alerts detected by Drop when an app hits repeated HTTP 5xx errors, out-of-memory kills, S3/Litestream sync errors, storage bloat, or failing scheduled jobs.",
+    action: "Open an incident to inspect the evidence, acknowledge it while investigating, or mark it resolved once fixed (many auto-resolve on recovery).",
+  },
+} satisfies Record<string, HelpEntry>;
+
+const adminEntries = {
+  "admin-nodes": {
+    name: "Nodes & infrastructure",
+    question: "How does the Nodes page work?",
+    what: "Shows live health of the control plane and every compute host (Firecracker/NibRunner node) running apps, updated in real time via PocketBase SSE.",
+    action: "Monitor host RAM, disk, and 24-hour memory peaks here, enroll new nodes, drain hosts for maintenance, or evacuate apps during failover.",
+  },
+  "control-plane": {
+    name: "Control plane observability",
+    question: "What does the Control plane panel monitor?",
+    what: "Live telemetry from the Drop control-plane process and host: uptime, kernel boot ID, host RAM/disk, SQLite DB and WAL size, Litestream durability barrier latency, and active SSE/Push connections.",
+    action: "Watch for high WAL size (indicates stalled checkpoints or Litestream issues), low disk space, or replica barrier errors — Drop also raises automatic platform incidents for them.",
+  },
+  "node-state": {
+    name: "Node states (Active, Draining, Disabled)",
+    question: "What do Active, Draining, and Disabled mean for a node?",
+    what: "Every Active, online, ready node accepts automatic app placements. Draining keeps existing apps running but accepts no new placements. Disabled locks out the node agent and stops updating its apps.",
+    action: "Set a node to Draining before maintenance, or Disabled only after confirming the host is powered off before running an emergency dead-node evacuation.",
+  },
+  "node-evacuate": {
+    name: "Node evacuation & failover",
+    question: "How does Evacuate work?",
+    what: "Moves every app off a node in one operation. Maintenance mode drains an online node and runs safe two-phase fenced moves; Emergency mode reassigns apps off a disabled, offline dead node after fencing confirmation.",
+    action: "Always review the automatic dry-run plan first, optionally pick a specific target node, and only use Emergency Evacuate once the dead host is powered off or fenced from S3.",
+  },
+  "node-placement": {
+    name: "Place or move an app",
+    question: "When should I manually place or move an app?",
+    what: "Normally Drop places apps automatically on the best-fit active node. Manual placement lets an admin pin a specific app to a chosen active node or move it cleanly between online hosts.",
+    action: "During a move, the old node confirms the app stopped before the destination starts it so two copies never write to S3 at once. Disk size stays fixed after first placement.",
+  },
+  "admin-users": {
+    name: "Users, roles & invites",
+    question: "How does user management work?",
+    what: "Directory of every account, invite, and waitlist entry with role controls (user, developer, admin), app quotas, credit/usage status, and account suspension.",
+    action: "Click Invite someone to generate a direct sign-in link, inspect any user row to adjust roles or personal app limits, or toggle the Waiting list mode.",
+  },
+  waitlist: {
+    name: "Waiting list vs open sign-in",
+    question: "What does the Waiting list toggle control?",
+    what: "When enabled (invite-only), uninvited visitors join the waitlist instead of creating an account. When disabled (open sign-in), anyone with a valid email can sign in with a 6-digit code.",
+    action: "Toggle here at any time; existing users and invited accounts can always sign in regardless of waitlist state.",
+  },
+  "admin-apps": {
+    name: "Admin Apps directory",
+    question: "What can admins do in the Apps directory?",
+    what: "Fleet-wide view of every catalog and custom app across all accounts with live phase, node placement, open incidents, and credit/memory summary — without ever exposing app secrets.",
+    action: "Filter by status, product, node, or owner, inspect an app’s runtime health, or suspend/resume a single problematic app without suspending its owner’s account.",
+  },
+  "admin-releases": {
+    name: "Catalog releases",
+    question: "How do Catalog releases work?",
+    what: "Manage official PocketContext product binaries (Crew, Atlas, Forms, Links, Sites) across their lifecycle: Stage a candidate, review developer submissions, Publish for new installs, or Force upgrade existing apps.",
+    action: "Stage a verified binary first, test it, then Publish to make it the default version for catalog installs and user upgrades.",
+  },
+  "admin-support": {
+    name: "Support & Platform Health",
+    question: "What is in Support & Platform Health?",
+    what: "Unified admin inbox for customer support tickets (with private internal notes and email notifications), platform/storage/runtime incidents, and agent wake notifications.",
+    action: "Triage open tickets and incidents here — both update live in real time via PocketBase SSE.",
+  },
+  "sse-doorbell": {
+    name: "SSE Doorbell (wake_stream_v1)",
+    question: "What is the SSE Doorbell?",
+    what: "A lightweight, real-time server-sent event stream that rings local operator agents the moment a support ticket or platform incident arrives — sending only opaque sequence numbers so no sensitive data crosses the stream.",
+    action: "Mint an HMAC bearer token once, run your local watcher against the wake endpoint, and have your agent fetch full context over Drop MCP.",
+  },
+  "wake-webhook": {
+    name: "Outbound Wake Webhook",
+    question: "What is the Outbound Wake Webhook?",
+    what: "Pushes minimal metadata-only wake events over SSRF-protected HTTPS to a cloud agent routine or automation endpoint whenever support tickets or incidents open.",
+    action: "Configure your HTTPS receiver URL and optional shared signing secret, then click Send test to verify delivery.",
+  },
 } satisfies Record<string, HelpEntry>;
 
 export type HelpPageTopic = keyof typeof pageEntries;
 export type HelpGlossaryTopic = keyof typeof glossaryEntries;
-export type HelpTopic = HelpPageTopic | HelpGlossaryTopic;
+export type HelpAdminTopic = keyof typeof adminEntries;
+export type HelpTopic = HelpPageTopic | HelpGlossaryTopic | HelpAdminTopic;
 
 export const pageTopics = Object.keys(pageEntries) as HelpPageTopic[];
 export const glossaryTopics = Object.keys(glossaryEntries) as HelpGlossaryTopic[];
+export const adminTopics = Object.keys(adminEntries) as HelpAdminTopic[];
 
 export const helpContent: Readonly<Record<HelpTopic, HelpEntry>> = {
   ...pageEntries,
   ...glossaryEntries,
+  ...adminEntries,
 };
 
 export const guideAnchor = (topic: HelpTopic) => `guide-${topic}`;

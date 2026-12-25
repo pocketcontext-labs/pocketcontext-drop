@@ -34,7 +34,6 @@ func TestLegalActivationRequiresVerifiedConsent(t *testing.T) {
 				t.Fatalf("unexpected activation status before enrollment: %v", paused)
 			}
 			h.Node("demo-node", "demo-host")
-			h.MustOp(admin, "node.set_pool", map[string]any{"node": "demo-node", "pool": "shared"})
 			if paused := h.MustOp(admin, "user.directory", nil)["activation_paused"]; paused != (tc.want == http.StatusConflict) {
 				t.Fatalf("incorrect invitation activation status: %v", paused)
 			}

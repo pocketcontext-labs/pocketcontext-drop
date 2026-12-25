@@ -1,6 +1,7 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { ArrowUpRight, BookOpen, RotateCcw } from "lucide-react";
 import {
+  adminTopics,
   glossaryTopics,
   guideAnchor,
   guideTopicFromHash,
@@ -23,6 +24,7 @@ const pageViews: Record<HelpPageTopic, Exclude<View, "app">> = {
   backups: "backups",
   schedules: "schedules",
   connect: "connect",
+  notifications: "notifications",
   support: "support",
 };
 
@@ -117,9 +119,11 @@ function Entry({
 export default function Guide({
   hash,
   billingMode,
+  admin = false,
 }: {
   hash: string;
   billingMode?: BillingMode;
+  admin?: boolean;
 }) {
   const metered = billingMode === "metered";
   const flowSteps = metered ? meteredFlowSteps : prepaidFlowSteps;
@@ -152,6 +156,11 @@ export default function Guide({
   const openGlossary = Boolean(
     !topic || (glossaryTopics as readonly string[]).includes(topic),
   );
+  const isAdminTopic = Boolean(
+    topic && (adminTopics as readonly string[]).includes(topic),
+  );
+  const showAdminSection = admin || isAdminTopic;
+  const openAdmin = Boolean(!topic || isAdminTopic);
 
   const restoreTips = async () => {
     setBusy(true);
@@ -286,6 +295,22 @@ export default function Guide({
           ))}
         </div>
       </details>
+
+      {showAdminSection && (
+        <details open={openAdmin} className="panel">
+          <summary
+            id="guide-admin"
+            className="text-base font-semibold cursor-pointer select-none text-[var(--pc-text)]"
+          >
+            Admin &amp; operations ({adminTopics.length})
+          </summary>
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-3 pt-3">
+            {adminTopics.map((item) => (
+              <Entry key={item} topic={item} current={topic} metered={metered} />
+            ))}
+          </div>
+        </details>
+      )}
 
       <section className="panel flex items-center justify-between gap-3 flex-wrap" aria-labelledby="guide-tips">
         <div className="flex flex-col gap-1 min-w-0">

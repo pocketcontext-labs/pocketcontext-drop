@@ -36,6 +36,7 @@ func awaitReplica(ctx context.Context, app core.App, what string) error {
 	started := time.Now()
 	err := b.Wait(ctx)
 	took := time.Since(started)
+	recordReplicaSync(app, took, err)
 	if err != nil {
 		app.Logger().Warn("Drop replica barrier failed", "what", what, "ms", took.Milliseconds(), "error", err.Error())
 		reportWorkerOutcome(app, "replica_barrier_failed", "replica_barrier_failed",

@@ -42,24 +42,13 @@ func noCapacityError() error {
 	return Conflict("no_capacity", "There is no capacity for this deployment right now. Retry this app in a few minutes.")
 }
 
-// placementPools returns the nodes eligible for automatic placement: nodes
-// whose pool field is shared or owner, ordered by name.
-func placementPools(app core.App) (shared, owner []string, err error) {
-	var rows []struct {
-		Name string `db:"name"`
-		Pool string `db:"pool"`
+// activeNodeNames returns every active node's name, ordered by name.
+func activeNodeNames(app core.App) ([]string, error) {
+	var names []string
+	if err := app.DB().NewQuery("SELECT name FROM nodes WHERE state = 'active' ORDER BY name").Column(&names); err != nil {
+		return nil, err
 	}
-	if err := app.DB().NewQuery("SELECT name, pool FROM nodes WHERE pool != '' ORDER BY name").All(&rows); err != nil {
-		return nil, nil, err
-	}
-	for _, r := range rows {
-		if r.Pool == dropapi.PoolOwner {
-			owner = append(owner, r.Name)
-		} else if r.Pool == dropapi.PoolShared {
-			shared = append(shared, r.Name)
-		}
-	}
-	return shared, owner, nil
+	return names, nil
 }
 
 func placeApp(c *Ctx, a *core.Record) error {
@@ -67,13 +56,9 @@ func placeApp(c *Ctx, a *core.Record) error {
 	if err != nil {
 		return err
 	}
-	shared, owner, err := placementPools(c.App)
+	names, err := activeNodeNames(c.App)
 	if err != nil {
 		return err
-	}
-	names := shared
-	if c.Owner && c.Auth.Id == a.GetString("owner") {
-		names = slices.Concat(owner, names)
 	}
 	state := agentStateOf(c.App)
 	now := state.clock()

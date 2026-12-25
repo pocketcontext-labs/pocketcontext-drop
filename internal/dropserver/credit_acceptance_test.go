@@ -396,7 +396,6 @@ func TestSoftAppCreationLimits(t *testing.T) {
 	h := droptest.NewHosted(t, droptest.Options{ProbeSocket: sock})
 	admin := h.Token(h.Owner())
 	node := h.MustOp(admin, "node.create", map[string]any{"name": "limits-node", "host_id": hostA})
-	h.MustOp(admin, "node.set_pool", map[string]any{"node": "limits-node", "pool": "shared"})
 	_, nodeToken := h.NodeLogin("limits-node", node["password"].(string))
 	ready := reportOf(hostA)
 	ready["nibrunner"].(map[string]any)["capacity"].(map[string]any)["vcpuCount"] = 16

@@ -37,7 +37,6 @@ func TestCatalogWorkspaceLifecycle(t *testing.T) {
 	_, bob := h.User("bob@example.test", "developer")
 	_, standardUser := h.User("standard@example.test", "user")
 	node := h.MustOp(admin, "node.create", map[string]any{"name": "official-node", "host_id": hostA})
-	h.MustOp(admin, "node.set_pool", map[string]any{"node": "official-node", "pool": "shared"})
 	_, nodeToken := h.NodeLogin("official-node", node["password"].(string))
 	ready := reportOf(hostA)
 	ready["nibrunner"].(map[string]any)["capacity"].(map[string]any)["vcpuCount"] = 16
@@ -363,7 +362,6 @@ func TestCatalogEmptyActivation(t *testing.T) {
 	h.MustOp(dev, "developer.submit", map[string]string{"commit_url": commitURL})
 
 	// b) Restart persistence on the same database.
-	h.MustOp(admin, "node.set_pool", map[string]any{"node": "official-node", "pool": "shared"})
 	snapshot := filepath.Join(t.TempDir(), "drop.db")
 	h.Snapshot(snapshot)
 	restarted := droptest.NewHosted(t, droptest.Options{
@@ -472,7 +470,6 @@ func TestCatalogAdminForceUpgrade(t *testing.T) {
 	_, dev := h.User("dev@example.test", "developer")
 
 	node := h.MustOp(admin, "node.create", map[string]any{"name": "force-node", "host_id": hostA})
-	h.MustOp(admin, "node.set_pool", map[string]any{"node": "force-node", "pool": "shared"})
 	_, nodeToken := h.NodeLogin("force-node", node["password"].(string))
 	ready := reportOf(hostA)
 	ready["nibrunner"].(map[string]any)["capacity"].(map[string]any)["vcpuCount"] = 16

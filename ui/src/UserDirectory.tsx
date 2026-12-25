@@ -5,6 +5,8 @@ import { dropApi, op, type Me, type Role } from "./dropApi";
 import { formatCredits } from "./creditRunway";
 import { message } from "./errors";
 import { formatDate } from "./Apps";
+import Help from "./Help";
+import { helpIds, PageExplainer } from "./HideHelp";
 
 type DirectoryUser = {
   owner: boolean;
@@ -308,11 +310,19 @@ export default function UserDirectory({
   return (
     <section className="panel wide official-page">
       <div className="row heading">
-        <h2>Users</h2>
+        <div className="inline-flex items-center gap-1.5">
+          <h2>Users</h2>
+          <Help topic="admin-users" />
+        </div>
         <button className="secondary" onClick={() => setInvite(!invite)}>
           Invite someone
         </button>
       </div>
+      <PageExplainer
+        id={helpIds.page("admin-users")}
+        topic="admin-users"
+        title="How user management works"
+      />
       {results?.activation_paused && (
         <p role="status">New account activation is paused. Invitees can sign in once the server
           is configured with the Terms of Service URL, Privacy Policy URL, and terms version.</p>
@@ -406,7 +416,9 @@ export default function UserDirectory({
       {waitlistEnabled !== null && !me.enterprise_demo?.demo_admin && (
         <div className="overdraft-config waitlist-config" role="region" aria-label="Waiting list access">
           <div className="overdraft-config-copy">
-            <strong>Waiting list</strong>
+            <strong className="inline-flex items-center gap-1">
+              Waiting list <Help topic="waitlist" />
+            </strong>
             <span className={`directory-state ${waitlistEnabled ? "waiting" : "active"}`}>
               {waitlistEnabled ? "Enabled · invite-only" : "Disabled · open sign-in"}
             </span>

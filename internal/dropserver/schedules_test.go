@@ -46,7 +46,6 @@ func TestPresignedBackupsAndUnifiedSchedules(t *testing.T) {
 	nodeRes := h.MustOp(admin, "node.create", map[string]any{"name": "sched-node", "host_id": hostA})
 	nodeID := nodeRes["node"].(map[string]any)["id"].(string)
 	_, nodeToken := h.NodeLogin("sched-node", nodeRes["password"].(string))
-	h.MustOp(admin, "node.set_pool", map[string]any{"node": nodeID, "pool": "shared"})
 	ready := reportOf(hostA)
 	ready["nibrunner"].(map[string]any)["allocatable"].(map[string]any)["vcpuCount"] = 8
 	ready["nibrunner"].(map[string]any)["versions"].(map[string]any)["cpuQuarterQuota"] = true
@@ -310,9 +309,7 @@ func TestNodeDelegatedCronSchedulingAndIsolation(t *testing.T) {
 	h := droptest.NewHosted(t, droptest.Options{ProbeSocket: sock})
 	admin := h.Token(h.Owner())
 	nodeRes := h.MustOp(admin, "node.create", map[string]any{"name": "local-cron-node", "host_id": hostA})
-	nodeID := nodeRes["node"].(map[string]any)["id"].(string)
 	_, nodeToken := h.NodeLogin("local-cron-node", nodeRes["password"].(string))
-	h.MustOp(admin, "node.set_pool", map[string]any{"node": nodeID, "pool": "shared"})
 
 	foreignRes := h.MustOp(admin, "node.create", map[string]any{"name": "foreign-cron-node", "host_id": hostB})
 	_, foreignToken := h.NodeLogin("foreign-cron-node", foreignRes["password"].(string))
@@ -527,7 +524,6 @@ func TestLocalBackupPresignOnlyStreamsBrowserDownloads(t *testing.T) {
 	admin := h.Token(h.Owner())
 	_, alice := h.User("localbackup@example.test", "user")
 	_, _, nodeToken := h.Node("local-backup-node", hostA)
-	h.MustOp(admin, "node.set_pool", map[string]any{"node": "local-backup-node", "pool": "shared"})
 	hb := reportOf(hostA)
 	hb["nibrunner"].(map[string]any)["versions"].(map[string]any)["cpuQuarterQuota"] = true
 	if code, reply := report(t, h, nodeToken, hb); code != 200 {

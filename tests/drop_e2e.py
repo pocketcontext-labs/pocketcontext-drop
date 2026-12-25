@@ -227,7 +227,6 @@ def scenario(binary, root):
         hello_bytes = hello.read_bytes()
         hello_sha = hashlib.sha256(hello_bytes).hexdigest()
         created = server.owner('node', 'create', NODE, '--host-id', HOST_ID)
-        server.owner('node', 'set-pool', NODE, 'shared')
         node = Node(binary, root / 'node', server, created['password'], env)
         node.write_empty()
         node.write_reported()

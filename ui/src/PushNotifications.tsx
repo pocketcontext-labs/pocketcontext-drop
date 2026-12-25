@@ -17,6 +17,8 @@ import {
   type Role,
 } from "./dropApi";
 import { message } from "./errors";
+import Help from "./Help";
+import { helpIds, PageExplainer } from "./HideHelp";
 import { viewHashes } from "./routes";
 import { Button } from "./components/ui/primitives";
 import { toast } from "./components/ui/toast";
@@ -375,6 +377,7 @@ export default function PushNotifications({ role }: { role?: Role } = {}) {
             <h2 id="notifications-title" className="m-0">
               Push Notifications
             </h2>
+            <Help topic="notifications" />
           </div>
           <p className="text-sm text-[var(--pc-text-muted)] m-0">
             First-party Web Push alerts directly to your iPhone Home Screen Web App or desktop browser — no app store or third-party push service required.
@@ -390,6 +393,12 @@ export default function PushNotifications({ role }: { role?: Role } = {}) {
           </span>
         )}
       </div>
+
+      <PageExplainer
+        id={helpIds.page("notifications")}
+        topic="notifications"
+        title="How Push Notifications work"
+      />
 
       {error && (
         <p role="alert" className="error m-0">
@@ -423,6 +432,7 @@ export default function PushNotifications({ role }: { role?: Role } = {}) {
             <div className="flex items-center gap-2">
               <Smartphone size={16} className="text-[var(--pc-accent)] shrink-0" aria-hidden="true" />
               <h3 className="m-0 text-base font-semibold">This device</h3>
+              <Help topic="web-push" />
             </div>
 
             {iosBrowserTab ? (

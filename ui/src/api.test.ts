@@ -8,6 +8,7 @@ import {
   validName,
   validSlug,
   watchAdminDirectory,
+  watchAdminNodes,
   watchApps,
   watchAppRuntime,
   watchCustomTopic,
@@ -175,6 +176,33 @@ describe("writes", () => {
       expect(notify).toHaveBeenCalledTimes(1);
       stop();
       expect(unsubscribe).toHaveBeenCalledTimes(4);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+  it("subscribes to admin nodes collections and drop_incidents", async () => {
+    vi.stubGlobal("EventSource", class {});
+    try {
+      const handlers: Array<() => void> = [];
+      const unsubscribe = vi.fn().mockResolvedValue(undefined);
+      const subscribeCol = vi.fn(async (_topic: string, callback: () => void) => {
+        handlers.push(callback);
+        return unsubscribe;
+      });
+      const collection = vi.spyOn(pb, "collection").mockReturnValue({ subscribe: subscribeCol } as never);
+      const subscribeCustom = vi.spyOn(pb.realtime, "subscribe").mockImplementation((async (_topic: string, callback: () => void) => {
+        handlers.push(callback);
+        return unsubscribe;
+      }) as never);
+      const notify = vi.fn();
+      const stop = await watchAdminNodes(notify);
+      expect(collection).toHaveBeenCalledWith("nodes");
+      expect(collection).toHaveBeenCalledWith("placements");
+      expect(subscribeCustom).toHaveBeenCalledWith("drop_incidents", expect.any(Function));
+      handlers[0]?.();
+      expect(notify).toHaveBeenCalledTimes(1);
+      stop();
+      expect(unsubscribe).toHaveBeenCalledTimes(3);
     } finally {
       vi.unstubAllGlobals();
     }

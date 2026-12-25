@@ -101,20 +101,19 @@ func TestCatalogRevocationAndPlacementHeadroom(t *testing.T) {
 	installArgs := map[string]any{"product": "crew", "name": "Alice Crew", "multiplier": 5}
 	wantError(t, h.Op(alice, "catalog.install", installArgs), 409, "no_capacity")
 
-	// Owner-only pool nodes do not accept non-owner apps.
-	ownerNode := h.MustOp(admin, "node.create", map[string]any{"name": "owner-node", "host_id": "owner-node"})
-	h.MustOp(admin, "node.set_pool", map[string]any{"node": "owner-node", "pool": "owner"})
-	_, ownerNodeToken := h.NodeLogin("owner-node", ownerNode["password"].(string))
-	ownerReport := reportOf("owner-node")
-	ownerReport["nibrunner"].(map[string]any)["versions"].(map[string]any)["cpuQuarterQuota"] = true
-	if code, r := report(t, h, ownerNodeToken, ownerReport); code != http.StatusOK {
+	// Draining nodes do not accept new automatic placements.
+	drainingNode := h.MustOp(admin, "node.create", map[string]any{"name": "draining-node", "host_id": "draining-node"})
+	h.MustOp(admin, "node.set_state", map[string]any{"node": "draining-node", "state": "draining"})
+	_, drainingNodeToken := h.NodeLogin("draining-node", drainingNode["password"].(string))
+	drainingReport := reportOf("draining-node")
+	drainingReport["nibrunner"].(map[string]any)["versions"].(map[string]any)["cpuQuarterQuota"] = true
+	if code, r := report(t, h, drainingNodeToken, drainingReport); code != http.StatusOK {
 		t.Fatal(code, r)
 	}
 	wantError(t, h.Op(alice, "catalog.install", installArgs), 409, "no_capacity")
 
 	// Fractional multiplier (5) needs cpuQuarterQuota capability.
 	node := h.MustOp(admin, "node.create", map[string]any{"name": "shared-node", "host_id": hostA})
-	h.MustOp(admin, "node.set_pool", map[string]any{"node": "shared-node", "pool": "shared"})
 	_, token := h.NodeLogin("shared-node", node["password"].(string))
 	if code, r := report(t, h, token, reportOf(hostA)); code != http.StatusOK {
 		t.Fatal(code, r)
@@ -130,7 +129,6 @@ func TestCatalogRevocationAndPlacementHeadroom(t *testing.T) {
 	// The earlier busy node is still eligible, but its observed RAM peak
 	// leaves less room than the second node.
 	_, _, anotherToken := h.Node("another-node", hostB)
-	h.MustOp(admin, "node.set_pool", map[string]any{"node": "another-node", "pool": "shared"})
 	reportMemory := func(host, token string, used int, at time.Time) {
 		t.Helper()
 		doc := reportOf(host)
@@ -211,7 +209,6 @@ func TestCatalogIndependentServicesAndStorageEntitlement(t *testing.T) {
 			admin := h.Token(h.Owner())
 			_, user := h.User("manifest@example.test", "user")
 			_, _, node := h.Node("manifest-node", hostA)
-			h.MustOp(admin, "node.set_pool", map[string]any{"node": "manifest-node", "pool": "shared"})
 			heartbeat := reportOf(hostA)
 			heartbeat["nibrunner"].(map[string]any)["versions"].(map[string]any)["cpuQuarterQuota"] = true
 			if code, reply := report(t, h, node, heartbeat); code != 200 {
@@ -345,7 +342,6 @@ func TestLocalOnlyInstallWithoutReplicaBucketAndRequiredS3Rejection(t *testing.T
 				t.Fatal(err)
 			}
 			_, _, node := h.Node("local-node", hostA)
-			h.MustOp(admin, "node.set_pool", map[string]any{"node": "local-node", "pool": "shared"})
 			hb := reportOf(hostA)
 			hb["nibrunner"].(map[string]any)["versions"].(map[string]any)["cpuQuarterQuota"] = true
 			if code, reply := report(t, h, node, hb); code != 200 {

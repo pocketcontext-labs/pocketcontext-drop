@@ -67,7 +67,7 @@ func registerLegalHeaders(e *core.ServeEvent) {
 
 func legalEnrollmentEnabled(app core.App) (bool, error) {
 	var enabled bool
-	err := app.DB().NewQuery("SELECT EXISTS(SELECT 1 FROM drop_beta_catalog) OR EXISTS(SELECT 1 FROM nodes WHERE pool != '')").Row(&enabled)
+	err := app.DB().NewQuery("SELECT EXISTS(SELECT 1 FROM drop_beta_catalog) OR EXISTS(SELECT 1 FROM nodes WHERE state = 'active')").Row(&enabled)
 	return enabled, err
 }
 

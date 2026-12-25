@@ -1,10 +1,12 @@
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { api } from "./api";
+import AccountMenu from "./AccountMenu";
 import * as dropApiMod from "./dropApi";
 import GetStarted from "./GetStarted";
 import Guide from "./Guide";
 import Help from "./Help";
+import { helpIds, PageExplainer } from "./HideHelp";
 import { resetHelpPrefsForTests, seedHelpPrefs } from "./helpPrefs";
 
 afterEach(() => {
@@ -77,5 +79,34 @@ describe("Help, Guide & GetStarted onboarding", () => {
     expect(screen.queryByText("Pay only for use")).toBeNull();
     expect(screen.queryByText(/No card required to try/i)).toBeNull();
     expect(screen.queryByText(/Negative balance allowance/i)).toBeNull();
+  });
+
+  it("resets dismissed help tips live from AccountMenu and immediately re-shows PageExplainer", async () => {
+    seedHelpPrefs(["page.admin-nodes"]);
+    const opSpy = vi.spyOn(dropApiMod, "op").mockResolvedValue({ hidden_help: [] });
+
+    render(
+      <>
+        <PageExplainer id={helpIds.page("admin-nodes")} topic="admin-nodes" />
+        <AccountMenu email="admin@example.test" role="admin" />
+      </>,
+    );
+
+    expect(screen.queryByLabelText(/About Nodes/i)).toBeNull();
+
+    fireEvent.click(screen.getByRole("button", { name: "Account menu" }));
+    const resetBtn = screen.getByRole("button", { name: /Reset help tips \(1\)/i });
+    fireEvent.click(resetBtn);
+
+    await waitFor(() => {
+      expect(opSpy).toHaveBeenCalledWith("prefs.set", { hidden_help: [] });
+      expect(screen.getByLabelText(/About Nodes/i)).toBeTruthy();
+    });
+  });
+
+  it("shows Admin & operations section in Guide for admins", () => {
+    render(<Guide hash="#/guide/control-plane" admin />);
+    expect(screen.getByText(/Admin & operations/i)).toBeTruthy();
+    expect(screen.getByText("Control plane observability")).toBeTruthy();
   });
 });

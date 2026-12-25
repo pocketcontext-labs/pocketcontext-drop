@@ -144,10 +144,9 @@ func TestEnterpriseDemoRoleSwitchingPreservesAppsWalletAndSession(t *testing.T) 
 	h := droptest.NewHosted(t, enterpriseDemoOptions())
 	ownerTok := h.Token(h.Owner())
 
-	// Register one active node in shared pool as owner.
+	// Register one active node as owner.
 	var createdNode dropapi.NodeSecret
 	decodeOpResult(t, h.MustOp(ownerTok, "node.create", map[string]any{"name": "demo-node", "host_id": "demo-host-1"}), &createdNode)
-	h.MustOp(ownerTok, "node.set_pool", map[string]any{"node": createdNode.Node.ID, "pool": "shared"})
 
 	// Two corporate colleagues sign in via JIT.
 	aliceTok := h.SignIn("alice@zalando.de").Token
@@ -298,7 +297,6 @@ func TestEnterpriseDemoAdminGuardrailsAndOwnerProtection(t *testing.T) {
 		{"node.evacuate", map[string]any{"node": node.Node.ID, "dry_run": true}},
 		{"node.rotate_secret", map[string]any{"node": node.Node.ID}},
 		{"node.set_state", map[string]any{"node": node.Node.ID, "state": "disabled"}},
-		{"node.set_pool", map[string]any{"node": node.Node.ID, "pool": ""}},
 		{"platform_credential.list", map[string]any{}},
 		{"platform_credential.set", map[string]any{"name": "dns", "dns": map[string]any{"zone_id": "0123456789abcdef0123456789abcdef", "token": "tok"}}},
 		{"platform_credential.delete", map[string]any{"name": "dns"}},
@@ -346,7 +344,7 @@ func TestEnterpriseDemoAdminGuardrailsAndOwnerProtection(t *testing.T) {
 		op    string
 		input map[string]any
 	}{
-		{"node.set_pool", map[string]any{"node": node.Node.ID, "pool": "shared"}},
+		{"node.set_state", map[string]any{"node": node.Node.ID, "state": "active"}},
 		{"platform_credential.list", map[string]any{}},
 		{"waitlist.configure", map[string]any{"enabled": true}},
 		{"billing.configure", map[string]any{"overdraft_limit": 50}},

@@ -24,7 +24,6 @@ func TestOfficialDiskResizeKeepsSourceUntilMatchingTerminalReceipt(t *testing.T)
 		t.Fatal(err)
 	}
 	n := h.MustOp(admin, "node.create", map[string]any{"name": "resize-node", "host_id": hostA})
-	h.MustOp(admin, "node.set_pool", map[string]any{"node": "resize-node", "pool": "shared"})
 	_, token := h.NodeLogin("resize-node", n["password"].(string))
 	body := reportOf(hostA)
 	host := body["nibrunner"].(map[string]any)
@@ -115,7 +114,6 @@ func TestAutoScaleLocalDiskAt80PercentAndAppDetailMetrics(t *testing.T) {
 	dropserver.SetAgentClock(h.App, func() time.Time { return now })
 
 	n := h.MustOp(admin, "node.create", map[string]any{"name": "auto-node", "host_id": hostA})
-	h.MustOp(admin, "node.set_pool", map[string]any{"node": "auto-node", "pool": "shared"})
 	_, token := h.NodeLogin("auto-node", n["password"].(string))
 
 	sendReport := func(apps []map[string]any) {

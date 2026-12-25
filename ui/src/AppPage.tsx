@@ -554,7 +554,9 @@ function EnvVars({
   const names = Object.keys(app.env).sort();
   return (
     <section aria-labelledby="env-title">
-      <h3 id="env-title">Environment variables</h3>
+      <h3 id="env-title" className="inline-flex items-center gap-1.5">
+        Environment variables <Help topic="env-vars" />
+      </h3>
       <p className="quiet">
         Plain values, visible to you and admins. Use a secret for passwords and
         keys. Values may use {"${NIBRUN_HOSTNAME}"} and {"${NIBRUN_HTTP_PORT}"}.
@@ -679,7 +681,9 @@ function Secrets({
   };
   return (
     <section aria-labelledby="secrets-title">
-      <h3 id="secrets-title">Secrets</h3>
+      <h3 id="secrets-title" className="inline-flex items-center gap-1.5">
+        Secrets <Help topic="secrets" />
+      </h3>
       <p className="quiet">
         Stored in AWS SSM and given to the app as environment variables. Drop
         never shows a value again: replace it to change it.

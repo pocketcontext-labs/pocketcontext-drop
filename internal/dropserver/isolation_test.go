@@ -623,7 +623,7 @@ func TestIsolationMatrix(t *testing.T) {
 	// Node and placement operations are admin only.
 	for op, input := range map[string]map[string]any{
 		"node.list": nil, "node.create": {"name": "mine", "host_id": "h-1"}, "node.rotate_secret": {"node": n1},
-		"node.set_state": {"node": n1, "state": "disabled"}, "node.set_pool": {"node": n1, "pool": "beta"},
+		"node.set_state": {"node": n1, "state": "disabled"},
 		"node.evacuate": {"node": n1, "dry_run": true}, "placement.set": {"app": appA, "node": n2},
 		"placement.clear": {"app": appA}, "user.list": nil, "invite.list": nil,
 		"usage.set_limits": {"app": appA, "requests_a": 1}, "usage.collect": nil,
@@ -854,7 +854,13 @@ func TestRealtimeIsolation(t *testing.T) {
 // TestCrewSignInProvisioning exercises the verified mailbox through the same
 // creation, upload, placement and node pull a real Crew deployment uses.
 func TestCrewSignInProvisioning(t *testing.T) {
-	h := droptest.NewHosted(t, droptest.Options{})
+	h := droptest.NewHosted(t, droptest.Options{
+		LegalDocs: dropserver.LegalDocs{
+			TermsURL:     "https://drop.example.test/terms",
+			PrivacyURL:   "https://drop.example.test/privacy",
+			TermsVersion: "terms-1",
+		},
+	})
 	admin := h.Token(h.Owner())
 	_, _, nodeA := h.Node("node-one", hostA)
 	_, _, nodeB := h.Node("node-two", hostB)

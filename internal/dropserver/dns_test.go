@@ -8,7 +8,6 @@ import (
 	"time"
 
 	"github.com/pocketcontext-labs/pocketcontext-drop/internal/dnsx"
-	"github.com/pocketcontext-labs/pocketcontext-drop/internal/dropapi"
 	"github.com/pocketcontext-labs/pocketcontext-drop/internal/dropserver"
 	"github.com/pocketcontext-labs/pocketcontext-drop/internal/droptest"
 )
@@ -39,16 +38,8 @@ func TestNodeTunnelAndPool(t *testing.T) {
 	if code, out := report(t, h, token, r); code != http.StatusOK {
 		t.Fatal(code, out)
 	}
-	if n := nodeByName(t, h, admin, "node-one"); n["tunnel_id"] != tunnelA || n["pool"] != "" {
+	if n := nodeByName(t, h, admin, "node-one"); n["tunnel_id"] != tunnelA {
 		t.Fatalf("node %v", n)
-	}
-	wantError(t, h.Op(admin, "node.set_pool", map[string]any{"node": "node-one", "pool": "everyone"}), 400, dropapi.CodeInvalidInput)
-	if n := h.MustOp(admin, "node.set_pool", map[string]any{"node": "node-one", "pool": "shared"})["node"].(map[string]any); n["pool"] != "shared" {
-		t.Fatalf("set_pool %v", n)
-	}
-	h.MustOp(admin, "node.set_pool", map[string]any{"node": "node-one", "pool": ""})
-	if n := nodeByName(t, h, admin, "node-one"); n["pool"] != "" {
-		t.Fatalf("pool not cleared: %v", n)
 	}
 	// A report without a tunnel clears it: the node no longer routes apps.
 	if code, out := report(t, h, token, reportOf(hostA)); code != http.StatusOK {

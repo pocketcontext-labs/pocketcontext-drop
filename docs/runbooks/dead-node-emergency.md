@@ -37,7 +37,7 @@ Drop alerts admins automatically on the `incidents` Web Push topic (iPhone/brows
 
 ## Step 2 — Preview Evacuation (`dry_run`)
 
-Preview the exact per-app reassignment plan and verify pool capacity without mutating state:
+Preview the exact per-app reassignment plan and verify fleet capacity without mutating state:
 
 ```sh
 drop node evacuate <node> --emergency --confirm-node <node> --confirm-fenced --dry-run
@@ -51,12 +51,12 @@ Check for any `skipped` items (`no_capacity`, `resize_in_progress`, `restore_in_
 
 ## Step 3 — Execute Recovery (Choose Option A or B)
 
-### Option A — Healthy Capacity Exists in the Pool
+### Option A — Healthy Capacity Exists
 
 Reassign all active apps (and clear archived placements) in one atomic operation:
 
 ```sh
-# Automatic best-fit pool placement:
+# Automatic best-fit placement across active, online, ready nodes:
 drop node evacuate <node> --emergency --confirm-node <node> --confirm-fenced
 
 # Or target a specific active, online, ready node:
@@ -65,13 +65,13 @@ drop node evacuate <node> --to <target-node> --emergency --confirm-node <node> -
 
 *(Or in Admin UI → **Nodes** → **Evacuate** → check the fencing confirmation box, type `<node>`, and click **Emergency Evacuate (Dead Node)**.)*
 
-### Option B — Single-Node Pool or No Spare Capacity
+### Option B — Single Node or No Spare Capacity
 
 1. Provision or replace the host using `drop-node`'s replacement converge workflow (see the node's deployment repository README):
    ```sh
    python3 converge.py --replace-node --admin-signin resend
    ```
-2. Verify the replacement node is `active`, `online: true`, `host_state: "ready"`, and in the `shared` pool (`drop node list`).
+2. Verify the replacement node is `active`, `online: true`, and `host_state: "ready"` (`drop node list`).
 3. Run **Option A** targeting the replacement node (`--to <new-node>`).
 
 ---

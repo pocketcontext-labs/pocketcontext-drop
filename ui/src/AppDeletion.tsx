@@ -3,6 +3,7 @@ import DeleteSlider from "./DeleteSlider";
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { dropApi, type App, type AppStatus, type DeletionReceipt } from "./dropApi";
 import { message } from "./errors";
+import Help from "./Help";
 import { deploymentInProgress } from "./RuntimeState";
 import { viewHashes } from "./routes";
 
@@ -54,9 +55,12 @@ export function DeleteApp({ app, status, slider = !!(app.product || app.develope
   }
   const inventory = detail?.deletion_inventory;
   return <>
-    <button type="button" className="danger-outline" disabled={!!unavailable} onClick={() => {
-      setSlug(""); setError(""); setDetail(undefined); setOpen(true);
-    }}>Delete app permanently</button>
+    <span className="inline-flex items-center gap-1.5">
+      <button type="button" className="danger-outline" disabled={!!unavailable} onClick={() => {
+        setSlug(""); setError(""); setDetail(undefined); setOpen(true);
+      }}>Delete app permanently</button>
+      <Help topic="app-lifecycle" />
+    </span>
     {unavailable && !open && <p className="quiet" role="status">{unavailable}</p>}
     {open && <dialog ref={dialog} className="delete-app-dialog" aria-labelledby="delete-app-title"
       onClick={busy ? undefined : closeOnBackdropClick}

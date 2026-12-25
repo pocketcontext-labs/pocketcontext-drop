@@ -14,6 +14,7 @@ import {
   type Release,
 } from "./dropApi";
 import { message } from "./errors";
+import Help from "./Help";
 
 function mib(bytes: number): string {
   return `${(bytes / 1048576).toFixed(1)} MiB`;
@@ -261,7 +262,10 @@ export default function Releases({
 
   return (
     <section className="dev-releases" aria-labelledby="releases-title">
-      <h3 id="releases-title" className="visually-hidden">Releases</h3>
+      <div className="inline-flex items-center gap-1.5">
+        <h3 id="releases-title" style={{ margin: 0 }}>Releases</h3>
+        <Help topic="app-releases" />
+      </div>
       <p className="quiet dev-releases-hint">
         Upload a static Linux (amd64) ELF executable up to {Math.floor(MAX_RELEASE_BYTES / 1048576)} MiB (e.g.{" "}
         <code>CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build</code>). Runs as{" "}

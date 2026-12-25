@@ -17,7 +17,6 @@ func TestCPUWeightPlacementAndDesiredEmission(t *testing.T) {
 	_, dev := h.User("weights@example.test", "developer")
 
 	n, _, tok := h.Node("weight-node", hostA)
-	h.MustOp(admin, "node.set_pool", map[string]any{"node": "weight-node", "pool": "shared"})
 
 	// 2 host vCPUs, 4096 MiB RAM, 256 GiB disk, advertising cpuWeight.
 	rep := reportOf(hostA)
@@ -146,7 +145,6 @@ func TestDiskHardLimitOnPlacementResizeAndAutoResize(t *testing.T) {
 	dropserver.SetAgentClock(h.App, func() time.Time { return now })
 
 	n, _, tok := h.Node("disk-node", hostA)
-	h.MustOp(admin, "node.set_pool", map[string]any{"node": "disk-node", "pool": "shared"})
 
 	// 36 GiB total cacheBytes -> 12 GiB (12288 MiB) usable after the 24 GiB reserve.
 	sendNode := func(freeGiB int64, apps ...map[string]any) {

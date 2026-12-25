@@ -11,7 +11,7 @@ const node: DropNode = {
   id: "node00000000001", name: "walter-aws", host_id: "host-0001", ec2_instance_id: "", private_ip: "", state: "active",
   desired_seq: 3, online: true, last_heartbeat: "2026-11-20T10:00:00Z", last_report_at: "", host_state: "ready",
   agent_version: "0.1.0", accepted_revision: "drop-3-000000000000", capacity: { vcpuCount: 8, memoryMib: 16384, cacheBytes: 256 * 1024 ** 3 },
-  allocatable: { vcpuCount: 6, memoryMib: 12288, cacheBytes: 200 * 1024 ** 3 }, versions: {}, tunnel_id: "", pool: "", apps: 1, created: "2026-11-19 10:00:00.000Z",
+  allocatable: { vcpuCount: 6, memoryMib: 12288, cacheBytes: 200 * 1024 ** 3 }, versions: {}, tunnel_id: "", apps: 1, created: "2026-11-19 10:00:00.000Z",
 };
 
 beforeEach(() => {
@@ -44,7 +44,10 @@ it("lists nodes, adds one showing its password once, and places an app", async (
   render(<App />);
   expect(await screen.findByRole("heading", { name: "Nodes", level: 2 })).toBeInTheDocument();
   expect(await screen.findByText("Online")).toBeInTheDocument();
-  expect(screen.getByText("1 app · 12,288 / 16,384 MiB RAM free · 200 GiB / 256 GiB disk free · 8 host vCPUs")).toBeInTheDocument();
+  expect(screen.getByText("12,288 / 16,384 MiB free")).toBeInTheDocument();
+  expect(screen.getByText("200 GiB / 256 GiB free")).toBeInTheDocument();
+  expect(screen.getByText("8 host vCPUs")).toBeInTheDocument();
+  expect(screen.queryByLabelText("Pool")).not.toBeInTheDocument();
   fireEvent.change(screen.getByLabelText("Name"), { target: { value: "second" } });
   fireEvent.change(screen.getByLabelText("Host id"), { target: { value: "host-0002" } });
   fireEvent.click(screen.getByRole("button", { name: "Add node" }));
@@ -72,15 +75,14 @@ it("shows the concurrent VM count from the hour of highest measured memory", asy
   expect(screen.getByRole("cell", { name: "950 MiB" })).toBeVisible();
 });
 
-it("updates a node's placement pool to shared", async () => {
+it("updates a node's state to draining", async () => {
   vi.spyOn(dropApi, "me").mockResolvedValue({ ...member, role: "admin", admin: true });
   vi.spyOn(dropApi, "listNodes").mockResolvedValue([node]);
-  const setPool = vi.spyOn(dropApi, "setNodePool").mockResolvedValue({ ...node, pool: "shared" });
+  const setState = vi.spyOn(dropApi, "setNodeState").mockResolvedValue({ ...node, state: "draining" });
   render(<App />);
-  const pool = await screen.findByLabelText("Pool");
-  expect(screen.getByRole("option", { name: "Shared" })).toHaveValue("shared");
-  fireEvent.change(pool, { target: { value: "shared" } });
-  expect(setPool).toHaveBeenCalledWith(node.id, "shared");
+  const state = await screen.findByLabelText("State");
+  fireEvent.change(state, { target: { value: "draining" } });
+  expect(setState).toHaveBeenCalledWith(node.id, "draining");
 });
 
 it("offers Delete node only for disabled offline empty nodes and confirms before calling node.delete", async () => {
@@ -215,4 +217,68 @@ it("shows inline guidance when attempting to evacuate an active offline node", a
   expect(await screen.findByText(/disable this node after confirming it is powered off, then wait for it to go offline to run Emergency Evacuate/i)).toBeInTheDocument();
   expect(screen.queryByRole("button", { name: /Maintenance Evacuate|Emergency Evacuate/i })).not.toBeInTheDocument();
   expect(evacuate).not.toHaveBeenCalled();
+});
+
+it("refreshes automatically via PocketBase SSE push without a manual Refresh button", async () => {
+  let push: (() => void) | undefined;
+  vi.spyOn(api, "watchAdminNodes").mockImplementation(async (notify) => {
+    push = notify;
+    return () => {};
+  });
+  vi.spyOn(dropApi, "me").mockResolvedValue({ ...member, role: "admin", admin: true, owner: true });
+  const listNodes = vi
+    .spyOn(dropApi, "listNodes")
+    .mockResolvedValueOnce([node])
+    .mockResolvedValueOnce([{ ...node, apps: 4 }]);
+
+  render(<App />);
+  expect(await screen.findByText("1 app")).toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: /Refresh/i })).not.toBeInTheDocument();
+  expect(push).toBeTypeOf("function");
+
+  push?.();
+  expect(await screen.findByText("4 apps")).toBeInTheDocument();
+  expect(listNodes).toHaveBeenCalledTimes(2);
+});
+
+it("renders control-plane observability card above the nodes fleet", async () => {
+  vi.spyOn(dropApi, "me").mockResolvedValue({ ...member, role: "admin", admin: true, owner: true });
+  vi.spyOn(dropApi, "listNodes").mockResolvedValue([node]);
+  vi.spyOn(dropApi, "controlPlaneStatus").mockResolvedValue({
+    status: "healthy",
+    version: "v0.51.1",
+    edition: "standard",
+    domain: "drop.example.test",
+    boot_id: "99aabbcc-1122-3344-5566-77889900aabb",
+    started_at: "2026-12-25T08:00:00Z",
+    uptime_seconds: 5400,
+    go_version: "go1.26.0",
+    num_cpu: 4,
+    goroutines: 38,
+    process_rss_bytes: 64 * 1024 ** 2,
+    heap_alloc_bytes: 20 * 1024 ** 2,
+    load_avg_1: 0.14,
+    host_memory: { total_bytes: 16 * 1024 ** 3, available_bytes: 12 * 1024 ** 3 },
+    disk: { total_bytes: 100 * 1024 ** 3, available_bytes: 70 * 1024 ** 3 },
+    database: { main_bytes: 12 * 1024 ** 2, wal_bytes: 2 * 1024 ** 2, shm_bytes: 32768 },
+    replica: { enabled: true, last_sync_at: "2026-12-25T09:29:00Z", last_sync_ms: 24, sync_count: 14, error_count: 0 },
+    realtime: { sse_clients: 3, wake_subscribers: 1 },
+    subsystems: {
+      web_push_subscriptions: 2,
+      open_platform_incidents: 0,
+      pending_cleanup_jobs: 0,
+      smtp_configured: true,
+      dns_configured: true,
+      polar_configured: false,
+      usage_configured: true,
+    },
+  });
+
+  render(<App />);
+  expect(await screen.findByText("Control plane")).toBeInTheDocument();
+  expect(screen.getByText("Healthy")).toBeInTheDocument();
+  expect(screen.getByText("Litestream barrier")).toBeInTheDocument();
+  expect(screen.getByText("12.0 MiB DB · 2.0 MiB WAL")).toBeInTheDocument();
+  expect(screen.getByText("3 SSE · 1 wake · 2 push")).toBeInTheDocument();
+  expect(screen.getByText("up 1h 30m")).toBeInTheDocument();
 });

@@ -259,7 +259,6 @@ func TestReturningWaitlistMemberRetainsVerificationDate(t *testing.T) {
 func TestLoginAccessRequiresOnlyApplicableConsent(t *testing.T) {
 	h := droptest.NewHosted(t, droptest.Options{})
 	h.Node("fixture-node", "fixture-host")
-	h.MustOp(h.Token(h.Owner()), "node.set_pool", map[string]any{"node": "fixture-node", "pool": "shared"})
 	h.Invite("invited@example.test", "user")
 	h.Invite("pending@example.test", "user")
 	h.RequestOTP("pending@example.test")

@@ -109,13 +109,11 @@ func testPrivateDeveloperRelease(t *testing.T, withManifest bool) {
 	deploy := map[string]any{"app": id, "release": rel.ID}
 	wantError(t, h.Op(other, "developer.deploy", deploy), 403, dropapi.CodeForbidden)
 	_, _, oldNode := h.Node("old-node", hostA)
-	h.MustOp(admin, "node.set_pool", map[string]any{"node": "old-node", "pool": "shared"})
 	if code, _ := report(t, h, oldNode, reportOf(hostA)); code != 200 {
 		t.Fatal(code)
 	}
 	wantError(t, h.Op(user, "developer.deploy", deploy), 409, "no_capacity")
 	_, _, node := h.Node("new-node", hostB)
-	h.MustOp(admin, "node.set_pool", map[string]any{"node": "new-node", "pool": "shared"})
 	ready := reportOf(hostB)
 	versions := ready["nibrunner"].(map[string]any)["versions"].(map[string]any)
 	versions[dropapi.CustomPublicIngress] = true

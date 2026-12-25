@@ -1,8 +1,9 @@
 import { useEffect, useRef, useState } from "react";
-import { ChevronUp, LogOut } from "lucide-react";
+import { ChevronUp, LogOut, RotateCcw } from "lucide-react";
 import { api } from "./api";
 import type { EnterpriseDemoInfo, Role } from "./dropApi";
 import { Button } from "./components/ui/primitives";
+import { showAllHelp, useHelpPrefs } from "./helpPrefs";
 
 const DEMO_ROLES: { value: Role; label: string }[] = [
   { value: "user", label: "User" },
@@ -24,6 +25,8 @@ export default function AccountMenu({
   onSwitchRole?: (role: Role) => void;
 }) {
   const [open, setOpen] = useState(false);
+  const [resettingHelp, setResettingHelp] = useState(false);
+  const prefs = useHelpPrefs();
   const container = useRef<HTMLDivElement>(null);
   const trigger = useRef<HTMLButtonElement>(null);
   const words =
@@ -126,6 +129,26 @@ export default function AccountMenu({
               </div>
             </div>
           )}
+          <Button
+            variant="secondary"
+            size="sm"
+            className="w-full"
+            disabled={resettingHelp}
+            onClick={async () => {
+              setResettingHelp(true);
+              try {
+                await showAllHelp();
+                setOpen(false);
+              } finally {
+                setResettingHelp(false);
+              }
+            }}
+          >
+            <RotateCcw size={14} aria-hidden="true" />
+            {prefs.hiddenHelp.length > 0
+              ? `Reset help tips (${prefs.hiddenHelp.length})`
+              : "Reset help tips"}
+          </Button>
           <Button
             variant="secondary"
             size="sm"

@@ -413,12 +413,17 @@ export function CreateWorkspace({
         <h2>
           {privateBuild ? "Create custom app" : headingProduct ? (`Create ${/^[aeiou]/i.test(headingProduct) ? "an" : "a"} ${productName(headingProduct)} app`) : "Catalog"}
         </h2>
-        {!privateBuild && <Help topic="catalog" />}
+        <Help topic={privateBuild ? "custom-app" : "catalog"} />
       </div>
+      {privateBuild && (
+        <PageExplainer
+          id={helpIds.page("custom-new")}
+          topic="custom-app"
+          title="How custom apps work"
+        />
+      )}
       {!privateBuild && !showCreateForm && !pendingDeepLink && (
-        <div className="mb-4">
-          <PageExplainer id={helpIds.page("catalog")} topic="catalog" />
-        </div>
+        <PageExplainer id={helpIds.page("catalog")} topic="catalog" />
       )}
       {!privateBuild && !showCreateForm && !pendingDeepLink && products.length > 0 && (
         <p className="catalog-intro">

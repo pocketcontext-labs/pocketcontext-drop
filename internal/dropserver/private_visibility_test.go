@@ -36,7 +36,6 @@ func TestAdminVisibilityKillSwitchAndLegacyPrivateBlob(t *testing.T) {
 	_, otherDev := h.User("other-dev@example.test", "developer")
 	h.MustOp(operator, "user.set", map[string]any{"user": account.Id, "role": "developer"})
 	_, _, nodeToken := h.Node("preview-node", hostA)
-	h.MustOp(operator, "node.set_pool", map[string]any{"node": "preview-node", "pool": "shared"})
 	ready := reportOf(hostA)
 	versions := ready["nibrunner"].(map[string]any)["versions"].(map[string]any)
 	versions[dropapi.CustomPublicIngress] = true

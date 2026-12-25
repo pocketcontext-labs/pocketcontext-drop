@@ -161,12 +161,11 @@ func newDevApp(t *testing.T, h *droptest.Hosted, token, slug string) string {
 	return newDevAppWith(t, h, token, slug, nil)
 }
 
-// readyBetaNode creates a node in the shared pool that supports custom public ingress
+// readyBetaNode creates an active node that supports custom public ingress
 // and reports ready so developer.deploy can place custom apps on it.
 func readyBetaNode(t *testing.T, h *droptest.Hosted, name, hostID string) (id, password, token string) {
 	t.Helper()
 	id, password, token = h.Node(name, hostID)
-	h.MustOp(h.Token(h.Owner()), "node.set_pool", map[string]any{"node": id, "pool": "shared"})
 	ready := reportOf(hostID)
 	ready["nibrunner"].(map[string]any)["versions"].(map[string]any)[dropapi.CustomPublicIngress] = true
 	if code, body := report(t, h, token, ready); code != 200 {

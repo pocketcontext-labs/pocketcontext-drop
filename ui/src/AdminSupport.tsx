@@ -15,6 +15,8 @@ import {
 import { api } from "./api";
 import { formatDate } from "./Apps";
 import CopyButton from "./CopyButton";
+import Help from "./Help";
+import { helpIds, PageExplainer } from "./HideHelp";
 import { useLiveRefresh } from "./liveRefresh";
 import { PushQuickBanner } from "./PushNotifications";
 import SupportThread from "./SupportThread";
@@ -1539,6 +1541,7 @@ function WakeAndWebhookPanel() {
           <div className="flex items-center gap-2 flex-wrap">
             <Bell size={16} className="text-[var(--pc-accent)] shrink-0" aria-hidden="true" />
             <h3 className="m-0 text-base font-semibold">SSE Doorbell</h3>
+            <Help topic="sse-doorbell" />
             <span className="pc-chip pc-chip--neutral font-mono">wake_stream_v1</span>
           </div>
           <p className="text-xs text-[var(--pc-text-muted)] m-0 leading-relaxed">
@@ -1613,6 +1616,7 @@ function WakeAndWebhookPanel() {
             <div className="flex items-center gap-2 min-w-0">
               <Webhook size={16} className="text-[var(--pc-accent)] shrink-0" aria-hidden="true" />
               <h3 className="m-0 text-base font-semibold">Outbound Wake Webhook</h3>
+              <Help topic="wake-webhook" />
             </div>
             {webhook && (
               <span className={`pc-chip ${webhook.enabled ? "pc-chip--accent" : "pc-chip--neutral"}`}>
@@ -1803,11 +1807,14 @@ export default function AdminSupport({
           <h2 id="admin-support-title" className="m-0">
             Support &amp; Platform Health
           </h2>
+          <Help topic="admin-support" />
         </div>
         <p className="text-sm text-[var(--pc-text-muted)] m-0">
           Customer bug reports, platform incidents, and agent wake notifications.
         </p>
       </div>
+
+      <PageExplainer id={helpIds.page("admin-support")} topic="admin-support" />
 
       <div className="pc-tabs-list" role="tablist" aria-label="Support and platform health sections">
         {[

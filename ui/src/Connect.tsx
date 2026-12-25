@@ -38,7 +38,9 @@ function ConnectedApps() {
   };
   return (
     <section aria-labelledby="connected-title">
-      <h3 id="connected-title">Connected apps</h3>
+      <h3 id="connected-title" className="inline-flex items-center gap-1.5">
+        Connected apps <Help topic="connected-apps" />
+      </h3>
       {error && (
         <p role="alert" className="error">
           {error}

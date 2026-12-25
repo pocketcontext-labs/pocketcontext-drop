@@ -94,8 +94,6 @@ func TestNodeEvacuateMaintenanceDryRunAndLive(t *testing.T) {
 
 	srcID, _, srcTok := h.Node("node-src", "host-src")
 	dstID, _, dstTok := h.Node("node-dst", "host-dst")
-	h.MustOp(owner, "node.set_pool", map[string]any{"node": "node-src", "pool": "shared"})
-	h.MustOp(owner, "node.set_pool", map[string]any{"node": "node-dst", "pool": "shared"})
 
 	reportEvacNode(t, h, srcTok, "host-src", 8192, nil, now)
 	// Target has 1024 MiB total: fits two 512 MiB apps, third 512 MiB app gets no_capacity.
@@ -255,7 +253,6 @@ func TestNodeEvacuateEmergencyDeadNodeAndStaleHoldingIgnored(t *testing.T) {
 
 	deadID, _, deadTok := h.Node("node-dead", "host-dead")
 	liveID, _, liveTok := h.Node("node-live", "host-live")
-	h.MustOp(owner, "node.set_pool", map[string]any{"node": "node-live", "pool": "shared"})
 
 	reportEvacNode(t, h, deadTok, "host-dead", 4096, nil, now)
 	reportEvacNode(t, h, liveTok, "host-live", 4096, nil, now)

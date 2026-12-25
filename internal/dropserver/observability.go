@@ -65,6 +65,8 @@ var platformAlertKinds = []string{
 	"node_smtp_failed",
 	"node_wake_failed",
 	"replica_barrier_failed",
+	"control_plane_disk_low",
+	"control_plane_wal_large",
 	"dns_sync_failed",
 	"dns_record_conflict",
 	"custom_domain_sync_failed",
@@ -1148,6 +1150,8 @@ func scanExtendedPlatformIncidents(app core.App, now time.Time) {
 			}
 		}
 	}
+
+	scanControlPlaneIncidents(app)
 }
 
 func isStorageAlertKind(kind string) bool {

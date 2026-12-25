@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"net"
 	"regexp"
-	"slices"
 	"strings"
 	"time"
 
@@ -31,7 +30,6 @@ func init() {
 	register("node.create", nodeCreate)
 	register("node.rotate_secret", nodeRotateSecret)
 	register("node.set_state", nodeSetState)
-	register("node.set_pool", nodeSetPool)
 	register("node.delete", nodeDelete)
 	register("node.evacuate", nodeEvacuate)
 	register("placement.set", placementSet)
@@ -89,7 +87,7 @@ func (c *Ctx) nodeOutWithCount(r *core.Record, counts map[string]int) (dropapi.N
 		AcceptedRevision: r.GetString("accepted_revision"),
 		BootID:           r.GetString("boot_id"), LastBootChangedAt: dateString(r, "last_boot_changed_at"),
 		Capacity:         jsonMap(r, "capacity"), Allocatable: jsonMap(r, "allocatable"), Versions: jsonMap(r, "versions"),
-		TunnelID: r.GetString("tunnel_id"), Pool: r.GetString("pool"),
+		TunnelID: r.GetString("tunnel_id"),
 		MemoryHistoryEnd: windowEnd.Unix(), MemoryHistory: history, Apps: placed, Created: dateString(r, "created"),
 	}, nil
 }
@@ -236,29 +234,6 @@ func nodeSetState(c *Ctx, in *dropapi.NodeSetStateInput) (any, error) {
 	return dropapi.NodeResult{Node: n}, nil
 }
 
-func nodeSetPool(c *Ctx, in *dropapi.NodeSetPoolInput) (any, error) {
-	node, err := c.findNode(in.Node)
-	if err != nil {
-		return nil, err
-	}
-	switch in.Pool {
-	case "", dropapi.PoolShared, dropapi.PoolOwner:
-	default:
-		return nil, Invalid("pool", "pool must be shared, owner or empty.")
-	}
-	previous := node.GetString("pool")
-	node.Set("pool", in.Pool)
-	if err := c.App.Save(node); err != nil {
-		return nil, err
-	}
-	c.Event(Event{Detail: map[string]any{"node": node.Id, "name": node.GetString("name"), "pool": in.Pool, "previous_pool": previous}})
-	n, err := c.nodeOut(node)
-	if err != nil {
-		return nil, err
-	}
-	return dropapi.NodeResult{Node: n}, nil
-}
-
 func nodeDelete(c *Ctx, in *dropapi.NodeDeleteInput) (any, error) {
 	node, err := c.findNode(in.Node)
 	if err != nil {
@@ -373,13 +348,9 @@ func pickEvacuateTarget(c *Ctx, appRec, source, explicitTarget *core.Record, sta
 		return explicitTarget, "", nil
 	}
 
-	shared, ownerPool, err := placementPools(c.App)
+	names, err := activeNodeNames(c.App)
 	if err != nil {
 		return nil, "", err
-	}
-	names := shared
-	if appOwner, err := c.App.FindRecordById("users", appRec.GetString("owner")); err == nil && isOwner(c.App, appOwner) {
-		names = slices.Concat(ownerPool, shared)
 	}
 	var best *core.Record
 	bestHeadroom, bestUnreserved := -1, -1

@@ -251,7 +251,10 @@ function BackupSchedulePanel({
   return (
     <section className="panel backup-panel">
       <div className="backup-panel-head">
-        <h2>Schedule</h2>
+        <div className="inline-flex items-center gap-1.5">
+          <h2>Schedule</h2>
+          <Help topic="backup-schedule" />
+        </div>
         {policy ? (
           <span className="status-pill status-pill-ok">
             <span className="status-dot" aria-hidden="true" />
@@ -822,7 +825,9 @@ function ImportBackupDialog({
         if (busy) event.preventDefault();
       }}
     >
-      <h2 id="backup-import-title">Import backup (.zip)</h2>
+      <h2 id="backup-import-title" className="inline-flex items-center gap-1.5">
+        Import backup (.zip) <Help topic="backup-import" />
+      </h2>
       {activeRestore ? (
         <RestoreProgressView
           active={activeRestore}

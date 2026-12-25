@@ -30,6 +30,7 @@ func Hooks() appserver.Hooks {
 			if err := bindReplica(app, ctx.LivePath); err != nil {
 				return err
 			}
+			bindControlPlane(app, ctx.LivePath, hostedDomain)
 			bindWake(app, ctx.LivePath, hostedDomain)
 			bindRealtimeTopics(app)
 			bindAccounts(app)

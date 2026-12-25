@@ -87,7 +87,6 @@ export const OPS = [
   "node.create",
   "node.rotate_secret",
   "node.set_state",
-  "node.set_pool",
   "node.delete",
   "node.evacuate",
   "placement.set",
@@ -113,6 +112,7 @@ export const OPS = [
   "incident.list",
   "incident.update",
   "wake.status",
+  "control_plane.status",
   "wake.token",
   "wake.test",
   "wake_webhook.status",
@@ -400,11 +400,9 @@ export interface DropNode {
   allocatable: Record<string, unknown>;
   versions: Record<string, unknown>;
   tunnel_id: string;
-  pool: NodePool;
   apps: number;
   created: string;
 }
-export type NodePool = "" | "shared" | "owner";
 /** A node's agent password, shown once (node.create, node.rotate_secret). */
 export interface NodeSecret {
   node: DropNode;
@@ -957,9 +955,6 @@ async function rotateNodeSecret(node: string): Promise<NodeSecret> {
 async function setNodeState(node: string, state: NodeState): Promise<DropNode> {
   return (await op<{ node: DropNode }>("node.set_state", { node, state })).node;
 }
-async function setNodePool(node: string, pool: NodePool): Promise<DropNode> {
-  return (await op<{ node: DropNode }>("node.set_pool", { node, pool })).node;
-}
 async function placeApp(
   app: string,
   node: string,
@@ -1221,6 +1216,71 @@ export interface IncidentListResult {
   has_more: boolean;
   summary: IncidentSummary;
 }
+export interface ControlPlaneMemory {
+  total_bytes: number;
+  available_bytes: number;
+}
+
+export interface ControlPlaneDisk {
+  total_bytes: number;
+  available_bytes: number;
+}
+
+export interface ControlPlaneDatabase {
+  main_bytes: number;
+  wal_bytes: number;
+  shm_bytes: number;
+}
+
+export interface ControlPlaneReplica {
+  enabled: boolean;
+  last_sync_at?: string;
+  last_sync_ms?: number;
+  last_error?: string;
+  last_error_at?: string;
+  sync_count: number;
+  error_count: number;
+}
+
+export interface ControlPlaneRealtime {
+  sse_clients: number;
+  wake_subscribers: number;
+}
+
+export interface ControlPlaneSubsystems {
+  web_push_subscriptions: number;
+  open_platform_incidents: number;
+  pending_cleanup_jobs: number;
+  smtp_configured: boolean;
+  dns_configured: boolean;
+  polar_configured: boolean;
+  usage_configured: boolean;
+}
+
+export interface ControlPlaneStatus {
+  status: "healthy" | "degraded" | string;
+  version: string;
+  commit?: string;
+  edition: Edition;
+  domain?: string;
+  hostname?: string;
+  boot_id?: string;
+  started_at: string;
+  uptime_seconds: number;
+  go_version: string;
+  num_cpu: number;
+  goroutines: number;
+  process_rss_bytes?: number;
+  heap_alloc_bytes: number;
+  load_avg_1?: number;
+  host_memory?: ControlPlaneMemory;
+  disk?: ControlPlaneDisk;
+  database: ControlPlaneDatabase;
+  replica: ControlPlaneReplica;
+  realtime: ControlPlaneRealtime;
+  subsystems: ControlPlaneSubsystems;
+}
+
 export interface WakeStatus {
   mode: string;
   configured: boolean;
@@ -1298,7 +1358,6 @@ export const dropApi = {
   createNode,
   rotateNodeSecret,
   setNodeState,
-  setNodePool,
   deleteNode: (node: string, confirm_name: string) =>
     op<{ deleted: boolean; node: string; name: string }>("node.delete", { node, confirm_name }),
   evacuateNode: (input: NodeEvacuateInput) =>
@@ -1363,6 +1422,7 @@ export const dropApi = {
   updateIncident: (incident: string, status: IncidentStatus) =>
     op<{ incident: Incident }>("incident.update", { incident, status }),
   getWakeStatus: () => op<WakeStatus>("wake.status"),
+  controlPlaneStatus: () => op<ControlPlaneStatus>("control_plane.status"),
   mintWakeToken: (input: { rotate?: boolean; topics?: string[] } = {}) =>
     op<WakeTokenResult>("wake.token", input),
   testWake: (topic = "") =>

@@ -39,9 +39,7 @@ func TestActionInboxLifecycleIsolationAndLeakScan(t *testing.T) {
 	})
 	admin := h.Token(h.Owner())
 	nodeRes := h.MustOp(admin, "node.create", map[string]any{"name": "inbox-node", "host_id": hostA})
-	nodeID := nodeRes["node"].(map[string]any)["id"].(string)
 	_, nodeToken := h.NodeLogin("inbox-node", nodeRes["password"].(string))
-	h.MustOp(admin, "node.set_pool", map[string]any{"node": nodeID, "pool": "shared"})
 	ready := reportOf(hostA)
 	ready["nibrunner"].(map[string]any)["allocatable"].(map[string]any)["vcpuCount"] = 8
 	ready["nibrunner"].(map[string]any)["versions"].(map[string]any)["cpuQuarterQuota"] = true

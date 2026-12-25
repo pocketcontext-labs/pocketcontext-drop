@@ -20,9 +20,7 @@ func TestTenantReader(t *testing.T) {
 	}
 	root := droptest.Root(t)
 	h := droptest.NewHosted(t, droptest.Options{ReaderDir: filepath.Join(root, "ui", "dist"), ProbeSocket: droptest.StartManifestProbe(t)})
-	admin := h.Token(h.Owner())
 	_, _, nodeToken := h.Node("tenant-node", "host-tenant")
-	h.MustOp(admin, "node.set_pool", map[string]any{"node": "tenant-node", "pool": "shared"})
 	reportBody, _ := json.Marshal(map[string]any{
 		"schema": "drop.report/v1", "hostId": "host-tenant", "agentVersion": "0.1.0", "desiredSeq": 0, "acceptedRevision": "",
 		"nibrunner": map[string]any{

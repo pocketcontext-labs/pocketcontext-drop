@@ -734,7 +734,10 @@ export default function Credits({
 
   return <section className="panel wide credits-page official-page">
     <div className="row heading">
-      <h2>{metered ? (admin && !selected ? "Fleet usage" : "Usage") : "Credits"}</h2>
+      <div className="inline-flex items-center gap-1.5">
+        <h2>{metered ? (admin && !selected ? "Fleet usage" : "Usage") : "Credits"}</h2>
+        <Help topic={metered ? "usage" : "credits"} />
+      </div>
       {admin && !selected && !demoMode && !metered && (
         <button
           type="button"

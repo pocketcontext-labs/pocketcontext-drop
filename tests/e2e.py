@@ -291,13 +291,12 @@ def hosted_scenario(binary, root):
               'the sign-in URL is on the hosted domain')
         user = InvitedUser(port, hosted)
 
-        # Register a shared-pool node before developer.build_create so placement succeeds.
+        # Register an active node before developer.build_create so placement succeeds.
         host_id = 'host-e2e-0001'
         created = owner('node', 'create', 'node-one', '--host-id', host_id)
         password = created['password']
         check(len(password) == 40 and created['identity'] == 'node-one' and created['collection'] == 'nodes',
               'node create prints the agent password once with its sign-in identity')
-        owner('node', 'set-pool', 'node-one', 'shared')
         agent = fake_agent.FakeAgent(port, HOSTED_DOMAIN, 'node-one', password, host_id, hosted / 'fake-aws')
         try:
             check(agent.login('x' * 40) == 400 and agent.login() == 200 and agent.refresh() == 200,

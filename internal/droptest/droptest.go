@@ -123,9 +123,10 @@ type Hosted struct {
 	// Usage is the in-memory usage store with Options.Usage.
 	Usage *awsx.MemUsageStore
 	// PolarClient is the fake Polar client when Options.Polar is set without a custom PolarClient.
-	PolarClient *polarx.FakeClient
-	mail        chan Mail
-	client atomic.Int64
+	PolarClient  *polarx.FakeClient
+	termsVersion string
+	mail         chan Mail
+	client       atomic.Int64
 }
 
 var codeSubject = regexp.MustCompile(`^(\d{6}) is your Drop sign-in code$`)
@@ -268,7 +269,7 @@ func NewHosted(t *testing.T, opts Options) *Hosted {
 			t.Fatal(err)
 		}
 	}
-	h := &Hosted{T: t, App: app, mail: make(chan Mail, 64)}
+	h := &Hosted{T: t, App: app, termsVersion: opts.LegalDocs.TermsVersion, mail: make(chan Mail, 64)}
 	services := dropserver.Services{LegalDocs: opts.LegalDocs, AppDomain: AppDomain, ReplicaBucket: "crew-replica-fixture", AWSRegion: "eu-north-1"}
 	switch {
 	case opts.NoSecrets:
@@ -466,7 +467,17 @@ func (h *Hosted) SignIn(email string) Auth {
 // RedeemCode exchanges a login request id and its six-digit code for a session.
 func (h *Hosted) RedeemCode(otpID, code string) Auth {
 	h.T.Helper()
-	w := h.Request(http.MethodPost, appserver.OTPCodePath, "", fmt.Sprintf(`{"otpId":%q,"code":%q}`, otpID, code))
+	body := fmt.Sprintf(`{"otpId":%q,"code":%q}`, otpID, code)
+	r := httptest.NewRequest(http.MethodPost, "https://"+Domain+appserver.OTPCodePath, strings.NewReader(body))
+	r.TLS = nil
+	r.Host = Domain
+	r.RemoteAddr = fmt.Sprintf("198.51.100.%d:40000", 1+h.client.Add(1)%250)
+	r.Header.Set("Content-Type", "application/json")
+	if h.termsVersion != "" {
+		r.Header.Set("X-Drop-Accept-Terms", h.termsVersion)
+	}
+	w := httptest.NewRecorder()
+	h.Server.Public().ServeHTTP(w, r)
 	if w.Code != http.StatusOK {
 		h.T.Fatalf("redeem code: %d %s", w.Code, w.Body)
 	}

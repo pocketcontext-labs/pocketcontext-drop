@@ -266,15 +266,6 @@ func runNode(c *Client, sub string, a *args) (any, error) {
 			return nil, err
 		}
 		return c.Op("node.set_state", dropapi.NodeSetStateInput{Node: a.pos[1], State: a.pos[2]}, "")
-	case "set-pool":
-		if err := a.need(3, "node set-pool NODE shared|owner|none"); err != nil {
-			return nil, err
-		}
-		pool := a.pos[2]
-		if pool == "none" {
-			pool = ""
-		}
-		return c.Op("node.set_pool", dropapi.NodeSetPoolInput{Node: a.pos[1], Pool: pool}, "")
 	case "delete":
 		usage := "node delete NODE --confirm-name NAME"
 		if err := a.need(2, usage); err != nil {
@@ -299,7 +290,7 @@ func runNode(c *Client, sub string, a *args) (any, error) {
 		}
 		return c.Op("node.evacuate", in, "")
 	}
-	return nil, fail(2, "usage: drop node list|create|rotate-secret|set-state|set-pool|delete|evacuate ...")
+	return nil, fail(2, "usage: drop node list|create|rotate-secret|set-state|delete|evacuate ...")
 }
 
 // runPlace runs `drop place` (admins): put an app on a node, or clear it.

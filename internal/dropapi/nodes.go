@@ -26,14 +26,6 @@ var HostIDPattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_-]{0,62}$`)
 // writes it in the tunnel's credentials file.
 var TunnelIDPattern = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`)
 
-// Placement pools. Drop places new apps on active nodes in the shared
-// pool; the instance owner's own apps try the owner pool first. A node in no
-// pool takes only explicit placement.set.
-const (
-	PoolShared = "shared"
-	PoolOwner  = "owner"
-)
-
 // NodePasswordLength is the length of a generated node password.
 const NodePasswordLength = 40
 
@@ -65,7 +57,6 @@ type Node struct {
 	Allocatable      map[string]any `json:"allocatable"`
 	Versions         map[string]any `json:"versions"`
 	TunnelID         string         `json:"tunnel_id"`
-	Pool             string         `json:"pool"`
 	Apps             int            `json:"apps"`
 	Created          string         `json:"created"`
 }
@@ -108,13 +99,6 @@ type NodeSetStateInput struct {
 	State string `json:"state"`
 }
 
-// NodeSetPoolInput puts a node in a placement pool (shared or owner) or, with
-// an empty pool, takes it out of automatic placement. Placed apps stay.
-type NodeSetPoolInput struct {
-	Node string `json:"node"`
-	Pool string `json:"pool"`
-}
-
 // NodeDeleteInput permanently removes a disabled, offline node with no placed
 // apps or pending maintenance work after confirming its exact name.
 type NodeDeleteInput struct {
@@ -130,7 +114,7 @@ type NodeDeleteResult struct {
 }
 
 // NodeEvacuateInput evacuates placed apps from a node to an explicit target
-// node or eligible pool nodes. When DryRun is true, returns the planned actions
+// node or eligible active nodes. When DryRun is true, returns the planned actions
 // without mutating state. Emergency mode reassigns apps off a disabled, offline
 // (fenced) dead node and requires ConfirmNode == node.name and ConfirmFenced == true.
 type NodeEvacuateInput struct {
@@ -187,7 +171,7 @@ type NodeSecret struct {
 	Collection string `json:"collection"`
 }
 
-// NodeResult is the answer of node.set_state and node.set_pool.
+// NodeResult is the answer of node.set_state.
 type NodeResult struct {
 	Node Node `json:"node"`
 }

@@ -38,6 +38,8 @@ import AccountMenu from "./AccountMenu";
 import Brand from "./Brand";
 import CopyButton from "./CopyButton";
 import Credits from "./Credits";
+import Help from "./Help";
+import { helpIds, PageExplainer } from "./HideHelp";
 import { computeRunway, formatCredits } from "./creditRunway";
 import Backups from "./Backups";
 import InboxPage from "./Inbox";
@@ -516,11 +518,19 @@ function Workspace({
     page = developer ? (
       <section className="flex flex-col gap-4" aria-labelledby="dev-incidents-title">
         <div>
-          <h1 id="dev-incidents-title" className="m-0">Custom app incidents</h1>
+          <div className="flex items-center gap-1.5">
+            <h1 id="dev-incidents-title" className="m-0">Custom app incidents</h1>
+            <Help topic="incidents" />
+          </div>
           <p className="quiet m-0 mt-1">
             Runtime, memory, storage, and schedule incidents detected for your custom apps.
           </p>
         </div>
+        <PageExplainer
+          id={helpIds.page("incidents")}
+          topic="incidents"
+          title="How Incidents work"
+        />
         <PushQuickBanner context="incidents" />
         <IncidentsPanel
           mode="developer"
@@ -533,7 +543,7 @@ function Workspace({
   } else if (view === "support") {
     page = <Support hash={hash} billingMode={me.billing_mode} />;
   } else if (view === "guide") {
-    page = <Guide hash={hash} billingMode={me.billing_mode} />;
+    page = <Guide hash={hash} billingMode={me.billing_mode} admin={Boolean(me.admin)} />;
   } else if (view === "custom-new") {
     page = developer ? (
       <CreateWorkspace privateBuild credits={me.credits} />

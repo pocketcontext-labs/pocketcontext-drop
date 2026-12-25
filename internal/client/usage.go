@@ -42,7 +42,6 @@ Accounts and nodes (admins; Drop emails admin invitations):
   node create NAME --host-id HOST_ID add a node; prints its agent password once
   node rotate-secret NODE            replace a node's password (shown once)
   node set-state NODE active|draining|disabled
-  node set-pool NODE shared|owner|none
   node delete NODE --confirm-name NAME
                                      permanently remove a disabled, empty node
   node evacuate NODE [--to TARGET] [--dry-run] [--emergency --confirm-node NAME --confirm-fenced]

@@ -239,7 +239,6 @@ def run(args, root):
         emails = ["desktop@example.test", "mobile@example.test"]
         users = [admit(server, email) for email in emails]
         created = server.owner("node", "create", NODE, "--host-id", HOST_ID)
-        server.owner("node", "set-pool", NODE, "shared")
         node = Node(args.drop, root / "node", server, created["password"], env)
         node.write_empty()
         reports = {}

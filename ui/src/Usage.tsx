@@ -113,7 +113,9 @@ function LimitsForm({ app, usage, onSaved }: { app: App; usage: Usage; onSaved: 
   };
   return (
     <form className="add" onSubmit={(event) => void save(false, event)}>
-      <h3>Soft limits (admins)</h3>
+      <h3 className="inline-flex items-center gap-1.5">
+        Soft limits (admins) <Help topic="s3-usage" />
+      </h3>
       <fieldset disabled={busy}>
         <div className="row">
           <label>
@@ -268,7 +270,9 @@ export default function UsagePanel({ app }: { app: App }) {
           ))}
         </ul>
       )}
-      <h3>This month ({usage.month}, UTC)</h3>
+      <h3 className="inline-flex items-center gap-1.5">
+        This month ({usage.month}, UTC) <Help topic="s3-usage" />
+      </h3>
       <ul className="limits">
         {usage.limits.map((l) => (
           <LimitMeter key={l.metric} limit={l} />

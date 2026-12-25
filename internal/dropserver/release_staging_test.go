@@ -29,7 +29,6 @@ func TestChunkedReleaseUploadAndOffsetResume(t *testing.T) {
 	h := droptest.NewHosted(t, droptest.Options{ProbeSocket: droptest.StartManifestProbe(t)})
 	_, dev := h.User("chunk-dev@example.test", "developer")
 	_, _, node := h.Node("node-a", hostA)
-	h.MustOp(h.Token(h.Owner()), "node.set_pool", map[string]any{"node": "node-a", "pool": "shared"})
 	ready := reportOf(hostA)
 	versions := ready["nibrunner"].(map[string]any)["versions"].(map[string]any)
 	versions[dropapi.CustomPublicIngress] = true
@@ -157,7 +156,6 @@ func TestDirectS3PresignedReleaseAndBuildComplete(t *testing.T) {
 	admin := h.Token(h.Owner())
 
 	_, _, node := h.Node("s3-node", hostA)
-	h.MustOp(admin, "node.set_pool", map[string]any{"node": "s3-node", "pool": "shared"})
 	ready := reportOf(hostA)
 	versions := ready["nibrunner"].(map[string]any)["versions"].(map[string]any)
 	versions[dropapi.CustomPublicIngress] = true

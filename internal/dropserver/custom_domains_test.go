@@ -83,9 +83,6 @@ func TestCustomDomainLifecycleBillingGraceAndProtocol(t *testing.T) {
 	if w := h.Request(http.MethodPost, "/api/drop/agent/report", nodeTok, string(reportBody)); w.Code != http.StatusOK {
 		t.Fatalf("agent report = %d %s", w.Code, w.Body.String())
 	}
-	if pr := h.Op(ownerTok, "node.set_pool", map[string]any{"node": "node-cd", "pool": "shared"}); pr.Status != http.StatusOK {
-		t.Fatalf("node.set_pool = %d %s", pr.Status, pr.Raw)
-	}
 
 	appID := newDevApp(t, h, tokA, "dev-my-links")
 	// Attach a release and placement on node-cd so desired.json renders the app.
@@ -443,7 +440,6 @@ func TestCustomDomainManageURLAndNoGuestToken(t *testing.T) {
 	s.GuestIdentity = issuer
 	dropserver.SetServices(h.App, s)
 
-	ownerTok := h.Token(h.Owner())
 	userA, tokA := h.User("guest-manage@example.test", "developer")
 
 	_, _, nodeTok := h.Node("node-gman", "host-gman")
@@ -461,9 +457,6 @@ func TestCustomDomainManageURLAndNoGuestToken(t *testing.T) {
 	})
 	if w := h.Request(http.MethodPost, "/api/drop/agent/report", nodeTok, string(reportBody)); w.Code != http.StatusOK {
 		t.Fatalf("agent report = %d %s", w.Code, w.Body.String())
-	}
-	if pr := h.Op(ownerTok, "node.set_pool", map[string]any{"node": "node-gman", "pool": "shared"}); pr.Status != http.StatusOK {
-		t.Fatalf("node.set_pool = %d %s", pr.Status, pr.Raw)
 	}
 
 	appID := newDevApp(t, h, tokA, "dev-guest-man")

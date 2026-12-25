@@ -275,6 +275,47 @@ export async function watchAdminDirectory(notify: () => void): Promise<() => voi
   };
 }
 
+/**
+ * Subscribe to real-time updates affecting the admin Nodes fleet view
+ * (nodes, placements, and drop_incidents).
+ */
+export async function watchAdminNodes(notify: () => void): Promise<() => void> {
+  if (!pb.authStore.isValid || typeof EventSource === "undefined") {
+    return () => {};
+  }
+  const generation = sessionGeneration;
+  const emit = () => {
+    if (generation === sessionGeneration) notify();
+  };
+  const stops: Array<() => Promise<void>> = [];
+  const subscribeCollection = async (collection: string) => {
+    try {
+      const stop = await pb.collection(collection).subscribe("*", emit);
+      stops.push(stop);
+    } catch {
+      // Individual topics may be unavailable during reconnect; fallback polling remains active.
+    }
+  };
+  const subscribeCustom = async (topic: CustomRealtimeTopic) => {
+    try {
+      const stop = await pb.realtime.subscribe(topic, emit);
+      stops.push(stop);
+    } catch {
+      // Fallback polling remains active.
+    }
+  };
+  await Promise.all([
+    subscribeCollection("nodes"),
+    subscribeCollection("placements"),
+    subscribeCustom("drop_incidents"),
+  ]);
+  return () => {
+    for (const stop of stops) {
+      void stop().catch(() => {});
+    }
+  };
+}
+
 let pendingSignIn: { cancel: (message?: string) => void } | null = null;
 /**
  * Run one sign-in exchange on an isolated client, then save its result only if
@@ -533,6 +574,7 @@ export const api = {
   watchInbox,
   watchCustomTopic,
   watchAdminDirectory,
+  watchAdminNodes,
   connection,
   connectedApps,
   revokeConnectedApp,

@@ -16,6 +16,8 @@ import {
   type BillingMode,
 } from "./dropApi";
 import { message } from "./errors";
+import Help from "./Help";
+import { helpIds, PageExplainer } from "./HideHelp";
 import { useLiveRefresh } from "./liveRefresh";
 
 type AppFilters = {
@@ -277,12 +279,21 @@ export default function AdminApps({ billingMode }: { billingMode?: BillingMode }
     <section className="panel wide official-page" aria-labelledby="admin-apps-title">
       <div className="row heading">
         <div>
-          <h2 id="admin-apps-title">Apps</h2>
+          <div className="inline-flex items-center gap-1.5">
+            <h2 id="admin-apps-title">Apps</h2>
+            <Help topic="admin-apps" />
+          </div>
           <p className="quiet" style={{ margin: "0.2rem 0 0" }}>
             Search and inspect catalog and custom apps across all accounts (secret values are never readable) and suspend or resume a single app without affecting its owner.
           </p>
         </div>
       </div>
+
+      <PageExplainer
+        id={helpIds.page("admin-apps")}
+        topic="admin-apps"
+        title="How the Apps directory works"
+      />
 
       {summary && (
         <div className="credit-fleet-grid user-fleet-grid" role="group" aria-label="App fleet overview">

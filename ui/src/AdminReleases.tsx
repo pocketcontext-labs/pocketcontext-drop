@@ -4,6 +4,8 @@ import "./releases.css";
 import { op, type App } from "./dropApi";
 import { message } from "./errors";
 import { productName } from "./Catalog";
+import Help from "./Help";
+import { helpIds, PageExplainer } from "./HideHelp";
 
 type CatalogAppRow = {
   product: string;
@@ -846,7 +848,10 @@ export function OfficialReleases() {
       ) : (
         <>
           <div className="row heading">
-            <h2>Releases</h2>
+            <div className="inline-flex items-center gap-1.5">
+              <h2>Releases</h2>
+              <Help topic="admin-releases" />
+            </div>
             <button
               type="button"
               className="secondary"
@@ -855,6 +860,12 @@ export function OfficialReleases() {
               Stage release
             </button>
           </div>
+
+          <PageExplainer
+            id={helpIds.page("admin-releases")}
+            topic="admin-releases"
+            title="How Catalog releases work"
+          />
 
           <div
             className="credit-fleet-grid release-fleet-grid"
