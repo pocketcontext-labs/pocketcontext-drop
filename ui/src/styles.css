@@ -2618,6 +2618,84 @@
   .node-form > .quiet {
     margin: 8px 0 0;
   }
+  .evacuate-modal-backdrop {
+    position: fixed;
+    inset: 0;
+    z-index: 50;
+    background: rgba(10, 16, 20, 0.52);
+    display: grid;
+    place-items: center;
+    padding: 16px;
+  }
+  .evacuate-modal {
+    width: min(620px, 100%);
+    max-height: 88dvh;
+    overflow: hidden;
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: 14px;
+    display: flex;
+    flex-direction: column;
+    box-shadow: 0 20px 50px rgb(0 0 0 / 25%);
+  }
+  .evacuate-modal-head {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 16px 20px;
+    border-bottom: 1px solid var(--border);
+  }
+  .evacuate-modal-head h3 {
+    margin: 0;
+    font-size: 1.05rem;
+  }
+  .evacuate-modal-head p {
+    margin: 4px 0 0;
+  }
+  .evacuate-modal-body {
+    overflow-y: auto;
+    padding: 16px 20px;
+    display: grid;
+    gap: 14px;
+  }
+  .evacuate-modal-foot {
+    display: flex;
+    justify-content: flex-end;
+    gap: 10px;
+    padding: 12px 20px;
+    border-top: 1px solid var(--border);
+  }
+  .evacuate-plan-table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 0.9rem;
+  }
+  .evacuate-plan-table th,
+  .evacuate-plan-table td {
+    text-align: left;
+    padding: 6px 8px;
+    border-bottom: 1px solid var(--border);
+  }
+  .evacuate-warning {
+    padding: 12px 14px;
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    background: var(--surface, var(--bg));
+    display: grid;
+    gap: 10px;
+  }
+  .evacuate-check {
+    display: flex;
+    align-items: flex-start;
+    gap: 8px;
+    font-weight: 500;
+  }
+  .evacuate-check input[type="checkbox"] {
+    width: auto;
+    height: auto;
+    margin-top: 3px;
+  }
   @media (max-width: 640px) {
     .node-surface {
       padding-inline: 1rem;

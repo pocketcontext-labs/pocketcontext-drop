@@ -45,6 +45,8 @@ Accounts and nodes (admins; Drop emails admin invitations):
   node set-pool NODE shared|owner|none
   node delete NODE --confirm-name NAME
                                      permanently remove a disabled, empty node
+  node evacuate NODE [--to TARGET] [--dry-run] [--emergency --confirm-node NAME --confirm-fenced]
+                                     evacuate placed apps off a node (live maintenance or dead-node emergency)
   place APP NODE | place APP --clear put an app on a node, or take it off
   usage show APP                     an app's S3 usage, limits and estimated cost
   usage limits APP [--requests-a N] [--requests-b N] [--bytes-out B] [--stored-bytes B] [--reset]

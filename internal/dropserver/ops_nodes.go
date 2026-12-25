@@ -2,10 +2,12 @@ package dropserver
 
 import (
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 
@@ -31,6 +33,7 @@ func init() {
 	register("node.set_state", nodeSetState)
 	register("node.set_pool", nodeSetPool)
 	register("node.delete", nodeDelete)
+	register("node.evacuate", nodeEvacuate)
 	register("placement.set", placementSet)
 	register("placement.clear", placementClear)
 }
@@ -308,6 +311,460 @@ func nodeDelete(c *Ctx, in *dropapi.NodeDeleteInput) (any, error) {
 	c.Event(Event{Detail: map[string]any{"node": node.Id, "name": name, "host_id": hostID}})
 	c.AnswerAfterReplica()
 	return dropapi.NodeDeleteResult{Deleted: true, Node: node.Id, Name: name}, nil
+}
+
+func pickEvacuateTarget(c *Ctx, appRec, source, explicitTarget *core.Record, state *agentState, now time.Time) (*core.Record, string, error) {
+	checkCandidate := func(candidate *core.Record) (headroom, unreserved int, reason string, err error) {
+		versions := jsonMap(candidate, "versions")
+		if appRec.GetBool("developer_private") && versions[dropapi.CustomPublicIngress] != true {
+			return 0, 0, "custom_ingress_unsupported", nil
+		}
+		if fractionalQuota(appRec) != 0 && versions["cpuWeight"] != true && versions["cpuQuarterQuota"] != true {
+			return 0, 0, "cpu_quota_unsupported", nil
+		}
+		capCPU, capMem := nodeResources(candidate, "capacity")
+		if capCPU < 0 && capMem < 0 {
+			capCPU, capMem = allocatable(candidate)
+		}
+		if candidate.GetString("host_state") != "ready" || candidate.GetString("state") != dropapi.NodeActive || !online(state, candidate, now) || (capCPU >= 0 && capCPU < 1) || (capMem >= 0 && capMem < 1) {
+			return 0, 0, "target_unavailable", nil
+		}
+		headroom, unreserved, err = nodeMemoryRoom(c.App, candidate, appRec)
+		if err != nil {
+			var conflict *dropapi.Error
+			if errors.As(err, &conflict) && conflict.Code == dropapi.CodeNodeTooSmall {
+				return 0, 0, "no_capacity", nil
+			}
+			return 0, 0, "", err
+		}
+		return headroom, unreserved, "", nil
+	}
+
+	if explicitTarget != nil {
+		_, _, reason, err := checkCandidate(explicitTarget)
+		if err != nil {
+			return nil, "", err
+		}
+		if reason != "" {
+			return nil, reason, nil
+		}
+		return explicitTarget, "", nil
+	}
+
+	shared, ownerPool, err := placementPools(c.App)
+	if err != nil {
+		return nil, "", err
+	}
+	names := shared
+	if appOwner, err := c.App.FindRecordById("users", appRec.GetString("owner")); err == nil && isOwner(c.App, appOwner) {
+		names = slices.Concat(ownerPool, shared)
+	}
+	var best *core.Record
+	bestHeadroom, bestUnreserved := -1, -1
+	for _, name := range names {
+		candidate, err := c.findNode(name)
+		if err != nil || candidate.Id == source.Id {
+			continue
+		}
+		headroom, unreserved, reason, err := checkCandidate(candidate)
+		if err != nil {
+			return nil, "", err
+		}
+		if reason != "" {
+			continue
+		}
+		if best == nil || headroom > bestHeadroom || (headroom == bestHeadroom && unreserved > bestUnreserved) {
+			best, bestHeadroom, bestUnreserved = candidate, headroom, unreserved
+		}
+	}
+	if best == nil {
+		return nil, "no_capacity", nil
+	}
+	return best, "", nil
+}
+
+func evacuateEventDetail(res dropapi.NodeEvacuateResult, explicitTarget string) map[string]any {
+	detail := map[string]any{
+		"node":       res.Node,
+		"name":       res.NodeName,
+		"node_state": res.NodeState,
+		"mode":       res.Mode,
+		"dry_run":    res.DryRun,
+		"drained":    res.Drained,
+		"summary":    res.Summary,
+	}
+	if explicitTarget != "" {
+		detail["target_node"] = explicitTarget
+	}
+	if len(res.Items) == 0 {
+		return detail
+	}
+	// Keep the audit event safely within MaxEventDetailBytes (8 KiB).
+	included := make([]dropapi.NodeEvacuateItem, 0, len(res.Items))
+	for _, item := range res.Items {
+		candidate := append(included, item)
+		detail["items"] = candidate
+		raw, err := json.Marshal(detail)
+		if err != nil || len(raw) > MaxEventDetailBytes-512 {
+			detail["items"] = included
+			detail["items_truncated"] = true
+			return detail
+		}
+		included = candidate
+	}
+	detail["items"] = included
+	return detail
+}
+
+func nodeEvacuate(c *Ctx, in *dropapi.NodeEvacuateInput) (any, error) {
+	if strings.TrimSpace(in.Node) == "" {
+		return nil, Invalid("node", "Specify a node id or name.")
+	}
+	source, err := c.findNode(in.Node)
+	if err != nil {
+		return nil, err
+	}
+	state := agentStateOf(c.App)
+	now := state.clock()
+	sourceName := source.GetString("name")
+	sourceState := source.GetString("state")
+	isOnline := online(state, source, now)
+
+	mode := "maintenance"
+	if in.Emergency {
+		mode = "emergency"
+		if in.ConfirmNode != sourceName {
+			return nil, Invalid("confirm_node", "Type the source node name exactly to confirm emergency evacuation.")
+		}
+		if !in.ConfirmFenced {
+			return nil, Invalid("confirm_fenced", "Confirm that the dead host has been powered off or fenced from S3 (confirm_fenced: true).")
+		}
+		if sourceState != dropapi.NodeDisabled {
+			return nil, Conflict("node_not_disabled", "Disable the dead node before running emergency evacuation.")
+		}
+		if isOnline {
+			return nil, Conflict("node_online", "Wait for the disabled node to go offline before running emergency evacuation.")
+		}
+		if !state.resumeOpen(c.App) {
+			return nil, resumeUnavailable()
+		}
+	} else {
+		if sourceState == dropapi.NodeDisabled {
+			return nil, Conflict(dropapi.CodeNodeDisabled, "This node is disabled. After confirming the host is powered off or fenced from S3, run emergency evacuation instead.")
+		}
+		if !isOnline {
+			return nil, Conflict("node_offline", "Live fenced moves cannot complete while the source node is offline. Wait for it to return, or fence and disable it and run emergency evacuation.")
+		}
+	}
+
+	var explicitTarget *core.Record
+	if strings.TrimSpace(in.TargetNode) != "" {
+		explicitTarget, err = c.findNode(in.TargetNode)
+		if err != nil {
+			return nil, err
+		}
+		if explicitTarget.Id == source.Id {
+			return nil, Invalid("target_node", "Target node must be different from the source node.")
+		}
+		if explicitTarget.GetString("state") != dropapi.NodeActive || !online(state, explicitTarget, now) || explicitTarget.GetString("host_state") != "ready" {
+			return nil, Conflict(dropapi.CodeNodeUnavailable, fmt.Sprintf("Target node %s must be active, online, and ready.", explicitTarget.GetString("name")))
+		}
+	}
+
+	var placementIDs []string
+	if err := c.App.DB().NewQuery(`SELECT p.id FROM placements p
+ JOIN apps a ON a.id = p.app
+ WHERE p.node = {:node} AND a.deleting = 0
+ ORDER BY a.slug ASC, p.app ASC`).Bind(dbx.Params{"node": source.Id}).Column(&placementIDs); err != nil {
+		return nil, err
+	}
+
+	res := dropapi.NodeEvacuateResult{
+		Node:      source.Id,
+		NodeName:  sourceName,
+		NodeState: sourceState,
+		Mode:      mode,
+		DryRun:    in.DryRun,
+		Items:     []dropapi.NodeEvacuateItem{},
+	}
+
+	// For dry_run, simulate placement updates inside a SQLite SAVEPOINT so
+	// nodeMemoryRoom accounts for cumulative RAM and disk usage across the
+	// batch, then roll back before returning.
+	savepointActive := false
+	if in.DryRun {
+		if _, err := c.App.DB().NewQuery("SAVEPOINT drop_node_evacuate_dry_run").Execute(); err != nil {
+			return nil, err
+		}
+		savepointActive = true
+		defer func() {
+			if savepointActive {
+				_, _ = c.App.DB().NewQuery("ROLLBACK TO SAVEPOINT drop_node_evacuate_dry_run").Execute()
+				_, _ = c.App.DB().NewQuery("RELEASE SAVEPOINT drop_node_evacuate_dry_run").Execute()
+			}
+		}()
+	}
+
+	if !in.Emergency && !in.DryRun && sourceState == dropapi.NodeActive {
+		source.Set("state", dropapi.NodeDraining)
+		if err := c.App.Save(source); err != nil {
+			return nil, err
+		}
+		res.Drained = true
+		res.NodeState = dropapi.NodeDraining
+	}
+
+	for _, pid := range placementIDs {
+		p, err := c.App.FindRecordById("placements", pid)
+		if err != nil {
+			return nil, err
+		}
+		appRec, err := c.App.FindRecordById("apps", p.GetString("app"))
+		if err != nil {
+			return nil, err
+		}
+		slug := appRec.GetString("slug")
+		res.Summary.Total++
+
+		if pendingDiskRequest(appRec) {
+			res.Summary.Skipped++
+			res.Items = append(res.Items, dropapi.NodeEvacuateItem{App: appRec.Id, Slug: slug, Action: "skipped", Reason: "resize_in_progress"})
+			continue
+		}
+		if appHasPendingRestore(c.App, appRec.Id) {
+			res.Summary.Skipped++
+			res.Items = append(res.Items, dropapi.NodeEvacuateItem{App: appRec.Id, Slug: slug, Action: "skipped", Reason: "restore_in_progress"})
+			continue
+		}
+
+		if in.Emergency {
+			if appRec.GetBool("archived") {
+				if err := c.App.Delete(p); err != nil {
+					return nil, err
+				}
+				if in.DryRun {
+					res.Summary.ClearedArchived++
+					res.Items = append(res.Items, dropapi.NodeEvacuateItem{App: appRec.Id, Slug: slug, Action: "would_clear_archived"})
+				} else {
+					if err := dropReportsElsewhere(c.App, appRec.Id, ""); err != nil {
+						return nil, err
+					}
+					if err := WriteEvent(c.App, EventRecord{
+						Actor:  c.Auth.Id,
+						App:    appRec.Id,
+						Action: "placement.clear",
+						Detail: map[string]any{"node": source.Id, "evacuated": true},
+					}); err != nil {
+						return nil, err
+					}
+					res.Summary.ClearedArchived++
+					res.Items = append(res.Items, dropapi.NodeEvacuateItem{App: appRec.Id, Slug: slug, Action: "cleared_archived"})
+				}
+				continue
+			}
+
+			if accountsOf(c.App).hosted {
+				owner, err := c.App.FindRecordById("users", appRec.GetString("owner"))
+				if err != nil {
+					return nil, err
+				}
+				if accountIsWalletlessAdmin(c.App, owner) {
+					res.Summary.Skipped++
+					res.Items = append(res.Items, dropapi.NodeEvacuateItem{App: appRec.Id, Slug: slug, Action: "skipped", Reason: "admin_app"})
+					continue
+				}
+			}
+
+			target, skipReason, err := pickEvacuateTarget(c, appRec, source, explicitTarget, state, now)
+			if err != nil {
+				return nil, err
+			}
+			if target == nil {
+				res.Summary.Skipped++
+				res.Items = append(res.Items, dropapi.NodeEvacuateItem{App: appRec.Id, Slug: slug, Action: "skipped", Reason: skipReason})
+				continue
+			}
+
+			clearMove(p)
+			p.Set("node", target.Id)
+			p.Set("generation", p.GetInt("generation")+1)
+			if err := c.App.Save(p); err != nil {
+				return nil, err
+			}
+			if in.DryRun {
+				res.Summary.Reassigned++
+				res.Items = append(res.Items, dropapi.NodeEvacuateItem{
+					App:            appRec.Id,
+					Slug:           slug,
+					Action:         "would_reassign",
+					TargetNode:     target.Id,
+					TargetNodeName: target.GetString("name"),
+				})
+			} else {
+				if err := dropReportsElsewhere(c.App, appRec.Id, target.Id); err != nil {
+					return nil, err
+				}
+				if err := WriteEvent(c.App, EventRecord{
+					Actor:  c.Auth.Id,
+					App:    appRec.Id,
+					Action: "placement.set",
+					Detail: map[string]any{
+						"node":               target.Id,
+						"previous_node":      source.Id,
+						"generation":         p.GetInt("generation"),
+						"moved":              true,
+						"emergency_evacuate": true,
+					},
+				}); err != nil {
+					return nil, err
+				}
+				res.Summary.Reassigned++
+				res.Items = append(res.Items, dropapi.NodeEvacuateItem{
+					App:            appRec.Id,
+					Slug:           slug,
+					Action:         "reassigned",
+					TargetNode:     target.Id,
+					TargetNodeName: target.GetString("name"),
+				})
+			}
+			continue
+		}
+
+		// Mode A: Live maintenance evacuation.
+		if appRec.GetBool("archived") {
+			res.Summary.Skipped++
+			res.Items = append(res.Items, dropapi.NodeEvacuateItem{App: appRec.Id, Slug: slug, Action: "skipped", Reason: "archived"})
+			continue
+		}
+		if moving(p) {
+			res.Summary.Skipped++
+			res.Items = append(res.Items, dropapi.NodeEvacuateItem{App: appRec.Id, Slug: slug, Action: "skipped", Reason: "move_in_progress"})
+			continue
+		}
+		if accountsOf(c.App).hosted {
+			owner, err := c.App.FindRecordById("users", appRec.GetString("owner"))
+			if err != nil {
+				return nil, err
+			}
+			if accountIsWalletlessAdmin(c.App, owner) {
+				res.Summary.Skipped++
+				res.Items = append(res.Items, dropapi.NodeEvacuateItem{App: appRec.Id, Slug: slug, Action: "skipped", Reason: "admin_app"})
+				continue
+			}
+		}
+
+		target, skipReason, err := pickEvacuateTarget(c, appRec, source, explicitTarget, state, now)
+		if err != nil {
+			return nil, err
+		}
+		if target == nil {
+			res.Summary.Skipped++
+			res.Items = append(res.Items, dropapi.NodeEvacuateItem{App: appRec.Id, Slug: slug, Action: "skipped", Reason: skipReason})
+			continue
+		}
+
+		if appRec.GetString("current_release") != "" {
+			if err := startMove(c.App, p, target, now); err != nil {
+				return nil, err
+			}
+			if in.DryRun {
+				res.Summary.Moving++
+				res.Items = append(res.Items, dropapi.NodeEvacuateItem{
+					App:            appRec.Id,
+					Slug:           slug,
+					Action:         "would_move",
+					TargetNode:     target.Id,
+					TargetNodeName: target.GetString("name"),
+				})
+			} else {
+				if err := WriteEvent(c.App, EventRecord{
+					Actor:  c.Auth.Id,
+					App:    appRec.Id,
+					Action: "placement.set",
+					Detail: map[string]any{
+						"node":          target.Id,
+						"previous_node": source.Id,
+						"generation":    p.GetInt("generation"),
+						"moved":         false,
+						"moving":        true,
+						"move_seq":      p.GetInt("move_seq"),
+						"move_deadline": p.GetDateTime("move_deadline").Time().UTC().Format(time.RFC3339),
+						"evacuated":     true,
+					},
+				}); err != nil {
+					return nil, err
+				}
+				res.Summary.Moving++
+				res.Items = append(res.Items, dropapi.NodeEvacuateItem{
+					App:            appRec.Id,
+					Slug:           slug,
+					Action:         "moving",
+					TargetNode:     target.Id,
+					TargetNodeName: target.GetString("name"),
+					MoveSeq:        p.GetInt("move_seq"),
+				})
+			}
+		} else {
+			p.Set("node", target.Id)
+			p.Set("generation", p.GetInt("generation")+1)
+			if err := c.App.Save(p); err != nil {
+				return nil, err
+			}
+			if in.DryRun {
+				res.Summary.Moved++
+				res.Items = append(res.Items, dropapi.NodeEvacuateItem{
+					App:            appRec.Id,
+					Slug:           slug,
+					Action:         "would_move",
+					TargetNode:     target.Id,
+					TargetNodeName: target.GetString("name"),
+				})
+			} else {
+				if err := dropReportsElsewhere(c.App, appRec.Id, target.Id); err != nil {
+					return nil, err
+				}
+				if err := WriteEvent(c.App, EventRecord{
+					Actor:  c.Auth.Id,
+					App:    appRec.Id,
+					Action: "placement.set",
+					Detail: map[string]any{
+						"node":          target.Id,
+						"previous_node": source.Id,
+						"generation":    p.GetInt("generation"),
+						"moved":         true,
+						"evacuated":     true,
+					},
+				}); err != nil {
+					return nil, err
+				}
+				res.Summary.Moved++
+				res.Items = append(res.Items, dropapi.NodeEvacuateItem{
+					App:            appRec.Id,
+					Slug:           slug,
+					Action:         "moved",
+					TargetNode:     target.Id,
+					TargetNodeName: target.GetString("name"),
+				})
+			}
+		}
+	}
+
+	if savepointActive {
+		if _, err := c.App.DB().NewQuery("ROLLBACK TO SAVEPOINT drop_node_evacuate_dry_run").Execute(); err != nil {
+			return nil, err
+		}
+		if _, err := c.App.DB().NewQuery("RELEASE SAVEPOINT drop_node_evacuate_dry_run").Execute(); err != nil {
+			return nil, err
+		}
+		savepointActive = false
+	}
+
+	explicitID := ""
+	if explicitTarget != nil {
+		explicitID = explicitTarget.Id
+	}
+	c.Event(Event{Detail: evacuateEventDetail(res, explicitID)})
+	return res, nil
 }
 
 func placementOf(app core.App, appID string) (*core.Record, error) {

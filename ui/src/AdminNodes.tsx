@@ -13,6 +13,7 @@ import {
   op,
   type App,
   type DropNode,
+  type NodeEvacuateResult,
   type NodeSecret,
   type NodePool,
   type NodeState,
@@ -279,6 +280,296 @@ function capacityText(node: DropNode): string {
   return parts.join(" · ");
 }
 
+const evacuateActionLabels: Record<string, string> = {
+  would_move: "Will move",
+  moving: "Fenced move started",
+  moved: "Moved",
+  would_reassign: "Will reassign",
+  reassigned: "Reassigned",
+  would_clear_archived: "Will clear archived",
+  cleared_archived: "Cleared archived",
+  skipped: "Skipped",
+};
+
+const evacuateReasonLabels: Record<string, string> = {
+  archived: "Archived app",
+  move_in_progress: "Move already in progress",
+  resize_in_progress: "Local disk resize in progress",
+  restore_in_progress: "Backup restore in progress",
+  no_capacity: "No eligible target capacity",
+  custom_ingress_unsupported: "Target lacks custom public ingress",
+  cpu_quota_unsupported: "Target lacks fractional CPU quota",
+  target_unavailable: "Target node unavailable",
+  admin_app: "Admin-owned app",
+};
+
+function EvacuateModal({
+  node,
+  nodes,
+  onClose,
+  onCompleted,
+}: {
+  node: DropNode;
+  nodes: DropNode[];
+  onClose: () => void;
+  onCompleted: () => void;
+}) {
+  const isMaintenance = (node.state === "active" || node.state === "draining") && node.online;
+  const isEmergency = node.state === "disabled" && !node.online;
+  const eligibleTargets = nodes.filter(
+    (n) => n.id !== node.id && n.state === "active" && n.online,
+  );
+
+  const [targetNode, setTargetNode] = useState("");
+  const [preview, setPreview] = useState<NodeEvacuateResult | null>(null);
+  const [executed, setExecuted] = useState<NodeEvacuateResult | null>(null);
+  const [loading, setLoading] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const [confirmFenced, setConfirmFenced] = useState(false);
+  const [confirmName, setConfirmName] = useState("");
+
+  useEffect(() => {
+    if (!isMaintenance && !isEmergency) return;
+    let active = true;
+    setLoading(true);
+    setError("");
+    setPreview(null);
+    const req = isEmergency
+      ? {
+          node: node.id,
+          ...(targetNode ? { target_node: targetNode } : {}),
+          dry_run: true,
+          emergency: true,
+          confirm_node: node.name,
+          confirm_fenced: true,
+        }
+      : {
+          node: node.id,
+          ...(targetNode ? { target_node: targetNode } : {}),
+          dry_run: true,
+        };
+    void dropApi
+      .evacuateNode(req)
+      .then((res) => {
+        if (active) setPreview(res);
+      })
+      .catch((e) => {
+        if (active) setError(message(e));
+      })
+      .finally(() => {
+        if (active) setLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [isEmergency, isMaintenance, node.id, node.name, targetNode]);
+
+  const runEvacuate = async () => {
+    setBusy(true);
+    setError("");
+    try {
+      const res = await dropApi.evacuateNode(
+        isEmergency
+          ? {
+              node: node.id,
+              ...(targetNode ? { target_node: targetNode } : {}),
+              emergency: true,
+              confirm_node: confirmName.trim(),
+              confirm_fenced: confirmFenced,
+            }
+          : {
+              node: node.id,
+              ...(targetNode ? { target_node: targetNode } : {}),
+            },
+      );
+      setExecuted(res);
+      onCompleted();
+    } catch (e) {
+      setError(message(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const activeResult = executed ?? preview;
+  const canExecute =
+    !busy &&
+    !loading &&
+    !executed &&
+    (isMaintenance || (isEmergency && confirmFenced && confirmName.trim() === node.name));
+
+  return (
+    <div
+      className="evacuate-modal-backdrop"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="evacuate-modal-title"
+    >
+      <div className="evacuate-modal">
+        <div className="evacuate-modal-head">
+          <div>
+            <h3 id="evacuate-modal-title">Evacuate {node.name}</h3>
+            <p className="quiet">
+              {isMaintenance
+                ? "Maintenance Evacuate drains this node and starts two-phase fenced moves for placed apps."
+                : isEmergency
+                  ? "Emergency Evacuate reassigns apps off a disabled, offline, fenced dead node."
+                  : "This node is not ready for evacuation yet."}
+            </p>
+          </div>
+          <button type="button" className="secondary" onClick={onClose}>
+            Close
+          </button>
+        </div>
+
+        <div className="evacuate-modal-body">
+          {!isMaintenance && !isEmergency && (
+            <div className="evacuate-warning" role="status">
+              {node.state === "disabled" && node.online ? (
+                <p>
+                  <strong>{node.name}</strong> is disabled but still online. Confirm the host is
+                  powered off or fenced from S3, then wait for it to go offline (up to 90 seconds)
+                  to run Emergency Evacuate.
+                </p>
+              ) : (
+                <p>
+                  <strong>{node.name}</strong> is offline, so live fenced moves cannot complete.
+                  Wait for it to reconnect, or disable this node after confirming it is powered off,
+                  then wait for it to go offline to run Emergency Evacuate.
+                </p>
+              )}
+            </div>
+          )}
+
+          {(isMaintenance || isEmergency) && !executed && (
+            <label>
+              Target node (optional)
+              <select
+                value={targetNode}
+                disabled={busy}
+                onChange={(event) => setTargetNode(event.target.value)}
+              >
+                <option value="">Automatic (best fit in pool)</option>
+                {eligibleTargets.map((t) => (
+                  <option key={t.id} value={t.id}>
+                    {t.name}
+                  </option>
+                ))}
+              </select>
+            </label>
+          )}
+
+          {loading && <p className="quiet">Planning evacuation…</p>}
+          {error && (
+            <p role="alert" className="error">
+              {error}
+            </p>
+          )}
+
+          {executed && (
+            <p role="status">
+              {executed.mode === "emergency"
+                ? `Emergency evacuation complete: ${executed.summary.reassigned} reassigned, ${executed.summary.cleared_archived} archived cleared, ${executed.summary.skipped} skipped.`
+                : `Maintenance evacuation started: ${executed.summary.moving} moving, ${executed.summary.moved} moved immediately, ${executed.summary.skipped} skipped.`}
+            </p>
+          )}
+
+          {activeResult && (
+            <div>
+              <p className="quiet">
+                {activeResult.dry_run ? "Dry-run preview" : "Result"}: {activeResult.summary.total}{" "}
+                {activeResult.summary.total === 1 ? "app" : "apps"} inspected
+                {activeResult.mode === "maintenance"
+                  ? ` · ${activeResult.summary.moving + activeResult.summary.moved} to move · ${activeResult.summary.skipped} skipped`
+                  : ` · ${activeResult.summary.reassigned} to reassign · ${activeResult.summary.cleared_archived} archived to clear · ${activeResult.summary.skipped} skipped`}
+              </p>
+              {activeResult.items.length > 0 && (
+                <table className="evacuate-plan-table">
+                  <thead>
+                    <tr>
+                      <th>App</th>
+                      <th>Action</th>
+                      <th>Target / Reason</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {activeResult.items.map((item) => (
+                      <tr key={item.app}>
+                        <td>
+                          <code>{item.slug}</code>
+                        </td>
+                        <td>{evacuateActionLabels[item.action] ?? item.action}</td>
+                        <td>
+                          {item.target_node_name
+                            ? item.target_node_name
+                            : item.reason
+                              ? (evacuateReasonLabels[item.reason] ?? item.reason)
+                              : "—"}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              )}
+            </div>
+          )}
+
+          {isEmergency && !executed && (
+            <div className="evacuate-warning">
+              <label className="evacuate-check">
+                <input
+                  type="checkbox"
+                  checked={confirmFenced}
+                  disabled={busy}
+                  onChange={(event) => setConfirmFenced(event.target.checked)}
+                />
+                <span>I confirm this host is powered off or fenced from S3</span>
+              </label>
+              <label>
+                Type <code>{node.name}</code> to confirm
+                <input
+                  autoComplete="off"
+                  value={confirmName}
+                  disabled={busy}
+                  onChange={(event) => setConfirmName(event.target.value)}
+                  placeholder={node.name}
+                />
+              </label>
+            </div>
+          )}
+        </div>
+
+        <div className="evacuate-modal-foot">
+          <button type="button" className="secondary" onClick={onClose}>
+            {executed ? "Done" : "Cancel"}
+          </button>
+          {isMaintenance && !executed && (
+            <button
+              type="button"
+              className="primary"
+              disabled={!canExecute}
+              onClick={() => void runEvacuate()}
+            >
+              Maintenance Evacuate
+            </button>
+          )}
+          {isEmergency && !executed && (
+            <button
+              type="button"
+              className="primary"
+              disabled={!canExecute}
+              onClick={() => void runEvacuate()}
+            >
+              Emergency Evacuate (Dead Node)
+            </button>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}
+
 function Nodes({
   nodes,
   demoAdmin = false,
@@ -292,6 +583,7 @@ function Nodes({
 }) {
   const [busy, setBusy] = useState("");
   const [error, setError] = useState("");
+  const [evacuateNode, setEvacuateNode] = useState<DropNode | null>(null);
   const act = async (node: DropNode, run: () => Promise<unknown>) => {
     setBusy(node.id);
     setError("");
@@ -397,6 +689,16 @@ function Nodes({
               >
                 Rotate password
               </button>
+              {node.apps > 0 && (
+                <button
+                  type="button"
+                  className="secondary"
+                  disabled={busy === node.id}
+                  onClick={() => setEvacuateNode(node)}
+                >
+                  Evacuate
+                </button>
+              )}
               {node.state === "disabled" && !node.online && node.apps === 0 && (
                 <button
                   type="button"
@@ -421,6 +723,14 @@ function Nodes({
             </li>
           ))}
         </ul>
+      )}
+      {evacuateNode && (
+        <EvacuateModal
+          node={evacuateNode}
+          nodes={nodes}
+          onClose={() => setEvacuateNode(null)}
+          onCompleted={onChanged}
+        />
       )}
     </section>
   );
@@ -458,7 +768,7 @@ export default function AdminNodes({ demoAdmin = false }: { demoAdmin?: boolean 
       <h2 id="admin-nodes-title">Nodes</h2>
       {demoAdmin && (
         <p className="quiet" role="status">
-          Node infrastructure changes (create, rotate secret, disable, pool, delete) are restricted to the instance owner in Enterprise Demo mode. You can inspect live node health and manage app placements below.
+          Node infrastructure changes (create, rotate secret, disable, pool, evacuate, delete) are restricted to the instance owner in Enterprise Demo mode. You can inspect live node health and manage app placements below.
         </p>
       )}
       {secret && <SecretNotice secret={secret} />}

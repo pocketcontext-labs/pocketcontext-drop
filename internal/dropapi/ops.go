@@ -202,6 +202,8 @@ var specs = []Spec{
 		Summary: "Put a node in a placement pool: shared (places every account's new apps there), owner (the instance owner's own apps first) or empty (no automatic placement). Placed apps stay."},
 	{Name: "node.delete", Role: RoleAdmin, MCP: true, Input: &NodeDeleteInput{},
 		Summary: "Permanently remove a disabled, offline node with no placed apps or pending volume deletions/backups after confirming its exact name."},
+	{Name: "node.evacuate", Role: RoleAdmin, MCP: true, Input: &NodeEvacuateInput{},
+		Summary: "Evacuate all apps from a node (live fenced moves in maintenance mode, or dead-node reassignment in emergency mode after fencing). Pass dry_run:true to preview."},
 	{Name: "placement.set", Role: RoleAdmin, MCP: true, Input: &PlacementSetInput{},
 		Summary: "Place an app (any account's) on an active node, or move it to another one; its disk size is fixed from the first placement. A moved app stops on the old node, whose copy of its data stays there."},
 	{Name: "placement.clear", Role: RoleAdmin, MCP: true, Input: &PlacementClearInput{},
@@ -316,6 +318,7 @@ func DemoAdminBlockedOp(op string) bool {
 	switch op {
 	case "node.create",
 		"node.delete",
+		"node.evacuate",
 		"node.rotate_secret",
 		"node.set_state",
 		"node.set_pool",

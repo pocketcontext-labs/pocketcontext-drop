@@ -172,7 +172,7 @@ parsed:
 		"invite":          {{"role", "expires-days", "state", "limit"}, nil},
 		"user":            {{"role", "limit"}, {"suspend", "unsuspend"}},
 		"op":              {{"idempotency-key"}, nil},
-		"node":            {{"host-id", "ec2-instance-id", "private-ip", "limit", "confirm-name"}, nil},
+		"node":            {{"host-id", "ec2-instance-id", "private-ip", "limit", "confirm-name", "to", "confirm-node"}, {"dry-run", "emergency", "confirm-fenced"}},
 		"place":           {nil, {"clear"}},
 		"usage":           {{"requests-a", "requests-b", "bytes-out", "stored-bytes"}, {"reset"}},
 		"agent":           {agentValueFlags, nil},

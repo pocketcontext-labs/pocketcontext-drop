@@ -284,8 +284,22 @@ func runNode(c *Client, sub string, a *args) (any, error) {
 			return nil, fail(2, "usage: drop %s", usage)
 		}
 		return c.Op("node.delete", dropapi.NodeDeleteInput{Node: a.pos[1], ConfirmName: a.flags["confirm-name"]}, "")
+	case "evacuate":
+		usage := "node evacuate NODE [--to TARGET] [--dry-run] [--emergency --confirm-node NAME --confirm-fenced]"
+		if err := a.need(2, usage); err != nil {
+			return nil, err
+		}
+		in := dropapi.NodeEvacuateInput{
+			Node:          a.pos[1],
+			TargetNode:    a.flags["to"],
+			DryRun:        a.bools["dry-run"],
+			Emergency:     a.bools["emergency"],
+			ConfirmNode:   a.flags["confirm-node"],
+			ConfirmFenced: a.bools["confirm-fenced"],
+		}
+		return c.Op("node.evacuate", in, "")
 	}
-	return nil, fail(2, "usage: drop node list|create|rotate-secret|set-state|set-pool|delete ...")
+	return nil, fail(2, "usage: drop node list|create|rotate-secret|set-state|set-pool|delete|evacuate ...")
 }
 
 // runPlace runs `drop place` (admins): put an app on a node, or clear it.

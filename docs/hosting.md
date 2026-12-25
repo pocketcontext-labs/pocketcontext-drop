@@ -343,6 +343,8 @@ A restarted server does not time out moves until its [resume barrier](#resume-af
 
 One move runs at a time per app: repeating it is idempotent and a different `placement.set` answers 409 `move_in_progress` until it commits or aborts. A move from a node that cannot report (disabled, offline) always aborts at the deadline. `placement.clear` during a move removes the placement: the source stops the app as a tombstone and the target never received it. The source keeps its volume after a commit, as after any move.
 
+To evacuate every app from a node in one step — either live maintenance (draining an online node and starting fenced moves) or dead-node emergency recovery after fencing — use [`node.evacuate`](ops.md#nodes-and-placements) (`drop node evacuate`). For a confirmed dead host, follow the [Dead Node Emergency Runbook](runbooks/dead-node-emergency.md).
+
 ## Resume after failover
 
 Litestream replicates the control-plane database asynchronously (every 1–10 s), so a database restored after a host loss can lack its last committed transactions while the node agents and NibRunner keep acting on them: a move's commit (the target already runs the app), a deployment (a node runs its deployment ID), desired documents the agents already applied. The server treats the nodes as a second source of truth on every start, whether after an ordinary restart or a restore, with no option to set (`internal/dropserver/resume.go`):
@@ -355,7 +357,7 @@ Litestream replicates the control-plane database asynchronously (every 1–10 s)
 
 Only a node named by an app's placement history, or a node ahead of the database while the barrier is closed, can take a holding or raise a floor, so a node cannot stop or renumber apps it never ran outside a restart.
 
-What the nodes cannot tell is lost with the transactions and must be repeated by hand after a restore from the replica: operations of the last seconds before the host loss, including a `node.rotate_secret` (the agent then reports a refused sign-in: rotate again and install the new password), a suspension, a role change or an invite. A consumed one-time upload link may work once more until it expires. `--hosted-restore` remains the deliberate restore of an older backup, with its credential invalidation and catalog stops (Serve).
+What the nodes cannot tell is lost with the transactions and must be repeated by hand after a restore from the replica: operations of the last seconds before the host loss, including a `node.rotate_secret` (the agent then reports a refused sign-in: rotate again and install the new password), a suspension, a role change or an invite. A consumed one-time upload link may work once more until it expires. `--hosted-restore` remains the deliberate restore of an older backup, with its credential invalidation and catalog stops (Serve). For dead-node app evacuation after a node loss, see the [Dead Node Emergency Runbook](runbooks/dead-node-emergency.md).
 
 ## Slow operations
 

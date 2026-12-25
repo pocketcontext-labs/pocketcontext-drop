@@ -89,6 +89,7 @@ export const OPS = [
   "node.set_state",
   "node.set_pool",
   "node.delete",
+  "node.evacuate",
   "placement.set",
   "placement.clear",
   "usage.get",
@@ -410,6 +411,41 @@ export interface NodeSecret {
   password: string;
   identity: string;
   collection: string;
+}
+export interface NodeEvacuateInput {
+  node: string;
+  target_node?: string;
+  dry_run?: boolean;
+  emergency?: boolean;
+  confirm_node?: string;
+  confirm_fenced?: boolean;
+}
+export interface NodeEvacuateItem {
+  app: string;
+  slug: string;
+  action: string;
+  target_node?: string;
+  target_node_name?: string;
+  move_seq?: number;
+  reason?: string;
+}
+export interface NodeEvacuateSummary {
+  total: number;
+  moving: number;
+  moved: number;
+  reassigned: number;
+  cleared_archived: number;
+  skipped: number;
+}
+export interface NodeEvacuateResult {
+  node: string;
+  node_name: string;
+  node_state: NodeState;
+  mode: "maintenance" | "emergency";
+  dry_run: boolean;
+  drained?: boolean;
+  summary: NodeEvacuateSummary;
+  items: NodeEvacuateItem[];
 }
 /** An app's runtime status (internal/dropapi Status). */
 export interface AppStatus {
@@ -1265,6 +1301,8 @@ export const dropApi = {
   setNodePool,
   deleteNode: (node: string, confirm_name: string) =>
     op<{ deleted: boolean; node: string; name: string }>("node.delete", { node, confirm_name }),
+  evacuateNode: (input: NodeEvacuateInput) =>
+    op<NodeEvacuateResult>("node.evacuate", input),
   placeApp,
   clearPlacement,
   getUsage,

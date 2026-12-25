@@ -295,6 +295,7 @@ func TestEnterpriseDemoAdminGuardrailsAndOwnerProtection(t *testing.T) {
 	}{
 		{"node.create", map[string]any{"name": "rogue", "host_id": "rogue-1"}},
 		{"node.delete", map[string]any{"node": node.Node.ID, "confirm_name": "prod-node"}},
+		{"node.evacuate", map[string]any{"node": node.Node.ID, "dry_run": true}},
 		{"node.rotate_secret", map[string]any{"node": node.Node.ID}},
 		{"node.set_state", map[string]any{"node": node.Node.ID, "state": "disabled"}},
 		{"node.set_pool", map[string]any{"node": node.Node.ID, "pool": ""}},

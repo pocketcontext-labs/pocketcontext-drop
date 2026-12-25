@@ -40,7 +40,7 @@ import (
 // on their specs.
 var (
 	ticketUserWrites  = []string{"backup.configure", "backup.create", "backup.restore", "backup.job_cancel", "backup.delete", "backup.import_begin", "backup.import_apply", "schedule.create", "schedule.update", "schedule.delete", "schedule.run", "inbox.sync", "inbox.act", "app.delete", "catalog.install", "app.rename", "app.upgrade", "app.set", "app.start", "app.stop", "secret.set", "secret.delete", "custom_domain.set", "custom_domain.check", "custom_domain.delete", "support.create", "support.reply", "support.update", "push.subscribe", "push.unsubscribe", "push.test", "demo.set_role"}
-	ticketAdminWrites = []string{"app.delete", "app.suspend", "billing.adjust", "billing.reconcile_polar", "billing.configure", "catalog.upload", "catalog.publish", "catalog.archive", "catalog.upgrade_app", "catalog.approve", "catalog.revoke", "invite.create", "invite.revoke", "user.set", "waitlist.configure", "waitlist.invite", "waitlist.resend", "waitlist.revoke", "node.create", "node.rotate_secret", "node.set_state", "node.set_pool", "node.delete", "placement.set", "placement.clear", "support.reply", "support.update", "incident.update", "push.subscribe", "push.unsubscribe", "push.test", "demo.set_role"}
+	ticketAdminWrites = []string{"app.delete", "app.suspend", "billing.adjust", "billing.reconcile_polar", "billing.configure", "catalog.upload", "catalog.publish", "catalog.archive", "catalog.upgrade_app", "catalog.approve", "catalog.revoke", "invite.create", "invite.revoke", "user.set", "waitlist.configure", "waitlist.invite", "waitlist.resend", "waitlist.revoke", "node.create", "node.rotate_secret", "node.set_state", "node.set_pool", "node.delete", "node.evacuate", "placement.set", "placement.clear", "support.reply", "support.update", "incident.update", "push.subscribe", "push.unsubscribe", "push.test", "demo.set_role"}
 	ticketUserReads   = []string{"me", "apps", "app", "releases", "secrets", "status", "deletions", "usage", "events", "backups", "custom_domain", "schedules", "inbox", "credits", "catalog", "catalog_apps", "support_tickets", "support_ticket", "support_diagnostics", "push"} // usage: owner decision 6 of S3 metering (Phase 1)
 	ticketAdminReads  = []string{"users", "app_directory", "invites", "waitlist", "nodes", "catalog_releases", "catalog_submissions", "billing_accounts", "waitlist_settings", "incidents", "wake_status", "wake_webhook"}
 )
@@ -272,7 +272,7 @@ func TestMCPToolsByRole(t *testing.T) {
 	if reflect.DeepEqual(enums["user"], enums["admin"]) || !reflect.DeepEqual(enums["admin"], enums["owner"]) {
 		t.Errorf("enums by role: %v", enums)
 	}
-	for _, op := range []string{"invite.create", "user.set", "catalog.upload", "catalog.publish", "catalog.archive", "catalog.upgrade_app", "catalog.approve", "catalog.revoke", "waitlist.invite", "waitlist.resend", "waitlist.revoke", "billing.adjust", "billing.reconcile_polar", "node.set_pool", "node.delete"} {
+	for _, op := range []string{"invite.create", "user.set", "catalog.upload", "catalog.publish", "catalog.archive", "catalog.upgrade_app", "catalog.approve", "catalog.revoke", "waitlist.invite", "waitlist.resend", "waitlist.revoke", "billing.adjust", "billing.reconcile_polar", "node.set_pool", "node.delete", "node.evacuate"} {
 		if slices.Contains(enums["user"][1], op) || slices.Contains(enums["developer"][1], op) || !slices.Contains(enums["admin"][1], op) {
 			t.Errorf("%s in the wrong enums", op)
 		}
@@ -737,7 +737,7 @@ func TestMCPIsolation(t *testing.T) {
 	beforePlacements, _ := h.App.CountRecords("placements")
 	for op, input := range map[string]map[string]any{
 		"node.create": {"name": "mine", "host_id": "h-2"}, "node.rotate_secret": {"node": n1},
-		"node.set_state": {"node": n1, "state": "disabled"}, "placement.set": {"app": appA, "node": n1}, "placement.clear": {"app": appA},
+		"node.set_state": {"node": n1, "state": "disabled"}, "node.evacuate": {"node": n1, "dry_run": true}, "placement.set": {"app": appA, "node": n1}, "placement.clear": {"app": appA},
 	} {
 		wantToolError(t, callTool(t, h, a, "drop_write", map[string]any{"op": op, "input": input}), 403, "forbidden")
 	}
@@ -1863,7 +1863,7 @@ func TestMCPEnterpriseDemoRoleSwitchAndGuardrails(t *testing.T) {
 	if !slices.Contains(demoAdminOps, "demo.set_role") || !slices.Contains(demoAdminOps, "app.suspend") {
 		t.Fatalf("demo_admin MCP enum missing expected governance ops: %v", demoAdminOps)
 	}
-	for _, blocked := range []string{"node.create", "node.delete", "node.rotate_secret", "node.set_state", "node.set_pool", "waitlist.configure", "billing.configure", "billing.reconcile_polar", "billing.adjust"} {
+	for _, blocked := range []string{"node.create", "node.delete", "node.evacuate", "node.rotate_secret", "node.set_state", "node.set_pool", "waitlist.configure", "billing.configure", "billing.reconcile_polar", "billing.adjust"} {
 		if slices.Contains(demoAdminOps, blocked) {
 			t.Errorf("demo_admin MCP enum should hide blocked op %s", blocked)
 		}

@@ -129,6 +129,53 @@ type NodeDeleteResult struct {
 	Name    string `json:"name"`
 }
 
+// NodeEvacuateInput evacuates placed apps from a node to an explicit target
+// node or eligible pool nodes. When DryRun is true, returns the planned actions
+// without mutating state. Emergency mode reassigns apps off a disabled, offline
+// (fenced) dead node and requires ConfirmNode == node.name and ConfirmFenced == true.
+type NodeEvacuateInput struct {
+	Node          string `json:"node"`
+	TargetNode    string `json:"target_node,omitempty"`
+	DryRun        bool   `json:"dry_run,omitempty"`
+	Emergency     bool   `json:"emergency,omitempty"`
+	ConfirmNode   string `json:"confirm_node,omitempty"`
+	ConfirmFenced bool   `json:"confirm_fenced,omitempty"`
+}
+
+// NodeEvacuateItem describes the planned or executed action for one app on the
+// source node during node.evacuate.
+type NodeEvacuateItem struct {
+	App            string `json:"app"`
+	Slug           string `json:"slug"`
+	Action         string `json:"action"`
+	TargetNode     string `json:"target_node,omitempty"`
+	TargetNodeName string `json:"target_node_name,omitempty"`
+	MoveSeq        int    `json:"move_seq,omitempty"`
+	Reason         string `json:"reason,omitempty"`
+}
+
+// NodeEvacuateSummary aggregates per-app actions for node.evacuate.
+type NodeEvacuateSummary struct {
+	Total           int `json:"total"`
+	Moving          int `json:"moving"`
+	Moved           int `json:"moved"`
+	Reassigned      int `json:"reassigned"`
+	ClearedArchived int `json:"cleared_archived"`
+	Skipped         int `json:"skipped"`
+}
+
+// NodeEvacuateResult is the answer of node.evacuate.
+type NodeEvacuateResult struct {
+	Node      string              `json:"node"`
+	NodeName  string              `json:"node_name"`
+	NodeState string              `json:"node_state"`
+	Mode      string              `json:"mode"`
+	DryRun    bool                `json:"dry_run"`
+	Drained   bool                `json:"drained,omitempty"`
+	Summary   NodeEvacuateSummary `json:"summary"`
+	Items     []NodeEvacuateItem  `json:"items"`
+}
+
 // NodeSecret is the answer of node.create and node.rotate_secret. Password
 // is shown once and never stored in clear: give it to the agent as its
 // node-secret credential (docs/agent-api.md). Identity and Collection are how

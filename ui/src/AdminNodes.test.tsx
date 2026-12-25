@@ -109,3 +109,110 @@ it("displays node kernel boot_id and last reboot timestamp when present", async 
   expect(bootEl).toHaveAttribute("title", "Kernel boot ID: 4e028821-b2e4-4d05-9fff-347444492644");
   expect(screen.getByText(/rebooted /i)).toBeInTheDocument();
 });
+
+it("previews dry-run and executes Maintenance Evacuate on an online node with apps", async () => {
+  vi.spyOn(dropApi, "me").mockResolvedValue({ ...member, role: "admin", admin: true, owner: true });
+  const target: DropNode = { ...node, id: "node00000000002", name: "drop-target", apps: 0 };
+  vi.spyOn(dropApi, "listNodes").mockResolvedValue([node, target]);
+  const evacuate = vi
+    .spyOn(dropApi, "evacuateNode")
+    .mockResolvedValueOnce({
+      node: node.id,
+      node_name: node.name,
+      node_state: "active",
+      mode: "maintenance",
+      dry_run: true,
+      summary: { total: 1, moving: 1, moved: 0, reassigned: 0, cleared_archived: 0, skipped: 0 },
+      items: [{ app: "app000000000001", slug: "crew-alpha", action: "would_move", target_node: target.id, target_node_name: target.name }],
+    })
+    .mockResolvedValueOnce({
+      node: node.id,
+      node_name: node.name,
+      node_state: "draining",
+      mode: "maintenance",
+      dry_run: false,
+      drained: true,
+      summary: { total: 1, moving: 1, moved: 0, reassigned: 0, cleared_archived: 0, skipped: 0 },
+      items: [{ app: "app000000000001", slug: "crew-alpha", action: "moving", target_node: target.id, target_node_name: target.name, move_seq: 1 }],
+    });
+
+  render(<App />);
+  const buttons = await screen.findAllByRole("button", { name: "Evacuate" });
+  expect(buttons).toHaveLength(1);
+  fireEvent.click(buttons[0]);
+
+  expect(await screen.findByText("crew-alpha")).toBeInTheDocument();
+  expect(evacuate).toHaveBeenCalledWith({ node: node.id, dry_run: true });
+
+  fireEvent.click(screen.getByRole("button", { name: "Maintenance Evacuate" }));
+  expect(await screen.findByText(/Maintenance evacuation started: 1 moving/i)).toBeInTheDocument();
+  expect(evacuate).toHaveBeenLastCalledWith({ node: node.id });
+});
+
+it("requires fencing attestation and exact node name for Emergency Evacuate on a disabled offline node", async () => {
+  vi.spyOn(dropApi, "me").mockResolvedValue({ ...member, role: "admin", admin: true, owner: true });
+  const deadNode: DropNode = { ...node, id: "node00000000003", name: "drop-dead", state: "disabled", online: false, apps: 2 };
+  const target: DropNode = { ...node, id: "node00000000002", name: "drop-target", apps: 0 };
+  vi.spyOn(dropApi, "listNodes").mockResolvedValue([deadNode, target]);
+  const evacuate = vi
+    .spyOn(dropApi, "evacuateNode")
+    .mockResolvedValueOnce({
+      node: deadNode.id,
+      node_name: deadNode.name,
+      node_state: "disabled",
+      mode: "emergency",
+      dry_run: true,
+      summary: { total: 2, moving: 0, moved: 0, reassigned: 1, cleared_archived: 1, skipped: 0 },
+      items: [
+        { app: "app000000000001", slug: "crew-live", action: "would_reassign", target_node: target.id, target_node_name: target.name },
+        { app: "app000000000002", slug: "crew-old", action: "would_clear_archived" },
+      ],
+    })
+    .mockResolvedValueOnce({
+      node: deadNode.id,
+      node_name: deadNode.name,
+      node_state: "disabled",
+      mode: "emergency",
+      dry_run: false,
+      summary: { total: 2, moving: 0, moved: 0, reassigned: 1, cleared_archived: 1, skipped: 0 },
+      items: [
+        { app: "app000000000001", slug: "crew-live", action: "reassigned", target_node: target.id, target_node_name: target.name },
+        { app: "app000000000002", slug: "crew-old", action: "cleared_archived" },
+      ],
+    });
+
+  render(<App />);
+  fireEvent.click(await screen.findByRole("button", { name: "Evacuate" }));
+  expect(await screen.findByText("crew-live")).toBeInTheDocument();
+
+  const submitBtn = screen.getByRole("button", { name: "Emergency Evacuate (Dead Node)" });
+  expect(submitBtn).toBeDisabled();
+
+  fireEvent.click(screen.getByLabelText(/I confirm this host is powered off or fenced from S3/i));
+  expect(submitBtn).toBeDisabled();
+
+  fireEvent.change(screen.getByPlaceholderText("drop-dead"), { target: { value: "drop-dead" } });
+  expect(submitBtn).toBeEnabled();
+
+  fireEvent.click(submitBtn);
+  expect(await screen.findByText(/Emergency evacuation complete: 1 reassigned, 1 archived cleared/i)).toBeInTheDocument();
+  expect(evacuate).toHaveBeenLastCalledWith({
+    node: deadNode.id,
+    emergency: true,
+    confirm_node: "drop-dead",
+    confirm_fenced: true,
+  });
+});
+
+it("shows inline guidance when attempting to evacuate an active offline node", async () => {
+  vi.spyOn(dropApi, "me").mockResolvedValue({ ...member, role: "admin", admin: true, owner: true });
+  const offlineNode: DropNode = { ...node, id: "node00000000004", name: "drop-down", state: "active", online: false, apps: 1 };
+  vi.spyOn(dropApi, "listNodes").mockResolvedValue([offlineNode]);
+  const evacuate = vi.spyOn(dropApi, "evacuateNode");
+
+  render(<App />);
+  fireEvent.click(await screen.findByRole("button", { name: "Evacuate" }));
+  expect(await screen.findByText(/disable this node after confirming it is powered off, then wait for it to go offline to run Emergency Evacuate/i)).toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: /Maintenance Evacuate|Emergency Evacuate/i })).not.toBeInTheDocument();
+  expect(evacuate).not.toHaveBeenCalled();
+});
