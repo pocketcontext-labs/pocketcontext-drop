@@ -679,3 +679,29 @@ it("renders the Enterprise Demo role switcher, banner, and switches roles smooth
   expect(location.hash).toBe("#/admin/apps");
   expect(refresh).toHaveBeenCalledWith(true);
 });
+
+it("shows Admin & operations (12) on #/guide for admins and hides it for non-admins", async () => {
+  history.replaceState(null, "", "/#/guide");
+  vi.spyOn(api, "watchApps").mockResolvedValue(() => {});
+  vi.spyOn(api, "refreshSession").mockResolvedValue();
+
+  // Admin sees Admin & operations (12) on bare #/guide.
+  vi.spyOn(dropApi, "me").mockResolvedValue({
+    id: user.id,
+    email: user.email,
+    role: "admin",
+    admin: true,
+    owner: true,
+  });
+  pb.authStore.save(token, user);
+  const { unmount } = render(<App />);
+  expect(await screen.findByText("Admin & operations (12)")).toBeVisible();
+  expect(screen.getByText("Control plane observability")).toBeVisible();
+  unmount();
+
+  // Non-admin visiting bare #/guide does not see Admin & operations.
+  vi.spyOn(dropApi, "me").mockResolvedValue(member);
+  render(<App />);
+  expect(await screen.findByRole("heading", { name: "How Drop works" })).toBeVisible();
+  expect(screen.queryByText(/Admin & operations/i)).toBeNull();
+});

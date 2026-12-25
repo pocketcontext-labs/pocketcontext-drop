@@ -56,7 +56,7 @@ drop node list
 drop node create NAME --host-id HOST_ID
 drop node rotate-secret NODE
 drop node set-state NODE active|draining|disabled
-drop node set-pool NODE shared|owner|""
+drop node evacuate NODE [--to TARGET] [--dry-run] [--emergency --confirm-node NAME --confirm-fenced]
 drop node delete NODE --confirm-name NAME
 drop place APP NODE
 drop place APP --clear

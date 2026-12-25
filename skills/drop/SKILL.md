@@ -24,7 +24,7 @@ Use this skill when the user asks to create, configure, start, stop, resize, upg
 
 When this assistant has Drop's MCP connector (a hosted Drop at `https://HOST/mcp`, added by the user and approved in their browser; you cannot approve it for them), it has exactly two tools, acting with the account that approved the connection:
 
-- `drop_read {what, app?, all?, archived?, limit?, offset?}` reads: start with `what: "me"` (the account and its role), then `catalog` (published catalog releases), `apps`, `app` (with `app`, an id or slug), `releases`, `secrets`, `backups`, `schedules`, `credits` (credit balance, burn and ledger), `status` (an app's runtime phase), `usage` (an app's S3 usage against its monthly limits, with an estimated cost), `events`; admins also `users`, `invites` and `nodes`. `all: true` gives admins everyone's apps or events.
+- `drop_read {what, app?, all?, archived?, limit?, offset?}` reads: start with `what: "me"` (the account and its role), then `catalog` (published catalog releases), `apps`, `app` (with `app`, an id or slug), `releases`, `secrets`, `backups`, `schedules`, `credits` (credit balance, burn and ledger), `status` (an app's runtime phase), `usage` (an app's S3 usage against its monthly limits, with an estimated cost), `events`; admins also `users`, `invites`, `nodes`, and `control_plane`. `all: true` gives admins everyone's apps or events.
 - `drop_write {op, input, idempotency_key?}` calls one of Drop's operations, listed with their inputs in the tool's description (users install, upgrade and manage catalog apps with `catalog.install`, `app.upgrade`, `app.delete`, `backup.*`, and `schedule.*`; developers also resize, configure settings/secrets, build and deploy custom `--drop-manifest` apps with `app.resize`, `app.set`, `secret.*`, `developer.build_upload`, `developer.build_import`, `developer.build_create`, `developer.upload_link`, `developer.deploy`, and `developer.submit`; admins manage invitations, accounts, nodes and placement). The result is `{op, result}`; reuse the same `idempotency_key` when you retry a write whose result you did not see.
 
 The server checks the account's role and ownership on every call: another account's app answers `not_found`, an admin operation from a user `forbidden`. Do not try operations the tool does not list. Errors come back as `{"error": {status, code, message, field}}`: fix the input named by `field`, and stop on `forbidden`.
@@ -76,9 +76,10 @@ Admins manage nodes and placement:
 ```sh
 "{{BINARY}}" node list --db "{{DB}}"
 "{{BINARY}}" node create node-a --host-id HOST_ID --db "{{DB}}"
-"{{BINARY}}" node set-pool node-a shared --db "{{DB}}"
+"{{BINARY}}" node set-state node-a draining --db "{{DB}}"
+"{{BINARY}}" node evacuate node-a --dry-run --db "{{DB}}"
 "{{BINARY}}" place APP node-a --db "{{DB}}"
 "{{BINARY}}" place APP --clear --db "{{DB}}"
 ```
 
-`node create` and `node rotate-secret NODE` print the node's agent password once: never repeat, log or store it; tell the user it is in the output. `node set-state NODE active|draining|disabled` drains or locks out a node; `node set-pool NODE shared|owner|""` sets its placement pool. Add nodes, place, move or clear apps only when the user asks: moving an app fences and stops it on the old node before starting on the target.
+`node create` and `node rotate-secret NODE` print the node's agent password once: never repeat, log or store it; tell the user it is in the output. Newly created nodes start `active` and every active, online, ready node accepts automatic placements; `node set-state NODE active|draining|disabled` drains or locks out a node, and `node evacuate NODE [--to TARGET] [--dry-run] [--emergency --confirm-node NAME --confirm-fenced]` evacuates placed apps off a node. Add nodes, evacuate, place, move or clear apps only when the user asks: moving an app fences and stops it on the old node before starting on the target.

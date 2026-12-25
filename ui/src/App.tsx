@@ -501,7 +501,7 @@ function Workspace({
       page = <Credits admin legal={legal} enterpriseDemo={me.enterprise_demo} billingMode={me.billing_mode} />;
     else if (view === "connect") page = <Connect />;
     else if (view === "notifications") page = <PushNotifications role={me.role} />;
-    else if (view === "guide") page = <Guide hash={hash} billingMode={me.billing_mode} />;
+    else if (view === "guide") page = <Guide hash={hash} billingMode={me.billing_mode} admin />;
     else page = <NotFound admin />;
   } else if (
     view === "admin-apps" ||
@@ -543,7 +543,7 @@ function Workspace({
   } else if (view === "support") {
     page = <Support hash={hash} billingMode={me.billing_mode} />;
   } else if (view === "guide") {
-    page = <Guide hash={hash} billingMode={me.billing_mode} admin={Boolean(me.admin)} />;
+    page = <Guide hash={hash} billingMode={me.billing_mode} />;
   } else if (view === "custom-new") {
     page = developer ? (
       <CreateWorkspace privateBuild credits={me.credits} />
