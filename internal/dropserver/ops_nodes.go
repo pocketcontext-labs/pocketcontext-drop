@@ -313,7 +313,25 @@ func nodeDelete(c *Ctx, in *dropapi.NodeDeleteInput) (any, error) {
 	return dropapi.NodeDeleteResult{Deleted: true, Node: node.Id, Name: name}, nil
 }
 
-func pickEvacuateTarget(c *Ctx, appRec, source, explicitTarget *core.Record, state *agentState, now time.Time) (*core.Record, string, error) {
+type nodeRoomDelta struct {
+	allMemory     int
+	runningMemory int
+	diskMiB       int64
+	freeDiskUsed  int64
+}
+
+func (d *nodeRoomDelta) addApp(a *core.Record) {
+	mem := a.GetInt("memory_mib")
+	disk := int64(a.GetInt("disk_mib"))
+	d.allMemory += mem
+	if a.GetString("desired_state") == appspec.StateRunning {
+		d.runningMemory += mem
+	}
+	d.diskMiB += disk + int64(mem)
+	d.freeDiskUsed += disk
+}
+
+func pickEvacuateTarget(c *Ctx, appRec, source, explicitTarget *core.Record, state *agentState, now time.Time, deltas map[string]nodeRoomDelta) (*core.Record, string, error) {
 	checkCandidate := func(candidate *core.Record) (headroom, unreserved int, reason string, err error) {
 		versions := jsonMap(candidate, "versions")
 		if appRec.GetBool("developer_private") && versions[dropapi.CustomPublicIngress] != true {
@@ -329,7 +347,11 @@ func pickEvacuateTarget(c *Ctx, appRec, source, explicitTarget *core.Record, sta
 		if candidate.GetString("host_state") != "ready" || candidate.GetString("state") != dropapi.NodeActive || !online(state, candidate, now) || (capCPU >= 0 && capCPU < 1) || (capMem >= 0 && capMem < 1) {
 			return 0, 0, "target_unavailable", nil
 		}
-		headroom, unreserved, err = nodeMemoryRoom(c.App, candidate, appRec)
+		var delta nodeRoomDelta
+		if deltas != nil {
+			delta = deltas[candidate.Id]
+		}
+		headroom, unreserved, err = nodeMemoryRoomWithDelta(c.App, candidate, appRec, delta)
 		if err != nil {
 			var conflict *dropapi.Error
 			if errors.As(err, &conflict) && conflict.Code == dropapi.CodeNodeTooSmall {
@@ -488,21 +510,12 @@ func nodeEvacuate(c *Ctx, in *dropapi.NodeEvacuateInput) (any, error) {
 		Items:     []dropapi.NodeEvacuateItem{},
 	}
 
-	// For dry_run, simulate placement updates inside a SQLite SAVEPOINT so
-	// nodeMemoryRoom accounts for cumulative RAM and disk usage across the
-	// batch, then roll back before returning.
-	savepointActive := false
+	// For dry_run, track cumulative target RAM/disk deltas in memory (no SQLite
+	// mutations or SAVEPOINTs) so capacity previews stay exact and compatible
+	// with SQLite authorizer policies.
+	var dryRunDeltas map[string]nodeRoomDelta
 	if in.DryRun {
-		if _, err := c.App.DB().NewQuery("SAVEPOINT drop_node_evacuate_dry_run").Execute(); err != nil {
-			return nil, err
-		}
-		savepointActive = true
-		defer func() {
-			if savepointActive {
-				_, _ = c.App.DB().NewQuery("ROLLBACK TO SAVEPOINT drop_node_evacuate_dry_run").Execute()
-				_, _ = c.App.DB().NewQuery("RELEASE SAVEPOINT drop_node_evacuate_dry_run").Execute()
-			}
-		}()
+		dryRunDeltas = map[string]nodeRoomDelta{}
 	}
 
 	if !in.Emergency && !in.DryRun && sourceState == dropapi.NodeActive {
@@ -539,13 +552,13 @@ func nodeEvacuate(c *Ctx, in *dropapi.NodeEvacuateInput) (any, error) {
 
 		if in.Emergency {
 			if appRec.GetBool("archived") {
-				if err := c.App.Delete(p); err != nil {
-					return nil, err
-				}
 				if in.DryRun {
 					res.Summary.ClearedArchived++
 					res.Items = append(res.Items, dropapi.NodeEvacuateItem{App: appRec.Id, Slug: slug, Action: "would_clear_archived"})
 				} else {
+					if err := c.App.Delete(p); err != nil {
+						return nil, err
+					}
 					if err := dropReportsElsewhere(c.App, appRec.Id, ""); err != nil {
 						return nil, err
 					}
@@ -575,7 +588,7 @@ func nodeEvacuate(c *Ctx, in *dropapi.NodeEvacuateInput) (any, error) {
 				}
 			}
 
-			target, skipReason, err := pickEvacuateTarget(c, appRec, source, explicitTarget, state, now)
+			target, skipReason, err := pickEvacuateTarget(c, appRec, source, explicitTarget, state, now, dryRunDeltas)
 			if err != nil {
 				return nil, err
 			}
@@ -585,13 +598,10 @@ func nodeEvacuate(c *Ctx, in *dropapi.NodeEvacuateInput) (any, error) {
 				continue
 			}
 
-			clearMove(p)
-			p.Set("node", target.Id)
-			p.Set("generation", p.GetInt("generation")+1)
-			if err := c.App.Save(p); err != nil {
-				return nil, err
-			}
 			if in.DryRun {
+				d := dryRunDeltas[target.Id]
+				d.addApp(appRec)
+				dryRunDeltas[target.Id] = d
 				res.Summary.Reassigned++
 				res.Items = append(res.Items, dropapi.NodeEvacuateItem{
 					App:            appRec.Id,
@@ -601,6 +611,12 @@ func nodeEvacuate(c *Ctx, in *dropapi.NodeEvacuateInput) (any, error) {
 					TargetNodeName: target.GetString("name"),
 				})
 			} else {
+				clearMove(p)
+				p.Set("node", target.Id)
+				p.Set("generation", p.GetInt("generation")+1)
+				if err := c.App.Save(p); err != nil {
+					return nil, err
+				}
 				if err := dropReportsElsewhere(c.App, appRec.Id, target.Id); err != nil {
 					return nil, err
 				}
@@ -653,7 +669,7 @@ func nodeEvacuate(c *Ctx, in *dropapi.NodeEvacuateInput) (any, error) {
 			}
 		}
 
-		target, skipReason, err := pickEvacuateTarget(c, appRec, source, explicitTarget, state, now)
+		target, skipReason, err := pickEvacuateTarget(c, appRec, source, explicitTarget, state, now, dryRunDeltas)
 		if err != nil {
 			return nil, err
 		}
@@ -664,10 +680,10 @@ func nodeEvacuate(c *Ctx, in *dropapi.NodeEvacuateInput) (any, error) {
 		}
 
 		if appRec.GetString("current_release") != "" {
-			if err := startMove(c.App, p, target, now); err != nil {
-				return nil, err
-			}
 			if in.DryRun {
+				d := dryRunDeltas[target.Id]
+				d.addApp(appRec)
+				dryRunDeltas[target.Id] = d
 				res.Summary.Moving++
 				res.Items = append(res.Items, dropapi.NodeEvacuateItem{
 					App:            appRec.Id,
@@ -677,6 +693,9 @@ func nodeEvacuate(c *Ctx, in *dropapi.NodeEvacuateInput) (any, error) {
 					TargetNodeName: target.GetString("name"),
 				})
 			} else {
+				if err := startMove(c.App, p, target, now); err != nil {
+					return nil, err
+				}
 				if err := WriteEvent(c.App, EventRecord{
 					Actor:  c.Auth.Id,
 					App:    appRec.Id,
@@ -705,12 +724,10 @@ func nodeEvacuate(c *Ctx, in *dropapi.NodeEvacuateInput) (any, error) {
 				})
 			}
 		} else {
-			p.Set("node", target.Id)
-			p.Set("generation", p.GetInt("generation")+1)
-			if err := c.App.Save(p); err != nil {
-				return nil, err
-			}
 			if in.DryRun {
+				d := dryRunDeltas[target.Id]
+				d.addApp(appRec)
+				dryRunDeltas[target.Id] = d
 				res.Summary.Moved++
 				res.Items = append(res.Items, dropapi.NodeEvacuateItem{
 					App:            appRec.Id,
@@ -720,6 +737,11 @@ func nodeEvacuate(c *Ctx, in *dropapi.NodeEvacuateInput) (any, error) {
 					TargetNodeName: target.GetString("name"),
 				})
 			} else {
+				p.Set("node", target.Id)
+				p.Set("generation", p.GetInt("generation")+1)
+				if err := c.App.Save(p); err != nil {
+					return nil, err
+				}
 				if err := dropReportsElsewhere(c.App, appRec.Id, target.Id); err != nil {
 					return nil, err
 				}
@@ -747,16 +769,6 @@ func nodeEvacuate(c *Ctx, in *dropapi.NodeEvacuateInput) (any, error) {
 				})
 			}
 		}
-	}
-
-	if savepointActive {
-		if _, err := c.App.DB().NewQuery("ROLLBACK TO SAVEPOINT drop_node_evacuate_dry_run").Execute(); err != nil {
-			return nil, err
-		}
-		if _, err := c.App.DB().NewQuery("RELEASE SAVEPOINT drop_node_evacuate_dry_run").Execute(); err != nil {
-			return nil, err
-		}
-		savepointActive = false
 	}
 
 	explicitID := ""
@@ -859,12 +871,19 @@ func checkNodeRoom(app core.App, node, placed *core.Record) error {
 // and disk (hard limit #2, across all placed volumes including stopped and
 // archived apps). It returns (headroom, unreserved) MiB for node ranking.
 func nodeMemoryRoom(app core.App, node, placed *core.Record) (int, int, error) {
+	return nodeMemoryRoomWithDelta(app, node, placed, nodeRoomDelta{})
+}
+
+func nodeMemoryRoomWithDelta(app core.App, node, placed *core.Record, delta nodeRoomDelta) (int, int, error) {
 	totalCPU, totalMemory := nodeResources(node, "capacity")
 	if totalCPU < 0 && totalMemory < 0 {
 		totalCPU, totalMemory = allocatable(node)
 	}
 	totalDiskMiB := nodeDiskMiB(node, "capacity")
 	freeDiskMiB := nodeDiskMiB(node, "allocatable")
+	if freeDiskMiB >= 0 {
+		freeDiskMiB = max(int64(0), freeDiskMiB-delta.freeDiskUsed)
+	}
 	if totalCPU < 0 && totalMemory < 0 && totalDiskMiB < 0 {
 		return 0, 0, nil
 	}
@@ -914,6 +933,8 @@ func nodeMemoryRoom(app core.App, node, placed *core.Record) (int, int, error) {
 		if err != nil {
 			return 0, 0, err
 		}
+		used.AllMemory += delta.allMemory
+		used.RunningMemory += delta.runningMemory
 		unreserved = totalMemory - used.AllMemory - needMemory
 		needAlwaysRunning := 0
 		if placed.GetString("desired_state") == appspec.StateRunning {
@@ -966,6 +987,7 @@ func nodeMemoryRoom(app core.App, node, placed *core.Record) (int, int, error) {
 		if err != nil {
 			return 0, 0, err
 		}
+		diskUsed.DiskMiB += delta.diskMiB
 		needDiskTotal := needDisk + int64(needMemory)
 		usableDiskMiB := totalDiskMiB - nodeDiskReserveMiB
 		if usableDiskMiB < 0 || diskUsed.DiskMiB+needDiskTotal > usableDiskMiB {
