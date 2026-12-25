@@ -47,6 +47,7 @@ type beat struct {
 	memPersisted    time.Time
 	lastMem         dropapi.GuestMemory
 	hasMem          bool
+	hostMetrics     *dropapi.HostMetrics
 }
 
 const agentStateKey = "dropAgentState"
@@ -133,6 +134,43 @@ func (s *agentState) memoryPersisted(node string, m dropapi.GuestMemory, now tim
 		s.beats[node] = b
 	}
 	b.memPersisted, b.lastMem, b.hasMem = now, m, true
+}
+
+// setHostMetrics records the latest scraped NibRunner host metrics in memory
+// without forcing a SQLite write on every 30-second heartbeat.
+func (s *agentState) setHostMetrics(node string, m *dropapi.HostMetrics) {
+	if m == nil {
+		return
+	}
+	cp := *m
+	if m.MemoryAvailableMiB != nil {
+		v := *m.MemoryAvailableMiB
+		cp.MemoryAvailableMiB = &v
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	b := s.beats[node]
+	if b == nil {
+		b = &beat{}
+		s.beats[node] = b
+	}
+	b.hostMetrics = &cp
+}
+
+// hostMetrics returns a copy of the latest scraped NibRunner host metrics for node.
+func (s *agentState) hostMetrics(node string) *dropapi.HostMetrics {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	b := s.beats[node]
+	if b == nil || b.hostMetrics == nil {
+		return nil
+	}
+	cp := *b.hostMetrics
+	if b.hostMetrics.MemoryAvailableMiB != nil {
+		v := *b.hostMetrics.MemoryAvailableMiB
+		cp.MemoryAvailableMiB = &v
+	}
+	return &cp
 }
 
 // forget drops a node's in-memory heartbeat, so its next report is written

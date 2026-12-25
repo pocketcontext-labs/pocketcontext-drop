@@ -16,8 +16,10 @@ const clock = new Intl.DateTimeFormat(undefined, {
 });
 type Sample = NonNullable<DropNode["memory_history"]>[number];
 const vmCount = (n: number) => `${n} ${n === 1 ? "VM" : "VMs"} at peak`;
+const formatCommitted = (mib: number) =>
+  mib >= 1024 ? `${(mib / 1024).toFixed(1)} GiB` : `${mib.toLocaleString()} MiB`;
 const detail = (s: Sample) =>
-  `${stamp.format(s.at * 1000)} · ${s.used_mib.toLocaleString()} MiB · ${vmCount(s.running_vms)}`;
+  `${stamp.format(s.at * 1000)} · ${s.used_mib.toLocaleString()} MiB${s.committed_mib ? ` RSS (${formatCommitted(s.committed_mib)} committed)` : ""} · ${vmCount(s.running_vms)}`;
 
 function axisMax(peak: number) {
   const step = 10 ** Math.floor(Math.log10(Math.max(1, peak)));
@@ -66,8 +68,11 @@ export default function MemoryHistory({ node }: { node: DropNode }) {
   return (
     <details className="node-memory-history">
       <summary>
-        24-hour memory peak · {peak.used_mib.toLocaleString()} MiB ·{" "}
-        {vmCount(peak.running_vms)}
+        24-hour memory peak · {peak.used_mib.toLocaleString()} MiB
+        {peak.committed_mib
+          ? ` RSS · ${formatCommitted(peak.committed_mib)} committed`
+          : ""}{" "}
+        · {vmCount(peak.running_vms)}
       </summary>
       <figure
         className="memory-figure"

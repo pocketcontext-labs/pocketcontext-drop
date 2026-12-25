@@ -800,6 +800,7 @@ func processReportIncidents(app core.App, node *core.Record, report *dropapi.Rep
 	// Node is reporting now, so resolve any node_offline incident.
 	resolveIncidentByKey(app, "node_offline:"+node.Id, "system")
 	observeNodeHostServices(app, node, report.HostServices, now)
+	observeNodeCapacityAndRefusals(app, node, report.Nibrunner, now)
 	if bootChange != nil && bootChange.previousBootID != "" && bootChange.newBootID != "" {
 		reportedAt := now.UTC().Format(time.RFC3339)
 		if report.Nibrunner != nil && strings.TrimSpace(report.Nibrunner.ReportedAt) != "" {

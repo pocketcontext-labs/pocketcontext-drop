@@ -813,6 +813,12 @@ function NodeCard({
     freeDisk !== null && freeDisk > 0 ? freeDisk : null,
     totalDisk !== null && totalDisk > 0 ? totalDisk : null,
   );
+  const p = node.pressure;
+  const refusals24h = (p?.wake_refusals_24h ?? 0) + (p?.start_refusals_24h ?? 0);
+  const hasSlots = typeof p?.slots_total === "number" && p.slots_total > 0;
+  const slotsUsed = p?.slots_used ?? node.apps;
+  const slotsTotal = p?.slots_total ?? 0;
+  const slotsPct = p?.slots_percent ?? null;
 
   const statePillTone =
     node.state === "active"
@@ -838,6 +844,11 @@ function NodeCard({
             <span className="quiet">
               {node.apps} {node.apps === 1 ? "app" : "apps"}
             </span>
+            {refusals24h > 0 && (
+              <span className="node-pill danger">
+                {refusals24h} wake {refusals24h === 1 ? "refusal" : "refusals"} (24h)
+              </span>
+            )}
           </div>
 
           {!demoAdmin && (
@@ -935,10 +946,22 @@ function NodeCard({
             </div>
             <div className="node-meter" aria-hidden="true">
               <div
-                className={`node-meter-fill${barTone(memPct)}`}
+                className={`node-meter-fill${barTone(
+                  p && p.memory_capacity_mib ? Math.max(memPct ?? 0, p.memory_peak_percent) : memPct,
+                )}`}
                 style={{ width: `${memPct ?? 0}%` }}
               />
             </div>
+            {p && p.memory_capacity_mib ? (
+              <span className="node-metric-foot">
+                24h peak {p.memory_peak_percent}%
+                {typeof p.memory_available_mib === "number"
+                  ? ` · ${formatMemGiB(p.memory_available_mib)} host avail`
+                  : p.memory_peak_mib
+                    ? ` (${formatMemGiB(p.memory_peak_mib)})`
+                    : ""}
+              </span>
+            ) : null}
           </div>
 
           <div className="node-metric">
@@ -963,22 +986,43 @@ function NodeCard({
                 style={{ width: `${diskPct ?? 0}%` }}
               />
             </div>
+            {p && p.disk_reserved_mib > 0 ? (
+              <span className="node-metric-foot">
+                thin allocated {formatMemGiB(p.disk_reserved_mib)} nominal
+              </span>
+            ) : null}
           </div>
 
           <div className="node-metric">
             <div className="node-metric-head">
-              <span className="node-metric-label">Compute</span>
-              {node.host_state && (
+              <span className="node-metric-label">{hasSlots ? "Slots & Compute" : "Compute"}</span>
+              {hasSlots && slotsPct !== null ? (
+                <span className="node-metric-pct">{slotsPct}% used</span>
+              ) : node.host_state ? (
                 <span className="node-metric-pct">{node.host_state}</span>
-              )}
+              ) : null}
             </div>
             <div className="node-metric-value">
-              {hostVcpu !== null
-                ? `${hostVcpu} host ${hostVcpu === 1 ? "vCPU" : "vCPUs"}`
-                : "—"}
+              {hasSlots
+                ? `${slotsUsed} / ${slotsTotal} slots`
+                : hostVcpu !== null
+                  ? `${hostVcpu} host ${hostVcpu === 1 ? "vCPU" : "vCPUs"}`
+                  : "—"}
             </div>
+            {hasSlots && (
+              <div className="node-meter" aria-hidden="true">
+                <div
+                  className={`node-meter-fill${barTone(slotsPct)}`}
+                  style={{ width: `${slotsPct ?? 0}%` }}
+                />
+              </div>
+            )}
             <div className="node-metric-foot">
-              {node.tunnel_id ? `tunnel ${node.tunnel_id.slice(0, 8)}` : `host ${node.host_id}`}
+              {hasSlots && hostVcpu !== null
+                ? `${hostVcpu} ${hostVcpu === 1 ? "vCPU" : "vCPUs"} · ${node.host_state || "ready"}`
+                : node.tunnel_id
+                  ? `tunnel ${node.tunnel_id.slice(0, 8)}`
+                  : `host ${node.host_id}`}
             </div>
           </div>
         </div>

@@ -78,6 +78,7 @@ func (c *Ctx) nodeOutWithCount(r *core.Record, counts map[string]int) (dropapi.N
 	if !seen.IsZero() {
 		heartbeat = seen.UTC().Format(time.RFC3339)
 	}
+	pressure := nodePressureOf(c.App, r, placed, windowEnd)
 	return dropapi.Node{
 		ID: r.Id, Name: r.GetString("name"), HostID: r.GetString("host_id"),
 		EC2InstanceID: r.GetString("ec2_instance_id"), PrivateIP: r.GetString("private_ip"),
@@ -87,6 +88,7 @@ func (c *Ctx) nodeOutWithCount(r *core.Record, counts map[string]int) (dropapi.N
 		AcceptedRevision: r.GetString("accepted_revision"),
 		BootID:           r.GetString("boot_id"), LastBootChangedAt: dateString(r, "last_boot_changed_at"),
 		Capacity:         jsonMap(r, "capacity"), Allocatable: jsonMap(r, "allocatable"), Versions: jsonMap(r, "versions"),
+		Pressure:         pressure,
 		TunnelID: r.GetString("tunnel_id"),
 		MemoryHistoryEnd: windowEnd.Unix(), MemoryHistory: history, Apps: placed, Created: dateString(r, "created"),
 	}, nil
@@ -289,21 +291,28 @@ func nodeDelete(c *Ctx, in *dropapi.NodeDeleteInput) (any, error) {
 }
 
 type nodeRoomDelta struct {
+	apps          int
 	allMemory     int
 	runningMemory int
-	diskMiB       int64
 	freeDiskUsed  int64
 }
+
+const (
+	// sparseInitialFootprintMiB estimates the real physical disk footprint of a
+	// newly evacuated thin-provisioned local-file app volume during dry-run
+	// planning (NibRunner sparse ext4 volumes hold ~50-256 MiB initially).
+	sparseInitialFootprintMiB int64 = 256
+)
 
 func (d *nodeRoomDelta) addApp(a *core.Record) {
 	mem := a.GetInt("memory_mib")
 	disk := int64(a.GetInt("disk_mib"))
+	d.apps++
 	d.allMemory += mem
 	if a.GetString("desired_state") == appspec.StateRunning {
 		d.runningMemory += mem
 	}
-	d.diskMiB += disk + int64(mem)
-	d.freeDiskUsed += disk
+	d.freeDiskUsed += min(disk, sparseInitialFootprintMiB)
 }
 
 func pickEvacuateTarget(c *Ctx, appRec, source, explicitTarget *core.Record, state *agentState, now time.Time, deltas map[string]nodeRoomDelta) (*core.Record, string, error) {
@@ -824,23 +833,28 @@ const (
 	// nodeMemoryPeakCapPercent caps 24h peak awake committed RAM (including
 	// VMM overhead) plus a newly placed app at 85% of guest memory capacity.
 	nodeMemoryPeakCapPercent = 85
-	// nodeDiskReserveMiB reserves 24 GiB per node: 8 GiB for transient sleep
-	// snapshots and 16 GiB staging headroom for a max-tier local disk resize.
-	nodeDiskReserveMiB int64 = 24 * 1024
+	// nodeDiskMaxUsedPercent stops new placements and disk growth once real
+	// host disk usage reaches 80%, leaving >=20% physical headroom to prevent
+	// ENOSPC on thin-provisioned sparse local-file volumes.
+	nodeDiskMaxUsedPercent = 80
+	// nodeDiskMinFreeMiB keeps a minimum physical free-space floor (16 GiB,
+	// capped at 50% on tiny test disks) for transient sleep snapshots and
+	// ext4 resize staging.
+	nodeDiskMinFreeMiB int64 = 16 * 1024
 )
 
-// checkNodeRoom enforces a node's hard limits (RAM and disk) plus the single-VM
-// host vCPU ceiling. CPU across apps is shared proportionally by weight and is
-// never summed as a placement limit.
+// checkNodeRoom enforces a node's hard limits (RAM, real physical disk, and
+// NibRunner app slots) plus the single-VM host vCPU ceiling. CPU across apps
+// is shared proportionally by weight and is never summed as a placement limit.
 func checkNodeRoom(app core.App, node, placed *core.Record) error {
 	_, _, err := nodeMemoryRoom(app, node, placed)
 	return err
 }
 
-// nodeMemoryRoom validates single-VM CPU ceiling, RAM (hard limit #1, with
-// peak-based oversubscription for on-request apps once 24h telemetry exists),
-// and disk (hard limit #2, across all placed volumes including stopped and
-// archived apps). It returns (headroom, unreserved) MiB for node ranking.
+// nodeMemoryRoom validates single-VM CPU ceiling, RAM (with peak-based
+// oversubscription for on-request apps once 24h telemetry exists), real
+// physical free disk (thin-provisioned local-file volumes), and NibRunner
+// app slots. It returns (headroom, unreserved) MiB for node ranking.
 func nodeMemoryRoom(app core.App, node, placed *core.Record) (int, int, error) {
 	return nodeMemoryRoomWithDelta(app, node, placed, nodeRoomDelta{})
 }
@@ -942,36 +956,112 @@ func nodeMemoryRoomWithDelta(app core.App, node, placed *core.Record, delta node
 		}
 	}
 
-	if totalDiskMiB > 0 {
-		var diskUsed struct {
-			DiskMiB int64 `db:"disk_mib"`
+	if totalDiskMiB > 0 && freeDiskMiB >= 0 {
+		growingDisk := !alreadyOnNode || int(needDisk) > current.DiskMiB
+		if growingDisk {
+			usedDiskMiB := max(int64(0), totalDiskMiB-freeDiskMiB)
+			usedPct := int((usedDiskMiB * 100) / totalDiskMiB)
+			minFree := max(min(nodeDiskMinFreeMiB, totalDiskMiB/2), (totalDiskMiB*(100-nodeDiskMaxUsedPercent))/100)
+			if usedPct >= nodeDiskMaxUsedPercent || freeDiskMiB < minFree {
+				return 0, 0, Conflict(dropapi.CodeNodeTooSmall, fmt.Sprintf("Node %s real disk usage is %d%% (%d MiB free of %d MiB); rebalance apps or add a node.",
+					node.GetString("name"), usedPct, freeDiskMiB, totalDiskMiB))
+			}
+			// Ensure enough real free space for a local resize's staged copy.
+			if alreadyOnNode && int(needDisk) > current.DiskMiB && needDisk > freeDiskMiB {
+				return 0, 0, Conflict(dropapi.CodeNodeTooSmall, fmt.Sprintf("Node %s has %d MiB free disk, insufficient to resize this app to %d MiB.",
+					node.GetString("name"), freeDiskMiB, needDisk))
+			}
 		}
-		err = app.DB().NewQuery(`SELECT
-			COALESCE(SUM(MAX(a.disk_mib, reservation * 2048) + MAX(a.memory_mib, reservation * 256)), 0) AS disk_mib
-			FROM placements p JOIN (
-				SELECT apps.*, CASE WHEN json_extract(NULLIF(local_resize,''),'$.outcome') = 'pending'
-					THEN json_extract(local_resize,'$.target') ELSE 0 END AS reservation FROM apps
-			) a ON a.id = p.app
-			WHERE (p.node = {:node} OR p.moving_to = {:node}) AND p.app != {:app}
-			  AND NOT EXISTS (SELECT 1 FROM drop_volume_deletions d WHERE d.node = {:node} AND d.nib = a.nib_app_id)`).
-			Bind(dbx.Params{"node": node.Id, "app": placed.Id}).One(&diskUsed)
-		if err != nil {
-			return 0, 0, err
-		}
-		diskUsed.DiskMiB += delta.diskMiB
-		needDiskTotal := needDisk + int64(needMemory)
-		usableDiskMiB := totalDiskMiB - nodeDiskReserveMiB
-		if usableDiskMiB < 0 || diskUsed.DiskMiB+needDiskTotal > usableDiskMiB {
-			return 0, 0, Conflict(dropapi.CodeNodeTooSmall, fmt.Sprintf("Node %s has %d MiB usable disk (after %d MiB reserve); its apps already reserve %d MiB, and this app needs %d MiB.",
-				node.GetString("name"), max(int64(0), usableDiskMiB), nodeDiskReserveMiB, diskUsed.DiskMiB, needDiskTotal))
-		}
-		if (!alreadyOnNode || int(needDisk) > current.DiskMiB) && freeDiskMiB >= 0 && needDisk > freeDiskMiB {
-			return 0, 0, Conflict(dropapi.CodeNodeTooSmall, fmt.Sprintf("Node %s has %d MiB free disk, insufficient to allocate %d MiB for this app.",
-				node.GetString("name"), freeDiskMiB, needDisk))
+	}
+
+	if !alreadyOnNode {
+		if hm := agentStateOf(app).hostMetrics(node.Id); hm != nil && hm.SlotsTotal > 0 {
+			placedCount, err := nodePlacedSlotCount(app, node.Id, placed.Id)
+			if err != nil {
+				return 0, 0, err
+			}
+			usedSlots := max(placedCount, hm.SlotsUsed)
+			if usedSlots+delta.apps+1 > hm.SlotsTotal {
+				return 0, 0, Conflict(dropapi.CodeNodeTooSmall, fmt.Sprintf("Node %s has %d/%d NibRunner app slots in use; raise max_apps or add a node.",
+					node.GetString("name"), usedSlots+delta.apps, hm.SlotsTotal))
+			}
 		}
 	}
 
 	return headroom, unreserved, nil
+}
+
+func nodeReservedDiskMiB(app core.App, nodeID, excludeAppID string) (int64, error) {
+	var row struct {
+		DiskMiB int64 `db:"disk_mib"`
+	}
+	err := app.DB().NewQuery(`SELECT
+		COALESCE(SUM(MAX(a.disk_mib, reservation * 2048) + MAX(a.memory_mib, reservation * 256)), 0) AS disk_mib
+		FROM placements p JOIN (
+			SELECT apps.*, CASE WHEN json_extract(NULLIF(local_resize,''),'$.outcome') = 'pending'
+				THEN json_extract(local_resize,'$.target') ELSE 0 END AS reservation FROM apps
+		) a ON a.id = p.app
+		WHERE (p.node = {:node} OR p.moving_to = {:node}) AND p.app != {:app}
+		  AND NOT EXISTS (SELECT 1 FROM drop_volume_deletions d WHERE d.node = {:node} AND d.nib = a.nib_app_id)`).
+		Bind(dbx.Params{"node": nodeID, "app": excludeAppID}).One(&row)
+	return row.DiskMiB, err
+}
+
+func nodePlacedSlotCount(app core.App, nodeID, excludeAppID string) (int, error) {
+	var count int
+	err := app.DB().NewQuery(`SELECT COUNT(*) FROM placements p JOIN apps a ON a.id = p.app
+		WHERE (p.node = {:node} OR p.moving_to = {:node}) AND p.app != {:app} AND a.deleting = 0`).
+		Bind(dbx.Params{"node": nodeID, "app": excludeAppID}).Row(&count)
+	return count, err
+}
+
+// nodePressureOf computes a node's live capacity pressure snapshot from 24h
+// awake RAM telemetry, real physical disk usage (plus informational nominal
+// thin-allocated disk), scraped NibRunner slot counts, and 24h wake/start
+// memory refusal counters.
+func nodePressureOf(app core.App, node *core.Record, placed int, now time.Time) *dropapi.NodePressure {
+	_, totalMemory := nodeResources(node, "capacity")
+	if totalMemory < 0 {
+		_, totalMemory = allocatable(node)
+	}
+	totalDiskMiB := nodeDiskMiB(node, "capacity")
+	freeDiskMiB := nodeDiskMiB(node, "allocatable")
+	hm := agentStateOf(app).hostMetrics(node.Id)
+	wake24h, start24h := nodeRefusals24h(app, node.Id, now)
+	if totalMemory <= 0 && totalDiskMiB <= 0 && hm == nil && wake24h == 0 && start24h == 0 {
+		return nil
+	}
+	p := &dropapi.NodePressure{
+		WakeRefusals24h:  wake24h,
+		StartRefusals24h: start24h,
+	}
+	if totalMemory > 0 {
+		p.MemoryCapacityMiB = totalMemory
+		if peak, known, err := nodeCommittedMemoryPeak(app, node.Id, now); err == nil && known && peak >= 0 {
+			p.MemoryPeakMiB = peak
+			p.MemoryPeakPercent = min(100, (peak*100)/totalMemory)
+		}
+	}
+	if totalDiskMiB > 0 {
+		p.DiskCapacityMiB = totalDiskMiB
+		if freeDiskMiB >= 0 {
+			used := max(int64(0), totalDiskMiB-freeDiskMiB)
+			p.DiskUsedMiB = used
+			p.DiskUsedPercent = int(min(int64(100), (used*100)/totalDiskMiB))
+		}
+		if reserved, err := nodeReservedDiskMiB(app, node.Id, ""); err == nil {
+			p.DiskReservedMiB = reserved
+		}
+	}
+	if hm != nil {
+		p.MemoryAvailableMiB = hm.MemoryAvailableMiB
+		if hm.SlotsTotal > 0 {
+			p.SlotsTotal = hm.SlotsTotal
+			p.SlotsUsed = max(placed, hm.SlotsUsed)
+			p.SlotsPercent = min(100, (p.SlotsUsed*100)/hm.SlotsTotal)
+		}
+	}
+	return p
 }
 
 func placementSet(c *Ctx, in *dropapi.PlacementSetInput) (any, error) {

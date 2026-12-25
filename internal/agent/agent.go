@@ -833,6 +833,9 @@ func (a *Agent) report(ctx context.Context) error {
 		if a.probeReady != nil && a.probeReady(ctx) {
 			body.Nibrunner.Versions[dropapi.ManifestProbeCapability] = true
 		}
+		if a.cfg.NibrunnerMetricsURL != "" {
+			body.Nibrunner.Metrics = scrapeNibrunnerMetrics(ctx, a.cfg.NibrunnerMetricsURL)
+		}
 	}
 	body.Probes = a.probes.answers()
 	if a.schedStore != nil {

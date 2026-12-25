@@ -61,6 +61,7 @@ type Ctx struct {
 	// the control-plane replica has the commit (AnswerAfterReplica).
 	answerAfterReplica bool
 	afterCommit        func(core.App) // in-memory effect of a committed change (platform credentials)
+	onRollback         func(core.App) // best-effort side effect after a rolled-back op (e.g. capacity incident)
 	pre                any            // pre-transaction result prepared outside the SQLite write lock
 	IdempotencyKey     string         // optional top-level idempotency key for Standalone ops
 	idempKeys          *sync.Map      // shared in-flight idempotency lock map for Standalone ops
@@ -80,6 +81,22 @@ type Event struct {
 // Event sets the events row this operation writes when it succeeds. Calling
 // it again replaces the earlier row; not calling it writes {action: op}.
 func (c *Ctx) Event(e Event) { c.event = &e }
+
+// OnRollback registers a best-effort callback executed on the root app if this
+// mutating operation's transaction rolls back (for example, recording a
+// fleet_no_capacity platform incident after a 409 no_capacity refusal).
+func (c *Ctx) OnRollback(fn func(core.App)) {
+	if fn == nil {
+		return
+	}
+	prev := c.onRollback
+	c.onRollback = func(app core.App) {
+		if prev != nil {
+			prev(app)
+		}
+		fn(app)
+	}
+}
 
 // handler runs one operation with its decoded input (a pointer to the spec's
 // input type) and returns the result to encode.
@@ -204,6 +221,9 @@ const slowOperation = 500 * time.Millisecond
 func serveOp(re *core.RequestEvent, keys *sync.Map) error {
 	c, err := caller(re)
 	if err != nil {
+		if c != nil && c.onRollback != nil {
+			c.onRollback(re.App)
+		}
 		return writeError(re, err)
 	}
 	body, err := io.ReadAll(http.MaxBytesReader(re.Response, re.Request.Body, dropapi.MaxRequestBytes))
@@ -340,6 +360,9 @@ func serveOp(re *core.RequestEvent, keys *sync.Map) error {
 		return nil
 	})
 	if err != nil {
+		if c != nil && c.onRollback != nil {
+			c.onRollback(re.App)
+		}
 		return writeError(re, err)
 	}
 	if c.afterCommit != nil && !replayed {

@@ -62,6 +62,9 @@ import (
 //	             another node's app are ignored; another host is 409;
 //	             boot_id changes open platform-only node_rebooted incidents   TestNodeRebootedStickyIncident (observability_test.go), TestMCPNodeBootID (internal/client/drop_mcp_test.go)
 //	             without leaking custom private app slugs or exposing them to non-admins
+//	             nibrunner.metrics (loopback-only Prometheus scrape) and      TestNodeWakeNoRoomAndCounterReset, TestNodeCapacityPressureIncidentsAndAutoResolve,
+//	             node.pressure are admin-only (node.list / MCP nodes);        TestNodeSlotsEnforcementAndEvacuateDryRun, TestFleetNoCapacityIncidentAndAutoResolve (capacity_incidents_test.go)
+//	             capacity/NoRoom/fleet_no_capacity incidents stay platform-only without tenant slugs or secrets
 //	             Crew mailbox snapshot and node isolation through a move       TestCrewSignInProvisioning
 //	             moves: the source reads its placement without the hidden      TestMoveIsolation (moves_test.go)
 //	             move fields, the target nothing of the app until the fence

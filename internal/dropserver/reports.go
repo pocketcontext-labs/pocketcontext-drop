@@ -242,14 +242,17 @@ func serveReport(re *core.RequestEvent, state *agentState) error {
 			notifyPushInbox(re.App, notice)
 		}
 	}
-	processReportIncidents(re.App, node, &report, outcome.incidents, bootChange, now)
-	acceptedWakeRings := dispatchReportWakeRings(re.App, node.Id, report.WakeRings)
-	state.resumeReported(node.Id, resumed.live)
-	state.maybeOpenResume(re.App)
+	if report.Nibrunner != nil && report.Nibrunner.Metrics != nil {
+		state.setHostMetrics(node.Id, report.Nibrunner.Metrics)
+	}
 	current, err := re.App.FindRecordById(dropapi.NodeCollection, node.Id)
 	if err != nil {
 		return writeError(re, err)
 	}
+	processReportIncidents(re.App, current, &report, outcome.incidents, bootChange, now)
+	acceptedWakeRings := dispatchReportWakeRings(re.App, node.Id, report.WakeRings)
+	state.resumeReported(node.Id, resumed.live)
+	state.maybeOpenResume(re.App)
 	// Acknowledge any legacy closed grant receipts from un-upgraded agents so
 	// they can stop resending them during rollout.
 	var closed []string
@@ -425,6 +428,9 @@ func checkReport(r *dropapi.Report) error {
 		}
 		if m := h.GuestMemory; m != nil && (m.At <= 0 || m.RunningVMs < 0 || m.RunningVMs > dropapi.MaxReportApps || m.UsedMiB < 0 || m.UsedMiB > 1<<30 || m.CommittedMiB < 0 || m.CommittedMiB > 1<<30 || (m.RunningVMs == 0 && (m.UsedMiB != 0 || m.CommittedMiB != 0))) {
 			return reportInvalid("nibrunner.guestMemory", "Invalid guest memory measurement.")
+		}
+		if !h.Metrics.Valid() {
+			return reportInvalid("nibrunner.metrics", "Invalid host capacity metrics.")
 		}
 		h.Message = cleanMessage(h.Message)
 		for name, value := range map[string]map[string]any{"capacity": h.Capacity, "allocatable": h.Allocatable, "versions": h.Versions} {

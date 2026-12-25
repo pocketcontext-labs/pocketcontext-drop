@@ -146,7 +146,8 @@ func TestDiskHardLimitOnPlacementResizeAndAutoResize(t *testing.T) {
 
 	n, _, tok := h.Node("disk-node", hostA)
 
-	// 36 GiB total cacheBytes -> 12 GiB (12288 MiB) usable after the 24 GiB reserve.
+	// 100 GiB total cacheBytes: thin-provisioned placements succeed while real
+	// disk usage < 80% (free >= 20 GiB), and stop once real disk usage >= 80%.
 	sendNode := func(freeGiB int64, apps ...map[string]any) {
 		t.Helper()
 		rep := reportOf(hostA, apps...)
@@ -154,15 +155,17 @@ func TestDiskHardLimitOnPlacementResizeAndAutoResize(t *testing.T) {
 		nib["reportedAt"] = now.Format(time.RFC3339)
 		nib["versions"].(map[string]any)["localVolumeResize"] = true
 		nib["versions"].(map[string]any)["cpuWeight"] = true
-		nib["capacity"] = map[string]any{"vcpuCount": 8, "memoryMib": 16384, "cacheBytes": int64(36) << 30}
+		nib["capacity"] = map[string]any{"vcpuCount": 8, "memoryMib": 16384, "cacheBytes": int64(100) << 30}
 		nib["allocatable"] = map[string]any{"vcpuCount": 8, "memoryMib": 16384, "cacheBytes": freeGiB << 30}
 		if code, out := report(t, h, tok, rep); code != 200 {
 			t.Fatalf("report %d: %v", code, out)
 		}
 	}
-	sendNode(20)
+	sendNode(90) // 10% real disk used
 
-	// Place a 4x app (8 GiB disk + 1 GiB RAM snapshot = 9 GiB <= 12 GiB usable).
+	// Place a 4x app (8 GiB nominal disk) and verify thin provisioning allows
+	// placing another app even when nominal reserved disk exceeds physical disk,
+	// because real free disk is still 90 GiB (10% used).
 	first := deployedApp(t, h, dev, "disk-first", 1)
 	a1 := appRecord(t, h, first)
 	a1.Set("official_product", "atlas")
@@ -173,9 +176,11 @@ func TestDiskHardLimitOnPlacementResizeAndAutoResize(t *testing.T) {
 	}
 	h.MustOp(admin, "placement.set", map[string]any{"app": first, "node": n})
 
-	// Even after archiving first, its volume still occupies 9 GiB on disk, so a
-	// second 2x app (4 GiB + 0.5 GiB = 4.5 GiB -> 13.5 GiB > 12 GiB) is refused.
-	h.MustOp(dev, "app.archive", map[string]any{"app": first})
+	// Once real disk usage reaches 85% (15 GiB free of 100 GiB), new placements
+	// and manual disk growth are refused.
+	now = now.Add(time.Minute)
+	sendNode(15)
+
 	second := deployedApp(t, h, dev, "disk-second", 2)
 	a2 := appRecord(t, h, second)
 	a2.Set("memory_mib", 512)
@@ -184,13 +189,10 @@ func TestDiskHardLimitOnPlacementResizeAndAutoResize(t *testing.T) {
 		t.Fatal(err)
 	}
 	wantError(t, h.Op(admin, "placement.set", map[string]any{"app": second, "node": n}), 409, dropapi.CodeNodeTooSmall)
-
-	// Restore first, then try manual resize to 6x (12 GiB + 1.5 GiB = 13.5 GiB > 12 GiB): refused.
-	h.MustOp(dev, "app.restore", map[string]any{"app": first})
 	wantError(t, h.Op(dev, "app.resize", map[string]any{"app": first, "multiplier": 6}), 409, "no_capacity")
 
-	// Try 80% auto-scale on first (4x -> 5x needs 10 GiB + 1.25 GiB = 11.25 GiB <= 12 GiB,
-	// BUT allocatable free disk is only 4 GiB < 10 GiB target): must NOT trigger auto-resize.
+	// Try 80% auto-scale on first while real disk is 96% used (4 GiB free):
+	// must NOT trigger auto-resize.
 	now = now.Add(time.Minute)
 	nibID := a1.GetString("nib_app_id")
 	dep := nibID + "-dep-" + a1.GetString("deployment_seq")
@@ -200,7 +202,7 @@ func TestDiskHardLimitOnPlacementResizeAndAutoResize(t *testing.T) {
 	sendNode(4, ar)
 	detail := h.MustOp(dev, "app.get", map[string]any{"app": first})["app"].(map[string]any)
 	if detail["disk_resize"] != nil {
-		t.Fatalf("auto-resize should be blocked when free disk < target size, got %+v", detail["disk_resize"])
+		t.Fatalf("auto-resize should be blocked when real free disk is below headroom, got %+v", detail["disk_resize"])
 	}
 }
 

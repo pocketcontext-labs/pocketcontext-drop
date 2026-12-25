@@ -32,33 +32,52 @@ const NodePasswordLength = 40
 // NodeOnlineSeconds: a node that reported within this many seconds is online.
 const NodeOnlineSeconds = 90
 
+// NodePressure summarizes host capacity headroom and refusal signals for
+// admins deciding when to rebalance apps or add another node.
+type NodePressure struct {
+	MemoryPeakMiB      int    `json:"memory_peak_mib,omitempty"`
+	MemoryCapacityMiB  int    `json:"memory_capacity_mib,omitempty"`
+	MemoryPeakPercent  int    `json:"memory_peak_percent"`
+	MemoryAvailableMiB *int64 `json:"memory_available_mib,omitempty"`
+	DiskUsedMiB        int64  `json:"disk_used_mib,omitempty"`
+	DiskCapacityMiB    int64  `json:"disk_capacity_mib,omitempty"`
+	DiskUsedPercent    int    `json:"disk_used_percent"`
+	DiskReservedMiB    int64  `json:"disk_reserved_mib"`
+	SlotsUsed          int    `json:"slots_used,omitempty"`
+	SlotsTotal         int    `json:"slots_total,omitempty"`
+	SlotsPercent       int    `json:"slots_percent,omitempty"`
+	WakeRefusals24h    int64  `json:"wake_refusals_24h,omitempty"`
+	StartRefusals24h   int64  `json:"start_refusals_24h,omitempty"`
+}
+
 // Node is a node as admins see it. Online is true when the agent reported in
 // the last NodeOnlineSeconds. Capacity, Allocatable and Versions are
 // nibrunner's, from the agent's reports; Apps counts the apps placed on it.
 type Node struct {
-	MemoryHistoryEnd int64          `json:"memory_history_end"`
-	MemoryHistory    []GuestMemory  `json:"memory_history"`
-	ID               string         `json:"id"`
-	Name             string         `json:"name"`
-	HostID           string         `json:"host_id"`
-	EC2InstanceID    string         `json:"ec2_instance_id"`
-	PrivateIP        string         `json:"private_ip"`
-	State            string         `json:"state"`
-	DesiredSeq       int            `json:"desired_seq"`
-	Online           bool           `json:"online"`
-	LastHeartbeat    string         `json:"last_heartbeat"`
-	LastReportAt     string         `json:"last_report_at"`
-	HostState        string         `json:"host_state"`
+	MemoryHistoryEnd  int64          `json:"memory_history_end"`
+	MemoryHistory     []GuestMemory  `json:"memory_history"`
+	ID                string         `json:"id"`
+	Name              string         `json:"name"`
+	HostID            string         `json:"host_id"`
+	EC2InstanceID     string         `json:"ec2_instance_id"`
+	PrivateIP         string         `json:"private_ip"`
+	State             string         `json:"state"`
+	DesiredSeq        int            `json:"desired_seq"`
+	Online            bool           `json:"online"`
+	LastHeartbeat     string         `json:"last_heartbeat"`
+	LastReportAt      string         `json:"last_report_at"`
+	HostState         string         `json:"host_state"`
 	AgentVersion      string         `json:"agent_version"`
 	AcceptedRevision  string         `json:"accepted_revision"`
 	BootID            string         `json:"boot_id"`
 	LastBootChangedAt string         `json:"last_boot_changed_at,omitempty"`
 	Capacity          map[string]any `json:"capacity"`
-	Allocatable      map[string]any `json:"allocatable"`
-	Versions         map[string]any `json:"versions"`
-	TunnelID         string         `json:"tunnel_id"`
-	Apps             int            `json:"apps"`
-	Created          string         `json:"created"`
+	Allocatable       map[string]any `json:"allocatable"`
+	Versions          map[string]any `json:"versions"`
+	Pressure          *NodePressure  `json:"pressure,omitempty"`
+	TunnelID          string         `json:"tunnel_id"`
+	Apps              int            `json:"apps"`
+	Created           string         `json:"created"`
 }
 
 // NodeListInput selects one page of nodes, by name.

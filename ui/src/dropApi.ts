@@ -377,6 +377,22 @@ export interface UploadResult {
   deployment_id: string;
 }
 export type NodeState = "active" | "draining" | "disabled";
+/** Host capacity headroom and refusal signals (internal/dropapi NodePressure). */
+export interface NodePressure {
+  memory_peak_mib?: number;
+  memory_capacity_mib?: number;
+  memory_peak_percent: number;
+  memory_available_mib?: number;
+  disk_used_mib?: number;
+  disk_capacity_mib?: number;
+  disk_used_percent: number;
+  disk_reserved_mib: number;
+  slots_used?: number;
+  slots_total?: number;
+  slots_percent?: number;
+  wake_refusals_24h?: number;
+  start_refusals_24h?: number;
+}
 /** A node (host) as admins see it (internal/dropapi Node). */
 export interface DropNode {
   memory_history_end?: number;
@@ -399,6 +415,7 @@ export interface DropNode {
   capacity: Record<string, unknown>;
   allocatable: Record<string, unknown>;
   versions: Record<string, unknown>;
+  pressure?: NodePressure;
   tunnel_id: string;
   apps: number;
   created: string;

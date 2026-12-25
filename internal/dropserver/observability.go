@@ -64,6 +64,11 @@ var platformAlertKinds = []string{
 	"node_offline",
 	"node_unhealthy",
 	"node_rebooted",
+	"node_wake_no_room",
+	"node_memory_pressure",
+	"node_disk_pressure",
+	"node_slots_low",
+	"fleet_no_capacity",
 	"node_host_services_unhealthy",
 	"node_smtp_failed",
 	"node_wake_failed",
@@ -117,6 +122,13 @@ type runtimeMetricsCursor struct {
 	hourPanics       int64
 }
 
+type nodeRefusalCursor struct {
+	wakeNoRoom   int64
+	startNoRoom  int64
+	wakeBuckets  map[int64]int64
+	startBuckets map[int64]int64
+}
+
 type observabilityState struct {
 	mu                 sync.Mutex
 	workerFailures     map[string]int
@@ -124,6 +136,7 @@ type observabilityState struct {
 	hostS3Cursors      map[string]*hostS3Cursor
 	nodeS3Windows      map[string]*nodeErrorWindow
 	nodeHSCursors      map[string]*nodeHostServicesCursor
+	nodeRefusals       map[string]*nodeRefusalCursor
 	runtimeCursors     map[string]*runtimeMetricsCursor
 	nodeLSWindows      map[string]*nodeErrorWindow
 	lastHookTimes      map[string]string
@@ -138,11 +151,234 @@ func observabilityStateOf(app core.App) *observabilityState {
 			hostS3Cursors:     map[string]*hostS3Cursor{},
 			nodeS3Windows:     map[string]*nodeErrorWindow{},
 			nodeHSCursors:     map[string]*nodeHostServicesCursor{},
+			nodeRefusals:      map[string]*nodeRefusalCursor{},
 			runtimeCursors:    map[string]*runtimeMetricsCursor{},
 			nodeLSWindows:     map[string]*nodeErrorWindow{},
 			lastHookTimes:     map[string]string{},
 		}
 	}).(*observabilityState)
+}
+
+const (
+	nodeMemoryPressureWarnPct    = 75
+	nodeMemoryPressureCritPct    = 85
+	nodeMemoryPressureResolvePct = 70
+
+	nodeDiskPressureWarnPct    = 70
+	nodeDiskPressureCritPct    = 80
+	nodeDiskPressureResolvePct = 65
+
+	nodeSlotsLowWarnPct    = 80
+	nodeSlotsLowCritPct    = 95
+	nodeSlotsLowResolvePct = 75
+)
+
+func pruneRefusalBuckets(buckets map[int64]int64, cutoffHour int64) int64 {
+	var total int64
+	for h, n := range buckets {
+		if h < cutoffHour {
+			delete(buckets, h)
+			continue
+		}
+		total += n
+	}
+	return total
+}
+
+func nodeRefusals24h(app core.App, nodeID string, now time.Time) (wake24h, start24h int64) {
+	st := observabilityStateOf(app)
+	cutoff := (now.UTC().Add(-24*time.Hour).Unix() / 3600) * 3600
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	cur := st.nodeRefusals[nodeID]
+	if cur == nil {
+		return 0, 0
+	}
+	return pruneRefusalBuckets(cur.wakeBuckets, cutoff), pruneRefusalBuckets(cur.startBuckets, cutoff)
+}
+
+func observeNodeCapacityAndRefusals(app core.App, node *core.Record, host *dropapi.HostReport, now time.Time) {
+	if node == nil || node.GetString("state") == dropapi.NodeDisabled {
+		return
+	}
+	nodeName := node.GetString("name")
+	if host != nil && host.Metrics != nil {
+		hm := host.Metrics
+		hour := (now.UTC().Unix() / 3600) * 3600
+		cutoff := (now.UTC().Add(-24*time.Hour).Unix() / 3600) * 3600
+		st := observabilityStateOf(app)
+		st.mu.Lock()
+		cur := st.nodeRefusals[node.Id]
+		var dWake, dStart int64
+		if cur == nil {
+			cur = &nodeRefusalCursor{
+				wakeNoRoom:   hm.WakeRefusalsNoRoom,
+				startNoRoom:  hm.StartRefusalsNoRoom,
+				wakeBuckets:  map[int64]int64{},
+				startBuckets: map[int64]int64{},
+			}
+			st.nodeRefusals[node.Id] = cur
+		} else {
+			if hm.WakeRefusalsNoRoom >= cur.wakeNoRoom {
+				dWake = hm.WakeRefusalsNoRoom - cur.wakeNoRoom
+			} else {
+				// nibrunnerd restarted and reset its counter.
+				dWake = hm.WakeRefusalsNoRoom
+			}
+			if hm.StartRefusalsNoRoom >= cur.startNoRoom {
+				dStart = hm.StartRefusalsNoRoom - cur.startNoRoom
+			} else {
+				dStart = hm.StartRefusalsNoRoom
+			}
+			cur.wakeNoRoom = hm.WakeRefusalsNoRoom
+			cur.startNoRoom = hm.StartRefusalsNoRoom
+		}
+		if dWake > 0 {
+			cur.wakeBuckets[hour] += dWake
+		}
+		if dStart > 0 {
+			cur.startBuckets[hour] += dStart
+		}
+		wake24h := pruneRefusalBuckets(cur.wakeBuckets, cutoff)
+		start24h := pruneRefusalBuckets(cur.startBuckets, cutoff)
+		st.mu.Unlock()
+
+		if dWake > 0 || dStart > 0 {
+			detail := map[string]any{
+				"delta_wake_no_room":  dWake,
+				"delta_start_no_room": dStart,
+				"wake_refusals_24h":   wake24h,
+				"start_refusals_24h":  start24h,
+			}
+			if hm.MemoryAvailableMiB != nil {
+				detail["memory_available_mib"] = *hm.MemoryAvailableMiB
+			}
+			if hm.SlotsTotal > 0 {
+				detail["slots_used"] = hm.SlotsUsed
+				detail["slots_total"] = hm.SlotsTotal
+			}
+			// Sticky critical platform incident: requires explicit admin
+			// acknowledgement/resolution after rebalancing or adding capacity.
+			recordIncident(app, incidentInput{
+				DedupKey: "node_wake_no_room:" + node.Id,
+				Origin:   dropapi.IncidentOriginPlatform,
+				Kind:     "node_wake_no_room",
+				Severity: dropapi.IncidentSeverityCritical,
+				Node:     node.Id,
+				NodeName: nodeName,
+				Summary:  fmt.Sprintf("Node %s refused to wake/start apps due to insufficient RAM (%d wake, %d start refusal(s) in 24h) — rebalance apps or add a node", nodeName, wake24h, start24h),
+				Detail:   detail,
+			})
+		}
+	}
+
+	var placed int
+	_ = app.DB().NewQuery(`SELECT COUNT(*) FROM placements p JOIN apps a ON a.id=p.app WHERE p.node={:node} AND a.deleting=0`).
+		Bind(dbx.Params{"node": node.Id}).Row(&placed)
+	p := nodePressureOf(app, node, placed, now)
+	if p == nil {
+		return
+	}
+
+	// 1. Node 24h peak awake RAM pressure.
+	if p.MemoryCapacityMiB > 0 {
+		memKey := "node_memory_pressure:" + node.Id
+		if p.MemoryPeakPercent >= nodeMemoryPressureWarnPct {
+			sev := dropapi.IncidentSeverityWarning
+			summary := fmt.Sprintf("Node %s 24h peak awake RAM reached %d%% (%d / %d MiB) — consider rebalancing apps or adding a node",
+				nodeName, p.MemoryPeakPercent, p.MemoryPeakMiB, p.MemoryCapacityMiB)
+			if p.MemoryPeakPercent >= nodeMemoryPressureCritPct {
+				sev = dropapi.IncidentSeverityCritical
+				summary = fmt.Sprintf("Node %s 24h peak awake RAM reached %d%% (%d / %d MiB) — at placement cap; rebalance apps or add a node",
+					nodeName, p.MemoryPeakPercent, p.MemoryPeakMiB, p.MemoryCapacityMiB)
+			}
+			detail := map[string]any{
+				"memory_peak_mib":     p.MemoryPeakMiB,
+				"memory_capacity_mib": p.MemoryCapacityMiB,
+				"memory_peak_percent": p.MemoryPeakPercent,
+				"placed_apps":         placed,
+			}
+			if p.MemoryAvailableMiB != nil {
+				detail["memory_available_mib"] = *p.MemoryAvailableMiB
+			}
+			recordIncident(app, incidentInput{
+				DedupKey: memKey,
+				Origin:   dropapi.IncidentOriginPlatform,
+				Kind:     "node_memory_pressure",
+				Severity: sev,
+				Node:     node.Id,
+				NodeName: nodeName,
+				Summary:  summary,
+				Detail:   detail,
+			})
+		} else if p.MemoryPeakPercent < nodeMemoryPressureResolvePct {
+			resolveIncidentByKey(app, memKey, "system")
+		}
+	}
+
+	// 2. Node real physical disk pressure (thin-provisioned local-file volumes).
+	if p.DiskCapacityMiB > 0 {
+		diskKey := "node_disk_pressure:" + node.Id
+		if p.DiskUsedPercent >= nodeDiskPressureWarnPct {
+			sev := dropapi.IncidentSeverityWarning
+			summary := fmt.Sprintf("Node %s real disk usage reached %d%% (%d / %d MiB) — consider rebalancing apps or adding a node",
+				nodeName, p.DiskUsedPercent, p.DiskUsedMiB, p.DiskCapacityMiB)
+			if p.DiskUsedPercent >= nodeDiskPressureCritPct {
+				sev = dropapi.IncidentSeverityCritical
+				summary = fmt.Sprintf("Node %s real disk usage reached %d%% (%d / %d MiB) — placement paused; rebalance apps or add a node",
+					nodeName, p.DiskUsedPercent, p.DiskUsedMiB, p.DiskCapacityMiB)
+			}
+			recordIncident(app, incidentInput{
+				DedupKey: diskKey,
+				Origin:   dropapi.IncidentOriginPlatform,
+				Kind:     "node_disk_pressure",
+				Severity: sev,
+				Node:     node.Id,
+				NodeName: nodeName,
+				Summary:  summary,
+				Detail: map[string]any{
+					"disk_used_mib":     p.DiskUsedMiB,
+					"disk_capacity_mib": p.DiskCapacityMiB,
+					"disk_used_percent": p.DiskUsedPercent,
+					"disk_reserved_mib": p.DiskReservedMiB,
+					"placed_apps":       placed,
+				},
+			})
+		} else if p.DiskUsedPercent < nodeDiskPressureResolvePct {
+			resolveIncidentByKey(app, diskKey, "system")
+		}
+	}
+
+	// 3. Node NibRunner app slot saturation (max_apps).
+	if p.SlotsTotal > 0 {
+		slotsKey := "node_slots_low:" + node.Id
+		freeSlots := max(0, p.SlotsTotal-p.SlotsUsed)
+		crit := p.SlotsPercent >= nodeSlotsLowCritPct || (p.SlotsTotal >= 10 && freeSlots <= 2)
+		warn := p.SlotsPercent >= nodeSlotsLowWarnPct
+		if crit || warn {
+			sev := dropapi.IncidentSeverityWarning
+			if crit {
+				sev = dropapi.IncidentSeverityCritical
+			}
+			recordIncident(app, incidentInput{
+				DedupKey: slotsKey,
+				Origin:   dropapi.IncidentOriginPlatform,
+				Kind:     "node_slots_low",
+				Severity: sev,
+				Node:     node.Id,
+				NodeName: nodeName,
+				Summary:  fmt.Sprintf("Node %s NibRunner app slots at %d%% (%d / %d used, %d free) — raise max_apps or add a node", nodeName, p.SlotsPercent, p.SlotsUsed, p.SlotsTotal, freeSlots),
+				Detail: map[string]any{
+					"slots_used":    p.SlotsUsed,
+					"slots_total":   p.SlotsTotal,
+					"slots_free":    freeSlots,
+					"slots_percent": p.SlotsPercent,
+				},
+			})
+		} else if p.SlotsPercent < nodeSlotsLowResolvePct && (p.SlotsTotal < 10 || freeSlots > 2) {
+			resolveIncidentByKey(app, slotsKey, "system")
+		}
+	}
 }
 
 // markHookObserved returns true only when h represents a new hook execution

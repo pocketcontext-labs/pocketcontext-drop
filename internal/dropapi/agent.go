@@ -262,8 +262,40 @@ func (g *GuestMemory) UnmarshalJSON(data []byte) error {
 	return nil
 }
 
+// HostMetrics carries bounded numeric capacity and refusal telemetry scraped
+// from NibRunner's local Prometheus endpoint (http://127.0.0.1:9100/metrics).
+// No tenant data, app IDs, or log lines ever appear here.
+type HostMetrics struct {
+	SlotsUsed           int    `json:"slotsUsed,omitempty"`
+	SlotsTotal          int    `json:"slotsTotal,omitempty"`
+	MemoryAvailableMiB  *int64 `json:"memoryAvailableMib,omitempty"`
+	WakeRefusalsNoRoom  int64  `json:"wakeRefusalsNoRoom,omitempty"`
+	StartRefusalsNoRoom int64  `json:"startRefusalsNoRoom,omitempty"`
+}
+
+// Valid reports whether h holds bounded, non-negative counters.
+func (h *HostMetrics) Valid() bool {
+	if h == nil {
+		return true
+	}
+	if h.SlotsUsed < 0 || h.SlotsTotal < 0 || h.SlotsTotal > 100000 || h.SlotsUsed > 100000 {
+		return false
+	}
+	if h.SlotsTotal > 0 && h.SlotsUsed > h.SlotsTotal {
+		return false
+	}
+	if h.MemoryAvailableMiB != nil && (*h.MemoryAvailableMiB < 0 || *h.MemoryAvailableMiB > 1<<30) {
+		return false
+	}
+	if h.WakeRefusalsNoRoom < 0 || h.StartRefusalsNoRoom < 0 {
+		return false
+	}
+	return true
+}
+
 type HostReport struct {
 	GuestMemory *GuestMemory   `json:"guestMemory,omitempty"`
+	Metrics     *HostMetrics   `json:"metrics,omitempty"`
 	State       string         `json:"state"`
 	Message     string         `json:"message"`
 	ReportedAt  string         `json:"reportedAt"`

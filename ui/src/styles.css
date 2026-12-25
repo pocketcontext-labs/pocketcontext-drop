@@ -602,7 +602,7 @@
   button:not([class]),
   .primary,
   .secondary,
-  .danger,
+  button.danger,
   .danger-outline,
   a.button {
     display: inline-flex;
@@ -648,14 +648,14 @@
   a.button.secondary:hover {
     background: var(--pc-surface-subtle);
   }
-  .danger,
+  button.danger,
   a.button.danger {
     background: var(--pc-danger);
     color: #ffffff;
     border: 1px solid transparent;
     font-weight: 500;
   }
-  .danger:hover:not(:disabled),
+  button.danger:hover:not(:disabled),
   a.button.danger:hover {
     opacity: 0.92;
   }
@@ -2597,7 +2597,7 @@
   }
   .node-card-title-row {
     display: flex;
-    align-items: baseline;
+    align-items: center;
     flex-wrap: wrap;
     gap: 8px 12px;
     min-width: 0;

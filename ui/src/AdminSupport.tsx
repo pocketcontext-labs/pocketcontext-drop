@@ -634,6 +634,11 @@ const INCIDENT_KIND_META: Record<string, IncidentKindMeta> = {
   node_offline: { label: "Node Offline", category: "platform" },
   node_unhealthy: { label: "Node Unhealthy", category: "platform" },
   node_rebooted: { label: "Node Rebooted", category: "platform" },
+  node_wake_no_room: { label: "Wake No Room", category: "platform" },
+  node_memory_pressure: { label: "Node RAM Pressure", category: "platform" },
+  node_disk_pressure: { label: "Node Disk Pressure", category: "platform" },
+  node_slots_low: { label: "Node Slots Low", category: "platform" },
+  fleet_no_capacity: { label: "Fleet No Capacity", category: "platform" },
   app_cron_failed: { label: "Cron Schedule", category: "runtime" },
   app_panic: { label: "Guest Panic", category: "runtime" },
   app_http_5xx: { label: "App HTTP 5xx", category: "runtime" },
@@ -743,6 +748,12 @@ function buildIncidentAgentPrompt(inc: Incident, mode: "admin" | "builder" = "ad
   const categoryFocus =
     inc.kind === "node_rebooted"
       ? "Inspect host reboot reason (kernel/journald previous boot logs, power/hardware/OOM/panic signals), compare the node's previous and current boot_id, and verify whether affected apps recovered cleanly or remain failed."
+      : inc.kind === "node_wake_no_room" ||
+          inc.kind === "node_memory_pressure" ||
+          inc.kind === "node_disk_pressure" ||
+          inc.kind === "node_slots_low" ||
+          inc.kind === "fleet_no_capacity"
+        ? "Inspect node capacity pressure (24h peak awake RAM, real physical disk usage, NibRunner max_apps slots, and wake/start NoRoom refusals) across all nodes via `nodes`, and recommend whether to raise max_apps, rebalance apps via `placement.set`/`node.evacuate`, or provision another node."
       : meta.category === "storage"
       ? mode === "builder"
         ? "Check Litestream/SQLite replication errors, S3 usage/storage anomalies, and recent app deployments."
@@ -785,6 +796,21 @@ function incidentHighlights(summary: string, detail?: Record<string, unknown>): 
   }
   push("Boot ID", "boot_id");
   push("Previous boot", "previous_boot_id");
+  if (typeof detail["wake_refusals_24h"] === "number" && (detail["wake_refusals_24h"] as number) > 0) {
+    push("Wake refusals 24h", "wake_refusals_24h", false);
+  }
+  if (typeof detail["start_refusals_24h"] === "number" && (detail["start_refusals_24h"] as number) > 0) {
+    push("Start refusals 24h", "start_refusals_24h", false);
+  }
+  if (typeof detail["memory_peak_percent"] === "number") {
+    out.push(`RAM peak: ${detail["memory_peak_percent"]}%`);
+  }
+  if (typeof detail["disk_used_percent"] === "number") {
+    out.push(`Disk used: ${detail["disk_used_percent"]}%`);
+  }
+  if (typeof detail["slots_free"] === "number") {
+    push("Slots free", "slots_free", false);
+  }
   push("Failed apps", "failed_apps");
   push("Affected apps", "affected_apps");
   push("Versions", "versions");
@@ -804,6 +830,11 @@ const DEGRADED_INCIDENT_KINDS = new Set([
   "node_offline",
   "node_unhealthy",
   "node_rebooted",
+  "node_wake_no_room",
+  "node_memory_pressure",
+  "node_disk_pressure",
+  "node_slots_low",
+  "fleet_no_capacity",
   "node_host_services_unhealthy",
   "app_phase",
   "app_crash",

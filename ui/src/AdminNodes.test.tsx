@@ -282,3 +282,32 @@ it("renders control-plane observability card above the nodes fleet", async () =>
   expect(screen.getByText("3 SSE · 1 wake · 2 push")).toBeInTheDocument();
   expect(screen.getByText("up 1h 30m")).toBeInTheDocument();
 });
+
+it("displays node capacity pressure indicators (RAM peak, disk reserved, slots, and wake refusals)", async () => {
+  vi.spyOn(dropApi, "me").mockResolvedValue({ ...member, role: "admin", admin: true, owner: true });
+  vi.spyOn(dropApi, "listNodes").mockResolvedValue([{
+    ...node,
+    apps: 24,
+    pressure: {
+      memory_peak_mib: 3680,
+      memory_capacity_mib: 63052,
+      memory_peak_percent: 6,
+      memory_available_mib: 58368,
+      disk_used_mib: 13312,
+      disk_capacity_mib: 446464,
+      disk_used_percent: 3,
+      disk_reserved_mib: 82944,
+      slots_used: 24,
+      slots_total: 500,
+      slots_percent: 5,
+      wake_refusals_24h: 2,
+      start_refusals_24h: 1,
+    },
+  }]);
+
+  render(<App />);
+  expect(await screen.findByText("24 / 500 slots")).toBeInTheDocument();
+  expect(screen.getByText("3 wake refusals (24h)")).toBeInTheDocument();
+  expect(screen.getByText(/24h peak 6%/i)).toBeInTheDocument();
+  expect(screen.getByText(/thin allocated 81\.0 GiB nominal/i)).toBeInTheDocument();
+});

@@ -61,6 +61,9 @@ const (
 	// EnvWakeHosts enables node-local wake streams by writing active app
 	// hostnames and HMAC secrets (mode 0600) for privateingress.
 	EnvWakeHosts = "DROP_AGENT_WAKE_HOSTS"
+	// EnvNibrunnerMetricsURL points to NibRunner's loopback Prometheus metrics
+	// endpoint (default http://127.0.0.1:9100/metrics; set "off" to disable).
+	EnvNibrunnerMetricsURL = "DROP_AGENT_NIBRUNNER_METRICS_URL"
 	// EnvCredentialsDirectory is set by systemd for LoadCredential=.
 	EnvCredentialsDirectory = "CREDENTIALS_DIRECTORY"
 	// EnvStateDirectory is set by systemd for StateDirectory=.
@@ -125,6 +128,7 @@ type Config struct {
 	ManifestProbeSocket string
 	GuestControlSocket  string
 	WakeHosts           string
+	NibrunnerMetricsURL string
 }
 
 // StatePath is the full path of state.json.
@@ -203,6 +207,13 @@ func LoadConfig(getenv func(string) string, o Overrides, needServer bool) (Confi
 	c.WakeHosts = getenv(EnvWakeHosts)
 	if c.WakeHosts != "" && !filepath.IsAbs(c.WakeHosts) {
 		return c, fmt.Errorf("%s must be an absolute path", EnvWakeHosts)
+	}
+	rawMetricsURL := getenv(EnvNibrunnerMetricsURL)
+	if rawMetricsURL == "" && c.FakeAWS == "" {
+		rawMetricsURL = DefaultNibrunnerMetricsURL
+	}
+	if c.NibrunnerMetricsURL, err = validateNibrunnerMetricsURL(rawMetricsURL); err != nil {
+		return c, err
 	}
 	// Deprecated offline-grant env vars are accepted as no-ops so existing node
 	// environments continue starting cleanly after simplification.

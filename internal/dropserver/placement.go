@@ -2,6 +2,7 @@ package dropserver
 
 import (
 	"errors"
+	"fmt"
 	"slices"
 
 	"ganigeorgiev.com/pocketbase/pocketbase/core"
@@ -64,6 +65,8 @@ func placeApp(c *Ctx, a *core.Record) error {
 	now := state.clock()
 	var best *core.Record
 	bestHeadroom, bestUnreserved := -1, -1
+	onlineReady := 0
+	reasons := map[string]string{}
 	for _, name := range names {
 		node, err := c.findNode(name)
 		if err != nil {
@@ -75,9 +78,11 @@ func placeApp(c *Ctx, a *core.Record) error {
 		}
 		versions := jsonMap(node, "versions")
 		if a.GetBool("developer_private") && versions[dropapi.CustomPublicIngress] != true {
+			reasons[name] = "custom_ingress_unsupported"
 			continue
 		}
 		if fractionalQuota(a) != 0 && versions["cpuWeight"] != true && versions["cpuQuarterQuota"] != true {
+			reasons[name] = "cpu_quota_unsupported"
 			continue
 		}
 		capCPU, capMem := nodeResources(node, "capacity")
@@ -85,17 +90,21 @@ func placeApp(c *Ctx, a *core.Record) error {
 			capCPU, capMem = allocatable(node)
 		}
 		if node.GetString("host_state") != "ready" || node.GetString("state") != dropapi.NodeActive || !online(state, node, now) || capCPU < 1 || capMem < 1 {
+			reasons[name] = "unavailable"
 			continue
 		}
+		onlineReady++
 		headroom, unreserved, err := nodeMemoryRoom(c.App, node, a)
 		if err != nil {
 			var conflict *dropapi.Error
 			if errors.As(err, &conflict) && conflict.Code == dropapi.CodeNodeTooSmall {
+				reasons[name] = "no_capacity"
 				continue
 			}
 			return err
 		}
 		if p != nil {
+			resolveIncidentByKey(c.App, "fleet_no_capacity", "system")
 			return nil
 		}
 		// More unreserved RAM breaks peak ties, including multiple placements
@@ -105,10 +114,32 @@ func placeApp(c *Ctx, a *core.Record) error {
 		}
 	}
 	if best == nil {
+		reqMem := a.GetInt("memory_mib")
+		reqDisk := a.GetInt("disk_mib")
+		activeCount := len(names)
+		c.OnRollback(func(app core.App) {
+			recordIncident(app, incidentInput{
+				DedupKey: "fleet_no_capacity",
+				Origin:   dropapi.IncidentOriginPlatform,
+				Kind:     "fleet_no_capacity",
+				Severity: dropapi.IncidentSeverityCritical,
+				Summary:  fmt.Sprintf("Fleet has no capacity for a %d MiB RAM / %d MiB disk placement (%d active, %d online/ready node(s)) — rebalance apps or add a node", reqMem, reqDisk, activeCount, onlineReady),
+				Detail: map[string]any{
+					"requested_memory_mib": reqMem,
+					"requested_disk_mib":   reqDisk,
+					"active_nodes":         activeCount,
+					"online_ready_nodes":   onlineReady,
+					"reasons":              reasons,
+				},
+			})
+		})
 		return noCapacityError()
 	}
-	_, err = placementSet(c, &dropapi.PlacementSetInput{App: a.Id, Node: best.Id})
-	return err
+	if _, err = placementSet(c, &dropapi.PlacementSetInput{App: a.Id, Node: best.Id}); err != nil {
+		return err
+	}
+	resolveIncidentByKey(c.App, "fleet_no_capacity", "system")
+	return nil
 }
 
 // cpuWeight returns the cgroup v2 cpu.weight (100 per tier unit, 100..800 for

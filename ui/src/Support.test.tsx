@@ -432,6 +432,76 @@ describe("Support UI", () => {
     expect(prompt).toContain("journald previous boot logs");
   });
 
+  it("renders node_wake_no_room capacity incident with highlights and rebalance prompt", async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    vi.stubGlobal(
+      "navigator",
+      Object.assign(Object.create(navigator), { clipboard: { writeText } }),
+    );
+    vi.spyOn(dropApi, "listSupportTickets").mockResolvedValue({
+      tickets: [],
+      has_more: false,
+      counts: { open: 0, waiting_on_user: 0, resolved: 0, closed: 0 },
+    });
+    vi.spyOn(dropApi, "listIncidents").mockResolvedValue({
+      incidents: [
+        {
+          id: "inc000000000105",
+          dedup_key: "node_wake_no_room:n1",
+          origin: "platform",
+          kind: "node_wake_no_room",
+          severity: "critical",
+          status: "open",
+          node: "n1",
+          node_name: "drop-ex44",
+          summary: "Node drop-ex44 refused to wake/start apps due to insufficient RAM (2 wake, 0 start refusal(s) in 24h) — rebalance apps or add a node",
+          detail: {
+            wake_refusals_24h: 2,
+            start_refusals_24h: 0,
+            memory_available_mib: 128,
+            slots_used: 48,
+            slots_total: 500,
+          },
+          count: 2,
+          first_seen: "2026-12-25T21:00:00Z",
+          last_seen: "2026-12-25T21:05:00Z",
+        },
+      ],
+      has_more: false,
+      summary: {
+        open: 1,
+        acknowledged: 0,
+        resolved: 0,
+        critical: 1,
+        offline_nodes: 0,
+        degraded_apps: 0,
+        recent_http_5xx: 0,
+        platform_alerts: 1,
+      },
+    });
+
+    render(<AdminSupport hash="#/admin/incidents" initialTab="incidents" />);
+
+    await waitFor(() => {
+      expect(screen.getByText(/refused to wake\/start apps/i)).toBeTruthy();
+      expect(screen.getByText("Wake No Room")).toBeTruthy();
+      expect(screen.getByText(/Wake refusals 24h: 2/i)).toBeTruthy();
+    });
+
+    fireEvent.click(
+      screen.getByRole("button", {
+        name: /Copy prompt for Node drop-ex44 refused to wake\/start apps/i,
+      }),
+    );
+    await waitFor(() => {
+      expect(writeText).toHaveBeenCalledTimes(1);
+    });
+    const prompt = writeText.mock.calls[0][0] as string;
+    expect(prompt).toContain("Kind: node_wake_no_room (Wake No Room · Platform & Infra)");
+    expect(prompt).toContain("NibRunner max_apps slots");
+    expect(prompt).toContain("node.evacuate");
+  });
+
   it("prefills billing topic and subject when requesting a soft limit increase", async () => {
     vi.spyOn(dropApi, "listApps").mockResolvedValue({
       apps: [],
