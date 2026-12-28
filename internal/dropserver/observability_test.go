@@ -928,7 +928,10 @@ func TestObservabilityNodeS3TransportThresholdAndAutoResolve(t *testing.T) {
 
 	dep1 := "d-" + app1ID + "-dep-1"
 	dep2 := "d-" + app2ID + "-dep-1"
-	baseNow := time.Now().UTC()
+	// Anchor at the start of the next UTC hour so baseNow and baseNow+5m always
+	// share an hour bucket while baseNow+30m stays < 2h past wall-clock last_seen
+	// and baseNow+2h10m is always >= 2h past wall-clock last_seen.
+	baseNow := time.Now().UTC().Truncate(time.Hour).Add(time.Hour)
 	clock := baseNow
 	dropserver.SetAgentClock(h.App, func() time.Time { return clock })
 
@@ -991,15 +994,15 @@ func TestObservabilityNodeS3TransportThresholdAndAutoResolve(t *testing.T) {
 		t.Fatalf("expected 1 critical node_s3_upstream_error after 6 transport errors, got %+v", nodeOpen.Incidents)
 	}
 
-	// 3. After 1 clean hour (online), incident stays open (< 2h clean window).
-	clock = baseNow.Add(1 * time.Hour)
+	// 3. After 30 clean minutes (online), incident stays open (< 2h clean window).
+	clock = baseNow.Add(30 * time.Minute)
 	postObsReport(t, h, nodeTok, "host-s3-tune", &dropapi.HostServicesReport{SocketOK: true, Seq: 3}, nil, clock)
 	dropserver.ExportScanPlatformIncidents(h.App)
 	nodeOpen = decodeMap[dropapi.IncidentListResult](t, h.MustOp(ownerTok, "incident.list", map[string]any{
 		"status": "open", "kind": "node_s3_upstream_error",
 	}))
 	if len(nodeOpen.Incidents) != 1 {
-		t.Fatalf("expected node_s3_upstream_error to remain open after 1h, got %+v", nodeOpen.Incidents)
+		t.Fatalf("expected node_s3_upstream_error to remain open after 30m, got %+v", nodeOpen.Incidents)
 	}
 
 	// 4. After 2h+10m while node is offline (no recent heartbeat), incident must
