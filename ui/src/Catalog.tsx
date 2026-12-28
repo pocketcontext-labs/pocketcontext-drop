@@ -43,7 +43,7 @@ type CatalogGuide = {
   description: string;
   highlights: string[];
   docsUrl: string;
-  icon: "atlas" | "crew" | "forms" | "links" | "sites";
+  icon: "atlas" | "crew" | "echo" | "forms" | "links" | "mail" | "pulse" | "sites" | "wire";
 };
 
 const officialGuides: Record<string, CatalogGuide> = {
@@ -117,6 +117,62 @@ const officialGuides: Record<string, CatalogGuide> = {
     docsUrl: "https://www.pocketcontext.com/sites/",
     icon: "sites",
   },
+  echo: {
+    displayName: "PocketContext Echo",
+    category: "Mirror · WhatsApp",
+    tagline: "Your WhatsApp Web conversations, searchable by AI.",
+    description:
+      "Passively mirror WhatsApp Web chats as you browse and backfill full chat histories from standard .txt exports. Everything is indexed in your private SQLite FTS5 archive and exposed over OAuth 2.1 MCP.",
+    highlights: [
+      "Passive Chrome extension capture — no phone bridges or risky automation",
+      "Import standard WhatsApp .txt chat exports with duplicate protection",
+      "Instant SQLite FTS5 search and read-only SQL via UI, API, or MCP",
+    ],
+    docsUrl: "https://www.pocketcontext.com/echo/",
+    icon: "echo",
+  },
+  wire: {
+    displayName: "PocketContext Wire",
+    category: "Mirror · Telegram",
+    tagline: "Your Telegram Web archive, indexed in SQLite FTS5.",
+    description:
+      "Passively mirror Telegram Web chats, channels, and threads as you read, and backfill years of history from Telegram Desktop result.json exports — searchable via SQLite FTS5 and OAuth 2.1 MCP.",
+    highlights: [
+      "Passive Chrome extension captures active chats, channels, and replies",
+      "Deterministic Telegram Desktop result.json backfill with deduplication",
+      "Instant SQLite FTS5 search and read-only SQL via UI, API, or MCP",
+    ],
+    docsUrl: "https://www.pocketcontext.com/wire/",
+    icon: "wire",
+  },
+  pulse: {
+    displayName: "PocketContext Pulse",
+    category: "Mirror · LinkedIn",
+    tagline: "Your LinkedIn memory archive, searchable by SQL & AI.",
+    description:
+      "Passively mirror LinkedIn posts, profiles, messages, and network updates as you browse, with opt-in rate-limited Autopilot and official CSV archive backfill — indexed in SQLite FTS5 for your AI agents.",
+    highlights: [
+      "Passive Chrome extension capture plus opt-in rate-limited Autopilot",
+      "Import official LinkedIn CSV exports for connections, messages, and posts",
+      "Full-text FTS5 search and read-only SQL via UI, API, or OAuth 2.1 MCP",
+    ],
+    docsUrl: "https://www.pocketcontext.com/pulse/",
+    icon: "pulse",
+  },
+  mail: {
+    displayName: "PocketContext Mail",
+    category: "Mirror · Gmail",
+    tagline: "Your Gmail Web archive with explicit ON/OFF control.",
+    description:
+      "Passively mirror Gmail Web threads into your own single-binary SQLite FTS5 archive with an explicit ON/OFF Autopilot toggle — no brittle IMAP credentials or third-party cloud inbox access.",
+    highlights: [
+      "Passive Gmail Web Chrome extension with an explicit ON/OFF Autopilot switch",
+      "Structured thread, sender, and body indexing with SQLite FTS5 ranking",
+      "Scoped AI agent access and read-only SQL via UI, API, or OAuth 2.1 MCP",
+    ],
+    docsUrl: "https://www.pocketcontext.com/mail/",
+    icon: "mail",
+  },
 };
 
 export type KnownCatalogProduct = {
@@ -143,7 +199,7 @@ export function knownCatalogProduct(product: string): KnownCatalogProduct | null
   };
 }
 
-export function CatalogAppIcon({ kind }: { kind?: "atlas" | "crew" | "forms" | "links" | "sites" }) {
+export function CatalogAppIcon({ kind }: { kind?: CatalogGuide["icon"] }) {
   return (
     <span className="catalog-icon" aria-hidden="true">
       {kind === "atlas" ? (
@@ -184,6 +240,51 @@ export function CatalogAppIcon({ kind }: { kind?: "atlas" | "crew" | "forms" | "
           <rect x="6" y="7" width="20" height="4.5" rx="1.5" fill="var(--pc-accent-text)" opacity="0.95" />
           <rect x="6" y="14" width="12" height="11" rx="2" fill="var(--pc-accent-text)" />
           <rect x="20" y="14" width="6" height="11" rx="2" fill="var(--pc-accent-text)" opacity="0.65" />
+        </svg>
+      ) : kind === "echo" ? (
+        <svg width="34" height="34" viewBox="0 0 32 32">
+          <rect x="2" y="2" width="28" height="28" rx="8" fill="var(--pc-accent)" />
+          <path
+            d="M9.78 20.23A8.8 7.4 0 1 1 12.7 21.86L7.6 23.8Z"
+            fill="var(--pc-accent-text)"
+          />
+          <circle cx="12.2" cy="15" r="1.4" fill="var(--pc-accent)" />
+          <circle cx="16" cy="15" r="1.4" fill="var(--pc-accent)" />
+          <circle cx="19.8" cy="15" r="1.4" fill="var(--pc-accent)" />
+        </svg>
+      ) : kind === "wire" ? (
+        <svg width="34" height="34" viewBox="0 0 32 32">
+          <rect x="2" y="2" width="28" height="28" rx="8" fill="var(--pc-accent)" />
+          <path d="M24.8 8.2 6.8 15.1l6.6 2.5Z" fill="var(--pc-accent-text)" />
+          <path d="M24.8 8.2 13.4 17.6l3 6.6Z" fill="var(--pc-accent-text)" opacity="0.82" />
+          <path d="M13.4 17.6 21.2 11.4" stroke="var(--pc-accent)" strokeWidth="1.4" strokeLinecap="round" />
+        </svg>
+      ) : kind === "pulse" ? (
+        <svg width="34" height="34" viewBox="0 0 32 32">
+          <rect x="2" y="2" width="28" height="28" rx="8" fill="var(--pc-accent)" />
+          <path
+            d="M10 11h12M10 11l6 10.5M22 11l-6 10.5"
+            stroke="var(--pc-accent-text)"
+            strokeWidth="2.1"
+            strokeLinecap="round"
+            opacity="0.72"
+          />
+          <circle cx="10" cy="11" r="3.2" fill="var(--pc-accent-text)" />
+          <circle cx="22" cy="11" r="3.2" fill="var(--pc-accent-text)" opacity="0.86" />
+          <circle cx="16" cy="21.5" r="3.5" fill="var(--pc-accent-text)" />
+        </svg>
+      ) : kind === "mail" ? (
+        <svg width="34" height="34" viewBox="0 0 32 32">
+          <rect x="2" y="2" width="28" height="28" rx="8" fill="var(--pc-accent)" />
+          <rect x="6.5" y="9.5" width="19" height="13" rx="2.6" fill="var(--pc-accent-text)" opacity="0.92" />
+          <path
+            d="M7.6 10.7 16 17.2l8.4-6.5"
+            fill="none"
+            stroke="var(--pc-accent)"
+            strokeWidth="2.1"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+          />
         </svg>
       ) : (
         <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
@@ -345,6 +446,7 @@ export function CreateWorkspace({
           r.product.toLowerCase().includes(searchQuery) ||
           productName(r.product).toLowerCase().includes(searchQuery) ||
           info.title.toLowerCase().includes(searchQuery) ||
+          info.category.toLowerCase().includes(searchQuery) ||
           info.tagline.toLowerCase().includes(searchQuery) ||
           info.description.toLowerCase().includes(searchQuery) ||
           (r.summary ?? "").toLowerCase().includes(searchQuery) ||

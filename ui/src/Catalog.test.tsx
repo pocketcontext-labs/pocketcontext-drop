@@ -823,7 +823,7 @@ it("lets an admin force-upgrade behind official apps from the Releases detail ca
   );
 });
 
-it("shows rich descriptions for Atlas, Crew, Forms, Links, Sites, and generic catalog apps even when older releases omit manifest summary", async () => {
+it("shows rich descriptions for Atlas, Crew, Forms, Links, Sites, Mirror apps, and generic catalog apps even when older releases omit manifest summary", async () => {
   vi.spyOn(api, "op").mockResolvedValue({
     enabled: true,
     releases: [
@@ -832,8 +832,12 @@ it("shows rich descriptions for Atlas, Crew, Forms, Links, Sites, and generic ca
       { product: "forms", version: "0.1.0", sha256: "sha-forms", published: 3, minimum_multiplier: 2 },
       { product: "links", version: "0.3.0", sha256: "sha-links", published: 4, minimum_multiplier: 1 },
       { product: "sites", version: "0.1.0", sha256: "sha-sites", published: 5, minimum_multiplier: 1 },
-      { product: "dealbook", display_name: "DealBook", summary: "Track deals, contacts, and follow-ups.", version: "1.0.0", sha256: "sha-db", published: 6, minimum_multiplier: 1 },
-      { product: "bare-tool", version: "0.1.0", sha256: "sha-bare", published: 7, minimum_multiplier: 1 },
+      { product: "mail", version: "0.5.0", sha256: "sha-mail", published: 6, minimum_multiplier: 1 },
+      { product: "pulse", version: "0.7.0", sha256: "sha-pulse", published: 7, minimum_multiplier: 2 },
+      { product: "wire", version: "0.6.0", sha256: "sha-wire", published: 8, minimum_multiplier: 1 },
+      { product: "echo", version: "0.6.0", sha256: "sha-echo", published: 9, minimum_multiplier: 1 },
+      { product: "dealbook", display_name: "DealBook", summary: "Track deals, contacts, and follow-ups.", version: "1.0.0", sha256: "sha-db", published: 10, minimum_multiplier: 1 },
+      { product: "bare-tool", version: "0.1.0", sha256: "sha-bare", published: 11, minimum_multiplier: 1 },
     ],
   });
   render(<OfficialCatalog releaseSelection={false} />);
@@ -851,12 +855,24 @@ it("shows rich descriptions for Atlas, Crew, Forms, Links, Sites, and generic ca
   expect(screen.getByRole("heading", { name: "PocketContext Sites" })).toBeVisible();
   expect(screen.getByText("Static websites with first-party analytics and forms.")).toBeVisible();
   expect(screen.getByText(/Custom domain required to serve publicly/i)).toBeVisible();
+  expect(screen.getByRole("heading", { name: "PocketContext Echo" })).toBeVisible();
+  expect(screen.getByText("Your WhatsApp Web conversations, searchable by AI.")).toBeVisible();
+  expect(screen.getByRole("heading", { name: "PocketContext Wire" })).toBeVisible();
+  expect(screen.getByText("Your Telegram Web archive, indexed in SQLite FTS5.")).toBeVisible();
+  expect(screen.getByRole("heading", { name: "PocketContext Pulse" })).toBeVisible();
+  expect(screen.getByText("Your LinkedIn memory archive, searchable by SQL & AI.")).toBeVisible();
+  expect(screen.getByRole("heading", { name: "PocketContext Mail" })).toBeVisible();
+  expect(screen.getByText("Your Gmail Web archive with explicit ON/OFF control.")).toBeVisible();
   expect(screen.getByRole("heading", { name: "DealBook" })).toBeVisible();
   expect(screen.getByText("Track deals, contacts, and follow-ups.")).toBeVisible();
   expect(screen.getByRole("heading", { name: "Bare Tool" })).toBeVisible();
   expect(screen.getByText(/Official hosted app ready to launch/i)).toBeVisible();
   const learnMore = screen.getAllByRole("link", { name: /Learn more/i });
   expect(learnMore.map((el) => el.getAttribute("href"))).toEqual([
+    "https://www.pocketcontext.com/echo/",
+    "https://www.pocketcontext.com/wire/",
+    "https://www.pocketcontext.com/pulse/",
+    "https://www.pocketcontext.com/mail/",
     "https://www.pocketcontext.com/sites/",
     "https://www.pocketcontext.com/links/",
     "https://www.pocketcontext.com/forms/",
