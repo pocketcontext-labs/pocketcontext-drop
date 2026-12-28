@@ -845,3 +845,72 @@ func TestUsageReconcileDriftMidDayRestartAndLowTrafficResolution(t *testing.T) {
 		}
 	})
 }
+
+func TestIncidentAndSupportAppNameEnrichment(t *testing.T) {
+	h := droptest.NewHosted(t, droptest.Options{})
+	ownerTok := h.Token(h.Owner())
+	devRec, devTok := h.User("dev-names@example.test", "builder")
+	_ = devRec
+
+	appID := newDevApp(t, h, devTok, "dev-6oaybjffaz4ho36")
+	h.MustOp(devTok, "app.set", map[string]any{"app": appID, "name": "Invoice Sync"})
+
+	// 1. Legacy stored incident whose summary still contains the raw slug gets
+	//    app_name attached and summary rewritten on both incident.list and incident.update.
+	now := time.Now().UTC().Unix()
+	if _, err := h.App.DB().NewQuery(`INSERT INTO drop_incidents(
+		id, dedup_key, origin, owner, kind, severity, status, app, app_slug, summary, detail_json, count, first_seen, last_seen
+	) VALUES (
+		'inclegacy000001', 'app_http_5xx:' || {:app}, 'custom', {:owner}, 'app_http_5xx', 'warning', 'open',
+		{:app}, 'dev-6oaybjffaz4ho36',
+		'App dev-6oaybjffaz4ho36 returned 4 HTTP 5xx responses this hour', '{}', 4, {:now}, {:now}
+	)`).Bind(dbx.Params{"app": appID, "owner": devRec.Id, "now": now}).Execute(); err != nil {
+		t.Fatalf("insert legacy incident: %v", err)
+	}
+
+	listed := decodeMap[dropapi.IncidentListResult](t, h.MustOp(devTok, "incident.list", map[string]any{"status": "open"}))
+	if len(listed.Incidents) != 1 {
+		t.Fatalf("expected 1 incident, got %+v", listed.Incidents)
+	}
+	got := listed.Incidents[0]
+	if got.AppName != "Invoice Sync" || got.AppSlug != "dev-6oaybjffaz4ho36" {
+		t.Fatalf("expected app_name='Invoice Sync' app_slug='dev-6oaybjffaz4ho36', got %+v", got)
+	}
+	if got.Summary != "App Invoice Sync returned 4 HTTP 5xx responses this hour" {
+		t.Fatalf("expected slug rewritten to app name in summary, got %q", got.Summary)
+	}
+
+	updated := decodeMap[dropapi.IncidentResult](t, h.MustOp(devTok, "incident.update", map[string]any{
+		"incident": got.ID,
+		"status":   "acknowledged",
+	}))
+	if updated.Incident.AppName != "Invoice Sync" || updated.Incident.Summary != "App Invoice Sync returned 4 HTTP 5xx responses this hour" {
+		t.Fatalf("incident.update lost app_name enrichment: %+v", updated.Incident)
+	}
+
+	// 2. Support ticket create/list/get/reply all return app_name alongside app_slug.
+	created := decodeMap[dropapi.SupportTicketResult](t, h.MustOp(devTok, "support.create", map[string]any{
+		"kind":    "bug",
+		"subject": "5xx spike",
+		"body":    "Investigating errors",
+		"app":     appID,
+	}))
+	if created.Ticket.AppName != "Invoice Sync" || created.Ticket.AppSlug != "dev-6oaybjffaz4ho36" {
+		t.Fatalf("support.create missing app_name: %+v", created.Ticket)
+	}
+	tickets := decodeMap[dropapi.SupportListResult](t, h.MustOp(ownerTok, "support.list", map[string]any{"all": true}))
+	if len(tickets.Tickets) != 1 || tickets.Tickets[0].AppName != "Invoice Sync" {
+		t.Fatalf("support.list missing app_name: %+v", tickets.Tickets)
+	}
+	fetched := decodeMap[dropapi.SupportTicketResult](t, h.MustOp(ownerTok, "support.get", map[string]any{"ticket": created.Ticket.ID}))
+	if fetched.Ticket.AppName != "Invoice Sync" {
+		t.Fatalf("support.get missing app_name: %+v", fetched.Ticket)
+	}
+	replied := decodeMap[dropapi.SupportReplyResult](t, h.MustOp(ownerTok, "support.reply", map[string]any{
+		"ticket": created.Ticket.ID,
+		"body":   "Looking into it",
+	}))
+	if replied.Ticket.AppName != "Invoice Sync" {
+		t.Fatalf("support.reply missing app_name: %+v", replied.Ticket)
+	}
+}

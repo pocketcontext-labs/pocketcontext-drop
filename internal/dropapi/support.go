@@ -53,6 +53,7 @@ type SupportDiagnosticsInput struct {
 type SupportDiagnosticsResult struct {
 	App         string         `json:"app,omitempty"`
 	AppSlug     string         `json:"app_slug,omitempty"`
+	AppName     string         `json:"app_name,omitempty"`
 	Product     string         `json:"product,omitempty"`
 	Diagnostics map[string]any `json:"diagnostics"`
 }
@@ -100,6 +101,7 @@ type SupportTicket struct {
 	OwnerEmail    string         `json:"owner_email,omitempty"`
 	App           string         `json:"app,omitempty"`
 	AppSlug       string         `json:"app_slug,omitempty"`
+	AppName       string         `json:"app_name,omitempty"`
 	Product       string         `json:"product,omitempty"`
 	Kind          string         `json:"kind"`
 	Status        string         `json:"status"`
@@ -196,6 +198,7 @@ type Incident struct {
 	Status         string         `json:"status"`
 	App            string         `json:"app,omitempty"`
 	AppSlug        string         `json:"app_slug,omitempty"`
+	AppName        string         `json:"app_name,omitempty"`
 	Product        string         `json:"product,omitempty"`
 	ProductVersion string         `json:"product_version,omitempty"`
 	Node           string         `json:"node,omitempty"`

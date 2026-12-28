@@ -590,7 +590,11 @@ function TicketThread({ ticketId, metered = false }: { ticketId: string; metered
             </span>
             {ticket.app && (
               <a href={appHash(ticket.app)} className="text-[var(--pc-accent)]">
-                App: {ticket.app_slug || ticket.app}
+                App: {ticket.app_name
+                  ? (ticket.app_slug && ticket.app_name !== ticket.app_slug
+                    ? `${ticket.app_name} (${ticket.app_slug})`
+                    : ticket.app_name)
+                  : (ticket.app_slug || ticket.app)}
               </a>
             )}
             <span>Opened {formatDate(ticket.created)}</span>
@@ -818,8 +822,16 @@ export default function Support({
                     <KindIcon kind={t.kind} metered={metered} />
                     {kindMetaFor(t.kind, metered).label}
                   </span>
-                  {t.app_slug && <span>App: {t.app_slug}</span>}
-                  {t.product && !t.app_slug && <span>{t.product}</span>}
+                  {(t.app_name || t.app_slug) && (
+                    <span>
+                      App: {t.app_name
+                        ? (t.app_slug && t.app_name !== t.app_slug
+                          ? `${t.app_name} (${t.app_slug})`
+                          : t.app_name)
+                        : t.app_slug}
+                    </span>
+                  )}
+                  {t.product && !t.app_name && !t.app_slug && <span>{t.product}</span>}
                   <span className="inline-flex items-center gap-1">
                     <MessageSquare size={12} aria-hidden="true" />
                     {t.message_count}

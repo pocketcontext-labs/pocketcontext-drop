@@ -397,6 +397,8 @@ func persistMemoryBatch(app core.App, appRec *core.Record, b *memoryFlushBatch, 
 
 func maybeRecordMemoryIncidents(app core.App, node, appRec *core.Record, dOOM, dThrash int64, now time.Time) {
 	slug := appRec.GetString("slug")
+	appName := appRec.GetString("name")
+	appLabel := appIncidentLabel(appRec)
 	product := appRec.GetString("official_product")
 	version := appRec.GetString("official_version")
 	origin, owner := appIncidentOrigin(appRec)
@@ -418,13 +420,14 @@ func maybeRecordMemoryIncidents(app core.App, node, appRec *core.Record, dOOM, d
 			Severity:       sev,
 			App:            appRec.Id,
 			AppSlug:        slug,
+			AppName:        appName,
 			Product:        product,
 			ProductVersion: version,
 			Node:           node.Id,
 			NodeName:       node.GetString("name"),
 			Summary: fmt.Sprintf(
 				"App %s hit memory limit on %d× (%d OOM, %d thrash kills; recommended %d×)",
-				slug, tier, summary.OOMKills, summary.ThrashKills, max(tier, rec.RecommendedTier),
+				appLabel, tier, summary.OOMKills, summary.ThrashKills, max(tier, rec.RecommendedTier),
 			),
 			Detail: map[string]any{
 				"current_tier":     tier,
@@ -478,13 +481,14 @@ func maybeRecordMemoryIncidents(app core.App, node, appRec *core.Record, dOOM, d
 			Severity:       dropapi.IncidentSeverityWarning,
 			App:            appRec.Id,
 			AppSlug:        slug,
+			AppName:        appName,
 			Product:        product,
 			ProductVersion: version,
 			Node:           node.Id,
 			NodeName:       node.GetString("name"),
 			Summary: fmt.Sprintf(
 				"App %s under sustained memory pressure on %d× (peak %d%% of %d MiB; recommended %d×)",
-				slug, tier, summary.PeakPercent, summary.LimitMiB, rec.RecommendedTier,
+				appLabel, tier, summary.PeakPercent, summary.LimitMiB, rec.RecommendedTier,
 			),
 			Detail: map[string]any{
 				"current_tier":     tier,

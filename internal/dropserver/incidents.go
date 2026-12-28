@@ -44,6 +44,7 @@ type incidentInput struct {
 	Severity       string
 	App            string
 	AppSlug        string
+	AppName        string
 	Product        string
 	ProductVersion string
 	Node           string
@@ -61,6 +62,71 @@ func appIncidentOrigin(appRec *core.Record) (origin, owner string) {
 		return dropapi.IncidentOriginCustom, owner
 	}
 	return dropapi.IncidentOriginCatalog, owner
+}
+
+func appIncidentLabel(appRec *core.Record) string {
+	if appRec == nil {
+		return ""
+	}
+	if name := strings.TrimSpace(appRec.GetString("name")); name != "" {
+		return name
+	}
+	return strings.TrimSpace(appRec.GetString("slug"))
+}
+
+func lookupAppName(app core.App, cache map[string]string, appID string) string {
+	appID = strings.TrimSpace(appID)
+	if app == nil || appID == "" {
+		return ""
+	}
+	if cache != nil {
+		if name, ok := cache[appID]; ok {
+			return name
+		}
+	}
+	var name string
+	if appRec, err := app.FindRecordById("apps", appID); err == nil {
+		name = strings.TrimSpace(appRec.GetString("name"))
+	}
+	if cache != nil {
+		cache[appID] = name
+	}
+	return name
+}
+
+func isSlugTokenChar(b byte) bool {
+	return (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9') || b == '-' || b == '_'
+}
+
+func replaceAppSlugInSummary(summary, slug, name string) string {
+	slug = strings.TrimSpace(slug)
+	name = strings.TrimSpace(name)
+	if summary == "" || slug == "" || name == "" || slug == name {
+		return summary
+	}
+	var b strings.Builder
+	b.Grow(len(summary))
+	i := 0
+	for i < len(summary) {
+		idx := strings.Index(summary[i:], slug)
+		if idx < 0 {
+			b.WriteString(summary[i:])
+			break
+		}
+		start := i + idx
+		end := start + len(slug)
+		beforeOK := start == 0 || !isSlugTokenChar(summary[start-1])
+		afterOK := end == len(summary) || !isSlugTokenChar(summary[end])
+		if beforeOK && afterOK {
+			b.WriteString(summary[i:start])
+			b.WriteString(name)
+			i = end
+		} else {
+			b.WriteString(summary[i : start+1])
+			i = start + 1
+		}
+	}
+	return b.String()
 }
 
 type incidentRow struct {
@@ -163,10 +229,16 @@ func recordIncident(app core.App, in incidentInput) {
 	}
 	origin := strings.TrimSpace(in.Origin)
 	owner := strings.TrimSpace(in.Owner)
-	if origin == "" && in.App != "" {
+	appName := strings.TrimSpace(in.AppName)
+	if (origin == "" || appName == "") && in.App != "" {
 		if appRec, err := app.FindRecordById("apps", in.App); err == nil {
-			origin, owner = appIncidentOrigin(appRec)
-		} else {
+			if origin == "" {
+				origin, owner = appIncidentOrigin(appRec)
+			}
+			if appName == "" {
+				appName = strings.TrimSpace(appRec.GetString("name"))
+			}
+		} else if origin == "" {
 			var del struct {
 				Owner   string `db:"owner"`
 				Private bool   `db:"developer_private"`
@@ -285,7 +357,11 @@ func recordIncident(app core.App, in incidentInput) {
 			notifyPushIncident(app, changedID, in.DedupKey, in.Kind, severity, summary)
 		}
 	} else if openedNew && origin == dropapi.IncidentOriginCustom && owner != "" {
-		notifyPushDeveloperIncident(app, owner, changedID, in.AppSlug, in.DedupKey, in.Kind, severity, summary)
+		pushLabel := appName
+		if pushLabel == "" {
+			pushLabel = in.AppSlug
+		}
+		notifyPushDeveloperIncident(app, owner, changedID, pushLabel, in.DedupKey, in.Kind, severity, summary)
 	}
 }
 
@@ -388,9 +464,16 @@ func incidentList(c *Ctx, in *dropapi.IncidentListInput) (any, error) {
 		rows = rows[:limit]
 	}
 	emails := map[string]string{}
+	appNames := map[string]string{}
 	out := make([]dropapi.Incident, 0, len(rows))
 	for _, r := range rows {
 		inc := r.out()
+		if inc.App != "" {
+			if name := lookupAppName(c.App, appNames, inc.App); name != "" {
+				inc.AppName = name
+				inc.Summary = replaceAppSlugInSummary(inc.Summary, inc.AppSlug, name)
+			}
+		}
 		if c.Admin && inc.Owner != "" {
 			email, known := emails[inc.Owner]
 			if !known {
@@ -577,6 +660,12 @@ func incidentUpdate(c *Ctx, in *dropapi.IncidentUpdateInput) (any, error) {
 	}
 	row.Status, row.AckBy, row.AckAt, row.ResolvedBy, row.ResolvedAt = status, ackBy, ackAt, resBy, resAt
 	out := row.out()
+	if out.App != "" {
+		if name := lookupAppName(c.App, nil, out.App); name != "" {
+			out.AppName = name
+			out.Summary = replaceAppSlugInSummary(out.Summary, out.AppSlug, name)
+		}
+	}
 	if c.Admin && out.Owner != "" {
 		if u, err := c.App.FindRecordById("users", out.Owner); err == nil {
 			out.OwnerEmail = u.Email()
@@ -727,6 +816,7 @@ func observeHTTPMetrics(app core.App, node *core.Record, appRec *core.Record, m 
 		if hour5xx >= 10 {
 			sev = dropapi.IncidentSeverityCritical
 		}
+		appLabel := appIncidentLabel(appRec)
 		recordIncident(app, incidentInput{
 			DedupKey:       "app_http_5xx:" + appRec.Id,
 			Origin:         origin,
@@ -735,11 +825,12 @@ func observeHTTPMetrics(app core.App, node *core.Record, appRec *core.Record, m 
 			Severity:       sev,
 			App:            appRec.Id,
 			AppSlug:        appRec.GetString("slug"),
+			AppName:        appRec.GetString("name"),
 			Product:        product,
 			ProductVersion: version,
 			Node:           node.Id,
 			NodeName:       node.GetString("name"),
-			Summary:        fmt.Sprintf("App %s returned %d HTTP 5xx responses this hour", appRec.GetString("slug"), hour5xx),
+			Summary:        fmt.Sprintf("App %s returned %d HTTP 5xx responses this hour", appLabel, hour5xx),
 			Detail: map[string]any{
 				"hour_5xx":          hour5xx,
 				"delta_5xx":         d5xx,
@@ -871,6 +962,8 @@ func processReportIncidents(app core.App, node *core.Record, report *dropapi.Rep
 	for _, sig := range signals {
 		a := sig.app
 		slug := a.GetString("slug")
+		appName := a.GetString("name")
+		appLabel := appIncidentLabel(a)
 		product := a.GetString("official_product")
 		version := a.GetString("official_version")
 		origin, owner := appIncidentOrigin(a)
@@ -888,11 +981,12 @@ func processReportIncidents(app core.App, node *core.Record, report *dropapi.Rep
 				Severity:       sev,
 				App:            a.Id,
 				AppSlug:        slug,
+				AppName:        appName,
 				Product:        product,
 				ProductVersion: version,
 				Node:           node.Id,
 				NodeName:       node.GetString("name"),
-				Summary:        fmt.Sprintf("App %s entered phase %s", slug, sig.phase),
+				Summary:        fmt.Sprintf("App %s entered phase %s", appLabel, sig.phase),
 				Detail: map[string]any{
 					"phase":         sig.phase,
 					"message":       cleanSingleLine(sig.message, 400),
@@ -929,11 +1023,12 @@ func processReportIncidents(app core.App, node *core.Record, report *dropapi.Rep
 				Severity:       sev,
 				App:            a.Id,
 				AppSlug:        slug,
+				AppName:        appName,
 				Product:        product,
 				ProductVersion: version,
 				Node:           node.Id,
 				NodeName:       node.GetString("name"),
-				Summary:        fmt.Sprintf("App %s restarted (count=%d)", slug, sig.restartCount),
+				Summary:        fmt.Sprintf("App %s restarted (count=%d)", appLabel, sig.restartCount),
 				Detail:         detail,
 			})
 		}
@@ -951,11 +1046,12 @@ func processReportIncidents(app core.App, node *core.Record, report *dropapi.Rep
 					Severity:       dropapi.IncidentSeverityWarning,
 					App:            a.Id,
 					AppSlug:        slug,
+					AppName:        appName,
 					Product:        product,
 					ProductVersion: version,
 					Node:           node.Id,
 					NodeName:       node.GetString("name"),
-					Summary:        fmt.Sprintf("App %s %s hook %s", slug, h.Event, h.Outcome),
+					Summary:        fmt.Sprintf("App %s %s hook %s", appLabel, h.Event, h.Outcome),
 					Detail: map[string]any{
 						"event":       h.Event,
 						"outcome":     h.Outcome,
@@ -1056,9 +1152,13 @@ func scanPlatformIncidents(app core.App) {
 		Bind(dbx.Params{"since": since}).All(&failedBackups); err == nil {
 		for _, fb := range failedBackups {
 			slug := fb.App
+			appName := ""
+			appLabel := fb.App
 			origin, owner := "", ""
 			if a, err := app.FindRecordById("apps", fb.App); err == nil {
 				slug = a.GetString("slug")
+				appName = a.GetString("name")
+				appLabel = appIncidentLabel(a)
 				origin, owner = appIncidentOrigin(a)
 			}
 			recordIncident(app, incidentInput{
@@ -1069,7 +1169,8 @@ func scanPlatformIncidents(app core.App) {
 				Severity: dropapi.IncidentSeverityWarning,
 				App:      fb.App,
 				AppSlug:  slug,
-				Summary:  fmt.Sprintf("Backup job failed for %s", slug),
+				AppName:  appName,
+				Summary:  fmt.Sprintf("Backup job failed for %s", appLabel),
 				Detail:   map[string]any{"error": cleanSingleLine(fb.Error, 300)},
 			})
 		}

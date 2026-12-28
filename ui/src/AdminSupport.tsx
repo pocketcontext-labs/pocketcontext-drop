@@ -65,6 +65,35 @@ function Badge({ label, tone }: { label: string; tone: string }) {
   return <span className={`pc-chip ${statusChipTone(tone)}`}>{label}</span>;
 }
 
+function formatAppPromptRef(appName?: string, appSlug?: string, appId?: string): string {
+  const name = appName?.trim() || "";
+  const slug = appSlug?.trim() || "";
+  const id = appId?.trim() || "";
+  const ids = [slug, id].filter((v, idx, arr) => v !== "" && arr.indexOf(v) === idx);
+  if (name && name !== slug) {
+    return ids.length > 0 ? `${name} (${ids.join(", ")})` : name;
+  }
+  if (slug && id && slug !== id) {
+    return `${slug} (${id})`;
+  }
+  return slug || id || name;
+}
+
+function escapeRegExp(value: string): string {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+function displayIncidentSummary(inc: Pick<Incident, "summary" | "app_slug" | "app_name">): string {
+  const summary = inc.summary;
+  const slug = inc.app_slug?.trim() || "";
+  const name = inc.app_name?.trim() || "";
+  if (!summary || !slug || !name || slug === name) {
+    return summary;
+  }
+  const re = new RegExp(`(^|[^a-zA-Z0-9_-])${escapeRegExp(slug)}(?=$|[^a-zA-Z0-9_-])`, "g");
+  return summary.replace(re, (_m, lead: string) => `${lead}${name}`);
+}
+
 /** Builds a self-contained agent prompt for triaging and handling a support ticket. */
 function buildTicketAgentPrompt(
   ticket: SupportTicket,
@@ -96,11 +125,8 @@ function buildTicketAgentPrompt(
     `- Status: ${ticket.status}`,
     `- Customer: ${customerRef}`,
   );
-  if (ticket.app_slug || ticket.app) {
-    const appRef =
-      ticket.app_slug && ticket.app && ticket.app_slug !== ticket.app
-        ? `${ticket.app_slug} (${ticket.app})`
-        : (ticket.app_slug || ticket.app);
+  if (ticket.app_name || ticket.app_slug || ticket.app) {
+    const appRef = formatAppPromptRef(ticket.app_name, ticket.app_slug, ticket.app);
     lines.push(`- App: ${appRef}${ticket.product ? ` — ${ticket.product}` : ""}`);
   } else if (ticket.product) {
     lines.push(`- Product: ${ticket.product}`);
@@ -340,7 +366,19 @@ function AdminTicketDetail({ ticketId }: { ticketId: string }) {
           </div>
           <div className="flex items-center gap-3 text-xs text-[var(--pc-text-muted)] flex-wrap">
             <span>From: <strong className="text-[var(--pc-text)]">{ticket.owner_email || ticket.owner}</strong></span>
-            {ticket.app_slug && <span>App: <code>{ticket.app_slug}</code></span>}
+            {(ticket.app_name || ticket.app_slug) && (
+              <span className="inline-flex items-center gap-1.5 flex-wrap">
+                <span>App:</span>
+                {ticket.app_name ? (
+                  <>
+                    <strong className="font-medium text-[var(--pc-text)]">{ticket.app_name}</strong>
+                    {ticket.app_slug && ticket.app_slug !== ticket.app_name && <code>{ticket.app_slug}</code>}
+                  </>
+                ) : (
+                  <code>{ticket.app_slug}</code>
+                )}
+              </span>
+            )}
             {ticket.product && <span>Product: {ticket.product}</span>}
             <span>Email replies: {ticket.notify_email ? "on" : "opted out"}</span>
             {ticket.request_id && <code>{ticket.request_id}</code>}
@@ -679,7 +717,7 @@ function buildIncidentAgentPrompt(inc: Incident, mode: "admin" | "builder" = "ad
     lines.push(`- Control plane: ${controlPlane}`);
   }
   lines.push(
-    `- Summary: ${inc.summary}`,
+    `- Summary: ${displayIncidentSummary(inc)}`,
     `- ID: ${inc.id}`,
     `- Kind: ${inc.kind} (${meta.label} · ${categoryLabel})`,
     `- Severity: ${inc.severity}`,
@@ -691,11 +729,8 @@ function buildIncidentAgentPrompt(inc: Incident, mode: "admin" | "builder" = "ad
   if (mode === "admin" && (inc.owner_email || inc.owner)) {
     lines.push(`- Owner: ${inc.owner_email || inc.owner}`);
   }
-  if (inc.app_slug || inc.app) {
-    const appRef =
-      inc.app_slug && inc.app && inc.app_slug !== inc.app
-        ? `${inc.app_slug} (${inc.app})`
-        : (inc.app_slug || inc.app);
+  if (inc.app_name || inc.app_slug || inc.app) {
+    const appRef = formatAppPromptRef(inc.app_name, inc.app_slug, inc.app);
     const productSuffix = inc.product
       ? ` — ${inc.product}${inc.product_version ? ` ${inc.product_version}` : ""}`
       : "";
@@ -1303,7 +1338,8 @@ export function IncidentsPanel({
         <div className="flex flex-col gap-2.5">
           {visibleIncidents.map((inc) => {
             const meta = incidentMeta(inc.kind);
-            const highlights = incidentHighlights(inc.summary, inc.detail);
+            const summaryText = displayIncidentSummary(inc);
+            const highlights = incidentHighlights(summaryText, inc.detail);
             const showStatusBadge = statusFilter === "" || inc.status !== statusFilter;
             const statusTone = inc.status === "open" ? "neutral" : inc.status;
             const isFocused = focusedId !== "" && inc.id === focusedId;
@@ -1326,7 +1362,7 @@ export function IncidentsPanel({
                         aria-hidden="true"
                       />
                       <span className="text-sm font-semibold text-[var(--pc-text)] leading-snug">
-                        {inc.summary}
+                        {summaryText}
                       </span>
                     </div>
                     <div className="flex items-center gap-2 text-xs text-[var(--pc-text-muted)] flex-wrap pl-6">
@@ -1336,13 +1372,24 @@ export function IncidentsPanel({
                         <span className="dashboard-tier">Custom</span>
                       )}
                       {showStatusBadge && <Badge label={inc.status} tone={statusTone} />}
-                      {inc.app_slug && (
-                        <span>
-                          <code>{inc.app_slug}</code>
-                          {inc.product ? ` (${inc.product}${inc.product_version ? ` ${inc.product_version}` : ""})` : ""}
+                      {(inc.app_name || inc.app_slug) && (
+                        <span className="inline-flex items-center gap-1.5 flex-wrap">
+                          {inc.app_name ? (
+                            <>
+                              <strong className="font-medium text-[var(--pc-text)]">{inc.app_name}</strong>
+                              {inc.app_slug && inc.app_slug !== inc.app_name && (
+                                <code title="App identifier">{inc.app_slug}</code>
+                              )}
+                            </>
+                          ) : (
+                            <code>{inc.app_slug}</code>
+                          )}
+                          {inc.product
+                            ? ` (${inc.product}${inc.product_version ? ` ${inc.product_version}` : ""})`
+                            : ""}
                         </span>
                       )}
-                      {!inc.app_slug && inc.product && (
+                      {!inc.app_name && !inc.app_slug && inc.product && (
                         <span>{inc.product} {inc.product_version}</span>
                       )}
                       {mode === "admin" && inc.origin === "custom" && (inc.owner_email || inc.owner) && (
@@ -1375,7 +1422,7 @@ export function IncidentsPanel({
                     <CopyButton
                       text={buildIncidentAgentPrompt(inc, mode)}
                       label="Copy prompt"
-                      ariaLabel={`Copy prompt for ${inc.summary}`}
+                      ariaLabel={`Copy prompt for ${summaryText}`}
                       title="Copy agent analysis prompt"
                       variant="ghost"
                       showIcon
@@ -1940,7 +1987,19 @@ export default function AdminSupport({
                     </div>
                     <div className="flex items-center gap-3 text-xs text-[var(--pc-text-muted)] flex-wrap">
                       <span>{t.owner_email || t.owner}</span>
-                      {t.app_slug && <span>App: <code>{t.app_slug}</code></span>}
+                      {(t.app_name || t.app_slug) && (
+                        <span className="inline-flex items-center gap-1.5 flex-wrap">
+                          <span>App:</span>
+                          {t.app_name ? (
+                            <>
+                              <strong className="font-medium text-[var(--pc-text)]">{t.app_name}</strong>
+                              {t.app_slug && t.app_slug !== t.app_name && <code>{t.app_slug}</code>}
+                            </>
+                          ) : (
+                            <code>{t.app_slug}</code>
+                          )}
+                        </span>
+                      )}
                       {t.product && <span>{t.product}</span>}
                       <span className="inline-flex items-center gap-1">
                         <MessageSquare size={12} aria-hidden="true" />

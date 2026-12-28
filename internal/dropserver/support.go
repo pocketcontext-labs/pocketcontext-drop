@@ -286,6 +286,7 @@ func supportDiagnostics(c *Ctx, in *dropapi.SupportDiagnosticsInput) (any, error
 	if appRec != nil {
 		res.App = appRec.Id
 		res.AppSlug = appRec.GetString("slug")
+		res.AppName = strings.TrimSpace(appRec.GetString("name"))
 		res.Product = appRec.GetString("official_product")
 	}
 	return res, nil
@@ -332,7 +333,7 @@ func supportCreate(c *Ctx, in *dropapi.SupportCreateInput) (any, error) {
 		notifyEmail = 0
 	}
 
-	var appID, appSlug, product string
+	var appID, appSlug, appName, product string
 	diagJSON := "{}"
 	var diagMap map[string]any
 	if strings.TrimSpace(in.App) != "" || includeDiag {
@@ -343,6 +344,7 @@ func supportCreate(c *Ctx, in *dropapi.SupportCreateInput) (any, error) {
 		if appRec != nil {
 			appID = appRec.Id
 			appSlug = appRec.GetString("slug")
+			appName = strings.TrimSpace(appRec.GetString("name"))
 			product = appRec.GetString("official_product")
 		}
 		if includeDiag && len(diag) > 0 {
@@ -431,6 +433,7 @@ func supportCreate(c *Ctx, in *dropapi.SupportCreateInput) (any, error) {
 		OwnerEmail:    c.Auth.Email(),
 		App:           appID,
 		AppSlug:       appSlug,
+		AppName:       appName,
 		Product:       product,
 		Kind:          kind,
 		Status:        dropapi.SupportStatusOpen,
@@ -519,9 +522,14 @@ func supportList(c *Ctx, in *dropapi.SupportListInput) (any, error) {
 	if hasMore {
 		rows = rows[:limit]
 	}
+	appNames := map[string]string{}
 	tickets := make([]dropapi.SupportTicket, 0, len(rows))
 	for _, r := range rows {
-		tickets = append(tickets, r.out(c.Admin || r.Owner == c.Auth.Id))
+		t := r.out(c.Admin || r.Owner == c.Auth.Id)
+		if t.App != "" {
+			t.AppName = lookupAppName(c.App, appNames, t.App)
+		}
+		tickets = append(tickets, t)
 	}
 
 	var countRows []struct {
@@ -596,8 +604,12 @@ func supportGet(c *Ctx, in *dropapi.SupportGetInput) (any, error) {
 		msgs = append(msgs, m.out(showEmail))
 	}
 
+	ticketOut := row.out(c.Admin || row.Owner == c.Auth.Id)
+	if ticketOut.App != "" {
+		ticketOut.AppName = lookupAppName(c.App, nil, ticketOut.App)
+	}
 	res := dropapi.SupportTicketResult{
-		Ticket:   row.out(c.Admin || row.Owner == c.Auth.Id),
+		Ticket:   ticketOut,
 		Messages: msgs,
 	}
 	if c.Admin {
@@ -781,8 +793,12 @@ func supportReply(c *Ctx, in *dropapi.SupportReplyInput) (any, error) {
 	row.LastActor = lastActor
 	row.LastMessageAt = lastMsgAt
 	row.Updated = now
+	ticketOut := row.out(c.Admin || row.Owner == c.Auth.Id)
+	if ticketOut.App != "" {
+		ticketOut.AppName = lookupAppName(c.App, nil, ticketOut.App)
+	}
 	return dropapi.SupportReplyResult{
-		Ticket: row.out(c.Admin || row.Owner == c.Auth.Id),
+		Ticket: ticketOut,
 		Message: dropapi.SupportMessage{
 			ID:           msgID,
 			Ticket:       row.ID,

@@ -1070,6 +1070,7 @@ export interface SupportTicket {
   owner_email?: string;
   app?: string;
   app_slug?: string;
+  app_name?: string;
   product?: string;
   kind: SupportKind;
   status: SupportStatus;
@@ -1181,6 +1182,7 @@ export interface SupportListResult {
 export interface SupportDiagnosticsResult {
   app?: string;
   app_slug?: string;
+  app_name?: string;
   product?: string;
   diagnostics: Record<string, unknown>;
 }
@@ -1199,6 +1201,7 @@ export interface Incident {
   status: IncidentStatus;
   app?: string;
   app_slug?: string;
+  app_name?: string;
   product?: string;
   product_version?: string;
   node?: string;

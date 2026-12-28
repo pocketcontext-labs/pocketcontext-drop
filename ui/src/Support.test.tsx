@@ -1029,4 +1029,54 @@ describe("Support UI", () => {
     fireEvent.click(screen.getByRole("button", { name: /Show all incidents/i }));
     expect(await screen.findByText("First custom incident")).toBeVisible();
   });
+
+  it("displays human-readable app_name alongside slug in incidents and Copy prompt", async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, "clipboard", {
+      value: { writeText },
+      configurable: true,
+    });
+    const { api: apiMod } = await import("./api");
+    vi.spyOn(apiMod, "watchCustomTopic").mockResolvedValue(() => {});
+    vi.spyOn(dropApi, "listIncidents").mockResolvedValue({
+      incidents: [
+        {
+          id: "inc000000000010",
+          dedup_key: "app_http_5xx:app10",
+          origin: "custom",
+          owner: "dev1",
+          kind: "app_http_5xx",
+          severity: "warning",
+          status: "open",
+          app: "app10",
+          app_slug: "dev-6oaybjffaz4ho36",
+          app_name: "Invoice Sync",
+          summary: "App dev-6oaybjffaz4ho36 returned 4 HTTP 5xx responses this hour",
+          count: 4,
+          first_seen: "2026-12-27T20:00:00Z",
+          last_seen: "2026-12-27T20:12:00Z",
+        },
+      ],
+      has_more: false,
+      summary: { open: 1, acknowledged: 0, resolved: 0, critical: 0, offline_nodes: 0, degraded_apps: 0, recent_http_5xx: 4 },
+    });
+
+    render(<IncidentsPanel mode="builder" />);
+    expect(await screen.findByText("App Invoice Sync returned 4 HTTP 5xx responses this hour")).toBeVisible();
+    expect(screen.getByText("Invoice Sync")).toBeVisible();
+    expect(screen.getByText("dev-6oaybjffaz4ho36")).toBeVisible();
+
+    fireEvent.click(
+      screen.getByRole("button", {
+        name: /Copy prompt for App Invoice Sync returned 4 HTTP 5xx responses this hour/i,
+      }),
+    );
+    await waitFor(() => {
+      expect(writeText).toHaveBeenCalledTimes(1);
+    });
+    const prompt = writeText.mock.calls[0][0] as string;
+    expect(prompt).toContain("- Summary: App Invoice Sync returned 4 HTTP 5xx responses this hour");
+    expect(prompt).toContain("- App: Invoice Sync (dev-6oaybjffaz4ho36, app10)");
+    expect(prompt).toContain('`incidents` (app="dev-6oaybjffaz4ho36")');
+  });
 });

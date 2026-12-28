@@ -532,6 +532,8 @@ func observeHostS3Errors(app core.App, node, appRec *core.Record, u *dropapi.Hos
 		sev = dropapi.IncidentSeverityCritical
 	}
 	slug := appRec.GetString("slug")
+	appName := appRec.GetString("name")
+	appLabel := appIncidentLabel(appRec)
 	recordIncident(app, incidentInput{
 		DedupKey:       "app_s3_upstream_error:" + appRec.Id,
 		Origin:         origin,
@@ -540,11 +542,12 @@ func observeHostS3Errors(app core.App, node, appRec *core.Record, u *dropapi.Hos
 		Severity:       sev,
 		App:            appRec.Id,
 		AppSlug:        slug,
+		AppName:        appName,
 		Product:        appRec.GetString("official_product"),
 		ProductVersion: appRec.GetString("official_version"),
 		Node:           node.Id,
 		NodeName:       node.GetString("name"),
-		Summary:        fmt.Sprintf("Host S3 proxy errors for %s (%d this hour; last %s)", slug, hourErrors, lastErr),
+		Summary:        fmt.Sprintf("Host S3 proxy errors for %s (%d this hour; last %s)", appLabel, hourErrors, lastErr),
 		Detail: map[string]any{
 			"hour_errors":         hourErrors,
 			"delta_4xx":           d4,
@@ -734,6 +737,8 @@ func observeRuntimeMetrics(app core.App, node, appRec *core.Record, m *dropapi.A
 	st.mu.Unlock()
 
 	slug := appRec.GetString("slug")
+	appName := appRec.GetString("name")
+	appLabel := appIncidentLabel(appRec)
 	product := appRec.GetString("official_product")
 	version := appRec.GetString("official_version")
 	origin, owner := appIncidentOrigin(appRec)
@@ -751,11 +756,12 @@ func observeRuntimeMetrics(app core.App, node, appRec *core.Record, m *dropapi.A
 			Severity:       sev,
 			App:            appRec.Id,
 			AppSlug:        slug,
+			AppName:        appName,
 			Product:        product,
 			ProductVersion: version,
 			Node:           node.Id,
 			NodeName:       node.GetString("name"),
-			Summary:        fmt.Sprintf("Litestream logged %d errors for %s this hour", hourLS, slug),
+			Summary:        fmt.Sprintf("Litestream logged %d errors for %s this hour", hourLS, appLabel),
 			Detail: map[string]any{
 				"hour_litestream_errors":  hourLS,
 				"total_litestream_errors": m.LitestreamErrors,
@@ -787,11 +793,12 @@ func observeRuntimeMetrics(app core.App, node, appRec *core.Record, m *dropapi.A
 			Severity:       dropapi.IncidentSeverityCritical,
 			App:            appRec.Id,
 			AppSlug:        slug,
+			AppName:        appName,
 			Product:        product,
 			ProductVersion: version,
 			Node:           node.Id,
 			NodeName:       node.GetString("name"),
-			Summary:        fmt.Sprintf("SQLite critical error detected for %s (%d total)", slug, m.SQLiteErrors),
+			Summary:        fmt.Sprintf("SQLite critical error detected for %s (%d total)", appLabel, m.SQLiteErrors),
 			Detail: map[string]any{
 				"delta_sqlite_errors": dSQL,
 				"total_sqlite_errors": m.SQLiteErrors,
@@ -812,11 +819,12 @@ func observeRuntimeMetrics(app core.App, node, appRec *core.Record, m *dropapi.A
 			Severity:       sev,
 			App:            appRec.Id,
 			AppSlug:        slug,
+			AppName:        appName,
 			Product:        product,
 			ProductVersion: version,
 			Node:           node.Id,
 			NodeName:       node.GetString("name"),
-			Summary:        fmt.Sprintf("Guest process panic detected for %s (%d this hour)", slug, hourPanics),
+			Summary:        fmt.Sprintf("Guest process panic detected for %s (%d this hour)", appLabel, hourPanics),
 			Detail: map[string]any{
 				"hour_panics":   hourPanics,
 				"total_panics":  m.Panics,
@@ -874,6 +882,8 @@ func observeAccessLogBatch(app core.App, appsByNib map[string]string, errs map[u
 						sev = dropapi.IncidentSeverityCritical
 					}
 					slug := appRec.GetString("slug")
+					appName := appRec.GetString("name")
+					appLabel := appIncidentLabel(appRec)
 					recordIncident(app, incidentInput{
 						DedupKey:       "s3_accesslog_error:" + appID + ":" + k.Code,
 						Origin:         origin,
@@ -882,9 +892,10 @@ func observeAccessLogBatch(app core.App, appsByNib map[string]string, errs map[u
 						Severity:       sev,
 						App:            appID,
 						AppSlug:        slug,
+						AppName:        appName,
 						Product:        appRec.GetString("official_product"),
 						ProductVersion: appRec.GetString("official_version"),
-						Summary:        fmt.Sprintf("S3 access log recorded %d %s (%d) error(s) for %s on %s", n, k.Code, k.Status, slug, k.Operation),
+						Summary:        fmt.Sprintf("S3 access log recorded %d %s (%d) error(s) for %s on %s", n, k.Code, k.Status, appLabel, k.Operation),
 						Detail: map[string]any{
 							"error_code": k.Code,
 							"status":     k.Status,
@@ -1018,6 +1029,8 @@ func checkStorageAnomalies(app core.App, latestDay string, now time.Time) {
 			continue
 		}
 		slug := appRec.GetString("slug")
+		appName := appRec.GetString("name")
+		appLabel := appIncidentLabel(appRec)
 		product := appRec.GetString("official_product")
 		version := appRec.GetString("official_version")
 		origin, owner := appIncidentOrigin(appRec)
@@ -1068,9 +1081,10 @@ func checkStorageAnomalies(app core.App, latestDay string, now time.Time) {
 				Severity:       sev,
 				App:            appID,
 				AppSlug:        slug,
+				AppName:        appName,
 				Product:        product,
 				ProductVersion: version,
-				Summary:        fmt.Sprintf("App %s replica S3 objects grew for 4+ days to %d (%d MiB) — check Litestream compaction", slug, curReplicaObj, curReplicaBytes/(1<<20)),
+				Summary:        fmt.Sprintf("App %s replica S3 objects grew for 4+ days to %d (%d MiB) — check Litestream compaction", appLabel, curReplicaObj, curReplicaBytes/(1<<20)),
 				Detail: map[string]any{
 					"day":             cur.Day,
 					"objects":         curReplicaObj,
@@ -1107,10 +1121,10 @@ func checkStorageAnomalies(app core.App, latestDay string, now time.Time) {
 			}
 		}
 		if staleBloat || bytesRatioBloat || sustainedRatioBloat {
-			summary := fmt.Sprintf("App %s has %d S3 versions (%d current objects, %d MiB noncurrent)", slug, cur.Versions, cur.Objects, cur.NoncurrentBytes/(1<<20))
+			summary := fmt.Sprintf("App %s has %d S3 versions (%d current objects, %d MiB noncurrent)", appLabel, cur.Versions, cur.Objects, cur.NoncurrentBytes/(1<<20))
 			if staleBloat {
 				summary = fmt.Sprintf("App %s has %d stale S3 noncurrent versions older than 9d (%d MiB stale, %d total versions, %d current objects) — check S3 lifecycle expiration",
-					slug, cur.StaleNoncurrentVersions, cur.StaleNoncurrentBytes/(1<<20), cur.Versions, cur.Objects)
+					appLabel, cur.StaleNoncurrentVersions, cur.StaleNoncurrentBytes/(1<<20), cur.Versions, cur.Objects)
 			}
 			recordIncident(app, incidentInput{
 				DedupKey:       "s3_version_bloat:" + appID,
@@ -1120,6 +1134,7 @@ func checkStorageAnomalies(app core.App, latestDay string, now time.Time) {
 				Severity:       dropapi.IncidentSeverityWarning,
 				App:            appID,
 				AppSlug:        slug,
+				AppName:        appName,
 				Product:        product,
 				ProductVersion: version,
 				Summary:        summary,
@@ -1155,9 +1170,10 @@ func checkStorageAnomalies(app core.App, latestDay string, now time.Time) {
 					Severity:       dropapi.IncidentSeverityWarning,
 					App:            appID,
 					AppSlug:        slug,
+					AppName:        appName,
 					Product:        product,
 					ProductVersion: version,
-					Summary:        fmt.Sprintf("App %s generated %d MiB S3 egress in 24h with only %d MiB stored (%d Class A ops)", slug, h24.BytesOut/(1<<20), max(int64(1), cur.CurrentBytes/(1<<20)), h24.ClassA),
+					Summary:        fmt.Sprintf("App %s generated %d MiB S3 egress in 24h with only %d MiB stored (%d Class A ops)", appLabel, h24.BytesOut/(1<<20), max(int64(1), cur.CurrentBytes/(1<<20)), h24.ClassA),
 					Detail: map[string]any{
 						"bytes_out_24h": h24.BytesOut,
 						"class_a_24h":   h24.ClassA,
@@ -1239,6 +1255,8 @@ func checkUsageReconcileDrift(app core.App, now time.Time) {
 			}
 			origin, owner := appIncidentOrigin(appRec)
 			slug := appRec.GetString("slug")
+			appName := appRec.GetString("name")
+			appLabel := appIncidentLabel(appRec)
 			recordIncident(app, incidentInput{
 				DedupKey:       "usage_reconcile_drift:" + appID,
 				Origin:         origin,
@@ -1247,9 +1265,10 @@ func checkUsageReconcileDrift(app core.App, now time.Time) {
 				Severity:       dropapi.IncidentSeverityWarning,
 				App:            appID,
 				AppSlug:        slug,
+				AppName:        appName,
 				Product:        appRec.GetString("official_product"),
 				ProductVersion: appRec.GetString("official_version"),
-				Summary:        fmt.Sprintf("S3 metering drift for %s on %s: proxy saw %d reqs vs %d in access logs", slug, yesterday, proxyReqs, logReqs),
+				Summary:        fmt.Sprintf("S3 metering drift for %s on %s: proxy saw %d reqs vs %d in access logs", appLabel, yesterday, proxyReqs, logReqs),
 				Detail: map[string]any{
 					"day":            yesterday,
 					"proxy_requests": proxyReqs,
@@ -1369,10 +1388,14 @@ func scanExtendedPlatformIncidents(app core.App, now time.Time) {
 				states[0] == "failed" && states[1] == "failed" && states[2] == "failed" {
 				appRec, aerr := app.FindRecordById("apps", sc.App)
 				slug := sc.App
+				appName := ""
+				appLabel := sc.App
 				product, version := "", ""
 				origin, owner := "", ""
 				if aerr == nil {
 					slug = appRec.GetString("slug")
+					appName = appRec.GetString("name")
+					appLabel = appIncidentLabel(appRec)
 					product = appRec.GetString("official_product")
 					version = appRec.GetString("official_version")
 					origin, owner = appIncidentOrigin(appRec)
@@ -1385,9 +1408,10 @@ func scanExtendedPlatformIncidents(app core.App, now time.Time) {
 					Severity:       dropapi.IncidentSeverityWarning,
 					App:            sc.App,
 					AppSlug:        slug,
+					AppName:        appName,
 					Product:        product,
 					ProductVersion: version,
-					Summary:        fmt.Sprintf("Schedule %q (%s) failed 3+ consecutive runs for %s", sc.Name, sc.JobName, slug),
+					Summary:        fmt.Sprintf("Schedule %q (%s) failed 3+ consecutive runs for %s", sc.Name, sc.JobName, appLabel),
 					Detail: map[string]any{
 						"schedule_id": sc.ID,
 						"schedule":    sc.Name,
