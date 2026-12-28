@@ -40,7 +40,9 @@ const (
 	unattributedSpikeMinCount  = 20
 	reconcileDriftMinRequests  = 500
 	reconcileDriftMinRatio     = 0.30
-	cleanupStuckTicksThreshold = 15 // 15 * 60s = 15 minutes continuously pending
+	cleanupStuckTicksThreshold = 15            // 15 * 60s = 15 minutes continuously pending
+	nodeS3TransportMinErrors   = 5             // require >= 5 errors across >= 2 apps/hr for transport-only blips
+	nodeS3AutoResolveAfter     = 2 * time.Hour // auto-resolve node_s3_upstream_error after 2 clean hours online
 )
 
 var storageAlertKinds = []string{
@@ -97,10 +99,11 @@ type hostS3Cursor struct {
 }
 
 type nodeErrorWindow struct {
-	hour      int64
-	apps      map[string]struct{}
-	errors    int64
-	lastError string
+	hour         int64
+	apps         map[string]struct{}
+	errors       int64
+	nonTransport int64
+	lastError    string
 }
 
 type nodeHostServicesCursor struct {
@@ -507,11 +510,13 @@ func observeHostS3Errors(app core.App, node, appRec *core.Record, u *dropapi.Hos
 	}
 	nw.apps[appRec.Id] = struct{}{}
 	nw.errors += deltaTotal
+	nw.nonTransport += d4 + d5 + dSTS
 	if c.LastUpstreamError != "" {
 		nw.lastError = c.LastUpstreamError
 	}
 	nodeAffected := len(nw.apps)
 	nodeHourErrors := nw.errors
+	nodeNonTransport := nw.nonTransport
 	nodeLastErr := nw.lastError
 	st.mu.Unlock()
 
@@ -559,7 +564,11 @@ func observeHostS3Errors(app core.App, node, appRec *core.Record, u *dropapi.Hos
 		},
 	})
 
-	if nodeAffected >= 2 {
+	// Transport-only blips (e.g. stale S3 keep-alive EOFs on streaming PUTs)
+	// require >= nodeS3TransportMinErrors across >= 2 apps in the hour before
+	// escalating to a critical node incident; any STS/4xx/5xx error across >= 2
+	// apps still escalates immediately.
+	if nodeAffected >= 2 && (nodeNonTransport > 0 || nodeHourErrors >= nodeS3TransportMinErrors) {
 		recordIncident(app, incidentInput{
 			DedupKey: "node_s3_upstream_error:" + node.Id,
 			Kind:     "node_s3_upstream_error",
@@ -1434,6 +1443,26 @@ func scanExtendedPlatformIncidents(app core.App, now time.Time) {
 			)`).Bind(dbx.Params{"sid": sid}).Row(&stillFailing)
 			if !stillFailing {
 				resolveIncidentByKey(app, key, "system")
+			}
+		}
+	}
+
+	// Auto-resolve node_s3_upstream_error once the node has stayed online for
+	// 2+ clean hours without new S3 proxy upstream errors.
+	var openNodeS3 []struct {
+		DedupKey string `db:"dedup_key"`
+		Node     string `db:"node"`
+		LastSeen int64  `db:"last_seen"`
+	}
+	if err := app.DB().NewQuery("SELECT dedup_key, node, last_seen FROM drop_incidents WHERE kind='node_s3_upstream_error' AND status != 'resolved'").All(&openNodeS3); err == nil {
+		state := agentStateOf(app)
+		for _, inc := range openNodeS3 {
+			if inc.LastSeen <= 0 || now.UTC().Unix()-inc.LastSeen < int64(nodeS3AutoResolveAfter.Seconds()) {
+				continue
+			}
+			n, nerr := app.FindRecordById(dropapi.NodeCollection, inc.Node)
+			if nerr != nil || n.GetString("state") == dropapi.NodeDisabled || online(state, n, now) {
+				resolveIncidentByKey(app, inc.DedupKey, "system")
 			}
 		}
 	}

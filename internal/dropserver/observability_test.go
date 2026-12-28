@@ -914,3 +914,144 @@ func TestIncidentAndSupportAppNameEnrichment(t *testing.T) {
 		t.Fatalf("support.reply missing app_name: %+v", replied.Ticket)
 	}
 }
+
+func TestObservabilityNodeS3TransportThresholdAndAutoResolve(t *testing.T) {
+	h := droptest.NewHosted(t, droptest.Options{})
+	ownerTok := h.Token(h.Owner())
+	_, devTok := h.User("s3-tune-dev@example.test", "builder")
+	nodeTok := authNodeForMemoryTest(t, h, ownerTok, "s3-tune-node", "host-s3-tune")
+
+	app1ID := newApp(t, h, devTok, "s3-tune-1")
+	app2ID := newApp(t, h, devTok, "s3-tune-2")
+	h.MustOp(ownerTok, "placement.set", map[string]any{"app": app1ID, "node": "s3-tune-node"})
+	h.MustOp(ownerTok, "placement.set", map[string]any{"app": app2ID, "node": "s3-tune-node"})
+
+	dep1 := "d-" + app1ID + "-dep-1"
+	dep2 := "d-" + app2ID + "-dep-1"
+	baseNow := time.Now().UTC()
+	clock := baseNow
+	dropserver.SetAgentClock(h.App, func() time.Time { return clock })
+
+	// 1. Two isolated PutObject:transport blips (1 per app = 2 total < 5) must
+	//    open per-app warnings but NOT escalate to critical node_s3_upstream_error.
+	postObsReport(t, h, nodeTok, "host-s3-tune", &dropapi.HostServicesReport{SocketOK: true, Seq: 1}, []dropapi.AppReport{
+		{
+			AppID: "d-" + app1ID, DeploymentID: dep1, Phase: "running",
+			Usage: &dropapi.HostUsage{
+				DeploymentID: dep1, Seq: 1,
+				Counters: dropapi.UsageCounters{WriteRequests: 100, UpstreamTransport: 1, LastUpstreamError: "PutObject:transport"},
+			},
+		},
+		{
+			AppID: "d-" + app2ID, DeploymentID: dep2, Phase: "running",
+			Usage: &dropapi.HostUsage{
+				DeploymentID: dep2, Seq: 1,
+				Counters: dropapi.UsageCounters{WriteRequests: 100, UpstreamTransport: 1, LastUpstreamError: "PutObject:transport"},
+			},
+		},
+	}, clock)
+
+	appOpen := decodeMap[dropapi.IncidentListResult](t, h.MustOp(ownerTok, "incident.list", map[string]any{
+		"status": "open", "kind": "app_s3_upstream_error",
+	}))
+	if len(appOpen.Incidents) != 2 {
+		t.Fatalf("expected 2 open app_s3_upstream_error incidents, got %+v", appOpen.Incidents)
+	}
+	nodeOpen := decodeMap[dropapi.IncidentListResult](t, h.MustOp(ownerTok, "incident.list", map[string]any{
+		"status": "open", "kind": "node_s3_upstream_error",
+	}))
+	if len(nodeOpen.Incidents) != 0 {
+		t.Fatalf("expected 0 node_s3_upstream_error for 2 isolated transport blips, got %+v", nodeOpen.Incidents)
+	}
+
+	// 2. Reaching >= 5 transport errors across >= 2 apps in the hour escalates
+	//    to critical node_s3_upstream_error.
+	clock = baseNow.Add(5 * time.Minute)
+	postObsReport(t, h, nodeTok, "host-s3-tune", &dropapi.HostServicesReport{SocketOK: true, Seq: 2}, []dropapi.AppReport{
+		{
+			AppID: "d-" + app1ID, DeploymentID: dep1, Phase: "running",
+			Usage: &dropapi.HostUsage{
+				DeploymentID: dep1, Seq: 2,
+				Counters: dropapi.UsageCounters{WriteRequests: 120, UpstreamTransport: 3, LastUpstreamError: "PutObject:transport"},
+			},
+		},
+		{
+			AppID: "d-" + app2ID, DeploymentID: dep2, Phase: "running",
+			Usage: &dropapi.HostUsage{
+				DeploymentID: dep2, Seq: 2,
+				Counters: dropapi.UsageCounters{WriteRequests: 120, UpstreamTransport: 3, LastUpstreamError: "PutObject:transport"},
+			},
+		},
+	}, clock)
+
+	nodeOpen = decodeMap[dropapi.IncidentListResult](t, h.MustOp(ownerTok, "incident.list", map[string]any{
+		"status": "open", "kind": "node_s3_upstream_error",
+	}))
+	if len(nodeOpen.Incidents) != 1 || nodeOpen.Incidents[0].Severity != dropapi.IncidentSeverityCritical {
+		t.Fatalf("expected 1 critical node_s3_upstream_error after 6 transport errors, got %+v", nodeOpen.Incidents)
+	}
+
+	// 3. After 1 clean hour (online), incident stays open (< 2h clean window).
+	clock = baseNow.Add(1 * time.Hour)
+	postObsReport(t, h, nodeTok, "host-s3-tune", &dropapi.HostServicesReport{SocketOK: true, Seq: 3}, nil, clock)
+	dropserver.ExportScanPlatformIncidents(h.App)
+	nodeOpen = decodeMap[dropapi.IncidentListResult](t, h.MustOp(ownerTok, "incident.list", map[string]any{
+		"status": "open", "kind": "node_s3_upstream_error",
+	}))
+	if len(nodeOpen.Incidents) != 1 {
+		t.Fatalf("expected node_s3_upstream_error to remain open after 1h, got %+v", nodeOpen.Incidents)
+	}
+
+	// 4. After 2h+10m while node is offline (no recent heartbeat), incident must
+	//    NOT auto-resolve.
+	clock = baseNow.Add(2*time.Hour + 10*time.Minute)
+	dropserver.ExportScanPlatformIncidents(h.App)
+	nodeOpen = decodeMap[dropapi.IncidentListResult](t, h.MustOp(ownerTok, "incident.list", map[string]any{
+		"status": "open", "kind": "node_s3_upstream_error",
+	}))
+	if len(nodeOpen.Incidents) != 1 {
+		t.Fatalf("expected node_s3_upstream_error to stay open while node is offline, got %+v", nodeOpen.Incidents)
+	}
+
+	// 5. Once node reports cleanly online at 2h+10m, scan auto-resolves it.
+	postObsReport(t, h, nodeTok, "host-s3-tune", &dropapi.HostServicesReport{SocketOK: true, Seq: 4}, nil, clock)
+	dropserver.ExportScanPlatformIncidents(h.App)
+	nodeOpen = decodeMap[dropapi.IncidentListResult](t, h.MustOp(ownerTok, "incident.list", map[string]any{
+		"status": "open", "kind": "node_s3_upstream_error",
+	}))
+	if len(nodeOpen.Incidents) != 0 {
+		t.Fatalf("expected node_s3_upstream_error auto-resolved after 2h clean online, got %+v", nodeOpen.Incidents)
+	}
+	nodeResolved := decodeMap[dropapi.IncidentListResult](t, h.MustOp(ownerTok, "incident.list", map[string]any{
+		"status": "resolved", "kind": "node_s3_upstream_error",
+	}))
+	if len(nodeResolved.Incidents) != 1 || nodeResolved.Incidents[0].ResolvedBy != "system" {
+		t.Fatalf("expected system-resolved node_s3_upstream_error, got %+v", nodeResolved.Incidents)
+	}
+
+	// 6. Non-transport errors (e.g. STS failures) across 2 apps still escalate
+	//    immediately even at 2 total errors.
+	clock = baseNow.Add(3 * time.Hour)
+	postObsReport(t, h, nodeTok, "host-s3-tune", &dropapi.HostServicesReport{SocketOK: true, Seq: 5}, []dropapi.AppReport{
+		{
+			AppID: "d-" + app1ID, DeploymentID: dep1, Phase: "running",
+			Usage: &dropapi.HostUsage{
+				DeploymentID: dep1, Seq: 3,
+				Counters: dropapi.UsageCounters{WriteRequests: 121, UpstreamTransport: 3, STSErrors: 1, LastUpstreamError: "STS:AccessDenied"},
+			},
+		},
+		{
+			AppID: "d-" + app2ID, DeploymentID: dep2, Phase: "running",
+			Usage: &dropapi.HostUsage{
+				DeploymentID: dep2, Seq: 3,
+				Counters: dropapi.UsageCounters{WriteRequests: 121, UpstreamTransport: 3, STSErrors: 1, LastUpstreamError: "STS:AccessDenied"},
+			},
+		},
+	}, clock)
+	nodeOpen = decodeMap[dropapi.IncidentListResult](t, h.MustOp(ownerTok, "incident.list", map[string]any{
+		"status": "open", "kind": "node_s3_upstream_error",
+	}))
+	if len(nodeOpen.Incidents) != 1 {
+		t.Fatalf("expected immediate node_s3_upstream_error on 2 STS errors across 2 apps, got %+v", nodeOpen.Incidents)
+	}
+}

@@ -276,9 +276,11 @@ func runHostServices(ctx context.Context, c HostServicesConfig, signer *workload
 		if client == nil {
 			// No environment proxy and no redirects: a signed request goes to S3 or
 			// STS as built, and a redirect reaches the guest as S3 answered it.
+			// Keep IdleConnTimeout below AWS S3's ~20s idle close window so streaming
+			// PutObject uploads do not hit stale keep-alive EOFs.
 			client = &http.Client{
 				Transport: &http.Transport{Proxy: nil, ForceAttemptHTTP2: true, MaxIdleConnsPerHost: 64,
-					IdleConnTimeout: 90 * time.Second, TLSHandshakeTimeout: 10 * time.Second, ExpectContinueTimeout: 2 * time.Second},
+					IdleConnTimeout: 15 * time.Second, TLSHandshakeTimeout: 10 * time.Second, ExpectContinueTimeout: 2 * time.Second},
 				CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 			}
 		}

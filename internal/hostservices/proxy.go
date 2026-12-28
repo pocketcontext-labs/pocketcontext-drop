@@ -110,7 +110,9 @@ func (p *Proxy) upstreamClient() *http.Client {
 				}).DialContext,
 				TLSHandshakeTimeout:   15 * time.Second,
 				ResponseHeaderTimeout: 60 * time.Second,
-				IdleConnTimeout:       90 * time.Second,
+				// Shorter than AWS S3's idle keep-alive close window (~20s) to avoid
+				// stale-connection EOFs on non-rewindable streaming PutObject calls.
+				IdleConnTimeout:       15 * time.Second,
 				ExpectContinueTimeout: 2 * time.Second,
 				MaxIdleConns:          100,
 				MaxIdleConnsPerHost:   32,
