@@ -106,5 +106,12 @@ func PublicRoute(method, p string) bool {
 			return true
 		}
 	}
+	// Short-lived tokenized backup archive downloads: fallback when direct S3
+	// presigned GET is unavailable (internal/dropserver/backup_routes.go).
+	if method == http.MethodGet {
+		if token, ok := strings.CutPrefix(p, dropapi.BackupDownloadLinkRoutePrefix); ok && dropapi.UploadTokenPattern.MatchString(token) {
+			return true
+		}
+	}
 	return false
 }

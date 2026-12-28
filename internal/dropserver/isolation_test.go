@@ -57,6 +57,11 @@ import (
 //	             chunked Content-Range staging always purges releases/staging/* TestChunkedReleaseUploadAndOffsetResume (release_staging_test.go)
 //	Upload       a link is scoped to one app by its token; A cannot mint one  TestIsolationMatrix, TestUploadLink* (releases_test.go)
 //	             for B's app; per-address limiter                             TestUploadRateLimit (releases_test.go)
+//	Backups      backup.download_link scoped strictly to owner's ready        checkBackupRoundTrip (backups_test.go),
+//	             backups (404 for another user, 403 for admin, 409 for        TestPresignedBackupsAndUnifiedSchedules (schedules_test.go),
+//	             pending/failed); fallback /api/drop/backup-download/<token>  TestMCPBackupDownloadLink (internal/client/drop_mcp_test.go)
+//	             stores only SHA-256 token hash, redacts token in logs, and
+//	             invalidates immediately on expiry, backup deletion, or restore
 //	Agent routes anonymous 401, users' tokens (owner included) 403            TestNodeIsolation
 //	             N1's desired document holds only N1's apps; reports about    TestNodeIsolation
 //	             another node's app are ignored; another host is 409;

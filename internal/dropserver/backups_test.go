@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -80,6 +81,12 @@ func checkBackupRoundTrip(t *testing.T, h *droptest.Hosted, alice, bob, node str
 	wantError(t, h.Op(bob, "backup.delete", map[string]any{"backup": id}), 404, dropapi.CodeNotFound)
 	wantError(t, h.Op(h.Token(h.Owner()), "backup.delete", map[string]any{"backup": id}), 403, dropapi.CodeForbidden)
 	wantError(t, h.Op(alice, "backup.delete", map[string]any{"backup": id}), 409, "backup_busy")
+	// backup.download_link validation, ownership isolation, and pending-state refusal.
+	wantError(t, h.Op(alice, "backup.download_link", map[string]any{"backup": ""}), 400, dropapi.CodeInvalidInput)
+	wantError(t, h.Op(alice, "backup.download_link", map[string]any{"backup": "bad-id!"}), 400, dropapi.CodeInvalidInput)
+	wantError(t, h.Op(bob, "backup.download_link", map[string]any{"backup": id}), 404, dropapi.CodeNotFound)
+	wantError(t, h.Op(h.Token(h.Owner()), "backup.download_link", map[string]any{"backup": id}), 403, dropapi.CodeForbidden)
+	wantError(t, h.Op(alice, "backup.download_link", map[string]any{"backup": id}), 409, "backup_not_ready")
 	jobs := dropapi.AgentBackupJobsRoute
 	upload := jobs + "/" + capture["job"].(string) + "/archive"
 	const archive = "archive fixture with content"
@@ -111,6 +118,81 @@ func checkBackupRoundTrip(t *testing.T, h *droptest.Hosted, alice, bob, node str
 	}
 	if w := h.Request("GET", download, alice, ""); w.Code != 200 || w.Body.String() != archive {
 		t.Fatal("download", w.Code, w.Body.String())
+	}
+	// Fallback tokenized backup.download_link (non-presigned store): happy path,
+	// cross-tenant isolation, OnceResult idempotency, audit hygiene, expiry, and restore invalidation.
+	wantError(t, h.Op(bob, "backup.download_link", map[string]any{"backup": id}), 404, dropapi.CodeNotFound)
+	wantError(t, h.Op(h.Token(h.Owner()), "backup.download_link", map[string]any{"backup": id}), 403, dropapi.CodeForbidden)
+	dlLinkRes := h.Op(alice, "backup.download_link", map[string]any{"backup": id}, "dl-link-once-1")
+	if dlLinkRes.Status != 200 {
+		t.Fatalf("backup.download_link: %d %s", dlLinkRes.Status, dlLinkRes.Raw)
+	}
+	wantError(t, h.Op(alice, "backup.download_link", map[string]any{"backup": id}, "dl-link-once-1"), 409, dropapi.CodeIdempotencyNoResult)
+	dlLink := dlLinkRes.Result
+	archiveSHA := sha([]byte(archive))
+	wantFilename := "backup-" + id + ".zip"
+	if dlLink["backup"] != id || dlLink["method"] != http.MethodGet || dlLink["filename"] != wantFilename ||
+		dlLink["bytes"] != float64(len(archive)) || dlLink["sha256"] != archiveSHA {
+		t.Fatalf("unexpected backup.download_link metadata: %+v", dlLink)
+	}
+	if _, err := time.Parse(time.RFC3339, dlLink["expires_at"].(string)); err != nil {
+		t.Fatalf("invalid expires_at: %v (%+v)", err, dlLink)
+	}
+	dlURLStr, _ := dlLink["url"].(string)
+	parsedDL, err := url.Parse(dlURLStr)
+	if err != nil || !strings.HasPrefix(parsedDL.Path, dropapi.BackupDownloadLinkRoutePrefix) {
+		t.Fatalf("expected fallback tokenized download URL, got %q (%v)", dlURLStr, err)
+	}
+	rawToken := strings.TrimPrefix(parsedDL.Path, dropapi.BackupDownloadLinkRoutePrefix)
+	if !dropapi.UploadTokenPattern.MatchString(rawToken) {
+		t.Fatalf("invalid download token shape: %q", rawToken)
+	}
+	if ex, _ := dlLink["example"].(string); !strings.Contains(ex, "curl -fsSL") || !strings.Contains(ex, wantFilename) {
+		t.Fatalf("unexpected example command: %q", ex)
+	}
+	// Downloading via the tokenized URL works without Drop auth headers and sets security headers.
+	if w := h.Request("GET", parsedDL.Path, "", ""); w.Code != 200 || w.Body.String() != archive ||
+		w.Header().Get("Cache-Control") != "private, no-store" ||
+		w.Header().Get("X-Content-Type-Options") != "nosniff" ||
+		w.Header().Get("Content-Disposition") != `attachment; filename="`+wantFilename+`"` {
+		t.Fatalf("fallback tokenized download failed: code=%d headers=%v body=%q", w.Code, w.Header(), w.Body.String())
+	}
+	// Audit hygiene: neither events nor op_keys nor drop_backup_download_links may hold the raw token or URL.
+	var eventDetails []string
+	if err := h.App.DB().NewQuery("SELECT CAST(detail AS TEXT) FROM events WHERE action='backup.download_link'").Column(&eventDetails); err != nil || len(eventDetails) == 0 {
+		t.Fatalf("expected backup.download_link audit event, got %v %v", eventDetails, err)
+	}
+	for _, det := range eventDetails {
+		if strings.Contains(det, rawToken) || strings.Contains(det, dlURLStr) {
+			t.Fatalf("backup.download_link audit event leaked token/URL: %s", det)
+		}
+		if !strings.Contains(det, id) || !strings.Contains(det, `"bytes"`) || !strings.Contains(det, `"expires_at"`) {
+			t.Fatalf("backup.download_link audit event missing metadata: %s", det)
+		}
+	}
+	var opKeyResults []string
+	if err := h.App.DB().NewQuery("SELECT CAST(result AS TEXT) FROM op_keys WHERE op='backup.download_link'").Column(&opKeyResults); err != nil || len(opKeyResults) == 0 {
+		t.Fatalf("expected op_keys row for backup.download_link, got %v %v", opKeyResults, err)
+	}
+	for _, res := range opKeyResults {
+		if strings.Contains(res, rawToken) || strings.Contains(res, dlURLStr) {
+			t.Fatalf("op_keys leaked backup.download_link token/URL: %s", res)
+		}
+	}
+	var rawTokenMatches int
+	if err := h.App.DB().NewQuery("SELECT COUNT(*) FROM drop_backup_download_links WHERE token_hash={:raw}").Bind(dbx.Params{"raw": rawToken}).Row(&rawTokenMatches); err != nil || rawTokenMatches != 0 {
+		t.Fatalf("raw download token stored unhashed: count=%d err=%v", rawTokenMatches, err)
+	}
+	// Expired token is rejected with 404.
+	if _, err := h.App.DB().NewQuery("UPDATE drop_backup_download_links SET expires_at=unixepoch()-10 WHERE backup_id={:id}").Bind(dbx.Params{"id": id}).Execute(); err != nil {
+		t.Fatal(err)
+	}
+	if w := h.Request("GET", parsedDL.Path, "", ""); w.Code != http.StatusNotFound {
+		t.Fatalf("expired download token status = %d, want 404", w.Code)
+	}
+	// Unknown token with valid 32-char shape is rejected with 404.
+	if w := h.Request("GET", dropapi.BackupDownloadLinkRoutePrefix+strings.Repeat("z", 32), "", ""); w.Code != http.StatusNotFound {
+		t.Fatalf("unknown download token status = %d, want 404", w.Code)
 	}
 	wantError(t, h.Op(bob, "backup.restore", map[string]any{"backup": id, "new_name": "clone"}), 404, dropapi.CodeNotFound)
 	wantError(t, h.Op(alice, "backup.restore", map[string]any{"backup": id, "same_app": "wrong"}), 400, dropapi.CodeInvalidInput)
@@ -161,11 +243,27 @@ func checkBackupRoundTrip(t *testing.T, h *droptest.Hosted, alice, bob, node str
 	if failedID == "" {
 		t.Fatal("expected failed scheduled backup")
 	}
+	// Failed backups cannot issue download links.
+	wantError(t, h.Op(alice, "backup.download_link", map[string]any{"backup": failedID}), 409, "backup_not_ready")
+	// Issue a fresh unexpired download link before deleting the ready backup,
+	// verify it works now, then verify deletion invalidates it immediately.
+	preDeleteDL := h.MustOp(alice, "backup.download_link", map[string]any{"backup": id})
+	preDeleteURL, err := url.Parse(preDeleteDL["url"].(string))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if w := h.Request("GET", preDeleteURL.Path, "", ""); w.Code != http.StatusOK || w.Body.String() != archive {
+		t.Fatalf("pre-delete download link failed: %d", w.Code)
+	}
 	wantError(t, h.Op(bob, "backup.delete", map[string]any{"backup": id}), 404, dropapi.CodeNotFound)
 	deleted := h.Op(alice, "backup.delete", map[string]any{"backup": id}, "delete-ready-backup")
 	if deleted.Status != 200 || deleted.Result["deleted"] != id {
 		t.Fatalf("backup.delete ready: %d %s", deleted.Status, deleted.Raw)
 	}
+	if w := h.Request("GET", preDeleteURL.Path, "", ""); w.Code != http.StatusNotFound {
+		t.Fatalf("deleted backup download link status = %d, want 404", w.Code)
+	}
+	wantError(t, h.Op(alice, "backup.download_link", map[string]any{"backup": id}), 404, dropapi.CodeNotFound)
 	replayed := h.Op(alice, "backup.delete", map[string]any{"backup": id}, "delete-ready-backup")
 	if replayed.Status != 200 || !replayed.Replayed || replayed.Result["deleted"] != id {
 		t.Fatalf("backup.delete replay: %d %s", replayed.Status, replayed.Raw)

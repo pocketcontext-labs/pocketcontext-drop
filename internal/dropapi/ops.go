@@ -99,6 +99,7 @@ var specs = []Spec{
 	{Name: "backup.delete", Role: RoleUser, MCP: true, Input: &BackupDeleteInput{}, Summary: "Permanently delete a backup."},
 	{Name: "backup.import_begin", Role: RoleUser, MCP: true, OnceResult: true, Input: &BackupImportBeginInput{}, Summary: "Start importing a portable backup archive from another environment."},
 	{Name: "backup.import_apply", Role: RoleUser, MCP: true, Input: &BackupImportApplyInput{}, Summary: "Verify an uploaded portable backup archive and restore it into a new or existing app."},
+	{Name: "backup.download_link", Role: RoleUser, MCP: true, OnceResult: true, Input: &BackupDownloadLinkInput{}, Summary: "Create a short-lived download URL for one of your ready backup archives."},
 	{Name: "schedule.list", Role: RoleUser, Read: true, Input: &ScheduleListInput{}, Summary: "List cron webhook schedules and recent runs for your apps."},
 	{Name: "schedule.create", Role: RoleUser, MCP: true, Input: &ScheduleCreateInput{}, Summary: "Create a cron webhook schedule for an app."},
 	{Name: "schedule.update", Role: RoleUser, MCP: true, Input: &ScheduleUpdateInput{}, Summary: "Update a cron webhook schedule's expression, timezone, parameters or state."},

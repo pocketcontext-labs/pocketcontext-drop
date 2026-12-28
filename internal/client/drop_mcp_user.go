@@ -9,7 +9,7 @@ import (
 	"github.com/pocketcontext-labs/pocketcontext-drop/internal/dropapi"
 )
 
-const userWriteDescription = "catalog.install takes {product, name}. Drop selects the release and resources. app.rename takes {app, name} to change an app's display title (its slug, hostname and deployment stay unchanged). app.upgrade takes {app} to upgrade a catalog app forward to the current release. app.delete takes {app, confirm_slug}. Obtain explicit confirmation and the exact slug from the person before permanently deleting the app. Use its immutable ID for app. Reuse idempotency_key when retrying the same request."
+const userWriteDescription = "catalog.install takes {product, name}. Drop selects the release and resources. app.rename takes {app, name} to change an app's display title (its slug, hostname and deployment stay unchanged). app.upgrade takes {app} to upgrade a catalog app forward to the current release. app.delete takes {app, confirm_slug}. Obtain explicit confirmation and the exact slug from the person before permanently deleting the app. Use its immutable ID for app. For backup.download_link {backup}, download the archive out-of-band with curl (using the returned example command) and verify its sha256 locally—never paste archive bytes or contents into chat. Reuse idempotency_key when retrying the same request."
 
 var userBackupWrites = []string{
 	"backup.configure",
@@ -19,6 +19,7 @@ var userBackupWrites = []string{
 	"backup.delete",
 	"backup.import_begin",
 	"backup.import_apply",
+	"backup.download_link",
 }
 
 var userScheduleWrites = []string{
@@ -122,6 +123,11 @@ func decodeUserWriteInput(op string, input []byte) error {
 			NewName   string `json:"new_name,omitempty"`
 		}
 		return decodeArguments(input, &v, "{backup, same_app?, target_app?, new_name?}")
+	case "backup.download_link":
+		var v struct {
+			Backup string `json:"backup"`
+		}
+		return decodeArguments(input, &v, "{backup}")
 	default:
 		return nil
 	}

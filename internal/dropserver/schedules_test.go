@@ -11,6 +11,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -213,6 +214,57 @@ func TestPresignedBackupsAndUnifiedSchedules(t *testing.T) {
 	// Bob is rejected.
 	if w := h.Request("GET", dropapi.BackupDownloadPrefix+backupID+"/download?presign=1", bob, ""); w.Code != 404 {
 		t.Fatalf("foreign owner download: %d", w.Code)
+	}
+
+	// 3b. backup.download_link op with presigned S3 store: returns direct signed URL,
+	// fetches exact archive bytes without Drop auth headers, enforces OnceResult,
+	// isolates tenants, and keeps signed URL/signature out of events and op_keys.
+	wantError(t, h.Op(bob, "backup.download_link", map[string]any{"backup": backupID}), 404, dropapi.CodeNotFound)
+	wantError(t, h.Op(admin, "backup.download_link", map[string]any{"backup": backupID}), 403, dropapi.CodeForbidden)
+	dlOp := h.Op(alice, "backup.download_link", map[string]any{"backup": backupID}, "presigned-dl-once")
+	if dlOp.Status != 200 {
+		t.Fatalf("presigned backup.download_link: %d %s", dlOp.Status, dlOp.Raw)
+	}
+	wantError(t, h.Op(alice, "backup.download_link", map[string]any{"backup": backupID}, "presigned-dl-once"), 409, dropapi.CodeIdempotencyNoResult)
+	dlRes := dlOp.Result
+	wantFile := "backup-" + backupID + ".zip"
+	if dlRes["backup"] != backupID || dlRes["method"] != http.MethodGet || dlRes["filename"] != wantFile ||
+		dlRes["bytes"] != float64(len(archiveBytes)) || dlRes["sha256"] != archiveSHA {
+		t.Fatalf("unexpected presigned backup.download_link result: %+v", dlRes)
+	}
+	if _, err := time.Parse(time.RFC3339, dlRes["expires_at"].(string)); err != nil {
+		t.Fatalf("invalid presigned expires_at: %v", err)
+	}
+	signedURL, _ := dlRes["url"].(string)
+	if signedURL == "" || !strings.Contains(signedURL, "sig=") {
+		t.Fatalf("expected presigned S3 URL, got %q", signedURL)
+	}
+	opDLResp, err := http.Get(signedURL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	opDLBytes, _ := io.ReadAll(opDLResp.Body)
+	opDLResp.Body.Close()
+	opDLSum := sha256.Sum256(opDLBytes)
+	if opDLResp.StatusCode != 200 || !bytes.Equal(opDLBytes, archiveBytes) || hex.EncodeToString(opDLSum[:]) != archiveSHA {
+		t.Fatalf("presigned backup.download_link fetch mismatch: status=%d sha=%s", opDLResp.StatusCode, hex.EncodeToString(opDLSum[:]))
+	}
+	// Audit & idempotency hygiene: neither events nor op_keys may contain the signed URL or signature.
+	parsedSigned, _ := url.Parse(signedURL)
+	sigParam := parsedSigned.Query().Get("sig")
+	var evRows []string
+	if err := h.App.DB().NewQuery("SELECT CAST(detail AS TEXT) FROM events WHERE action='backup.download_link'").Column(&evRows); err != nil || len(evRows) != 1 {
+		t.Fatalf("expected 1 backup.download_link event, got %v %v", evRows, err)
+	}
+	if strings.Contains(evRows[0], signedURL) || (sigParam != "" && strings.Contains(evRows[0], sigParam)) {
+		t.Fatalf("backup.download_link event leaked presigned URL/sig: %s", evRows[0])
+	}
+	var keyRows []string
+	if err := h.App.DB().NewQuery("SELECT CAST(result AS TEXT) FROM op_keys WHERE op='backup.download_link'").Column(&keyRows); err != nil || len(keyRows) != 1 {
+		t.Fatalf("expected 1 backup.download_link op_keys row, got %v %v", keyRows, err)
+	}
+	if strings.Contains(keyRows[0], signedURL) || (sigParam != "" && strings.Contains(keyRows[0], sigParam)) {
+		t.Fatalf("op_keys leaked presigned URL/sig: %s", keyRows[0])
 	}
 
 	// 4. Direct presigned S3 restore via /api/drop/agent/jobs/{job}/download-url.
@@ -599,6 +651,17 @@ func TestLocalBackupPresignOnlyStreamsBrowserDownloads(t *testing.T) {
 	h.Server.Public().ServeHTTP(rec, req)
 	if rec.Code != http.StatusOK || rec.Header().Get("Content-Type") != "application/zip" || !bytes.Equal(rec.Body.Bytes(), archiveBytes) {
 		t.Fatalf("expected streamed zip download, got code=%d ct=%q len=%d", rec.Code, rec.Header().Get("Content-Type"), rec.Body.Len())
+	}
+
+	// backup.download_link in LocalBackupPresignOnly mode must issue a Drop-origin
+	// tokenized URL instead of an unreachable loopback presigned URL.
+	localDL := h.MustOp(alice, "backup.download_link", map[string]any{"backup": backupID})
+	localURL, err := url.Parse(localDL["url"].(string))
+	if err != nil || strings.Contains(localURL.Host, "127.0.0.1") || !strings.HasPrefix(localURL.Path, dropapi.BackupDownloadLinkRoutePrefix) {
+		t.Fatalf("expected Drop-origin tokenized download URL in LocalBackupPresignOnly mode, got %+v (%v)", localDL["url"], err)
+	}
+	if w := h.Request("GET", localURL.Path, "", ""); w.Code != http.StatusOK || !bytes.Equal(w.Body.Bytes(), archiveBytes) {
+		t.Fatalf("LocalBackupPresignOnly tokenized download failed: code=%d len=%d", w.Code, w.Body.Len())
 	}
 
 	// External import must omit loopback presigned upload and expose proxy_upload.

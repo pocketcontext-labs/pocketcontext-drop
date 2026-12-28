@@ -55,6 +55,9 @@ func maintainBackups(ctx context.Context, app core.App, now time.Time) error {
 		if err := waitExec(tx, "DELETE FROM drop_backup_import_links WHERE expires_at < {:now} OR used_at > 0", p); err != nil {
 			return err
 		}
+		if err := waitExec(tx, "DELETE FROM drop_backup_download_links WHERE expires_at <= {:now}", p); err != nil {
+			return err
+		}
 		if err := waitExec(tx, "UPDATE drop_backups SET state='expiring' WHERE state='uploading' AND created < {:upload_expiry}", p); err != nil {
 			return err
 		}

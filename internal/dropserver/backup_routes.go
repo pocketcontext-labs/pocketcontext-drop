@@ -15,6 +15,8 @@ import (
 	"ganigeorgiev.com/pocketbase/dbx"
 	"ganigeorgiev.com/pocketbase/pocketbase/apis"
 	"ganigeorgiev.com/pocketbase/pocketbase/core"
+	"golang.org/x/time/rate"
+
 	"github.com/pocketcontext-labs/pocketcontext-drop/internal/appspec"
 	"github.com/pocketcontext-labs/pocketcontext-drop/internal/awsx"
 	"github.com/pocketcontext-labs/pocketcontext-drop/internal/dropapi"
@@ -113,6 +115,70 @@ func registerBackupRoutes(e *core.ServeEvent) {
 		}
 		return sendOwnerBackup(re, c.Auth.Id, id, size)
 	})
+
+	downloadLimiter := newClientLimiter(rate.Every(10*time.Second), 12)
+	e.Router.GET(dropapi.BackupDownloadLinkRoutePrefix+"{token}", func(re *core.RequestEvent) error {
+		return serveBackupDownloadLink(re, downloadLimiter)
+	}).BindFunc(redactBackupDownloadToken)
+}
+
+func redactBackupDownloadToken(re *core.RequestEvent) error {
+	err := re.Next()
+	redacted := *re.Request.URL
+	redacted.Path, redacted.RawPath, redacted.RawQuery = dropapi.BackupDownloadLinkRoutePrefix+"[redacted]", "", ""
+	re.Request.URL = &redacted
+	return err
+}
+
+func downloadLinkInvalid() *dropapi.Error {
+	return &dropapi.Error{
+		Status:  http.StatusNotFound,
+		Code:    "download_link_invalid",
+		Message: "This download link does not exist or has expired. Request a new one.",
+	}
+}
+
+func serveBackupDownloadLink(re *core.RequestEvent, limiter *clientLimiter) error {
+	h := re.Response.Header()
+	h.Set("Cache-Control", "private, no-store")
+	h.Set("X-Content-Type-Options", "nosniff")
+	token := re.Request.PathValue("token")
+	if !dropapi.UploadTokenPattern.MatchString(token) {
+		return writeError(re, downloadLinkInvalid())
+	}
+	now := agentStateOf(re.App).clock()
+	if !limiter.allow(re.Request.RemoteAddr, now) {
+		return rateLimited(re, "Too many download requests from this address. Try again shortly.")
+	}
+	var link struct {
+		BackupID   string `db:"backup_id"`
+		Owner      string `db:"owner"`
+		AccountKey string `db:"account_key"`
+	}
+	err := re.App.DB().NewQuery(`SELECT backup_id,owner,account_key FROM drop_backup_download_links
+		WHERE token_hash={:h} AND expires_at>{:now}`).
+		Bind(dbx.Params{"h": tokenHash(token), "now": now.Unix()}).One(&link)
+	if errors.Is(err, sql.ErrNoRows) {
+		return writeError(re, downloadLinkInvalid())
+	}
+	if err != nil {
+		return writeError(re, err)
+	}
+	owner, err := re.App.FindRecordById("users", link.Owner)
+	if err != nil || owner.GetBool("suspended") || tokenHash(owner.TokenKey()) != link.AccountKey {
+		return writeError(re, downloadLinkInvalid())
+	}
+	var size int64
+	err = re.App.DB().NewQuery(`SELECT bytes FROM drop_backups
+		WHERE id={:b} AND owner={:o} AND state='ready' AND created>{:retention}`).
+		Bind(dbx.Params{"b": link.BackupID, "o": link.Owner, "retention": now.Unix() - 604800}).Row(&size)
+	if errors.Is(err, sql.ErrNoRows) {
+		return writeError(re, downloadLinkInvalid())
+	}
+	if err != nil {
+		return writeError(re, err)
+	}
+	return sendBackupStream(re, link.Owner, link.BackupID, size)
 }
 
 func listAgentJobs(re *core.RequestEvent) error {

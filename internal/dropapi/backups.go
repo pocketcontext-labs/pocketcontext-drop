@@ -2,6 +2,7 @@ package dropapi
 
 const AgentBackupJobsRoute = "/api/drop/agent/backup-jobs"
 const BackupDownloadPrefix = "/api/drop/backups/"
+const BackupDownloadLinkRoutePrefix = "/api/drop/backup-download/"
 
 // MaxBackupBytes is the single presigned S3 PUT ceiling (5 GiB). Each app's
 // effective cap is min(app_disk_bytes, MaxBackupBytes), passed to guests via
@@ -80,4 +81,20 @@ type BackupImportApplyInput struct {
 	TargetApp  string `json:"target_app,omitempty"`
 	NewName    string `json:"new_name,omitempty"`
 	Multiplier *int   `json:"multiplier,omitempty"`
+}
+
+type BackupDownloadLinkInput struct {
+	Backup string `json:"backup"`
+}
+
+type BackupDownloadLinkResult struct {
+	Backup    string            `json:"backup"`
+	URL       string            `json:"url"`
+	Method    string            `json:"method"`
+	Headers   map[string]string `json:"headers,omitempty"`
+	Filename  string            `json:"filename"`
+	Bytes     int64             `json:"bytes"`
+	SHA256    string            `json:"sha256"`
+	ExpiresAt string            `json:"expires_at"`
+	Example   string            `json:"example"`
 }

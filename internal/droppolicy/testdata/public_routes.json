@@ -3466,6 +3466,251 @@
  },
  {
   "method": "DELETE",
+  "path": "/api/drop/backup-download/AbCdEfGhIjKlMnOpQrStUvWxYz012345",
+  "allow": false
+ },
+ {
+  "method": "GET",
+  "path": "/api/drop/backup-download/AbCdEfGhIjKlMnOpQrStUvWxYz012345",
+  "allow": true
+ },
+ {
+  "method": "HEAD",
+  "path": "/api/drop/backup-download/AbCdEfGhIjKlMnOpQrStUvWxYz012345",
+  "allow": false
+ },
+ {
+  "method": "OPTIONS",
+  "path": "/api/drop/backup-download/AbCdEfGhIjKlMnOpQrStUvWxYz012345",
+  "allow": false
+ },
+ {
+  "method": "PATCH",
+  "path": "/api/drop/backup-download/AbCdEfGhIjKlMnOpQrStUvWxYz012345",
+  "allow": false
+ },
+ {
+  "method": "POST",
+  "path": "/api/drop/backup-download/AbCdEfGhIjKlMnOpQrStUvWxYz012345",
+  "allow": false
+ },
+ {
+  "method": "PUT",
+  "path": "/api/drop/backup-download/AbCdEfGhIjKlMnOpQrStUvWxYz012345",
+  "allow": false
+ },
+ {
+  "method": "DELETE",
+  "path": "/api/drop/backup-download/AbCdEfGhIjKlMnOpQrStUvWxYz01234",
+  "allow": false
+ },
+ {
+  "method": "GET",
+  "path": "/api/drop/backup-download/AbCdEfGhIjKlMnOpQrStUvWxYz01234",
+  "allow": false
+ },
+ {
+  "method": "HEAD",
+  "path": "/api/drop/backup-download/AbCdEfGhIjKlMnOpQrStUvWxYz01234",
+  "allow": false
+ },
+ {
+  "method": "OPTIONS",
+  "path": "/api/drop/backup-download/AbCdEfGhIjKlMnOpQrStUvWxYz01234",
+  "allow": false
+ },
+ {
+  "method": "PATCH",
+  "path": "/api/drop/backup-download/AbCdEfGhIjKlMnOpQrStUvWxYz01234",
+  "allow": false
+ },
+ {
+  "method": "POST",
+  "path": "/api/drop/backup-download/AbCdEfGhIjKlMnOpQrStUvWxYz01234",
+  "allow": false
+ },
+ {
+  "method": "PUT",
+  "path": "/api/drop/backup-download/AbCdEfGhIjKlMnOpQrStUvWxYz01234",
+  "allow": false
+ },
+ {
+  "method": "DELETE",
+  "path": "/api/drop/backup-download/AbCdEfGhIjKlMnOpQrStUvWxYz0123456",
+  "allow": false
+ },
+ {
+  "method": "GET",
+  "path": "/api/drop/backup-download/AbCdEfGhIjKlMnOpQrStUvWxYz0123456",
+  "allow": false
+ },
+ {
+  "method": "HEAD",
+  "path": "/api/drop/backup-download/AbCdEfGhIjKlMnOpQrStUvWxYz0123456",
+  "allow": false
+ },
+ {
+  "method": "OPTIONS",
+  "path": "/api/drop/backup-download/AbCdEfGhIjKlMnOpQrStUvWxYz0123456",
+  "allow": false
+ },
+ {
+  "method": "PATCH",
+  "path": "/api/drop/backup-download/AbCdEfGhIjKlMnOpQrStUvWxYz0123456",
+  "allow": false
+ },
+ {
+  "method": "POST",
+  "path": "/api/drop/backup-download/AbCdEfGhIjKlMnOpQrStUvWxYz0123456",
+  "allow": false
+ },
+ {
+  "method": "PUT",
+  "path": "/api/drop/backup-download/AbCdEfGhIjKlMnOpQrStUvWxYz0123456",
+  "allow": false
+ },
+ {
+  "method": "DELETE",
+  "path": "/api/drop/backup-download/AbCdEfGhIjKlMnOpQrStUvWxYz01234-",
+  "allow": false
+ },
+ {
+  "method": "GET",
+  "path": "/api/drop/backup-download/AbCdEfGhIjKlMnOpQrStUvWxYz01234-",
+  "allow": false
+ },
+ {
+  "method": "HEAD",
+  "path": "/api/drop/backup-download/AbCdEfGhIjKlMnOpQrStUvWxYz01234-",
+  "allow": false
+ },
+ {
+  "method": "OPTIONS",
+  "path": "/api/drop/backup-download/AbCdEfGhIjKlMnOpQrStUvWxYz01234-",
+  "allow": false
+ },
+ {
+  "method": "PATCH",
+  "path": "/api/drop/backup-download/AbCdEfGhIjKlMnOpQrStUvWxYz01234-",
+  "allow": false
+ },
+ {
+  "method": "POST",
+  "path": "/api/drop/backup-download/AbCdEfGhIjKlMnOpQrStUvWxYz01234-",
+  "allow": false
+ },
+ {
+  "method": "PUT",
+  "path": "/api/drop/backup-download/AbCdEfGhIjKlMnOpQrStUvWxYz01234-",
+  "allow": false
+ },
+ {
+  "method": "DELETE",
+  "path": "/api/drop/backup-download/",
+  "allow": false
+ },
+ {
+  "method": "GET",
+  "path": "/api/drop/backup-download/",
+  "allow": false
+ },
+ {
+  "method": "HEAD",
+  "path": "/api/drop/backup-download/",
+  "allow": false
+ },
+ {
+  "method": "OPTIONS",
+  "path": "/api/drop/backup-download/",
+  "allow": false
+ },
+ {
+  "method": "PATCH",
+  "path": "/api/drop/backup-download/",
+  "allow": false
+ },
+ {
+  "method": "POST",
+  "path": "/api/drop/backup-download/",
+  "allow": false
+ },
+ {
+  "method": "PUT",
+  "path": "/api/drop/backup-download/",
+  "allow": false
+ },
+ {
+  "method": "DELETE",
+  "path": "/api/drop/backup-download",
+  "allow": false
+ },
+ {
+  "method": "GET",
+  "path": "/api/drop/backup-download",
+  "allow": false
+ },
+ {
+  "method": "HEAD",
+  "path": "/api/drop/backup-download",
+  "allow": false
+ },
+ {
+  "method": "OPTIONS",
+  "path": "/api/drop/backup-download",
+  "allow": false
+ },
+ {
+  "method": "PATCH",
+  "path": "/api/drop/backup-download",
+  "allow": false
+ },
+ {
+  "method": "POST",
+  "path": "/api/drop/backup-download",
+  "allow": false
+ },
+ {
+  "method": "PUT",
+  "path": "/api/drop/backup-download",
+  "allow": false
+ },
+ {
+  "method": "DELETE",
+  "path": "/api/drop/backup-download/AbCdEfGhIjKlMnOpQrStUvWxYz012345/extra",
+  "allow": false
+ },
+ {
+  "method": "GET",
+  "path": "/api/drop/backup-download/AbCdEfGhIjKlMnOpQrStUvWxYz012345/extra",
+  "allow": false
+ },
+ {
+  "method": "HEAD",
+  "path": "/api/drop/backup-download/AbCdEfGhIjKlMnOpQrStUvWxYz012345/extra",
+  "allow": false
+ },
+ {
+  "method": "OPTIONS",
+  "path": "/api/drop/backup-download/AbCdEfGhIjKlMnOpQrStUvWxYz012345/extra",
+  "allow": false
+ },
+ {
+  "method": "PATCH",
+  "path": "/api/drop/backup-download/AbCdEfGhIjKlMnOpQrStUvWxYz012345/extra",
+  "allow": false
+ },
+ {
+  "method": "POST",
+  "path": "/api/drop/backup-download/AbCdEfGhIjKlMnOpQrStUvWxYz012345/extra",
+  "allow": false
+ },
+ {
+  "method": "PUT",
+  "path": "/api/drop/backup-download/AbCdEfGhIjKlMnOpQrStUvWxYz012345/extra",
+  "allow": false
+ },
+ {
+  "method": "DELETE",
   "path": "/api/collections/users/records",
   "allow": false
  },

@@ -5,12 +5,17 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"net/http"
 	"slices"
+	"sort"
+	"strings"
 	"time"
 
 	"ganigeorgiev.com/pocketbase/dbx"
 	"ganigeorgiev.com/pocketbase/pocketbase/core"
+	"ganigeorgiev.com/pocketbase/pocketbase/tools/security"
 	"github.com/pocketcontext-labs/pocketcontext-drop/internal/appspec"
+	"github.com/pocketcontext-labs/pocketcontext-drop/internal/awsx"
 	"github.com/pocketcontext-labs/pocketcontext-drop/internal/dropapi"
 )
 
@@ -21,6 +26,7 @@ func init() {
 	register("backup.restore", backupRestore)
 	register("backup.job_cancel", backupJobCancel)
 	register("backup.delete", backupDelete)
+	register("backup.download_link", backupDownloadLink)
 }
 
 type backupPurgeTarget struct {
@@ -543,6 +549,9 @@ func backupDelete(c *Ctx, in *dropapi.BackupDeleteInput) (any, error) {
 	if changed == 0 {
 		return nil, NotFound("Backup")
 	}
+	if err := waitExec(c.App, "DELETE FROM drop_backup_download_links WHERE backup_id={:b}", p); err != nil {
+		return nil, err
+	}
 	eventApp, err := existingEventApp(c.App, b.App)
 	if err != nil {
 		return nil, err
@@ -551,6 +560,127 @@ func backupDelete(c *Ctx, in *dropapi.BackupDeleteInput) (any, error) {
 	c.deleteBackup = &backupPurgeTarget{ID: in.Backup, Owner: c.Auth.Id}
 	c.AnswerAfterReplica()
 	return map[string]any{"deleted": in.Backup}, nil
+}
+
+func backupDownloadLink(c *Ctx, in *dropapi.BackupDownloadLinkInput) (any, error) {
+	id := strings.TrimSpace(in.Backup)
+	if !recordID.MatchString(id) {
+		return nil, Invalid("backup", "Provide a valid backup ID.")
+	}
+	services := servicesOf(c.App)
+	store := services.Backups
+	if store == nil {
+		return nil, ServiceUnavailable("backups_unavailable", "Backup storage is unavailable.")
+	}
+	var row struct {
+		App     string `db:"app"`
+		State   string `db:"state"`
+		Bytes   int64  `db:"bytes"`
+		SHA256  string `db:"sha256"`
+		Created int64  `db:"created"`
+	}
+	err := c.App.DB().NewQuery(`SELECT app,state,bytes,sha256,created FROM drop_backups
+		WHERE id={:id} AND owner={:owner} AND state!='expiring'`).
+		Bind(dbx.Params{"id": id, "owner": c.Auth.Id}).One(&row)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, NotFound("Backup")
+	}
+	if err != nil {
+		return nil, err
+	}
+	if row.State != "ready" {
+		return nil, Conflict("backup_not_ready", "Only ready backups can be downloaded.")
+	}
+	now := agentStateOf(c.App).clock()
+	if row.Created <= now.Unix()-604800 {
+		return nil, NotFound("Backup")
+	}
+	filename := "backup-" + id + ".zip"
+	expires := now.Add(presignOwnerTTL).UTC()
+	expiresAt := expires.Format(time.RFC3339)
+
+	var downloadURL string
+	var headers map[string]string
+	if !services.LocalBackupPresignOnly {
+		if presigner, ok := store.(awsx.BackupPresigner); ok {
+			signed, err := presigner.PresignBackupGet(c.Request.Context(), backupKey(c.Auth.Id, id), filename, presignOwnerTTL)
+			if err == nil {
+				downloadURL = signed.URL
+				headers = signed.Headers
+			} else if !errors.Is(err, awsx.ErrPresignUnsupported) {
+				return nil, err
+			}
+		}
+	}
+	if downloadURL == "" {
+		if err := waitExec(c.App, "DELETE FROM drop_backup_download_links WHERE expires_at <= {:now}", dbx.Params{"now": now.Unix()}); err != nil {
+			return nil, err
+		}
+		token := security.RandomString(dropapi.UploadTokenLength)
+		if err := waitExec(c.App, `INSERT INTO drop_backup_download_links(token_hash,backup_id,owner,account_key,expires_at)
+			VALUES({:h},{:b},{:o},{:k},{:e})`,
+			dbx.Params{
+				"h": tokenHash(token),
+				"b": id,
+				"o": c.Auth.Id,
+				"k": tokenHash(c.Auth.TokenKey()),
+				"e": expires.Unix(),
+			}); err != nil {
+			return nil, err
+		}
+		downloadURL = c.publicURL() + dropapi.BackupDownloadLinkRoutePrefix + token
+		c.AnswerAfterReplica()
+	}
+
+	eventApp, err := existingEventApp(c.App, row.App)
+	if err != nil {
+		return nil, err
+	}
+	// Never log or persist the signed URL or download token in audit events.
+	c.Event(Event{
+		App: eventApp,
+		Detail: map[string]any{
+			"backup":     id,
+			"app":        row.App,
+			"bytes":      row.Bytes,
+			"expires_at": expiresAt,
+		},
+	})
+
+	return dropapi.BackupDownloadLinkResult{
+		Backup:    id,
+		URL:       downloadURL,
+		Method:    http.MethodGet,
+		Headers:   headers,
+		Filename:  filename,
+		Bytes:     row.Bytes,
+		SHA256:    row.SHA256,
+		ExpiresAt: expiresAt,
+		Example:   backupDownloadExample(downloadURL, filename, headers),
+	}, nil
+}
+
+func backupDownloadExample(downloadURL, filename string, headers map[string]string) string {
+	var b strings.Builder
+	b.WriteString("curl -fsSL")
+	if len(headers) > 0 {
+		keys := make([]string, 0, len(headers))
+		for k := range headers {
+			keys = append(keys, k)
+		}
+		sort.Strings(keys)
+		for _, k := range keys {
+			b.WriteString(" -H '")
+			b.WriteString(strings.ReplaceAll(k+": "+headers[k], "'", `'\''`))
+			b.WriteByte('\'')
+		}
+	}
+	b.WriteString(" '")
+	b.WriteString(strings.ReplaceAll(downloadURL, "'", `'\''`))
+	b.WriteString("' -o '")
+	b.WriteString(strings.ReplaceAll(filename, "'", `'\''`))
+	b.WriteByte('\'')
+	return b.String()
 }
 
 func finishBackupPurge(ctx context.Context, app core.App, target backupPurgeTarget) {

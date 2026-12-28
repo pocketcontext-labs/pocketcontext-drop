@@ -56,6 +56,10 @@ var routePaths = []string{
 	"/api/drop/upload/AbCdEfGhIjKlMnOpQrStUvWxYz01234", "/api/drop/upload/AbCdEfGhIjKlMnOpQrStUvWxYz0123456",
 	"/api/drop/upload/AbCdEfGhIjKlMnOpQrStUvWxYz01234-", "/api/drop/upload/", "/api/drop/upload",
 	"/api/drop/upload/AbCdEfGhIjKlMnOpQrStUvWxYz012345/extra",
+	"/api/drop/backup-download/AbCdEfGhIjKlMnOpQrStUvWxYz012345",
+	"/api/drop/backup-download/AbCdEfGhIjKlMnOpQrStUvWxYz01234", "/api/drop/backup-download/AbCdEfGhIjKlMnOpQrStUvWxYz0123456",
+	"/api/drop/backup-download/AbCdEfGhIjKlMnOpQrStUvWxYz01234-", "/api/drop/backup-download/", "/api/drop/backup-download",
+	"/api/drop/backup-download/AbCdEfGhIjKlMnOpQrStUvWxYz012345/extra",
 }
 
 // routeCollections get record list, view and malformed-path rows.
@@ -172,6 +176,8 @@ var frozenAllowed = []string{
 	"POST /api/drop/webhooks/polar",
 	// The one anonymous write: a 32-character one-time upload token.
 	"PUT /api/drop/upload/AbCdEfGhIjKlMnOpQrStUvWxYz012345",
+	// Short-lived tokenized backup archive download fallback (32-character token).
+	"GET /api/drop/backup-download/AbCdEfGhIjKlMnOpQrStUvWxYz012345",
 }
 
 // TestPublicRouteTableFrozen: the allowed rows of the golden table and of

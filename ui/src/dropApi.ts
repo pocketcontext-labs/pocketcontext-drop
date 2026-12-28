@@ -13,6 +13,7 @@ export const OPS = [
   "backup.delete",
   "backup.import_begin",
   "backup.import_apply",
+  "backup.download_link",
   "schedule.list",
   "schedule.create",
   "schedule.update",

@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/rand"
+	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
@@ -13,6 +14,7 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -25,6 +27,7 @@ import (
 	"ganigeorgiev.com/pocketbase/dbx"
 	"ganigeorgiev.com/pocketbase/pocketbase/tools/logger"
 
+	"github.com/pocketcontext-labs/pocketcontext-drop/internal/awsx"
 	"github.com/pocketcontext-labs/pocketcontext-drop/internal/dnsx"
 	"github.com/pocketcontext-labs/pocketcontext-drop/internal/dropapi"
 	"github.com/pocketcontext-labs/pocketcontext-drop/internal/droppolicy"
@@ -39,7 +42,7 @@ import (
 // expected once they are: TestMCPWriteOpsFollowTicket then asks for MCP: true
 // on their specs.
 var (
-	ticketUserWrites  = []string{"backup.configure", "backup.create", "backup.restore", "backup.job_cancel", "backup.delete", "backup.import_begin", "backup.import_apply", "schedule.create", "schedule.update", "schedule.delete", "schedule.run", "inbox.sync", "inbox.act", "app.delete", "catalog.install", "app.rename", "app.upgrade", "app.set", "app.start", "app.stop", "secret.set", "secret.delete", "custom_domain.set", "custom_domain.check", "custom_domain.delete", "support.create", "support.reply", "support.update", "push.subscribe", "push.unsubscribe", "push.test", "demo.set_role"}
+	ticketUserWrites  = []string{"backup.configure", "backup.create", "backup.restore", "backup.job_cancel", "backup.delete", "backup.import_begin", "backup.import_apply", "backup.download_link", "schedule.create", "schedule.update", "schedule.delete", "schedule.run", "inbox.sync", "inbox.act", "app.delete", "catalog.install", "app.rename", "app.upgrade", "app.set", "app.start", "app.stop", "secret.set", "secret.delete", "custom_domain.set", "custom_domain.check", "custom_domain.delete", "support.create", "support.reply", "support.update", "push.subscribe", "push.unsubscribe", "push.test", "demo.set_role"}
 	ticketAdminWrites = []string{"app.delete", "app.suspend", "billing.adjust", "billing.reconcile_polar", "billing.configure", "catalog.upload", "catalog.publish", "catalog.archive", "catalog.upgrade_app", "catalog.approve", "catalog.revoke", "invite.create", "invite.revoke", "user.set", "waitlist.configure", "waitlist.invite", "waitlist.resend", "waitlist.revoke", "node.create", "node.rotate_secret", "node.set_state", "node.delete", "node.evacuate", "placement.set", "placement.clear", "support.reply", "support.update", "incident.update", "push.subscribe", "push.unsubscribe", "push.test", "demo.set_role"}
 	ticketUserReads   = []string{"me", "apps", "app", "releases", "secrets", "status", "deletions", "usage", "events", "backups", "custom_domain", "schedules", "inbox", "credits", "catalog", "catalog_apps", "support_tickets", "support_ticket", "support_diagnostics", "push"} // usage: owner decision 6 of S3 metering (Phase 1)
 	ticketAdminReads  = []string{"users", "app_directory", "invites", "waitlist", "nodes", "control_plane", "catalog_releases", "catalog_submissions", "billing_accounts", "waitlist_settings", "incidents", "wake_status", "wake_webhook"}
@@ -275,9 +278,17 @@ func TestMCPToolsByRole(t *testing.T) {
 			t.Errorf("%s in the wrong enums", op)
 		}
 	}
-	for _, op := range []string{"app.rename", "backup.delete", "backup.job_cancel"} {
+	for _, op := range []string{"app.rename", "backup.delete", "backup.job_cancel", "backup.download_link"} {
 		if !slices.Contains(enums["user"][1], op) || !slices.Contains(enums["builder"][1], op) || slices.Contains(enums["admin"][1], op) {
 			t.Errorf("%s in the wrong enums: user=%v dev=%v admin=%v", op, enums["user"][1], enums["builder"][1], enums["admin"][1])
+		}
+	}
+	for _, role := range []dropapi.Role{dropapi.RoleUser, dropapi.RoleBuilder} {
+		inst := dropInstructions(role)
+		for _, needle := range []string{"backup.download_link", "curl", "sha256"} {
+			if !strings.Contains(inst, needle) {
+				t.Errorf("%s instructions missing %q: %s", role, needle, inst)
+			}
 		}
 	}
 	adminInstructions := dropInstructions(dropapi.RoleAdmin)
@@ -1034,7 +1045,7 @@ func TestOfficialUserAppControls(t *testing.T) {
 	h := hostedMCP(t)
 	_, session := h.User("catalog-user@example.test", "user")
 	bearer := h.OAuthToken(session)
-	if names := mcpWriteNames(dropapi.RoleUser); !slices.Equal(names, []string{"catalog.install", "app.rename", "app.upgrade", "app.delete", "backup.configure", "backup.create", "backup.restore", "backup.job_cancel", "backup.delete", "backup.import_begin", "backup.import_apply", "schedule.create", "schedule.update", "schedule.delete", "schedule.run", "inbox.sync", "inbox.act", "custom_domain.set", "custom_domain.check", "custom_domain.delete", "support.create", "support.reply", "support.update", "push.subscribe", "push.unsubscribe", "push.test"}) {
+	if names := mcpWriteNames(dropapi.RoleUser); !slices.Equal(names, []string{"catalog.install", "app.rename", "app.upgrade", "app.delete", "backup.configure", "backup.create", "backup.restore", "backup.job_cancel", "backup.delete", "backup.import_begin", "backup.import_apply", "backup.download_link", "schedule.create", "schedule.update", "schedule.delete", "schedule.run", "inbox.sync", "inbox.act", "custom_domain.set", "custom_domain.check", "custom_domain.delete", "support.create", "support.reply", "support.update", "push.subscribe", "push.unsubscribe", "push.test"}) {
 		t.Fatalf("official user writes: %v", names)
 	}
 	wantToolError(t, callTool(t, h, bearer, "drop_write", map[string]any{"op": "app.resize"}), 403, "forbidden")
@@ -1051,9 +1062,10 @@ func TestOfficialUserAppControls(t *testing.T) {
 	}
 	// Standard users cannot pass explicit multiplier on backup restore or import operations.
 	for op, input := range map[string]map[string]any{
-		"backup.restore":      {"backup": "b1", "new_name": "Clone", "multiplier": 4},
-		"backup.import_begin": {"product": "crew", "bytes": 100, "multiplier": 4},
-		"backup.import_apply": {"backup": "b1", "new_name": "Imported", "multiplier": 4},
+		"backup.restore":       {"backup": "b1", "new_name": "Clone", "multiplier": 4},
+		"backup.import_begin":  {"product": "crew", "bytes": 100, "multiplier": 4},
+		"backup.import_apply":  {"backup": "b1", "new_name": "Imported", "multiplier": 4},
+		"backup.download_link": {"backup": "b1", "extra": true},
 	} {
 		wantToolError(t, callTool(t, h, bearer, "drop_write", map[string]any{"op": op, "input": input}), 0, "invalid_arguments")
 	}
@@ -2139,4 +2151,79 @@ func TestMCPProfileAliases(t *testing.T) {
 			t.Fatalf("PRM /mcp/%s = %d, want 404", bad, w.Code)
 		}
 	}
+}
+
+func TestMCPBackupDownloadLink(t *testing.T) {
+	backupStore := awsx.NewMemBlobStore()
+	h := droptest.NewHosted(t, droptest.Options{MCPHandler: newMCPHandler, Backups: backupStore})
+	ownerTok := h.OAuthToken(h.Token(h.Owner()))
+	userRec, userSess := h.User("mcp-dl-user@example.test", "user")
+	builderRec, builderSess := h.User("mcp-dl-builder@example.test", "builder")
+	userTok := h.OAuthToken(userSess)
+	builderTok := h.OAuthToken(builderSess)
+
+	seedReadyBackup := func(ownerID, backupID string, payload []byte) string {
+		t.Helper()
+		sum := sha256.Sum256(payload)
+		digest := hex.EncodeToString(sum[:])
+		if _, err := backupStore.PutIfAbsent(context.Background(), "backups/"+ownerID+"/"+backupID, bytes.NewReader(payload), int64(len(payload)), digest); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := h.App.DB().NewQuery(`INSERT INTO drop_backups(id,owner,app,source_app,name,release_sha,multiplier,state,created,sha256,bytes,product,origin)
+			VALUES({:id},{:o},'','d-source000000001','Test Backup',{:d},1,'ready',unixepoch(),{:d},{:n},'crew','capture')`).
+			Bind(dbx.Params{"id": backupID, "o": ownerID, "d": digest, "n": len(payload)}).Execute(); err != nil {
+			t.Fatal(err)
+		}
+		return digest
+	}
+
+	userPayload := []byte("PK\x03\x04mcp-user-backup-archive")
+	userBackupID := "mcpuserbak00001"
+	userSHA := seedReadyBackup(userRec.Id, userBackupID, userPayload)
+
+	builderPayload := []byte("PK\x03\x04mcp-builder-backup-archive")
+	builderBackupID := "mcpbldrbak00001"
+	builderSHA := seedReadyBackup(builderRec.Id, builderBackupID, builderPayload)
+
+	// RoleUser and RoleBuilder can both call backup.download_link via drop_write and fetch exact archive bytes.
+	for _, tc := range []struct {
+		name    string
+		token   string
+		id      string
+		payload []byte
+		sha     string
+	}{
+		{"user", userTok, userBackupID, userPayload, userSHA},
+		{"builder", builderTok, builderBackupID, builderPayload, builderSHA},
+	} {
+		out := mustTool(t, h, tc.token, "drop_write", map[string]any{
+			"op":    "backup.download_link",
+			"input": map[string]any{"backup": tc.id},
+		})
+		res, _ := out["result"].(map[string]any)
+		if out["op"] != "backup.download_link" || res["backup"] != tc.id || res["method"] != http.MethodGet ||
+			res["filename"] != "backup-"+tc.id+".zip" || res["bytes"] != float64(len(tc.payload)) || res["sha256"] != tc.sha {
+			t.Fatalf("%s backup.download_link unexpected result: %+v", tc.name, out)
+		}
+		u, err := url.Parse(res["url"].(string))
+		if err != nil || !strings.HasPrefix(u.Path, dropapi.BackupDownloadLinkRoutePrefix) {
+			t.Fatalf("%s unexpected download URL: %q (%v)", tc.name, res["url"], err)
+		}
+		if w := h.Request("GET", u.Path, "", ""); w.Code != http.StatusOK || !bytes.Equal(w.Body.Bytes(), tc.payload) {
+			t.Fatalf("%s download fetch failed: code=%d body=%q", tc.name, w.Code, w.Body.String())
+		}
+	}
+
+	// Cross-tenant isolation via MCP: builder cannot get user's backup and vice versa.
+	wantToolError(t, callTool(t, h, builderTok, "drop_write", map[string]any{
+		"op": "backup.download_link", "input": map[string]any{"backup": userBackupID},
+	}), http.StatusNotFound, "not_found")
+	wantToolError(t, callTool(t, h, userTok, "drop_write", map[string]any{
+		"op": "backup.download_link", "input": map[string]any{"backup": builderBackupID},
+	}), http.StatusNotFound, "not_found")
+
+	// RoleAdmin/Owner cannot call user backup writes via MCP (403 forbidden).
+	wantToolError(t, callTool(t, h, ownerTok, "drop_write", map[string]any{
+		"op": "backup.download_link", "input": map[string]any{"backup": userBackupID},
+	}), http.StatusForbidden, "forbidden")
 }
