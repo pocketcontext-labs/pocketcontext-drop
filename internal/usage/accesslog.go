@@ -138,6 +138,8 @@ func count(s string) (int64, error) {
 
 // ParseLine parses one access-log record strictly. A line with too few
 // fields, an unparsable time, status or byte count is ErrMalformed.
+// Internal S3 service operations (S3.*, such as S3.EXPIRE.OBJECT lifecycle
+// actions) log "-" for HTTP status and parse with Status == 0.
 func ParseLine(line string) (Line, error) {
 	line = strings.TrimRight(line, "\r")
 	f, err := splitFields(line)
@@ -152,9 +154,14 @@ func ParseLine(line string) (Line, error) {
 	if op == "" || op == "-" || strings.ContainsAny(op, " /") {
 		return Line{}, ErrMalformed
 	}
-	status, err := strconv.Atoi(f[9])
-	if err != nil || status < 100 || status > 599 {
-		return Line{}, ErrMalformed
+	var status int
+	if f[9] == "-" && strings.HasPrefix(op, "S3.") {
+		status = 0
+	} else {
+		status, err = strconv.Atoi(f[9])
+		if err != nil || status < 100 || status > 599 {
+			return Line{}, ErrMalformed
+		}
 	}
 	sent, err := count(f[11])
 	if err != nil {

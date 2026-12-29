@@ -109,6 +109,42 @@ func TestParseLineStrict(t *testing.T) {
 	}
 }
 
+func TestParseLogS3LifecycleDashStatus(t *testing.T) {
+	// Real AWS S3 lifecycle operations (noncurrent version expiration and
+	// expired object delete marker cleanup) log "-" for HTTP status.
+	lines := []string{
+		`0000000000000000000000000000000000000000000000000000000000000000 replicas-example [27/Dec/2026:18:42:47 +0000] - AmazonS3 REQ00000000000001 S3.EXPIRE.OBJECT d-aaaaaaaaaaaaaaa/sites-drop/sqlite/0000/0001.ltx "-" - - - 39790 - - "-" "-" VER00000000000001 SYNTHETICHOSTID000= - - - - - - - -`,
+		`0000000000000000000000000000000000000000000000000000000000000000 replicas-example [28/Dec/2026:22:05:54 +0000] - AmazonS3 REQ00000000000002 S3.EXPIRE.OBJECT d-aaaaaaaaaaaaaaa/sites-drop/sqlite/0000/0001.ltx "-" - - - 0 - - "-" "-" VER00000000000002 SYNTHETICHOSTID000= - - - - - - - -`,
+		`0000000000000000000000000000000000000000000000000000000000000000 replicas-example [28/Dec/2026:22:05:55 +0000] - AmazonS3 REQ00000000000003 S3.CREATE.DELETEMARKER d-aaaaaaaaaaaaaaa/sites-drop/sqlite/0000/0002.ltx "-" - - - 0 - - "-" "-" VER00000000000003 SYNTHETICHOSTID000= - - - - - - - -`,
+	}
+	parsed, err := ParseLine(lines[0])
+	if err != nil {
+		t.Fatalf("ParseLine S3.EXPIRE.OBJECT with dash status: %v", err)
+	}
+	if parsed.Status != 0 || parsed.Operation != "S3.EXPIRE.OBJECT" || parsed.ObjectSize != 39790 {
+		t.Fatalf("unexpected parsed lifecycle line: %+v", parsed)
+	}
+	s, err := ParseLog(strings.NewReader(strings.Join(lines, "\n") + "\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if s.Lines != 3 || s.Malformed != 0 || s.Ignored != 3 || s.Unattributed != 0 || len(s.Hours) != 0 || len(s.Errors) != 0 {
+		t.Fatalf("expected 3 ignored lifecycle lines and 0 malformed, got %+v", s)
+	}
+	// REST.* and BATCH.* operations still require a numeric HTTP status, and
+	// S3.* operations still reject non-dash garbage statuses.
+	for _, bad := range []string{
+		`0000 bucket [28/Dec/2026:22:05:54 +0000] 192.0.2.1 - REQ REST.GET.OBJECT d-aaaaaaaaaaaaaaa/k "GET /d-aaaaaaaaaaaaaaa/k HTTP/1.1" - - 5 5 1 1 "-" "-" -`,
+		`0000 bucket [28/Dec/2026:22:05:54 +0000] 192.0.2.1 - REQ BATCH.DELETE.OBJECT d-aaaaaaaaaaaaaaa/k "-" - - - 5 - - "-" "-" -`,
+		`0000 bucket [28/Dec/2026:22:05:54 +0000] - AmazonS3 REQ S3.EXPIRE.OBJECT d-aaaaaaaaaaaaaaa/k "-" abc - - 0 - - "-" "-" -`,
+		`0000 bucket [28/Dec/2026:22:05:54 +0000] - AmazonS3 REQ S3.EXPIRE.OBJECT d-aaaaaaaaaaaaaaa/k "-" 999 - - 0 - - "-" "-" -`,
+	} {
+		if _, err := ParseLine(bad); err == nil {
+			t.Errorf("accepted invalid status line: %q", bad)
+		}
+	}
+}
+
 func TestParseLogLongLine(t *testing.T) {
 	good := `0000 bucket [25/Nov/2026:14:05:01 +0000] 192.0.2.1 - REQ REST.GET.OBJECT d-aaaaaaaaaaaaaaa/k "GET /d-aaaaaaaaaaaaaaa/k HTTP/1.1" 200 - 5 5 1 1 "-" "-" -`
 	input := good + "\n" + strings.Repeat("x", 200<<10) + "\n" + good
