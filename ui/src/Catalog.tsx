@@ -10,10 +10,12 @@ import { message } from "./errors";
 import { markDeploymentStarted, RuntimeSpinner } from "./RuntimeState";
 import { appHash, viewHashes } from "./routes";
 import { ENTERPRISE_BUILDER_ROLE_HASH, ENTERPRISE_TRIAL_URL } from "./FlowPage";
+import { CatalogCard } from "./CatalogCard";
 import { Workflow } from "lucide-react";
 
 export { OfficialReleases } from "./AdminReleases";
 export { OfficialWorkspace, WorkspaceDetail } from "./WorkspaceDetail";
+export { CatalogAppIcon } from "./CatalogIcons";
 
 export type Published = {
   prefix?: string;
@@ -24,6 +26,17 @@ export type Published = {
   product: string;
   display_name?: string;
   summary?: string;
+  category?: string;
+  tagline?: string;
+  description?: string;
+  highlights?: string[];
+  docs_url?: string;
+  icon?: string;
+  badge?: string;
+  sort_order?: number;
+  create_notice?: string;
+  custom_domain_notice?: string;
+  custom_domain_placeholder?: string;
   version: string;
   sha256: string;
   size_bytes: number;
@@ -36,281 +49,30 @@ export function productName(id: string) {
   return id.split("-").map((word) => word.charAt(0).toUpperCase() + word.slice(1)).join(" ");
 }
 
-type CatalogGuide = {
-  displayName: string;
-  category: string;
-  tagline: string;
-  description: string;
-  highlights: string[];
-  docsUrl: string;
-  icon: "atlas" | "crew" | "echo" | "forms" | "links" | "mail" | "pulse" | "sites" | "wire";
-};
-
-const officialGuides: Record<string, CatalogGuide> = {
-  atlas: {
-    displayName: "PocketContext Atlas",
-    category: "Knowledge base",
-    tagline: "Your knowledge base, with receipts.",
-    description:
-      "Turn scattered notes and project files into cited pages you own. Your AI agents connect the dots across sources and show where every answer came from.",
-    highlights: [
-      "Cited pages linked back to your original notes and files",
-      "Full-text search and read-only SQL via MCP, CLI, or skill",
-      "Private and portable — read from desktop or mobile",
-    ],
-    docsUrl: "https://www.pocketcontext.com/atlas/",
-    icon: "atlas",
-  },
-  crew: {
-    displayName: "PocketContext Crew",
-    category: "AI agent board",
-    tagline: "One board for you and your AI agents.",
-    description:
-      "Write down what your agents should know, once. Put work on a shared board — agents pick it up, read your notes, and bring drafts back to you so nothing goes out without your approval.",
-    highlights: [
-      "Versioned notes in folders so every agent shares context",
-      "Task board with columns, comments, files, and screenshots",
-      "Human review queue where finished drafts wait for your say",
-    ],
-    docsUrl: "https://www.pocketcontext.com/crew/",
-    icon: "crew",
-  },
-  forms: {
-    displayName: "PocketContext Forms",
-    category: "Conversational forms",
-    tagline: "Conversational forms, owned by you.",
-    description:
-      "Build clean one-question-at-a-time forms, publish public links or embeds, and track completion and drop-off. Your AI agents can draft, publish, and query responses directly.",
-    highlights: [
-      "9 screen types, 9 themes, live preview, and iframe embeds",
-      "Step-by-step response saving with drop-off analytics and CSV export",
-      "Draft, publish, and query responses via MCP, CLI, or read-only SQL",
-    ],
-    docsUrl: "https://www.pocketcontext.com/forms/",
-    icon: "forms",
-  },
-  links: {
-    displayName: "PocketContext Links",
-    category: "Short links & analytics",
-    tagline: "Branded short links with real-time click analytics.",
-    description:
-      "Create short links on your custom domain with QR codes, UTM templates, password protection, expiration, geo/device targeting, custom OG cards, and privacy-first click analytics.",
-    highlights: [
-      "Dedicated custom short-link domain with configurable root, 404, and expiry redirects",
-      "Real-time click analytics by country, device, OS, browser, referrer, UTM, and QR scans",
-      "Manage short links and query click data via the Links app, CLI, MCP, or read-only SQL",
-    ],
-    docsUrl: "https://www.pocketcontext.com/links/",
-    icon: "links",
-  },
-  sites: {
-    displayName: "PocketContext Sites",
-    category: "Static sites & analytics",
-    tagline: "Static websites with first-party analytics and forms.",
-    description:
-      "Host static websites exclusively on your own custom domain (your Drop URL stays private for the Sites app & MCP) with immutable releases, 1-click rollbacks, cookie-free SQLite analytics, built-in contact form endpoints, and a drag-and-drop media library.",
-    highlights: [
-      "Custom domain required to serve publicly — preview locally with your agent; Drop URL is the private Sites app & MCP only",
-      "First-party cookie-free analytics with live visitors, pages, country, and referrers",
-      "Built-in contact form inbox and MCP OAuth 2.1 for AI-native publishing",
-    ],
-    docsUrl: "https://www.pocketcontext.com/sites/",
-    icon: "sites",
-  },
-  echo: {
-    displayName: "PocketContext Echo",
-    category: "Mirror · WhatsApp",
-    tagline: "Your WhatsApp Web conversations, searchable by AI.",
-    description:
-      "Passively mirror WhatsApp Web chats as you browse and backfill full chat histories from standard .txt exports. Everything is indexed in your private SQLite FTS5 archive and exposed over OAuth 2.1 MCP.",
-    highlights: [
-      "Passive Chrome extension capture — no phone bridges or risky automation",
-      "Import standard WhatsApp .txt chat exports with duplicate protection",
-      "Instant SQLite FTS5 search and read-only SQL via UI, API, or MCP",
-    ],
-    docsUrl: "https://www.pocketcontext.com/echo/",
-    icon: "echo",
-  },
-  wire: {
-    displayName: "PocketContext Wire",
-    category: "Mirror · Telegram",
-    tagline: "Your Telegram Web archive, indexed in SQLite FTS5.",
-    description:
-      "Passively mirror Telegram Web chats, channels, and threads as you read, and backfill years of history from Telegram Desktop result.json exports — searchable via SQLite FTS5 and OAuth 2.1 MCP.",
-    highlights: [
-      "Passive Chrome extension captures active chats, channels, and replies",
-      "Deterministic Telegram Desktop result.json backfill with deduplication",
-      "Instant SQLite FTS5 search and read-only SQL via UI, API, or MCP",
-    ],
-    docsUrl: "https://www.pocketcontext.com/wire/",
-    icon: "wire",
-  },
-  pulse: {
-    displayName: "PocketContext Pulse",
-    category: "Mirror · LinkedIn",
-    tagline: "Your LinkedIn memory archive, searchable by SQL & AI.",
-    description:
-      "Passively mirror LinkedIn posts, profiles, messages, and network updates as you browse, with opt-in rate-limited Autopilot and official CSV archive backfill — indexed in SQLite FTS5 for your AI agents.",
-    highlights: [
-      "Passive Chrome extension capture plus opt-in rate-limited Autopilot",
-      "Import official LinkedIn CSV exports for connections, messages, and posts",
-      "Full-text FTS5 search and read-only SQL via UI, API, or OAuth 2.1 MCP",
-    ],
-    docsUrl: "https://www.pocketcontext.com/pulse/",
-    icon: "pulse",
-  },
-  mail: {
-    displayName: "PocketContext Mail",
-    category: "Mirror · Gmail",
-    tagline: "Your Gmail Web archive with explicit ON/OFF control.",
-    description:
-      "Passively mirror Gmail Web threads into your own single-binary SQLite FTS5 archive with an explicit ON/OFF Autopilot toggle — no brittle IMAP credentials or third-party cloud inbox access.",
-    highlights: [
-      "Passive Gmail Web Chrome extension with an explicit ON/OFF Autopilot switch",
-      "Structured thread, sender, and body indexing with SQLite FTS5 ranking",
-      "Scoped AI agent access and read-only SQL via UI, API, or OAuth 2.1 MCP",
-    ],
-    docsUrl: "https://www.pocketcontext.com/mail/",
-    icon: "mail",
-  },
-};
-
-export type KnownCatalogProduct = {
-  product: string;
-  displayName: string;
-  shortName: string;
-  tagline: string;
-  icon: CatalogGuide["icon"];
-};
-
-/**
- * Returns trusted metadata only for known official PocketContext apps.
- * Unknown URL slugs return null so unauthenticated pages never echo untrusted text.
- */
-export function knownCatalogProduct(product: string): KnownCatalogProduct | null {
-  const guide = officialGuides[product];
-  if (!guide) return null;
-  return {
-    product,
-    displayName: guide.displayName,
-    shortName: productName(product),
-    tagline: guide.tagline,
-    icon: guide.icon,
-  };
-}
-
-export function CatalogAppIcon({ kind }: { kind?: CatalogGuide["icon"] }) {
-  return (
-    <span className="catalog-icon" aria-hidden="true">
-      {kind === "atlas" ? (
-        <svg width="34" height="34" viewBox="0 0 32 32">
-          <rect x="2" y="2" width="28" height="28" rx="8" fill="var(--pc-accent)" />
-          <rect x="7" y="8" width="8" height="16" rx="2.2" fill="var(--pc-accent-text)" />
-          <rect x="17" y="8" width="8" height="10" rx="2.2" fill="var(--pc-accent-text)" opacity="0.86" />
-          <rect x="17" y="20" width="3.5" height="4" rx="1.4" fill="var(--pc-accent-text)" opacity="0.72" />
-          <circle cx="23" cy="22" r="2.2" fill="var(--pc-accent-text)" />
-        </svg>
-      ) : kind === "crew" ? (
-        <svg width="34" height="34" viewBox="0 0 32 32">
-          <rect x="2" y="2" width="28" height="28" rx="8" fill="var(--pc-accent)" />
-          <rect x="7" y="8" width="5" height="16" rx="2" fill="var(--pc-accent-text)" />
-          <rect x="13.5" y="8" width="5" height="11" rx="2" fill="var(--pc-accent-text)" opacity="0.86" />
-          <rect x="20" y="8" width="5" height="7" rx="2" fill="var(--pc-accent-text)" opacity="0.72" />
-          <circle cx="22.5" cy="21" r="2.3" fill="var(--pc-accent-text)" />
-        </svg>
-      ) : kind === "forms" ? (
-        <svg width="34" height="34" viewBox="0 0 32 32">
-          <rect x="2" y="2" width="28" height="28" rx="8" fill="var(--pc-accent)" />
-          <rect x="8" y="9" width="16" height="2.8" rx="1.4" fill="var(--pc-accent-text)" />
-          <rect x="8" y="14.6" width="11" height="2.8" rx="1.4" fill="var(--pc-accent-text)" opacity="0.85" />
-          <rect x="8" y="20.2" width="7" height="2.8" rx="1.4" fill="var(--pc-accent-text)" opacity="0.7" />
-          <circle cx="22" cy="21.6" r="2.2" fill="var(--pc-accent-text)" />
-        </svg>
-      ) : kind === "links" ? (
-        <svg width="34" height="34" viewBox="0 0 32 32">
-          <rect x="2" y="2" width="28" height="28" rx="8" fill="var(--pc-accent)" />
-          <rect x="7" y="7" width="8" height="8" rx="2.2" fill="var(--pc-accent-text)" />
-          <rect x="17" y="7" width="8" height="12" rx="2.2" fill="var(--pc-accent-text)" opacity="0.88" />
-          <rect x="7" y="17" width="8" height="8" rx="2.2" fill="var(--pc-accent-text)" opacity="0.72" />
-          <rect x="17" y="21" width="8" height="4" rx="1.8" fill="var(--pc-accent-text)" opacity="0.95" />
-        </svg>
-      ) : kind === "sites" ? (
-        <svg width="34" height="34" viewBox="0 0 32 32">
-          <rect x="2" y="2" width="28" height="28" rx="8" fill="var(--pc-accent)" />
-          <rect x="6" y="7" width="20" height="4.5" rx="1.5" fill="var(--pc-accent-text)" opacity="0.95" />
-          <rect x="6" y="14" width="12" height="11" rx="2" fill="var(--pc-accent-text)" />
-          <rect x="20" y="14" width="6" height="11" rx="2" fill="var(--pc-accent-text)" opacity="0.65" />
-        </svg>
-      ) : kind === "echo" ? (
-        <svg width="34" height="34" viewBox="0 0 32 32">
-          <rect x="2" y="2" width="28" height="28" rx="8" fill="var(--pc-accent)" />
-          <path
-            d="M9.78 20.23A8.8 7.4 0 1 1 12.7 21.86L7.6 23.8Z"
-            fill="var(--pc-accent-text)"
-          />
-          <circle cx="12.2" cy="15" r="1.4" fill="var(--pc-accent)" />
-          <circle cx="16" cy="15" r="1.4" fill="var(--pc-accent)" />
-          <circle cx="19.8" cy="15" r="1.4" fill="var(--pc-accent)" />
-        </svg>
-      ) : kind === "wire" ? (
-        <svg width="34" height="34" viewBox="0 0 32 32">
-          <rect x="2" y="2" width="28" height="28" rx="8" fill="var(--pc-accent)" />
-          <path d="M24.8 8.2 6.8 15.1l6.6 2.5Z" fill="var(--pc-accent-text)" />
-          <path d="M24.8 8.2 13.4 17.6l3 6.6Z" fill="var(--pc-accent-text)" opacity="0.82" />
-          <path d="M13.4 17.6 21.2 11.4" stroke="var(--pc-accent)" strokeWidth="1.4" strokeLinecap="round" />
-        </svg>
-      ) : kind === "pulse" ? (
-        <svg width="34" height="34" viewBox="0 0 32 32">
-          <rect x="2" y="2" width="28" height="28" rx="8" fill="var(--pc-accent)" />
-          <path
-            d="M10 11h12M10 11l6 10.5M22 11l-6 10.5"
-            stroke="var(--pc-accent-text)"
-            strokeWidth="2.1"
-            strokeLinecap="round"
-            opacity="0.72"
-          />
-          <circle cx="10" cy="11" r="3.2" fill="var(--pc-accent-text)" />
-          <circle cx="22" cy="11" r="3.2" fill="var(--pc-accent-text)" opacity="0.86" />
-          <circle cx="16" cy="21.5" r="3.5" fill="var(--pc-accent-text)" />
-        </svg>
-      ) : kind === "mail" ? (
-        <svg width="34" height="34" viewBox="0 0 32 32">
-          <rect x="2" y="2" width="28" height="28" rx="8" fill="var(--pc-accent)" />
-          <rect x="6.5" y="9.5" width="19" height="13" rx="2.6" fill="var(--pc-accent-text)" opacity="0.92" />
-          <path
-            d="M7.6 10.7 16 17.2l8.4-6.5"
-            fill="none"
-            stroke="var(--pc-accent)"
-            strokeWidth="2.1"
-            strokeLinecap="round"
-            strokeLinejoin="round"
-          />
-        </svg>
-      ) : (
-        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
-          <path d="M12 3 4 7.5v9L12 21l8-4.5v-9L12 3Z" />
-          <path d="M12 12 4 7.5M12 12l8-4.5M12 12v9" />
-        </svg>
-      )}
-    </span>
-  );
-}
-
 function catalogPresentation(r: Published) {
-  const guide = officialGuides[r.product];
-  const title = r.display_name || guide?.displayName || productName(r.product);
-  const category = guide?.category ?? "Hosted app";
-  const tagline = guide?.tagline ?? "";
-  // Prefer the richer guide copy for known PocketContext apps when a release
-  // ships only a terse manifest summary (or none); always show custom manifest
-  // summaries for other catalog apps.
-  const description = guide
-    ? guide.description
-    : r.summary || "Official hosted app ready to launch on PocketContext Drop.";
-  const highlights = guide?.highlights ?? [];
-  const docsUrl = guide?.docsUrl ?? "";
-  const icon = guide?.icon;
-  return { title, category, tagline, description, highlights, docsUrl, icon };
+  const title = r.display_name || productName(r.product);
+  const category = r.category || "Hosted app";
+  const tagline = r.tagline || "";
+  const description =
+    r.description ||
+    r.summary ||
+    "Official hosted app ready to launch on PocketContext Drop.";
+  const highlights = r.highlights ?? [];
+  const docsUrl = r.docs_url || "";
+  const icon = r.icon || "lucide:box";
+  const badge = r.badge || "";
+  const createNotice = r.create_notice || "";
+  return {
+    title,
+    category,
+    tagline,
+    description,
+    highlights,
+    docsUrl,
+    icon,
+    badge,
+    createNotice,
+  };
 }
 
 export function Size({
@@ -429,15 +191,26 @@ export function CreateWorkspace({
   const [digest, setDigest] = useState("");
   const [catalogSearch, setCatalogSearch] = useState("");
   const [catalogPage, setCatalogPage] = useState(0);
-  const published = (catalog?.releases ?? []).filter((r) => r.published > 0)
+  const published = (catalog?.releases ?? [])
+    .filter((r) => r.published > 0)
     .sort((a, b) => b.published - a.published);
   const versions = published.filter((r) => r.product === product);
   const choices = versions.filter((r) => showArchived || !r.archived);
   const release = choices.find((r) => r.sha256 === digest);
   const selected = privateBuild ? build : release;
-  const products = Array.from(new Set(published.map((r) => r.product))).map((id) =>
-    published.find((r) => r.product === id && !r.archived) ?? published.find((r) => r.product === id)
-  ).filter((r): r is Published => !!r);
+  const products = Array.from(new Set(published.map((r) => r.product)))
+    .map(
+      (id) =>
+        published.find((r) => r.product === id && !r.archived) ??
+        published.find((r) => r.product === id),
+    )
+    .filter((r): r is Published => !!r)
+    .sort(
+      (a, b) =>
+        (a.sort_order ?? 1000) - (b.sort_order ?? 1000) ||
+        b.published - a.published ||
+        a.product.localeCompare(b.product),
+    );
   const searchQuery = catalogSearch.trim().toLowerCase();
   const filteredProducts = searchQuery
     ? products.filter((r) => {
@@ -510,11 +283,8 @@ export function CreateWorkspace({
     privateBuild || (!!matchedProduct && initializedProduct === product);
   const pendingDeepLink =
     !privateBuild && !!product && !showCreateForm && !loadError;
-  const headingProduct = showCreateForm
-    ? product
-    : pendingDeepLink && knownCatalogProduct(product)
-      ? product
-      : "";
+  const headingProduct = showCreateForm ? product : "";
+  const matchedInfo = matchedProduct ? catalogPresentation(matchedProduct) : null;
   return (
     <section className={privateBuild ? "wide official-page private-create" : showCreateForm ? "panel wide official-page" : "wide official-page catalog-page"}>
       {privateBuild && <a className="private-back" href="#/apps">← Your apps</a>}
@@ -604,13 +374,9 @@ export function CreateWorkspace({
               }}
             />
           </label>
-          {!privateBuild && product === "sites" && (
+          {!privateBuild && matchedInfo?.createNotice && (
             <div className="credit-note credit-banner-warn" role="note">
-              <strong>Custom domain required to publish publicly:</strong> For domain security and
-              accountability, PocketContext Sites never serves public websites or previews on
-              Drop&apos;s shared app domain—your Drop URL opens only your private PocketContext Sites
-              app and MCP. Preview locally with your agent, publish via Sites MCP, then attach your
-              custom domain here on Drop (requires positive Drop credits; overdraft cannot be used).
+              {matchedInfo.createNotice}
             </div>
           )}
           {privateBuild ? (build && <p role="status">{productName(build.product)} · {build.version}</p>) : releaseSelection && <label>
@@ -723,70 +489,44 @@ export function CreateWorkspace({
                 {visibleProducts.map((r) => {
                   const info = catalogPresentation(r);
                   return (
-                  <li key={r.product} className="catalog-card">
-                    <div className="catalog-card-top">
-                      <div className="catalog-card-identity">
-                        <CatalogAppIcon kind={info.icon} />
-                        <div>
-                          <span className="catalog-category">{info.category}</span>
-                          <h3>{info.title}</h3>
-                        </div>
-                      </div>
-                      {releaseSelection && (
-                        <small className="catalog-version">
-                          {r.archived ? "Archived" : "v" + r.version}
-                        </small>
-                      )}
-                    </div>
-                    <div className="catalog-card-body">
-                      {info.tagline && <p className="catalog-tagline">{info.tagline}</p>}
-                      <p className="catalog-description">{info.description}</p>
-                    </div>
-                    {info.highlights.length > 0 && (
-                      <ul className="catalog-highlights">
-                        {info.highlights.map((item) => (
-                          <li key={item}>
-                            <span className="catalog-check" aria-hidden="true">✓</span>
-                            <span>{item}</span>
-                          </li>
-                        ))}
-                      </ul>
-                    )}
-                    <div className="catalog-card-footer">
-                      <button
-                        className="primary catalog-choose-btn"
-                        disabled={limit.reached}
-                        aria-describedby={limit.reached ? "app-limit-notice-catalog" : undefined}
-                        title={limit.reached ? limit.detail : undefined}
-                        onClick={() => {
-                          if (limit.reached) return;
-                          setMissingNotice("");
-                          setProduct(r.product);
-                          setInitializedProduct(r.product);
-                          setShowArchived(false);
-                          setDigest(r.archived ? "" : r.sha256);
-                          setName("My " + productName(r.product));
-                          setSize(r.minimum_multiplier || 1);
-                          setError("");
-                          resetKey();
-                          onSelectProduct?.(r.product);
-                        }}
-                      >
-                        Choose {productName(r.product)}
-                      </button>
-                      {info.docsUrl && (
-                        <a
-                          className="catalog-learn-more"
-                          href={info.docsUrl}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                        >
-                          <span>Learn more</span>
-                          <span className="catalog-learn-arrow" aria-hidden="true"><OpenArrow /></span>
-                        </a>
-                      )}
-                    </div>
-                  </li>
+                    <CatalogCard
+                      key={r.product}
+                      card={{
+                        product: r.product,
+                        shortName: productName(r.product),
+                        title: info.title,
+                        category: info.category,
+                        tagline: info.tagline,
+                        description: info.description,
+                        highlights: info.highlights,
+                        docsUrl: info.docsUrl,
+                        icon: info.icon,
+                        badge: info.badge,
+                        versionLabel: releaseSelection
+                          ? r.archived
+                            ? "Archived"
+                            : "v" + r.version
+                          : undefined,
+                      }}
+                      chooseDisabled={limit.reached}
+                      chooseAriaDescribedBy={
+                        limit.reached ? "app-limit-notice-catalog" : undefined
+                      }
+                      chooseTitle={limit.reached ? limit.detail : undefined}
+                      onChoose={() => {
+                        if (limit.reached) return;
+                        setMissingNotice("");
+                        setProduct(r.product);
+                        setInitializedProduct(r.product);
+                        setShowArchived(false);
+                        setDigest(r.archived ? "" : r.sha256);
+                        setName("My " + productName(r.product));
+                        setSize(r.minimum_multiplier || 1);
+                        setError("");
+                        resetKey();
+                        onSelectProduct?.(r.product);
+                      }}
+                    />
                   );
                 })}
                 {(!searchQuery ||

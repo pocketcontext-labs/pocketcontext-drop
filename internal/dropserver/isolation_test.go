@@ -41,9 +41,15 @@ import (
 //	             deployment scoped to approved bytes and app owner; legacy APIs blocked
 //	Catalog      Developers submit commit URLs. Admins review the queue      TestCommitSubmission, TestCatalogWorkspaceLifecycle,
 //	             and upload their build. catalog.releases is admin-only;     TestCatalogAppsAndReleasesScaleAndIsolation,
-//	             catalog.apps hides staged/retired apps and install counts   TestCatalogAdminForceUpgrade
-//	             from non-admins. catalog.upgrade_app is admin-only and
-//	             refuses custom apps (400). Customers see published current releases.
+//	             catalog.apps hides staged/retired apps and install counts   TestCatalogAdminForceUpgrade,
+//	             from non-admins. catalog.upgrade_app is admin-only and      TestCatalogListingsLifecycleValidationAndIsolation,
+//	             refuses custom apps (400). catalog.listing_set and          TestCatalogPublicDeepLinkAuthModeHeaders
+//	             catalog.listings_import are admin-only (403 user/builder/
+//	             node; allowed for demo_admin), reject non-https docs_url
+//	             and non-preset icons, and omit updated_by from non-admins.
+//	             GET /api/bundle/auth-mode?product= only emits target
+//	             headers for active published standard-mode products with
+//	             public_deeplink=true (never in Enterprise editions).
 //	Custom apps  Admins have read-only visibility across catalog and custom  TestAdminVisibilityKillSwitchAndLegacyPrivateBlob
 //	& kill-switch apps (never secret values), paginate via app.directory      (private_visibility_test.go), TestAppDirectoryScaleFiltersPaginationAndRBAC
 //	             (403 non-admin), and can suspend/resume a single app with    (app_directory_test.go), TestMCPIsolation

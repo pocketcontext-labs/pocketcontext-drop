@@ -383,6 +383,12 @@ export interface EnterpriseDemoSignIn {
   domains: string[];
   orgName?: string;
 }
+export interface TargetCatalogProduct {
+  product: string;
+  displayName: string;
+  shortName: string;
+  icon?: string;
+}
 export interface SignInOptions {
   mode: "email";
   legal?: PublishedLegal;
@@ -391,6 +397,7 @@ export interface SignInOptions {
   enterpriseOrg?: string;
   enterpriseDomains?: string[];
   enterpriseDemo?: EnterpriseDemoSignIn;
+  targetProduct?: TargetCatalogProduct;
 }
 
 function publishedLegal(headers: Headers): PublishedLegal | undefined {
@@ -408,9 +415,41 @@ function publishedLegal(headers: Headers): PublishedLegal | undefined {
   return { termsURL, privacyURL, termsVersion };
 }
 
+function shortProductLabel(id: string): string {
+  return id
+    .split("-")
+    .map((word) => word.charAt(0).toUpperCase() + word.slice(1))
+    .join(" ");
+}
+
+function targetCatalogProduct(headers: Headers): TargetCatalogProduct | undefined {
+  const product = (headers.get("X-Drop-Target-Product") || "").trim();
+  const rawName = (headers.get("X-Drop-Target-Name") || "").trim();
+  if (!product || !SLUG_PATTERN.test(product) || !rawName) return undefined;
+  let displayName = rawName;
+  try {
+    displayName = decodeURIComponent(rawName).trim();
+  } catch {
+    return undefined;
+  }
+  if (!displayName || displayName.length > 80) return undefined;
+  const icon = (headers.get("X-Drop-Target-Icon") || "").trim() || undefined;
+  return {
+    product,
+    displayName,
+    shortName: shortProductLabel(product),
+    icon,
+  };
+}
+
 /** Read the current published legal versions and login mode from the same response. */
-export async function loginMode(): Promise<SignInOptions> {
-  const response = await fetch("/api/bundle/auth-mode", {
+export async function loginMode(targetProductSlug = ""): Promise<SignInOptions> {
+  const cleanTarget = targetProductSlug.trim();
+  const path =
+    cleanTarget && SLUG_PATTERN.test(cleanTarget)
+      ? `/api/bundle/auth-mode?product=${encodeURIComponent(cleanTarget)}`
+      : "/api/bundle/auth-mode";
+  const response = await fetch(path, {
     cache: "no-store", credentials: "omit", redirect: "error",
   });
   if (!response.ok) throw new Error("Unable to load sign-in options. Please try again.");
@@ -435,6 +474,9 @@ export async function loginMode(): Promise<SignInOptions> {
     if (editionHeader === "enterprise_demo") {
       out.enterpriseDemo = { enabled: true, domains, orgName };
     }
+  } else {
+    const target = targetCatalogProduct(response.headers);
+    if (target) out.targetProduct = target;
   }
   return out;
 }

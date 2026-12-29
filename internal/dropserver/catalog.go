@@ -29,18 +29,29 @@ func init() {
 }
 
 type catalogRelease struct {
-	Prefix      string `db:"prefix" json:"prefix,omitempty"`
-	Archived    bool   `db:"archived" json:"archived"`
-	Minimum     int    `db:"min_size" json:"minimum_multiplier"`
-	CommitURL   string `db:"commit_url" json:"commit_url,omitempty"`
-	BuiltBy     string `db:"built_by" json:"built_by,omitempty"`
-	Product     string `db:"product" json:"product"`
-	DisplayName string `db:"display_name" json:"display_name,omitempty"`
-	Summary     string `db:"summary" json:"summary,omitempty"`
-	Version     string `db:"version" json:"version"`
-	Digest      string `db:"digest" json:"sha256"`
-	Size        int64  `db:"size" json:"size_bytes"`
-	Published   int64  `db:"published" json:"published"`
+	Prefix                  string   `db:"prefix" json:"prefix,omitempty"`
+	Archived                bool     `db:"archived" json:"archived"`
+	Minimum                 int      `db:"min_size" json:"minimum_multiplier"`
+	CommitURL               string   `db:"commit_url" json:"commit_url,omitempty"`
+	BuiltBy                 string   `db:"built_by" json:"built_by,omitempty"`
+	Product                 string   `db:"product" json:"product"`
+	DisplayName             string   `db:"display_name" json:"display_name,omitempty"`
+	Summary                 string   `db:"summary" json:"summary,omitempty"`
+	Category                string   `db:"-" json:"category,omitempty"`
+	Tagline                 string   `db:"-" json:"tagline,omitempty"`
+	Description             string   `db:"-" json:"description,omitempty"`
+	Highlights              []string `db:"-" json:"highlights,omitempty"`
+	DocsURL                 string   `db:"-" json:"docs_url,omitempty"`
+	Icon                    string   `db:"-" json:"icon,omitempty"`
+	Badge                   string   `db:"-" json:"badge,omitempty"`
+	SortOrder               int      `db:"sort_order" json:"sort_order"`
+	CreateNotice            string   `db:"-" json:"create_notice,omitempty"`
+	CustomDomainNotice      string   `db:"-" json:"custom_domain_notice,omitempty"`
+	CustomDomainPlaceholder string   `db:"-" json:"custom_domain_placeholder,omitempty"`
+	Version                 string   `db:"version" json:"version"`
+	Digest                  string   `db:"digest" json:"sha256"`
+	Size                    int64    `db:"size" json:"size_bytes"`
+	Published               int64    `db:"published" json:"published"`
 }
 
 func catalogList(c *Ctx, in *dropapi.CatalogListInput) (any, error) {
@@ -58,7 +69,8 @@ func catalogList(c *Ctx, in *dropapi.CatalogListInput) (any, error) {
 	const columns = `r.*,
 		COALESCE((SELECT prefix FROM drop_official_products WHERE product=r.product),'') AS prefix,
 		COALESCE((SELECT json_extract(p.manifest,'$.display_name') FROM drop_beta_probes p WHERE p.digest=r.digest AND p.state='valid' LIMIT 1),'') AS display_name,
-		COALESCE((SELECT json_extract(p.manifest,'$.summary') FROM drop_beta_probes p WHERE p.digest=r.digest AND p.state='valid' LIMIT 1),'') AS summary`
+		COALESCE((SELECT json_extract(p.manifest,'$.summary') FROM drop_beta_probes p WHERE p.digest=r.digest AND p.state='valid' LIMIT 1),'') AS summary,
+		COALESCE(l.sort_order, 1000) AS sort_order`
 	product := strings.TrimSpace(in.Product)
 	search := strings.ToLower(strings.TrimSpace(in.Search))
 	params := dbx.Params{
@@ -69,21 +81,27 @@ func catalogList(c *Ctx, in *dropapi.CatalogListInput) (any, error) {
 	}
 	var query string
 	if in.AllVersions || in.IncludeArchived {
-		query = "SELECT " + columns + ` FROM drop_official_releases r WHERE r.published>0
+		query = "SELECT " + columns + ` FROM drop_official_releases r
+		LEFT JOIN drop_catalog_listings l ON l.product = r.product
+		WHERE r.published>0
 		AND ({:product}='' OR r.product={:product})
-		AND ({:search}='' OR instr(lower(r.product),{:search})>0 OR instr(lower(r.version),{:search})>0 OR instr(lower(r.digest),{:search})>0)
+		AND ({:search}='' OR instr(lower(r.product),{:search})>0 OR instr(lower(r.version),{:search})>0 OR instr(lower(r.digest),{:search})>0 OR instr(lower(COALESCE(l.display_name,'')),{:search})>0 OR instr(lower(COALESCE(l.category,'')),{:search})>0)
 		AND (r.archived=0 OR {:include_archived})
 		AND ({:all_versions} OR NOT EXISTS (SELECT 1 FROM drop_official_releases n
 		  WHERE n.product=r.product AND n.published>r.published AND (n.archived=0 OR {:include_archived})))
-		ORDER BY r.product,r.published DESC`
+		ORDER BY COALESCE(l.sort_order, 1000) ASC, r.published DESC, r.product ASC`
 	} else if c.Admin && product == "" && search == "" {
-		query = "SELECT " + columns + ` FROM drop_official_releases r WHERE r.digest IN (SELECT digest FROM drop_official_releases ORDER BY rowid DESC LIMIT 50)
+		query = "SELECT " + columns + ` FROM drop_official_releases r
+		LEFT JOIN drop_catalog_listings l ON l.product = r.product
+		WHERE r.digest IN (SELECT digest FROM drop_official_releases ORDER BY rowid DESC LIMIT 50)
 	    OR (r.published>0 AND r.archived=0) ORDER BY r.rowid DESC`
 	} else {
-		query = "SELECT " + columns + ` FROM drop_official_releases r WHERE r.archived=0 AND r.published>0
+		query = "SELECT " + columns + ` FROM drop_official_releases r
+		LEFT JOIN drop_catalog_listings l ON l.product = r.product
+		WHERE r.archived=0 AND r.published>0
 		AND ({:product}='' OR r.product={:product})
-		AND ({:search}='' OR instr(lower(r.product),{:search})>0 OR instr(lower(r.version),{:search})>0)
-		ORDER BY r.product`
+		AND ({:search}='' OR instr(lower(r.product),{:search})>0 OR instr(lower(r.version),{:search})>0 OR instr(lower(COALESCE(l.display_name,'')),{:search})>0 OR instr(lower(COALESCE(l.category,'')),{:search})>0)
+		ORDER BY COALESCE(l.sort_order, 1000) ASC, r.published DESC, r.product ASC`
 	}
 	if limit > 0 {
 		query += " LIMIT {:limit} OFFSET {:offset}"
@@ -93,36 +111,38 @@ func catalogList(c *Ctx, in *dropapi.CatalogListInput) (any, error) {
 	if err := c.App.DB().NewQuery(query).Bind(params).All(&rows); err != nil {
 		return nil, err
 	}
+	listings, err := loadCatalogListingsMap(c.App, false)
+	if err != nil {
+		return nil, err
+	}
 	for i := range rows {
-		applyCatalogMetadataDefaults(&rows[i])
+		var stored *dropapi.CatalogListing
+		if l, ok := listings[rows[i].Product]; ok {
+			copyL := l
+			stored = &copyL
+		}
+		resolved := resolveCatalogListing(rows[i].Product, stored, dropapi.CatalogListingDefaults{
+			DisplayName: rows[i].DisplayName,
+			Summary:     rows[i].Summary,
+		})
+		rows[i].DisplayName = resolved.DisplayName
+		rows[i].Category = resolved.Category
+		rows[i].Tagline = resolved.Tagline
+		rows[i].Description = resolved.Description
+		rows[i].Highlights = resolved.Highlights
+		rows[i].DocsURL = resolved.DocsURL
+		rows[i].Icon = resolved.Icon
+		rows[i].Badge = resolved.Badge
+		rows[i].SortOrder = resolved.SortOrder
+		rows[i].CreateNotice = resolved.CreateNotice
+		rows[i].CustomDomainNotice = resolved.CustomDomainNotice
+		rows[i].CustomDomainPlaceholder = resolved.CustomDomainPlaceholder
 		if !c.Admin {
 			rows[i].CommitURL = ""
 			rows[i].BuiltBy = ""
 		}
 	}
 	return map[string]any{"enabled": true, "releases": rows}, nil
-}
-
-// applyCatalogMetadataDefaults fills display_name and summary when an older
-// published release manifest predates drop/v2 metadata fields. Manifest values
-// always win when present.
-func applyCatalogMetadataDefaults(r *catalogRelease) {
-	switch r.Product {
-	case "crew":
-		if r.DisplayName == "" {
-			r.DisplayName = "PocketContext Crew"
-		}
-		if r.Summary == "" {
-			r.Summary = "One board for you and your AI agents. Share notes, track tasks, and review finished drafts before anything goes out."
-		}
-	case "atlas":
-		if r.DisplayName == "" {
-			r.DisplayName = "PocketContext Atlas"
-		}
-		if r.Summary == "" {
-			r.Summary = "Your knowledge base, with receipts. Turn scattered notes and files into cited pages your AI agents can search and query."
-		}
-	}
 }
 
 func validateCandidate(product, version string) error {

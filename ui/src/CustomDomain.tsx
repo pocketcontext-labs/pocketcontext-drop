@@ -493,41 +493,39 @@ export function AppCustomDomainPanel({
             </>
           ) : (
             view?.supported &&
-            view.provider_available && (
-              <form onSubmit={onAttach} style={{ display: "grid", gap: "8px" }}>
-                {app.product === "sites" && (
-                  <p className="cd-tip">
-                    <strong>Required to publish your site publicly:</strong> Your Drop URL stays
-                    strictly private for the PocketContext Sites app and MCP. Connect your own
-                    domain here (or via Drop MCP) to serve your published releases over HTTPS.
-                    {!metered && " Requires positive Drop credits (overdraft cannot be used)."}
+            view.provider_available && (() => {
+              const domainNotice = (view.notice || app.custom_domain_notice || "").trim();
+              const domainPlaceholder =
+                (view.placeholder || app.custom_domain_placeholder || "").trim() ||
+                "go.yourdomain.com";
+              return (
+                <form onSubmit={onAttach} style={{ display: "grid", gap: "8px" }}>
+                  {domainNotice && <p className="cd-tip">{domainNotice}</p>}
+                  <div style={{ display: "flex", gap: "8px", flexWrap: "wrap" }}>
+                    <input
+                      ref={inputRef}
+                      type="text"
+                      placeholder={domainPlaceholder}
+                      value={hostname}
+                      onChange={(e) => setHostname(e.target.value)}
+                      disabled={busy}
+                      aria-label="Custom domain hostname"
+                      style={{ minWidth: "240px", flex: "1 1 240px" }}
+                    />
+                    <button type="submit" className="primary" disabled={busy || !hostname.trim()}>
+                      {busy ? "Connecting…" : "Connect domain"}
+                    </button>
+                  </div>
+                  <p className="quiet" style={{ margin: 0, fontSize: "13px" }}>
+                    Tip: A subdomain like <code>{domainPlaceholder}</code> works with every DNS
+                    provider in ~2 minutes.
+                    {looksLikeApex(hostname)
+                      ? " Root domains (@) require a DNS provider with ALIAS/ANAME or CNAME flattening (such as Cloudflare, Namecheap, or Porkbun)."
+                      : ""}
                   </p>
-                )}
-                <div style={{ display: "flex", gap: "8px", flexWrap: "wrap" }}>
-                  <input
-                    ref={inputRef}
-                    type="text"
-                    placeholder={app.product === "sites" ? "www.yourdomain.com" : "go.yourdomain.com"}
-                    value={hostname}
-                    onChange={(e) => setHostname(e.target.value)}
-                    disabled={busy}
-                    aria-label="Custom domain hostname"
-                    style={{ minWidth: "240px", flex: "1 1 240px" }}
-                  />
-                  <button type="submit" className="primary" disabled={busy || !hostname.trim()}>
-                    {busy ? "Connecting…" : "Connect domain"}
-                  </button>
-                </div>
-                <p className="quiet" style={{ margin: 0, fontSize: "13px" }}>
-                  Tip: A subdomain like{" "}
-                  <code>{app.product === "sites" ? "www.yourdomain.com" : "go.yourdomain.com"}</code>{" "}
-                  works with every DNS provider in ~2 minutes.
-                  {looksLikeApex(hostname)
-                    ? " Root domains (@) require a DNS provider with ALIAS/ANAME or CNAME flattening (such as Cloudflare, Namecheap, or Porkbun)."
-                    : ""}
-                </p>
-              </form>
-            )
+                </form>
+              );
+            })()
           )}
 
           {notice && (

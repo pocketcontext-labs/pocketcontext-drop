@@ -226,6 +226,18 @@ and `official_installed` and `official_version` track the most recent healthy
 target confirmed by the node. Hosted restore invalidates outstanding admin
 upload links alongside customer links.
 
+Migration `1820004200_catalog_listings.js` adds the private table
+`drop_catalog_listings` (keyed by `product`), storing admin-managed runtime
+catalog card overrides (`display_name`, `category`, `tagline`, `description`,
+`highlights_json`, `docs_url`, `icon`, `badge`, `sort_order`, `create_notice`,
+`custom_domain_notice`, `custom_domain_placeholder`, `public_deeplink`,
+`updated_at`, `updated_by`) layered on top of each release's `drop.manifest/v1`
+defaults (`display_name`, `summary`). Existing environments with published
+official products receive a conditional backfill so visual presentation is
+preserved across upgrades while fresh/Enterprise instances start clean and can
+seed from the `catalog-listings.json` release artifact via
+`catalog.listings_import`. Preserved across `--hosted-restore`.
+
 ### Custom app release storage
 
 Migration `1820002680_developer_apps.js` adds the app's developer-private

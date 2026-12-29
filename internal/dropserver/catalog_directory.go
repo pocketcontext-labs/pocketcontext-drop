@@ -14,21 +14,28 @@ func init() {
 }
 
 type catalogAppRow struct {
-	Product           string `db:"product" json:"product"`
-	Prefix            string `db:"prefix" json:"prefix,omitempty"`
-	CurrentVersion    string `db:"current_version" json:"current_version,omitempty"`
-	CurrentSHA256     string `db:"current_sha256" json:"current_sha256,omitempty"`
-	CurrentSizeBytes  int64  `db:"current_size_bytes" json:"current_size_bytes,omitempty"`
-	CurrentPublished  int64  `db:"current_published" json:"current_published,omitempty"`
-	MinimumMultiplier int    `db:"minimum_multiplier" json:"minimum_multiplier,omitempty"`
-	Retired           bool   `db:"retired" json:"retired,omitempty"`
-	StagedCount       int    `db:"staged_count" json:"staged_count,omitempty"`
-	StagedVersion     string `db:"staged_version" json:"staged_version,omitempty"`
-	TotalReleases     int    `db:"total_releases" json:"total_releases,omitempty"`
-	ActiveInstalls    int    `db:"active_installs" json:"active_installs,omitempty"`
-	BehindCount       int    `db:"behind_count" json:"behind_count,omitempty"`
-	Updated           int64  `db:"updated" json:"updated,omitempty"`
-	Total             int    `db:"total" json:"-"`
+	Product           string                          `db:"product" json:"product"`
+	Prefix            string                          `db:"prefix" json:"prefix,omitempty"`
+	DisplayName       string                          `db:"-" json:"display_name,omitempty"`
+	Category          string                          `db:"-" json:"category,omitempty"`
+	Icon              string                          `db:"-" json:"icon,omitempty"`
+	SortOrder         int                             `db:"sort_order" json:"sort_order"`
+	HasCustomListing  bool                            `db:"-" json:"has_custom_listing,omitempty"`
+	Listing           *dropapi.CatalogListing         `db:"-" json:"listing,omitempty"`
+	ManifestDefaults  *dropapi.CatalogListingDefaults `db:"-" json:"manifest_defaults,omitempty"`
+	CurrentVersion    string                          `db:"current_version" json:"current_version,omitempty"`
+	CurrentSHA256     string                          `db:"current_sha256" json:"current_sha256,omitempty"`
+	CurrentSizeBytes  int64                           `db:"current_size_bytes" json:"current_size_bytes,omitempty"`
+	CurrentPublished  int64                           `db:"current_published" json:"current_published,omitempty"`
+	MinimumMultiplier int                             `db:"minimum_multiplier" json:"minimum_multiplier,omitempty"`
+	Retired           bool                            `db:"retired" json:"retired,omitempty"`
+	StagedCount       int                             `db:"staged_count" json:"staged_count,omitempty"`
+	StagedVersion     string                          `db:"staged_version" json:"staged_version,omitempty"`
+	TotalReleases     int                             `db:"total_releases" json:"total_releases,omitempty"`
+	ActiveInstalls    int                             `db:"active_installs" json:"active_installs,omitempty"`
+	BehindCount       int                             `db:"behind_count" json:"behind_count,omitempty"`
+	Updated           int64                           `db:"updated" json:"updated,omitempty"`
+	Total             int                             `db:"total" json:"-"`
 }
 
 type catalogAppsSummary struct {
@@ -56,7 +63,7 @@ func catalogApps(c *Ctx, in *dropapi.CatalogAppsInput) (any, error) {
 	if !slices.Contains([]string{"", "active", "staged", "retired"}, in.Status) {
 		return nil, Invalid("status", "Choose a supported catalog status filter.")
 	}
-	if !slices.Contains([]string{"", "updated", "name", "installs", "behind"}, in.Sort) {
+	if !slices.Contains([]string{"", "updated", "name", "order", "installs", "behind"}, in.Sort) {
 		return nil, Invalid("sort", "Choose a supported catalog sort order.")
 	}
 	if !c.Admin {
@@ -72,14 +79,17 @@ func catalogApps(c *Ctx, in *dropapi.CatalogAppsInput) (any, error) {
 	rows := []catalogAppRow{}
 
 	if !c.Admin {
-		orderBy := "r.product ASC"
-		if in.Sort == "updated" {
+		orderBy := "COALESCE(l.sort_order, 1000) ASC, r.published DESC, r.product ASC"
+		if in.Sort == "name" {
+			orderBy = "r.product ASC"
+		} else if in.Sort == "updated" {
 			orderBy = "r.published DESC, r.product ASC"
 		}
 		err = c.App.DB().NewQuery(`
 			SELECT
 				r.product,
 				COALESCE(p.prefix, '') AS prefix,
+				COALESCE(l.sort_order, 1000) AS sort_order,
 				r.version AS current_version,
 				r.digest AS current_sha256,
 				r.size AS current_size_bytes,
@@ -89,13 +99,34 @@ func catalogApps(c *Ctx, in *dropapi.CatalogAppsInput) (any, error) {
 				COUNT(*) OVER() AS total
 			FROM drop_official_releases r
 			LEFT JOIN drop_official_products p ON p.product = r.product
+			LEFT JOIN drop_catalog_listings l ON l.product = r.product
 			WHERE r.published > 0 AND r.archived = 0
-			  AND ({:search} = '' OR instr(lower(r.product), {:search}) > 0 OR instr(lower(COALESCE(p.prefix, '')), {:search}) > 0 OR instr(lower(r.version), {:search}) > 0)
+			  AND ({:search} = '' OR instr(lower(r.product), {:search}) > 0 OR instr(lower(COALESCE(p.prefix, '')), {:search}) > 0 OR instr(lower(r.version), {:search}) > 0 OR instr(lower(COALESCE(l.display_name, '')), {:search}) > 0 OR instr(lower(COALESCE(l.category, '')), {:search}) > 0)
 			ORDER BY `+orderBy+`
 			LIMIT {:limit} OFFSET {:offset}`).
 			Bind(dbx.Params{"search": search, "limit": limit, "offset": in.Offset}).All(&rows)
 		if err != nil {
 			return nil, err
+		}
+		listings, err := loadCatalogListingsMap(c.App, false)
+		if err != nil {
+			return nil, err
+		}
+		defaultsMap, err := loadManifestDefaultsMap(c.App)
+		if err != nil {
+			return nil, err
+		}
+		for i := range rows {
+			var stored *dropapi.CatalogListing
+			if l, ok := listings[rows[i].Product]; ok {
+				copyL := l
+				stored = &copyL
+			}
+			resolved := resolveCatalogListing(rows[i].Product, stored, defaultsMap[rows[i].Product])
+			rows[i].DisplayName = resolved.DisplayName
+			rows[i].Category = resolved.Category
+			rows[i].Icon = resolved.Icon
+			rows[i].SortOrder = resolved.SortOrder
 		}
 		total := 0
 		if len(rows) > 0 {
@@ -108,6 +139,8 @@ func catalogApps(c *Ctx, in *dropapi.CatalogAppsInput) (any, error) {
 	switch in.Sort {
 	case "name":
 		orderBy = "product ASC"
+	case "order":
+		orderBy = "sort_order ASC, updated DESC, product ASC"
 	case "installs":
 		orderBy = "active_installs DESC, updated DESC, product ASC"
 	case "behind":
@@ -148,6 +181,9 @@ func catalogApps(c *Ctx, in *dropapi.CatalogAppsInput) (any, error) {
 			SELECT
 				ra.product,
 				COALESCE(p.prefix, '') AS prefix,
+				COALESCE(l.sort_order, 1000) AS sort_order,
+				COALESCE(l.display_name, '') AS listing_display_name,
+				COALESCE(l.category, '') AS listing_category,
 				COALESCE(cur.version, last_pub.version, '') AS current_version,
 				COALESCE(cur.digest, last_pub.digest, '') AS current_sha256,
 				COALESCE(cur.size, last_pub.size, 0) AS current_size_bytes,
@@ -162,15 +198,20 @@ func catalogApps(c *Ctx, in *dropapi.CatalogAppsInput) (any, error) {
 				CASE WHEN ra.latest_published > 0 THEN ra.latest_published ELSE ra.latest_rowid END AS updated
 			FROM rel_agg ra
 			LEFT JOIN drop_official_products p ON p.product = ra.product
+			LEFT JOIN drop_catalog_listings l ON l.product = ra.product
 			LEFT JOIN drop_official_releases cur ON cur.product = ra.product AND cur.published > 0 AND cur.archived = 0
 			LEFT JOIN drop_official_releases last_pub ON last_pub.product = ra.product AND ra.latest_published > 0 AND last_pub.published = ra.latest_published
 			LEFT JOIN drop_official_releases stg ON ra.latest_staged_rowid > 0 AND stg.rowid = ra.latest_staged_rowid
 			LEFT JOIN install_agg ia ON ia.product = ra.product
 			LEFT JOIN cur_install_agg cia ON cia.product = ra.product
 		)
-		SELECT *, COUNT(*) OVER() AS total
+		SELECT
+			product, prefix, sort_order, current_version, current_sha256, current_size_bytes,
+			current_published, minimum_multiplier, retired, staged_count, staged_version,
+			total_releases, active_installs, behind_count, updated,
+			COUNT(*) OVER() AS total
 		FROM directory
-		WHERE ({:search} = '' OR instr(lower(product), {:search}) > 0 OR instr(lower(prefix), {:search}) > 0 OR instr(lower(current_version), {:search}) > 0 OR instr(lower(staged_version), {:search}) > 0)
+		WHERE ({:search} = '' OR instr(lower(product), {:search}) > 0 OR instr(lower(prefix), {:search}) > 0 OR instr(lower(current_version), {:search}) > 0 OR instr(lower(staged_version), {:search}) > 0 OR instr(lower(listing_display_name), {:search}) > 0 OR instr(lower(listing_category), {:search}) > 0)
 		  AND (
 			{:status} = ''
 			OR ({:status} = 'active' AND retired = 0)
@@ -182,6 +223,32 @@ func catalogApps(c *Ctx, in *dropapi.CatalogAppsInput) (any, error) {
 		Bind(dbx.Params{"search": search, "status": in.Status, "limit": limit, "offset": in.Offset}).All(&rows)
 	if err != nil {
 		return nil, err
+	}
+
+	listings, err := loadCatalogListingsMap(c.App, true)
+	if err != nil {
+		return nil, err
+	}
+	defaultsMap, err := loadManifestDefaultsMap(c.App)
+	if err != nil {
+		return nil, err
+	}
+	for i := range rows {
+		var stored *dropapi.CatalogListing
+		if l, ok := listings[rows[i].Product]; ok {
+			copyL := l
+			stored = &copyL
+			rows[i].HasCustomListing = true
+			rows[i].Listing = stored
+		}
+		defs := defaultsMap[rows[i].Product]
+		defsCopy := defs
+		rows[i].ManifestDefaults = &defsCopy
+		resolved := resolveCatalogListing(rows[i].Product, stored, defs)
+		rows[i].DisplayName = resolved.DisplayName
+		rows[i].Category = resolved.Category
+		rows[i].Icon = resolved.Icon
+		rows[i].SortOrder = resolved.SortOrder
 	}
 
 	var summary catalogAppsSummary
@@ -400,12 +467,25 @@ func catalogReleases(c *Ctx, in *dropapi.CatalogReleasesInput) (any, error) {
 		if current != nil {
 			behind = activeInstalls - currentInstalls
 		}
+		storedListing, err := loadCatalogListing(c.App, product, true)
+		if err != nil {
+			return nil, err
+		}
+		manifestDefaults, err := loadManifestDefaultsForProduct(c.App, product)
+		if err != nil {
+			return nil, err
+		}
+		resolvedListing := resolveCatalogListing(product, storedListing, manifestDefaults)
 		out["app"] = map[string]any{
-			"product":         product,
-			"prefix":          prefix,
-			"active_installs": activeInstalls,
-			"behind_count":    behind,
-			"retired":         current == nil,
+			"product":           product,
+			"prefix":            prefix,
+			"display_name":      resolvedListing.DisplayName,
+			"active_installs":   activeInstalls,
+			"behind_count":      behind,
+			"retired":           current == nil,
+			"listing":           storedListing,
+			"manifest_defaults": manifestDefaults,
+			"resolved":          resolvedListing,
 		}
 		out["current"] = current
 		out["staged"] = staged

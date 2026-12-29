@@ -213,16 +213,26 @@ func (c *Ctx) appOutWithRestoring(r *core.Record, emails map[string]string, rest
 		isRestoring = appHasPendingRestore(c.App, r.Id)
 	}
 	customSupported, _ := appSupportsCustomDomain(c.App, r)
+	customDomainNotice := ""
+	customDomainPlaceholder := ""
+	if officialProduct := r.GetString("official_product"); officialProduct != "" {
+		if listing, lerr := loadCatalogListing(c.App, officialProduct, false); lerr == nil && listing != nil {
+			customDomainNotice = listing.CustomDomainNotice
+			customDomainPlaceholder = listing.CustomDomainPlaceholder
+		}
+	}
 	return dropapi.App{
-		PrivateTiered:         r.GetBool("private_tiered"),
-		DiskResize:            resizing,
-		AutoResize:            autoResize,
-		Restoring:             isRestoring,
-		ActionInboxSupported:  actionInbox,
-		InboxOpenCount:        inboxOpenCount,
-		CustomDomainSupported: customSupported,
-		CustomDomain:          customDomainSummaryForApp(c.App, r.Id),
-		IdentityLoginPath:     identityLoginPath,
+		PrivateTiered:           r.GetBool("private_tiered"),
+		DiskResize:              resizing,
+		AutoResize:              autoResize,
+		Restoring:               isRestoring,
+		ActionInboxSupported:    actionInbox,
+		InboxOpenCount:          inboxOpenCount,
+		CustomDomainSupported:   customSupported,
+		CustomDomain:            customDomainSummaryForApp(c.App, r.Id),
+		CustomDomainNotice:      customDomainNotice,
+		CustomDomainPlaceholder: customDomainPlaceholder,
+		IdentityLoginPath:       identityLoginPath,
 		DeveloperPrivate:    r.GetBool("developer_private"),
 		MinimumMultiplier:   r.GetInt("official_minimum"), InstalledVersion: installedVersion, Product: r.GetString("official_product"),
 		TargetSHA256:        digest,

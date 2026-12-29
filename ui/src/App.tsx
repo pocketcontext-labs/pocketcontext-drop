@@ -26,7 +26,6 @@ import { api, pb, type PublishedLegal, type SignInOptions } from "./api";
 import UserDirectory from "./UserDirectory";
 import {
   CreateWorkspace,
-  knownCatalogProduct,
   OfficialCatalog,
   OfficialReleases,
 } from "./Catalog";
@@ -147,7 +146,11 @@ function SignInGate({
   options: SignInOptions;
   hash: string;
 }) {
-  const targetProduct = knownCatalogProduct(catalogProductFromHash(hash));
+  const slug = catalogProductFromHash(hash);
+  const targetProduct =
+    slug && options.targetProduct?.product === slug
+      ? options.targetProduct
+      : null;
   return (
     <Login
       documents={options.legal}
@@ -1098,25 +1101,6 @@ export default function App() {
   const [scheme, setScheme] = useColorScheme();
   const toggleScheme = () => setScheme(scheme === "dark" ? "light" : "dark");
 
-  const [options, setOptions] = useState<SignInOptions | null>(null);
-  const [failed, setFailed] = useState(false);
-  const [attempt, setAttempt] = useState(0);
-  useEffect(() => {
-    let active = true;
-    setFailed(false);
-    api.loginMode().then(
-      (value) => {
-        if (active) setOptions(value);
-      },
-      () => {
-        if (active) setFailed(true);
-      },
-    );
-    return () => {
-      active = false;
-    };
-  }, [attempt]);
-
   const signedIn = useSyncExternalStore(subscribe, identity, () => "");
   const initialIdentity = useRef(signedIn);
   useEffect(() => {
@@ -1130,6 +1114,33 @@ export default function App() {
   const [checkFailed, setCheckFailed] = useState(false);
   const [checkAttempt, setCheckAttempt] = useState(0);
   const oauthTarget = signinHash ? oauthTargetFromHash(signinHash) : null;
+  const unauthDeepLinkSlug = signedIn
+    ? ""
+    : emailLink
+      ? catalogProductFromHash(peekLoginReturn() || "")
+      : catalogProductFromHash(hash);
+
+  const [options, setOptions] = useState<SignInOptions | null>(null);
+  const [failed, setFailed] = useState(false);
+  const [attempt, setAttempt] = useState(0);
+  useEffect(() => {
+    let active = true;
+    setFailed(false);
+    const load = unauthDeepLinkSlug
+      ? api.loginMode(unauthDeepLinkSlug)
+      : api.loginMode();
+    load.then(
+      (value) => {
+        if (active) setOptions(value);
+      },
+      () => {
+        if (active) setFailed(true);
+      },
+    );
+    return () => {
+      active = false;
+    };
+  }, [attempt, unauthDeepLinkSlug]);
   useEffect(() => {
     const receive = () => {
       const link = readEmailLoginLink();
@@ -1258,9 +1269,11 @@ export default function App() {
     );
   } else if (emailLink) {
     const pendingReturn = peekLoginReturn();
-    const targetProduct = pendingReturn
-      ? knownCatalogProduct(catalogProductFromHash(pendingReturn))
-      : null;
+    const pendingSlug = pendingReturn ? catalogProductFromHash(pendingReturn) : "";
+    const targetProduct =
+      pendingSlug && options.targetProduct?.product === pendingSlug
+        ? options.targetProduct
+        : null;
     body = (
       <Login
         key={emailLink.otpId}

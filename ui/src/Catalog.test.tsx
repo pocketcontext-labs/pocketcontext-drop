@@ -823,61 +823,85 @@ it("lets an admin force-upgrade behind official apps from the Releases detail ca
   );
 });
 
-it("shows rich descriptions for Atlas, Crew, Forms, Links, Sites, Mirror apps, and generic catalog apps even when older releases omit manifest summary", async () => {
+it("renders dynamic catalog cards, sort_order, badges, highlights, docs links, and clean fallbacks", async () => {
   vi.spyOn(api, "op").mockResolvedValue({
     enabled: true,
     releases: [
-      { product: "atlas", version: "0.26.0", sha256: "sha-atlas", published: 1, minimum_multiplier: 1 },
-      { product: "crew", version: "0.46.1", sha256: "sha-crew", published: 2, minimum_multiplier: 1 },
-      { product: "forms", version: "0.1.0", sha256: "sha-forms", published: 3, minimum_multiplier: 2 },
-      { product: "links", version: "0.3.0", sha256: "sha-links", published: 4, minimum_multiplier: 1 },
-      { product: "sites", version: "0.1.0", sha256: "sha-sites", published: 5, minimum_multiplier: 1 },
-      { product: "mail", version: "0.5.0", sha256: "sha-mail", published: 6, minimum_multiplier: 1 },
-      { product: "pulse", version: "0.7.0", sha256: "sha-pulse", published: 7, minimum_multiplier: 2 },
-      { product: "wire", version: "0.6.0", sha256: "sha-wire", published: 8, minimum_multiplier: 1 },
-      { product: "echo", version: "0.6.0", sha256: "sha-echo", published: 9, minimum_multiplier: 1 },
-      { product: "dealbook", display_name: "DealBook", summary: "Track deals, contacts, and follow-ups.", version: "1.0.0", sha256: "sha-db", published: 10, minimum_multiplier: 1 },
-      { product: "bare-tool", version: "0.1.0", sha256: "sha-bare", published: 11, minimum_multiplier: 1 },
+      {
+        product: "echo",
+        display_name: "PocketContext Echo",
+        category: "Mirror · WhatsApp",
+        tagline: "Your WhatsApp Web conversations, searchable by AI.",
+        description: "Passively mirror WhatsApp Web chats as you browse.",
+        highlights: ["Passive Chrome extension capture"],
+        docs_url: "https://www.pocketcontext.com/echo/",
+        icon: "brand:echo",
+        badge: "New",
+        sort_order: 60,
+        version: "0.6.0",
+        sha256: "sha-echo",
+        published: 9,
+        minimum_multiplier: 1,
+      },
+      {
+        product: "crew",
+        display_name: "PocketContext Crew",
+        category: "AI agent board",
+        tagline: "One board for you and your AI agents.",
+        description: "Write down what your agents should know, once.",
+        highlights: ["Versioned notes in folders"],
+        docs_url: "https://www.pocketcontext.com/crew/",
+        icon: "brand:crew",
+        sort_order: 10,
+        version: "0.46.1",
+        sha256: "sha-crew",
+        published: 2,
+        minimum_multiplier: 1,
+      },
+      {
+        product: "dealbook",
+        display_name: "DealBook",
+        summary: "Track deals, contacts, and follow-ups.",
+        icon: "lucide:briefcase",
+        sort_order: 100,
+        version: "1.0.0",
+        sha256: "sha-db",
+        published: 10,
+        minimum_multiplier: 1,
+      },
+      {
+        product: "bare-tool",
+        version: "0.1.0",
+        sha256: "sha-bare",
+        published: 11,
+        minimum_multiplier: 1,
+      },
     ],
   });
   render(<OfficialCatalog releaseSelection={false} />);
-  expect(await screen.findByRole("heading", { name: "PocketContext Atlas" })).toBeVisible();
-  expect(screen.getByText("Your knowledge base, with receipts.")).toBeVisible();
-  expect(screen.getByText(/Turn scattered notes and project files into cited pages/i)).toBeVisible();
-  expect(screen.getByRole("heading", { name: "PocketContext Crew" })).toBeVisible();
-  expect(screen.getByText(/One board for you and your AI agents/i)).toBeVisible();
-  expect(screen.getByText(/Write down what your agents should know, once/i)).toBeVisible();
-  expect(screen.getByRole("heading", { name: "PocketContext Forms" })).toBeVisible();
-  expect(screen.getByText("Conversational forms, owned by you.")).toBeVisible();
-  expect(screen.getByText(/Build clean one-question-at-a-time forms/i)).toBeVisible();
-  expect(screen.getByRole("heading", { name: "PocketContext Links" })).toBeVisible();
-  expect(screen.getByText("Branded short links with real-time click analytics.")).toBeVisible();
-  expect(screen.getByRole("heading", { name: "PocketContext Sites" })).toBeVisible();
-  expect(screen.getByText("Static websites with first-party analytics and forms.")).toBeVisible();
-  expect(screen.getByText(/Custom domain required to serve publicly/i)).toBeVisible();
-  expect(screen.getByRole("heading", { name: "PocketContext Echo" })).toBeVisible();
-  expect(screen.getByText("Your WhatsApp Web conversations, searchable by AI.")).toBeVisible();
-  expect(screen.getByRole("heading", { name: "PocketContext Wire" })).toBeVisible();
-  expect(screen.getByText("Your Telegram Web archive, indexed in SQLite FTS5.")).toBeVisible();
-  expect(screen.getByRole("heading", { name: "PocketContext Pulse" })).toBeVisible();
-  expect(screen.getByText("Your LinkedIn memory archive, searchable by SQL & AI.")).toBeVisible();
-  expect(screen.getByRole("heading", { name: "PocketContext Mail" })).toBeVisible();
-  expect(screen.getByText("Your Gmail Web archive with explicit ON/OFF control.")).toBeVisible();
+  expect(await screen.findByRole("heading", { name: "PocketContext Crew" })).toBeVisible();
+  expect(screen.getByText("One board for you and your AI agents.")).toBeVisible();
+  expect(screen.getByText("PocketContext Echo")).toBeVisible();
+  expect(screen.getByText("New")).toBeVisible();
   expect(screen.getByRole("heading", { name: "DealBook" })).toBeVisible();
   expect(screen.getByText("Track deals, contacts, and follow-ups.")).toBeVisible();
   expect(screen.getByRole("heading", { name: "Bare Tool" })).toBeVisible();
   expect(screen.getByText(/Official hosted app ready to launch/i)).toBeVisible();
+
+  // Verify sort_order takes precedence over published timestamp (Crew 10 before Echo 60 before DealBook 100 before Bare Tool 1000).
+  const headings = screen
+    .getAllByRole("heading", { level: 3 })
+    .map((h) => h.textContent);
+  expect(headings.slice(0, 4)).toEqual([
+    "PocketContext Crew",
+    "PocketContext Echo",
+    "DealBook",
+    "Bare Tool",
+  ]);
   const learnMore = screen.getAllByRole("link", { name: /Learn more/i });
   expect(learnMore.map((el) => el.getAttribute("href"))).toEqual([
-    "https://www.pocketcontext.com/echo/",
-    "https://www.pocketcontext.com/wire/",
-    "https://www.pocketcontext.com/pulse/",
-    "https://www.pocketcontext.com/mail/",
-    "https://www.pocketcontext.com/sites/",
-    "https://www.pocketcontext.com/links/",
-    "https://www.pocketcontext.com/forms/",
     "https://www.pocketcontext.com/crew/",
-    "https://www.pocketcontext.com/atlas/",
+    "https://www.pocketcontext.com/echo/",
   ]);
 });
 
@@ -925,7 +949,14 @@ it("opens a deep-linked official app directly in the create form and submits cat
     .spyOn(api, "op")
     .mockResolvedValueOnce({
       releases: [
-        { product: "sites", version: "0.1.3", sha256: "sha-sites", published: 5, minimum_multiplier: 1 },
+        {
+          product: "sites",
+          version: "0.1.3",
+          sha256: "sha-sites",
+          published: 5,
+          minimum_multiplier: 1,
+          create_notice: "Custom domain required to publish publicly: attach your own domain after creation.",
+        },
         { product: "crew", version: "0.47.0", sha256: "sha-crew", published: 4, minimum_multiplier: 1 },
       ],
     })
@@ -991,4 +1022,80 @@ it("syncs selection callbacks on Choose and Cancel", async () => {
   fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
   expect(onSelectProduct).toHaveBeenCalledWith("");
   expect(await screen.findByRole("heading", { name: "Catalog" })).toBeVisible();
+});
+
+it("lets admins edit a catalog card with live preview and import listings JSON", async () => {
+  const { CatalogListingEditorModal, CatalogListingsImportModal } = await import(
+    "./CatalogListingEditor"
+  );
+  const ops = vi
+    .spyOn(api, "op")
+    .mockResolvedValueOnce({ product: "echo" })
+    .mockResolvedValueOnce({
+      schema: "drop.catalog-listings/v1",
+      applied: ["echo"],
+      skipped: [],
+      applied_count: 1,
+      skipped_count: 0,
+    });
+  const onSaved = vi.fn();
+  const { unmount } = render(
+    <CatalogListingEditorModal
+      product="echo"
+      currentVersion="0.6.0"
+      defaults={{ display_name: "PocketContext Echo", summary: "Default summary" }}
+      onClose={vi.fn()}
+      onSaved={onSaved}
+    />,
+  );
+  fireEvent.change(screen.getByLabelText("Category"), {
+    target: { value: "Mirror · WhatsApp" },
+  });
+  fireEvent.change(screen.getByLabelText("Tagline"), {
+    target: { value: "Live preview tagline" },
+  });
+  fireEvent.click(screen.getByRole("button", { name: /Add highlight/i }));
+  fireEvent.change(screen.getByLabelText("Highlight 1"), {
+    target: { value: "Passive Chrome extension" },
+  });
+  expect(screen.getByText("Live preview tagline")).toBeVisible();
+  expect(screen.getByText("Passive Chrome extension")).toBeVisible();
+  fireEvent.click(screen.getByRole("button", { name: "Save catalog card" }));
+  await waitFor(() =>
+    expect(ops).toHaveBeenCalledWith(
+      "catalog.listing_set",
+      expect.objectContaining({
+        product: "echo",
+        category: "Mirror · WhatsApp",
+        tagline: "Live preview tagline",
+        highlights: ["Passive Chrome extension"],
+      }),
+    ),
+  );
+  expect(onSaved).toHaveBeenCalled();
+  unmount();
+
+  const onImported = vi.fn();
+  render(<CatalogListingsImportModal onClose={vi.fn()} onImported={onImported} />);
+  fireEvent.change(screen.getByLabelText("Catalog listings JSON"), {
+    target: {
+      value: JSON.stringify({
+        schema: "drop.catalog-listings/v1",
+        listings: [{ product: "echo", tagline: "Imported tagline" }],
+      }),
+    },
+  });
+  expect(screen.getByText(/1 listing ready/i)).toBeVisible();
+  fireEvent.click(screen.getByRole("button", { name: "Import catalog cards" }));
+  await waitFor(() =>
+    expect(ops).toHaveBeenCalledWith("catalog.listings_import", {
+      schema: "drop.catalog-listings/v1",
+      listings: [{ product: "echo", tagline: "Imported tagline" }],
+      only_existing: true,
+      overwrite: false,
+    }),
+  );
+  expect(onImported).toHaveBeenCalledWith(
+    "Imported catalog listings: 1 applied, 0 skipped.",
+  );
 });

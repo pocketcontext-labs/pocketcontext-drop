@@ -566,6 +566,9 @@ it("keeps Open app consistent for Sites and explains custom domain requirement b
       ...app,
       product: "sites",
       hostname: "sites-demo.drop.test",
+      custom_domain_notice:
+        "Private PocketContext Sites app & MCP only — custom domain required to go live: connect your custom domain below.",
+      custom_domain_placeholder: "www.yourdomain.com",
       env: { POCKETCONTEXT_IDENTITY_LOGIN: JSON.stringify({ issuer: location.origin }) },
     },
     secrets: [],

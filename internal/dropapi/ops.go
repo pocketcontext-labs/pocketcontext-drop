@@ -117,6 +117,8 @@ var specs = []Spec{
 	{Name: "catalog.submissions", Role: RoleAdmin, Read: true, Input: &CatalogSubmissionsInput{}, Summary: "Review commits submitted for the catalog with search and pagination."},
 	{Name: "builder.submit", Role: RoleBuilder, Input: &CommitSubmission{}, MCP: true, Summary: "Submit an exact GitHub commit for catalog review."},
 	{Name: "catalog.publish", Role: RoleAdmin, MCP: true, Input: &CatalogPublish{}, Summary: "Publish a checked candidate as the current release for new installs and forward upgrades."},
+	{Name: "catalog.listing_set", Role: RoleAdmin, MCP: true, Input: &CatalogListingSetInput{}, Summary: "Customize or reset a catalog product's card presentation (display name, category, tagline, description, highlights, docs URL, icon preset, sort order, notices, and deep-link visibility)."},
+	{Name: "catalog.listings_import", Role: RoleAdmin, MCP: true, Input: &CatalogListingsImportInput{}, Summary: "Import a portable drop.catalog-listings/v1 JSON bundle of catalog card metadata for existing products (safe defaults: only_existing=true, overwrite=false)."},
 	{Name: "catalog.upgrade_app", Role: RoleAdmin, MCP: true, Input: &AppUpgrade{}, Summary: "Upgrade an official catalog app forward to the current release on behalf of its owner."},
 	{Name: "catalog.install", Role: RoleUser, Input: &CatalogInstall{}, MCP: true, Summary: "Provision an official app."},
 	{Name: "app.resize", Role: RoleBuilder, Input: &AppResize{}, MCP: true, Summary: "Change app resources and resize the disk on a supported node."},

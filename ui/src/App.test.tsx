@@ -496,7 +496,15 @@ it("lets an admin edit a customer's personal app limits from the Users directory
 
 it("keeps a catalog product deep link through email + 6-digit code sign-in", async () => {
   history.replaceState(null, "", "/#/catalog/sites");
-  vi.spyOn(api, "loginMode").mockResolvedValue({ mode: "email" });
+  const mode = vi.spyOn(api, "loginMode").mockResolvedValue({
+    mode: "email",
+    targetProduct: {
+      product: "sites",
+      displayName: "PocketContext Sites",
+      shortName: "Sites",
+      icon: "brand:sites",
+    },
+  });
   vi.spyOn(globalThis, "fetch").mockResolvedValue(Response.json({ admitted: true, needs_consent: false }));
   const request = vi.spyOn(api, "requestEmailLogin").mockResolvedValue("otp000000000002");
   const redeem = vi.spyOn(api, "loginEmailCode").mockImplementation(async () => pb.authStore.save(token, user));
@@ -510,6 +518,7 @@ it("keeps a catalog product deep link through email + 6-digit code sign-in", asy
 
   render(<App />);
   expect(await screen.findByRole("heading", { name: "Log in to Drop" })).toBeVisible();
+  expect(mode).toHaveBeenCalledWith("sites");
   expect(screen.getByText("Continue to PocketContext Sites")).toBeVisible();
 
   fireEvent.change(screen.getByLabelText("Email"), { target: { value: "owner@example.test" } });
@@ -528,7 +537,15 @@ it("keeps a catalog product deep link through email + 6-digit code sign-in", asy
 it("returns to a deep-linked catalog product after confirming an emailed sign-in link", async () => {
   rememberLoginReturn("#/catalog/sites");
   history.replaceState(null, "", "/#/login?otpId=otp000000000003&otp=12345678901234567890123456789012");
-  vi.spyOn(api, "loginMode").mockResolvedValue({ mode: "email" });
+  vi.spyOn(api, "loginMode").mockResolvedValue({
+    mode: "email",
+    targetProduct: {
+      product: "sites",
+      displayName: "PocketContext Sites",
+      shortName: "Sites",
+      icon: "brand:sites",
+    },
+  });
   vi.spyOn(api, "loginEmail").mockImplementation(async () => pb.authStore.save(token, user));
   vi.spyOn(api, "refreshSession").mockResolvedValue();
   const apiModule = await import("./dropApi");

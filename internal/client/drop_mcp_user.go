@@ -159,12 +159,27 @@ func userReadResult(what string, result any) any {
 	case "catalog":
 		releases, _ := dig(result, "releases").([]any)
 		products := make([]string, 0, len(releases))
+		apps := make([]map[string]any, 0, len(releases))
+		seen := make(map[string]bool, len(releases))
 		for _, release := range releases {
-			if product, ok := dig(release, "product").(string); ok {
-				products = append(products, product)
+			product, ok := dig(release, "product").(string)
+			if !ok || product == "" {
+				continue
 			}
+			products = append(products, product)
+			if seen[product] {
+				continue
+			}
+			seen[product] = true
+			entry := map[string]any{"product": product}
+			for _, field := range []string{"display_name", "category", "tagline", "docs_url"} {
+				if v, ok := dig(release, field).(string); ok && v != "" {
+					entry[field] = v
+				}
+			}
+			apps = append(apps, entry)
 		}
-		return map[string]any{"products": products}
+		return map[string]any{"products": products, "apps": apps}
 	case "backups":
 		clean, ok := redactSecrets(result).(map[string]any)
 		if !ok {

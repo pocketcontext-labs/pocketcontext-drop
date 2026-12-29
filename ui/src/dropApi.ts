@@ -31,6 +31,8 @@ export const OPS = [
   "catalog.submissions",
   "builder.submit",
   "catalog.publish",
+  "catalog.listing_set",
+  "catalog.listings_import",
   "catalog.upgrade_app",
   "catalog.install",
   "app.resize",
@@ -245,6 +247,8 @@ export interface App {
   backup_supported?: boolean;
   custom_domain_supported?: boolean;
   custom_domain?: CustomDomainSummary;
+  custom_domain_notice?: string;
+  custom_domain_placeholder?: string;
   restoring?: boolean;
   cron_supported?: boolean;
   action_inbox_supported?: boolean;
@@ -688,6 +692,82 @@ export interface CustomDomainView {
   cname_target?: string;
   daily_microcredits: number;
   grace_days: number;
+  notice?: string;
+  placeholder?: string;
+}
+
+export interface CatalogListing {
+  product: string;
+  display_name?: string;
+  category?: string;
+  tagline?: string;
+  description?: string;
+  highlights?: string[];
+  docs_url?: string;
+  icon?: string;
+  badge?: string;
+  sort_order: number;
+  create_notice?: string;
+  custom_domain_notice?: string;
+  custom_domain_placeholder?: string;
+  public_deeplink: boolean;
+  updated_at?: number;
+  updated_by?: string;
+}
+
+export interface CatalogListingDefaults {
+  display_name?: string;
+  summary?: string;
+}
+
+export interface CatalogListingResolved {
+  product: string;
+  display_name: string;
+  category: string;
+  tagline?: string;
+  description: string;
+  highlights?: string[];
+  docs_url?: string;
+  icon: string;
+  badge?: string;
+  sort_order: number;
+  create_notice?: string;
+  custom_domain_notice?: string;
+  custom_domain_placeholder?: string;
+  public_deeplink: boolean;
+}
+
+export interface CatalogListingSetInput {
+  product: string;
+  display_name?: string;
+  category?: string;
+  tagline?: string;
+  description?: string;
+  highlights?: string[];
+  docs_url?: string;
+  icon?: string;
+  badge?: string;
+  sort_order?: number;
+  create_notice?: string;
+  custom_domain_notice?: string;
+  custom_domain_placeholder?: string;
+  public_deeplink?: boolean;
+  reset?: boolean;
+}
+
+export interface CatalogListingsImportInput {
+  schema?: string;
+  listings: CatalogListingSetInput[];
+  only_existing?: boolean;
+  overwrite?: boolean;
+}
+
+export interface CatalogListingsImportResult {
+  schema: string;
+  applied: string[];
+  skipped: { product: string; reason: string }[];
+  applied_count: number;
+  skipped_count: number;
 }
 export interface AppCreditSummary {
   compute: number;

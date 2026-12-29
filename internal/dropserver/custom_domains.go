@@ -444,6 +444,14 @@ func buildCustomDomainView(ctx context.Context, app core.App, workspace *core.Re
 	if row != nil {
 		dailyMicrocredits = row.DailyMicrocredits
 	}
+	notice := ""
+	placeholder := ""
+	if officialProduct := workspace.GetString("official_product"); officialProduct != "" {
+		if listing, lerr := loadCatalogListing(app, officialProduct, false); lerr == nil && listing != nil {
+			notice = listing.CustomDomainNotice
+			placeholder = listing.CustomDomainPlaceholder
+		}
+	}
 	return dropapi.CustomDomainView{
 		Domain:            buildCustomDomainDetail(ctx, app, row, dnsChecks),
 		Supported:         supported,
@@ -453,6 +461,8 @@ func buildCustomDomainView(ctx context.Context, app core.App, workspace *core.Re
 		CNAMETarget:       customDomainCNAMETarget(app),
 		DailyMicrocredits: dailyMicrocredits,
 		GraceDays:         customDomainPausedRetentionDays,
+		Notice:            notice,
+		Placeholder:       placeholder,
 	}, nil
 }
 

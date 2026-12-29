@@ -221,6 +221,36 @@ def check_archive(archive, target):
 
 
 INSTALLERS = ("install.sh",)
+CATALOG_LISTINGS_SOURCE = ROOT / "catalog" / "listings.json"
+CATALOG_LISTINGS_ASSET = "catalog-listings.json"
+CATALOG_LISTINGS_SCHEMA = "drop.catalog-listings/v1"
+
+
+def validate_catalog_listings(path):
+    require(path.is_file(), f"Catalog listings bundle is missing: {path}")
+    data = json.loads(path.read_text(encoding="utf-8"))
+    require(isinstance(data, dict) and data.get("schema") == CATALOG_LISTINGS_SCHEMA,
+            f"Catalog listings schema must be {CATALOG_LISTINGS_SCHEMA}")
+    listings = data.get("listings")
+    require(isinstance(listings, list) and len(listings) > 0, "Catalog listings bundle must contain at least one entry")
+    seen = set()
+    for entry in listings:
+        require(isinstance(entry, dict), "Each catalog listing must be a JSON object")
+        product = entry.get("product")
+        require(isinstance(product, str) and re.fullmatch(r"[a-z][a-z0-9-]{1,30}[a-z0-9]", product),
+                f"Invalid catalog listing product slug: {product!r}")
+        require(product not in seen, f"Duplicate catalog listing product: {product}")
+        seen.add(product)
+        docs_url = entry.get("docs_url", "")
+        if docs_url:
+            require(isinstance(docs_url, str) and docs_url.startswith("https://"),
+                    f"Catalog listing docs_url must use https:// ({product})")
+
+
+def write_catalog_listings(destination):
+    validate_catalog_listings(CATALOG_LISTINGS_SOURCE)
+    shutil.copyfile(CATALOG_LISTINGS_SOURCE, destination / CATALOG_LISTINGS_ASSET)
+    (destination / CATALOG_LISTINGS_ASSET).chmod(0o644)
 
 
 def assemble(args):
@@ -241,6 +271,7 @@ def assemble(args):
         check_archive(archive, target)
         shutil.copyfile(archive, destination / name)
     write_installers(destination, release_version)
+    write_catalog_listings(destination)
     files = sorted(destination.iterdir())
     (destination / "checksums.txt").write_text("".join(f"{sha256(path)}  {path.name}\n" for path in files), encoding="utf-8")
     validate_assets(destination, release_version)
@@ -257,7 +288,7 @@ def write_installers(destination, release_version):
 
 
 def expected_names(release_version):
-    return {archive_name(release_version, target) for target in PLATFORMS} | set(INSTALLERS) | {"checksums.txt"}
+    return {archive_name(release_version, target) for target in PLATFORMS} | set(INSTALLERS) | {CATALOG_LISTINGS_ASSET, "checksums.txt"}
 
 
 def validate_assets(directory, release_version):
@@ -275,6 +306,7 @@ def validate_assets(directory, release_version):
         require(sha256(directory / name) == digest, f"Checksum mismatch: {name}")
     for target in PLATFORMS:
         check_archive(directory / archive_name(release_version, target), target)
+    validate_catalog_listings(directory / CATALOG_LISTINGS_ASSET)
     return {name: sha256(directory / name) for name in names}
 
 

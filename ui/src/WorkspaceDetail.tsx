@@ -268,10 +268,11 @@ export function WorkspaceDetail({
       </div>
     ) : null;
 
-  const isSites = app.product === "sites";
-  const sitesAwaitingCustomDomain = Boolean(
-    isSites && !app.archived && app.custom_domain?.state !== "active",
+  const customDomainNotice = (app.custom_domain_notice ?? "").trim();
+  const awaitingCustomDomainNotice = Boolean(
+    customDomainNotice && !app.archived && app.custom_domain?.state !== "active",
   );
+  const isSites = app.product === "sites";
 
   return (
     <div className="workspace-detail">
@@ -438,12 +439,9 @@ export function WorkspaceDetail({
             statusChip={addressStatusChip}
           />
         )}
-        {sitesAwaitingCustomDomain && (
+        {awaitingCustomDomainNotice && (
           <div className="credit-note credit-banner-warn" role="note" style={{ marginTop: "0.75rem", marginBottom: 0 }}>
-            <strong>Private PocketContext Sites app &amp; MCP only — custom domain required to go live:</strong>{" "}
-            For domain security and accountability, PocketContext Sites never serves public static
-            websites or previews on this Drop URL. Build and preview locally with your agent,
-            publish via Sites MCP, then{" "}
+            {customDomainNotice}{" "}
             <button
               type="button"
               className="link-button"
@@ -452,9 +450,8 @@ export function WorkspaceDetail({
                 document.getElementById("custom-domain")?.scrollIntoView({ behavior: "smooth", block: "center" })
               }
             >
-              connect your custom domain below
-            </button>{" "}
-            (or ask your agent via Drop MCP; requires positive Drop credits).
+              Go to Custom domain ↓
+            </button>
           </div>
         )}
         {showProgress && (

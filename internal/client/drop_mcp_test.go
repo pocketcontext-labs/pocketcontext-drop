@@ -43,7 +43,7 @@ import (
 // on their specs.
 var (
 	ticketUserWrites  = []string{"backup.configure", "backup.create", "backup.restore", "backup.job_cancel", "backup.delete", "backup.import_begin", "backup.import_apply", "backup.download_link", "schedule.create", "schedule.update", "schedule.delete", "schedule.run", "inbox.sync", "inbox.act", "app.delete", "catalog.install", "app.rename", "app.upgrade", "app.set", "app.start", "app.stop", "secret.set", "secret.delete", "custom_domain.set", "custom_domain.check", "custom_domain.delete", "support.create", "support.reply", "support.update", "push.subscribe", "push.unsubscribe", "push.test", "demo.set_role"}
-	ticketAdminWrites = []string{"app.delete", "app.suspend", "billing.adjust", "billing.reconcile_polar", "billing.configure", "catalog.upload", "catalog.publish", "catalog.archive", "catalog.upgrade_app", "catalog.approve", "catalog.revoke", "invite.create", "invite.revoke", "user.set", "waitlist.configure", "waitlist.invite", "waitlist.resend", "waitlist.revoke", "node.create", "node.rotate_secret", "node.set_state", "node.delete", "node.evacuate", "placement.set", "placement.clear", "support.reply", "support.update", "incident.update", "push.subscribe", "push.unsubscribe", "push.test", "demo.set_role"}
+	ticketAdminWrites = []string{"app.delete", "app.suspend", "billing.adjust", "billing.reconcile_polar", "billing.configure", "catalog.upload", "catalog.publish", "catalog.listing_set", "catalog.listings_import", "catalog.archive", "catalog.upgrade_app", "catalog.approve", "catalog.revoke", "invite.create", "invite.revoke", "user.set", "waitlist.configure", "waitlist.invite", "waitlist.resend", "waitlist.revoke", "node.create", "node.rotate_secret", "node.set_state", "node.delete", "node.evacuate", "placement.set", "placement.clear", "support.reply", "support.update", "incident.update", "push.subscribe", "push.unsubscribe", "push.test", "demo.set_role"}
 	ticketUserReads   = []string{"me", "apps", "app", "releases", "secrets", "status", "deletions", "usage", "events", "backups", "custom_domain", "schedules", "inbox", "credits", "catalog", "catalog_apps", "support_tickets", "support_ticket", "support_diagnostics", "push"} // usage: owner decision 6 of S3 metering (Phase 1)
 	ticketAdminReads  = []string{"users", "app_directory", "invites", "waitlist", "nodes", "control_plane", "catalog_releases", "catalog_submissions", "billing_accounts", "waitlist_settings", "incidents", "wake_status", "wake_webhook"}
 )
@@ -1078,7 +1078,7 @@ func TestOfficialUserAppControls(t *testing.T) {
 		}
 	}
 	catalog := mustTool(t, h, bearer, "drop_read", map[string]any{"what": "catalog"})
-	if _, ok := catalog["products"].([]any); !ok || len(catalog) != 1 {
+	if _, ok := catalog["products"].([]any); !ok || catalog["apps"] == nil || len(catalog) != 2 {
 		t.Fatalf("official user catalog: %v", catalog)
 	}
 	admin := h.Token(h.Owner())
@@ -2226,4 +2226,97 @@ func TestMCPBackupDownloadLink(t *testing.T) {
 	wantToolError(t, callTool(t, h, ownerTok, "drop_write", map[string]any{
 		"op": "backup.download_link", "input": map[string]any{"backup": userBackupID},
 	}), http.StatusForbidden, "forbidden")
+}
+
+func TestMCPCatalogListingsParityAndUserView(t *testing.T) {
+	h := hostedMCP(t)
+	ownerTok := h.OAuthToken(h.Token(h.Owner()))
+	_, userSession := h.User("catalog-user@example.test", "user")
+	userTok := h.OAuthToken(userSession)
+	_, builderSession := h.User("catalog-builder@example.test", "builder")
+	builderTok := h.OAuthToken(builderSession)
+
+	// Seed a published product in the catalog.
+	sum := sha256.Sum256([]byte("echo:0.6.0"))
+	digest := hex.EncodeToString(sum[:])
+	manifestBytes, _ := json.Marshal(map[string]any{
+		"schema": "drop.manifest/v1", "app": "echo", "version": "0.6.0",
+		"display_name": "PocketContext Echo", "summary": "WhatsApp archive",
+		"http_port": 8080, "hook_port": 8081, "health": "tcp",
+		"hooks": []string{"resume", "suspend", "terminate"},
+		"requires": []string{"persistent_volume"},
+		"minimum": map[string]any{"memory_mib": 256, "cpu_quarters": 1, "disk_mib": 2048},
+	})
+	db := h.App.DB()
+	if _, err := db.NewQuery(`INSERT OR IGNORE INTO drop_official_products(product, prefix) VALUES('echo', 'echo')`).Execute(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.NewQuery(`INSERT INTO drop_official_releases(digest, product, version, size, min_size, published, archived, commit_url, built_by) VALUES({:d}, 'echo', '0.6.0', 4096, 1, 100, 0, {:c}, {:o})`).
+		Bind(dbx.Params{"d": digest, "c": "https://github.com/pocketcontext-labs/pocketcontext-echo/commit/" + digest[:40], "o": h.Owner().Id}).Execute(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.NewQuery(`INSERT OR REPLACE INTO drop_beta_catalog(digest, approved) VALUES({:d}, 1)`).Bind(dbx.Params{"d": digest}).Execute(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.NewQuery(`INSERT OR REPLACE INTO drop_beta_probes(digest, contract, state, manifest) VALUES({:d}, 2, 'valid', {:m})`).Bind(dbx.Params{"d": digest, "m": string(manifestBytes)}).Execute(); err != nil {
+		t.Fatal(err)
+	}
+
+	// Non-admin roles cannot call catalog.listing_set or catalog.listings_import via MCP.
+	for _, tok := range []string{userTok, builderTok} {
+		wantToolError(t, callTool(t, h, tok, "drop_write", map[string]any{
+			"op":    "catalog.listing_set",
+			"input": map[string]any{"product": "echo", "tagline": "nope"},
+		}), http.StatusForbidden, "forbidden")
+	}
+
+	// Admin updates catalog card via drop_write.
+	setOut := mustTool(t, h, ownerTok, "drop_write", map[string]any{
+		"op": "catalog.listing_set",
+		"input": map[string]any{
+			"product":    "echo",
+			"category":   "Mirror · WhatsApp",
+			"tagline":    "Your WhatsApp Web conversations, searchable by AI.",
+			"docs_url":   "https://www.pocketcontext.com/echo/",
+			"icon":       "brand:echo",
+			"sort_order": 60,
+		},
+	})
+	if dig(setOut, "result", "resolved", "category") != "Mirror · WhatsApp" {
+		t.Fatalf("catalog.listing_set MCP result = %+v", setOut)
+	}
+
+	// User drop_read what=catalog preserves products and includes compact apps metadata.
+	userCat := mustTool(t, h, userTok, "drop_read", map[string]any{"what": "catalog"})
+	products, _ := userCat["products"].([]any)
+	apps, _ := userCat["apps"].([]any)
+	if len(products) != 1 || products[0] != "echo" || len(apps) != 1 {
+		t.Fatalf("user what=catalog = %+v", userCat)
+	}
+	appRow, _ := apps[0].(map[string]any)
+	if appRow["display_name"] != "PocketContext Echo" || appRow["category"] != "Mirror · WhatsApp" || appRow["docs_url"] != "https://www.pocketcontext.com/echo/" {
+		t.Fatalf("user what=catalog app entry = %+v", appRow)
+	}
+
+	// Admin drop_read what=catalog_apps returns the full listing for export/sync.
+	adminApps := mustTool(t, h, ownerTok, "drop_read", map[string]any{"what": "catalog_apps", "sort": "order"})
+	rows, _ := adminApps["apps"].([]any)
+	if len(rows) != 1 || dig(rows[0], "listing", "icon") != "brand:echo" {
+		t.Fatalf("admin what=catalog_apps = %+v", adminApps)
+	}
+
+	// Admin can batch import via catalog.listings_import with safe defaults.
+	impOut := mustTool(t, h, ownerTok, "drop_write", map[string]any{
+		"op": "catalog.listings_import",
+		"input": map[string]any{
+			"schema": dropapi.CatalogListingsSchema,
+			"listings": []map[string]any{
+				{"product": "echo", "tagline": "Skipped unless overwrite"},
+				{"product": "missing-app", "tagline": "Skipped as missing"},
+			},
+		},
+	})
+	if dig(impOut, "result", "applied_count") != float64(0) || dig(impOut, "result", "skipped_count") != float64(2) {
+		t.Fatalf("catalog.listings_import default result = %+v", impOut)
+	}
 }

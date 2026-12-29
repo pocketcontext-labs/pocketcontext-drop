@@ -59,6 +59,12 @@ func registerLegalHeaders(e *core.ServeEvent) {
 				if svc.EnterpriseDemo.OrgName != "" {
 					h.Set("X-Drop-Enterprise-Org", svc.EnterpriseDemo.OrgName)
 				}
+			} else if targetSlug := re.Request.URL.Query().Get("product"); targetSlug != "" {
+				if target := catalogPublicDeepLinkTarget(re.App, targetSlug); target != nil {
+					h.Set("X-Drop-Target-Product", target.Product)
+					h.Set("X-Drop-Target-Name", url.PathEscape(target.DisplayName))
+					h.Set("X-Drop-Target-Icon", target.Icon)
+				}
 			}
 		}
 		return re.Next()

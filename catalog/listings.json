@@ -1,0 +1,152 @@
+{
+  "schema": "drop.catalog-listings/v1",
+  "listings": [
+    {
+      "product": "crew",
+      "display_name": "PocketContext Crew",
+      "category": "AI agent board",
+      "tagline": "One board for you and your AI agents.",
+      "description": "Write down what your agents should know, once. Put work on a shared board — agents pick it up, read your notes, and bring drafts back to you so nothing goes out without your approval.",
+      "highlights": [
+        "Versioned notes in folders so every agent shares context",
+        "Task board with columns, comments, files, and screenshots",
+        "Human review queue where finished drafts wait for your say"
+      ],
+      "docs_url": "https://www.pocketcontext.com/crew/",
+      "icon": "brand:crew",
+      "sort_order": 10,
+      "public_deeplink": true
+    },
+    {
+      "product": "atlas",
+      "display_name": "PocketContext Atlas",
+      "category": "Knowledge base",
+      "tagline": "Your knowledge base, with receipts.",
+      "description": "Turn scattered notes and project files into cited pages you own. Your AI agents connect the dots across sources and show where every answer came from.",
+      "highlights": [
+        "Cited pages linked back to your original notes and files",
+        "Full-text search and read-only SQL via MCP, CLI, or skill",
+        "Private and portable — read from desktop or mobile"
+      ],
+      "docs_url": "https://www.pocketcontext.com/atlas/",
+      "icon": "brand:atlas",
+      "sort_order": 20,
+      "public_deeplink": true
+    },
+    {
+      "product": "forms",
+      "display_name": "PocketContext Forms",
+      "category": "Conversational forms",
+      "tagline": "Conversational forms, owned by you.",
+      "description": "Build clean one-question-at-a-time forms, publish public links or embeds, and track completion and drop-off. Your AI agents can draft, publish, and query responses directly.",
+      "highlights": [
+        "9 screen types, 9 themes, live preview, and iframe embeds",
+        "Step-by-step response saving with drop-off analytics and CSV export",
+        "Draft, publish, and query responses via MCP, CLI, or read-only SQL"
+      ],
+      "docs_url": "https://www.pocketcontext.com/forms/",
+      "icon": "brand:forms",
+      "sort_order": 30,
+      "public_deeplink": true
+    },
+    {
+      "product": "links",
+      "display_name": "PocketContext Links",
+      "category": "Short links & analytics",
+      "tagline": "Branded short links with real-time click analytics.",
+      "description": "Create short links on your custom domain with QR codes, UTM templates, password protection, expiration, geo/device targeting, custom OG cards, and privacy-first click analytics.",
+      "highlights": [
+        "Dedicated custom short-link domain with configurable root, 404, and expiry redirects",
+        "Real-time click analytics by country, device, OS, browser, referrer, UTM, and QR scans",
+        "Manage short links and query click data via the Links app, CLI, MCP, or read-only SQL"
+      ],
+      "docs_url": "https://www.pocketcontext.com/links/",
+      "icon": "brand:links",
+      "sort_order": 40,
+      "public_deeplink": true
+    },
+    {
+      "product": "sites",
+      "display_name": "PocketContext Sites",
+      "category": "Static sites & analytics",
+      "tagline": "Static websites with first-party analytics and forms.",
+      "description": "Host static websites exclusively on your own custom domain (your Drop URL stays private for the Sites app & MCP) with immutable releases, 1-click rollbacks, cookie-free SQLite analytics, built-in contact form endpoints, and a drag-and-drop media library.",
+      "highlights": [
+        "Custom domain required to serve publicly — preview locally with your agent; Drop URL is the private Sites app & MCP only",
+        "First-party cookie-free analytics with live visitors, pages, country, and referrers",
+        "Built-in contact form inbox and MCP OAuth 2.1 for AI-native publishing"
+      ],
+      "docs_url": "https://www.pocketcontext.com/sites/",
+      "icon": "brand:sites",
+      "sort_order": 50,
+      "create_notice": "Custom domain required to publish publicly: For domain security and accountability, PocketContext Sites never serves public websites or previews on Drop's shared app domain—your Drop URL opens only your private PocketContext Sites app and MCP. Preview locally with your agent, publish via Sites MCP, then attach your custom domain here on Drop (requires positive Drop credits; overdraft cannot be used).",
+      "custom_domain_notice": "Private PocketContext Sites app & MCP only — custom domain required to go live: For domain security and accountability, PocketContext Sites never serves public static websites or previews on this Drop URL. Build and preview locally with your agent, publish via Sites MCP, then connect your custom domain below (or ask your agent via Drop MCP; requires positive Drop credits).",
+      "custom_domain_placeholder": "www.yourdomain.com",
+      "public_deeplink": true
+    },
+    {
+      "product": "echo",
+      "display_name": "PocketContext Echo",
+      "category": "Mirror · WhatsApp",
+      "tagline": "Your WhatsApp Web conversations, searchable by AI.",
+      "description": "Passively mirror WhatsApp Web chats as you browse and backfill full chat histories from standard .txt exports. Everything is indexed in your private SQLite FTS5 archive and exposed over OAuth 2.1 MCP.",
+      "highlights": [
+        "Passive Chrome extension capture — no phone bridges or risky automation",
+        "Import standard WhatsApp .txt chat exports with duplicate protection",
+        "Instant SQLite FTS5 search and read-only SQL via UI, API, or MCP"
+      ],
+      "docs_url": "https://www.pocketcontext.com/echo/",
+      "icon": "brand:echo",
+      "sort_order": 60,
+      "public_deeplink": true
+    },
+    {
+      "product": "wire",
+      "display_name": "PocketContext Wire",
+      "category": "Mirror · Telegram",
+      "tagline": "Your Telegram Web archive, indexed in SQLite FTS5.",
+      "description": "Passively mirror Telegram Web chats, channels, and threads as you read, and backfill years of history from Telegram Desktop result.json exports — searchable via SQLite FTS5 and OAuth 2.1 MCP.",
+      "highlights": [
+        "Passive Chrome extension captures active chats, channels, and replies",
+        "Deterministic Telegram Desktop result.json backfill with deduplication",
+        "Instant SQLite FTS5 search and read-only SQL via UI, API, or MCP"
+      ],
+      "docs_url": "https://www.pocketcontext.com/wire/",
+      "icon": "brand:wire",
+      "sort_order": 70,
+      "public_deeplink": true
+    },
+    {
+      "product": "pulse",
+      "display_name": "PocketContext Pulse",
+      "category": "Mirror · LinkedIn",
+      "tagline": "Your LinkedIn memory archive, searchable by SQL & AI.",
+      "description": "Passively mirror LinkedIn posts, profiles, messages, and network updates as you browse, with opt-in rate-limited Autopilot and official CSV archive backfill — indexed in SQLite FTS5 for your AI agents.",
+      "highlights": [
+        "Passive Chrome extension capture plus opt-in rate-limited Autopilot",
+        "Import official LinkedIn CSV exports for connections, messages, and posts",
+        "Full-text FTS5 search and read-only SQL via UI, API, or OAuth 2.1 MCP"
+      ],
+      "docs_url": "https://www.pocketcontext.com/pulse/",
+      "icon": "brand:pulse",
+      "sort_order": 80,
+      "public_deeplink": true
+    },
+    {
+      "product": "mail",
+      "display_name": "PocketContext Mail",
+      "category": "Mirror · Gmail",
+      "tagline": "Your Gmail Web archive with explicit ON/OFF control.",
+      "description": "Passively mirror Gmail Web threads into your own single-binary SQLite FTS5 archive with an explicit ON/OFF Autopilot toggle — no brittle IMAP credentials or third-party cloud inbox access.",
+      "highlights": [
+        "Passive Gmail Web Chrome extension with an explicit ON/OFF Autopilot switch",
+        "Structured thread, sender, and body indexing with SQLite FTS5 ranking",
+        "Scoped AI agent access and read-only SQL via UI, API, or OAuth 2.1 MCP"
+      ],
+      "docs_url": "https://www.pocketcontext.com/mail/",
+      "icon": "brand:mail",
+      "sort_order": 90,
+      "public_deeplink": true
+    }
+  ]
+}

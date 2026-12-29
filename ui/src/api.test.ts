@@ -55,6 +55,29 @@ describe("connection", () => {
     );
     expect(await api.loginMode()).toEqual({ mode: "email" });
   });
+  it("resolves a server-verified catalog target product from auth-mode headers", async () => {
+    const fetchSpy = vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(
+      new Response(JSON.stringify({ mode: "email" }), {
+        status: 200,
+        headers: {
+          "Content-Type": "application/json",
+          "X-Drop-Target-Product": "echo",
+          "X-Drop-Target-Name": "PocketContext%20Echo",
+          "X-Drop-Target-Icon": "brand:echo",
+        },
+      }),
+    );
+    expect(await api.loginMode("echo")).toEqual({
+      mode: "email",
+      targetProduct: {
+        product: "echo",
+        displayName: "PocketContext Echo",
+        shortName: "Echo",
+        icon: "brand:echo",
+      },
+    });
+    expect(fetchSpy).toHaveBeenCalledWith("/api/bundle/auth-mode?product=echo", expect.any(Object));
+  });
   it("refuses non-email sign-in modes", async () => {
     vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(json({ mode: "password" }));
     await expect(api.loginMode()).rejects.toThrow(/sign-in options/i);

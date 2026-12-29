@@ -1,13 +1,13 @@
 import { useRef, useState, type ClipboardEvent, type FormEvent } from "react";
 import { Moon, Sun } from "lucide-react";
-import { api, type EnterpriseDemoSignIn, type PublishedLegal } from "./api";
+import { api, type EnterpriseDemoSignIn, type PublishedLegal, type TargetCatalogProduct } from "./api";
 import Waitlist, {
   legalBase,
   submitWaitlist,
   waitlistVersion,
 } from "./Waitlist";
 import Brand from "./Brand";
-import { CatalogAppIcon, type KnownCatalogProduct } from "./Catalog";
+import { CatalogAppIcon } from "./CatalogIcons";
 import { LegalLinks } from "./LegalLinks";
 import { message } from "./errors";
 import { useColorScheme } from "./theme";
@@ -72,8 +72,8 @@ export default function Login({
   enterpriseDomains?: string[];
   enterpriseDemo?: EnterpriseDemoSignIn;
   documents?: PublishedLegal;
-  /** Known official catalog app the browser will open after sign-in. */
-  targetProduct?: KnownCatalogProduct | null;
+  /** Published catalog app resolved by the server for `#/catalog/<product>`. */
+  targetProduct?: TargetCatalogProduct | null;
 }) {
   const demoMode = edition === "enterprise_demo" || Boolean(enterpriseDemo?.enabled);
   const enterpriseMode = edition === "enterprise" || demoMode;
@@ -551,8 +551,8 @@ export default function Login({
         </p>}
         {!enterpriseMode && !deployAccess && !waitlist && (
           <div className="login-flow-hint" role="note">
-            <strong>Pay-As-You-Go:</strong> Try 5 ready-to-run stock apps
-            (Forms, Links, Sites, Atlas, Crew) at €0/hr while sleeping.{" "}
+            <strong>Pay-As-You-Go:</strong> Try ready-to-run PocketContext apps
+            at €0/hr while sleeping.{" "}
             <strong>Moving off n8n?</strong> Sign in to explore{" "}
             <strong>PocketContext Flow</strong> &amp; request a free{" "}
             <code>company.pocketcontext.com</code> Drop Enterprise trial.

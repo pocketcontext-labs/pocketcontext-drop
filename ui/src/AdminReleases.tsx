@@ -1,15 +1,33 @@
 import { useEffect, useState } from "react";
 import CopyButton from "./CopyButton";
 import "./releases.css";
-import { op, type App } from "./dropApi";
+import {
+  op,
+  type App,
+  type CatalogListing,
+  type CatalogListingDefaults,
+  type CatalogListingResolved,
+} from "./dropApi";
 import { message } from "./errors";
 import { productName } from "./Catalog";
+import { CatalogAppIcon } from "./CatalogIcons";
+import {
+  CatalogListingEditorModal,
+  CatalogListingsImportModal,
+} from "./CatalogListingEditor";
 import Help from "./Help";
 import { helpIds, PageExplainer } from "./HideHelp";
 
 type CatalogAppRow = {
   product: string;
   prefix?: string;
+  display_name?: string;
+  category?: string;
+  icon?: string;
+  sort_order?: number;
+  has_custom_listing?: boolean;
+  listing?: CatalogListing | null;
+  manifest_defaults?: CatalogListingDefaults;
   current_version?: string;
   current_sha256?: string;
   current_size_bytes?: number;
@@ -66,9 +84,13 @@ type CatalogReleaseCounts = {
 type CatalogAppDetailInfo = {
   product: string;
   prefix: string;
+  display_name?: string;
   active_installs: number;
   behind_count: number;
   retired: boolean;
+  listing?: CatalogListing | null;
+  manifest_defaults?: CatalogListingDefaults;
+  resolved?: CatalogListingResolved;
 };
 
 type CatalogReleasesResult = {
@@ -251,6 +273,59 @@ export function OfficialReleases() {
   const [behindLoading, setBehindLoading] = useState(false);
   const [behindError, setBehindError] = useState("");
 
+  // Catalog card editor & JSON import dialogs
+  const [editListingOpen, setEditListingOpen] = useState(false);
+  const [importListingsOpen, setImportListingsOpen] = useState(false);
+
+  async function exportListingsJSON() {
+    await act(async () => {
+      const exported: Record<string, unknown>[] = [];
+      for (let offset = 0; ; offset += 500) {
+        const page = await op<CatalogAppsResult>("catalog.apps", {
+          sort: "order",
+          limit: 500,
+          offset,
+        });
+        for (const item of page.apps) {
+          const listing = item.listing;
+          exported.push({
+            product: item.product,
+            display_name: listing?.display_name || item.display_name || productName(item.product),
+            ...(listing?.category || item.category ? { category: listing?.category || item.category } : {}),
+            ...(listing?.tagline ? { tagline: listing.tagline } : {}),
+            ...(listing?.description ? { description: listing.description } : {}),
+            ...(listing?.highlights?.length ? { highlights: listing.highlights } : {}),
+            ...(listing?.docs_url ? { docs_url: listing.docs_url } : {}),
+            ...(listing?.icon || item.icon ? { icon: listing?.icon || item.icon } : {}),
+            ...(listing?.badge ? { badge: listing.badge } : {}),
+            sort_order: listing?.sort_order ?? item.sort_order ?? 1000,
+            ...(listing?.create_notice ? { create_notice: listing.create_notice } : {}),
+            ...(listing?.custom_domain_notice ? { custom_domain_notice: listing.custom_domain_notice } : {}),
+            ...(listing?.custom_domain_placeholder ? { custom_domain_placeholder: listing.custom_domain_placeholder } : {}),
+            public_deeplink: listing ? listing.public_deeplink : true,
+          });
+        }
+        if (offset + page.apps.length >= page.total || page.apps.length === 0) break;
+      }
+      const bundle = {
+        schema: "drop.catalog-listings/v1",
+        listings: exported,
+      };
+      const blob = new Blob([JSON.stringify(bundle, null, 2) + "\n"], {
+        type: "application/json",
+      });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = "catalog-listings.json";
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      URL.revokeObjectURL(url);
+      return `Exported ${exported.length} catalog ${exported.length === 1 ? "listing" : "listings"} to catalog-listings.json.`;
+    });
+  }
+
   async function openForceUpgradeDialog(current: CatalogReleaseRow) {
     setUpgradeModal(current);
     setBehindApps([]);
@@ -286,17 +361,19 @@ export function OfficialReleases() {
 
   // Close dialogs on Escape
   useEffect(() => {
-    if (!stageOpen && !publishTarget && !upgradeModal) return;
+    if (!stageOpen && !publishTarget && !upgradeModal && !editListingOpen && !importListingsOpen) return;
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "Escape" && !busy) {
         setStageOpen(false);
         setPublishTarget(null);
         setUpgradeModal(null);
+        setEditListingOpen(false);
+        setImportListingsOpen(false);
       }
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [stageOpen, publishTarget, upgradeModal, busy]);
+  }, [stageOpen, publishTarget, upgradeModal, editListingOpen, importListingsOpen, busy]);
 
   // Load Apps directory & summary counts
   useEffect(() => {
@@ -503,27 +580,33 @@ export function OfficialReleases() {
       {view === "app" && selectedProduct ? (
         <>
           <div className="row heading">
-            <div>
-              <h2>{productName(selectedProduct)}</h2>
-              <p className="quiet tabular release-sub">
-                <code>{selectedProduct}</code>
-                {appRels?.app?.prefix && (
-                  <>
-                    {" "}
-                    · prefix <code>{appRels.app.prefix}</code>
-                  </>
-                )}
-                {appRels?.app && (
-                  <>
-                    {" "}
-                    · {appRels.app.active_installs.toLocaleString()} active{" "}
-                    {appRels.app.active_installs === 1 ? "install" : "installs"}
-                  </>
-                )}
-                {appRels?.counts && (
-                  <> · {appRels.counts.all.toLocaleString()} releases</>
-                )}
-              </p>
+            <div className="listing-detail-title">
+              <CatalogAppIcon kind={appRels?.app?.resolved?.icon} />
+              <div>
+                <h2>{appRels?.app?.display_name || productName(selectedProduct)}</h2>
+                <p className="quiet tabular release-sub">
+                  <code>{selectedProduct}</code>
+                  {appRels?.app?.resolved?.category && (
+                    <> · {appRels.app.resolved.category}</>
+                  )}
+                  {appRels?.app?.prefix && (
+                    <>
+                      {" "}
+                      · prefix <code>{appRels.app.prefix}</code>
+                    </>
+                  )}
+                  {appRels?.app && (
+                    <>
+                      {" "}
+                      · {appRels.app.active_installs.toLocaleString()} active{" "}
+                      {appRels.app.active_installs === 1 ? "install" : "installs"}
+                    </>
+                  )}
+                  {appRels?.counts && (
+                    <> · {appRels.counts.all.toLocaleString()} releases</>
+                  )}
+                </p>
+              </div>
             </div>
             <div className="release-head-actions">
               <button
@@ -532,6 +615,14 @@ export function OfficialReleases() {
                 onClick={() => setView("apps")}
               >
                 ← All apps ({totalApps.toLocaleString()})
+              </button>
+              <button
+                type="button"
+                className="secondary"
+                disabled={busy || !appRels?.app}
+                onClick={() => setEditListingOpen(true)}
+              >
+                Edit catalog card
               </button>
               {appRels?.current && (
                 <button
@@ -852,13 +943,31 @@ export function OfficialReleases() {
               <h2>Releases</h2>
               <Help topic="admin-releases" />
             </div>
-            <button
-              type="button"
-              className="secondary"
-              onClick={() => openStageDialog()}
-            >
-              Stage release
-            </button>
+            <div className="release-head-actions">
+              <button
+                type="button"
+                className="secondary"
+                disabled={busy}
+                onClick={() => setImportListingsOpen(true)}
+              >
+                Import cards JSON
+              </button>
+              <button
+                type="button"
+                className="secondary"
+                disabled={busy || totalApps === 0}
+                onClick={() => void exportListingsJSON()}
+              >
+                Export cards JSON
+              </button>
+              <button
+                type="button"
+                className="secondary"
+                onClick={() => openStageDialog()}
+              >
+                Stage release
+              </button>
+            </div>
           </div>
 
           <PageExplainer
@@ -953,6 +1062,7 @@ export function OfficialReleases() {
                     }}
                   >
                     <option value="updated">Recently updated</option>
+                    <option value="order">Catalog order</option>
                     <option value="name">Name (A–Z)</option>
                     <option value="installs">Most installed apps</option>
                     <option value="behind">Most pending upgrades</option>
@@ -990,10 +1100,17 @@ export function OfficialReleases() {
                             onClick={() => openAppDetail(a.product)}
                           >
                             <td>
-                              <strong>{productName(a.product)}</strong>
-                              <div className="quiet mono">
-                                {a.product}
-                                {a.prefix ? ` · prefix ${a.prefix}` : ""}
+                              <div className="listing-table-app">
+                                <CatalogAppIcon kind={a.icon} />
+                                <div>
+                                  <strong>{a.display_name || productName(a.product)}</strong>
+                                  <div className="quiet mono">
+                                    {a.product}
+                                    {a.category ? ` · ${a.category}` : ""}
+                                    {a.prefix ? ` · prefix ${a.prefix}` : ""}
+                                    {typeof a.sort_order === "number" ? ` · #${a.sort_order}` : ""}
+                                  </div>
+                                </div>
                               </div>
                             </td>
                             <td>
@@ -1858,6 +1975,34 @@ export function OfficialReleases() {
             </div>
           </div>
         </div>
+      )}
+      {editListingOpen && appRels?.app && (
+        <CatalogListingEditorModal
+          product={selectedProduct}
+          currentVersion={appRels.current?.version}
+          listing={appRels.app.listing}
+          defaults={appRels.app.manifest_defaults}
+          resolved={appRels.app.resolved}
+          onClose={() => setEditListingOpen(false)}
+          onSaved={(msg) => {
+            setEditListingOpen(false);
+            setStatus(msg);
+            setError("");
+            setRevision((n) => n + 1);
+          }}
+        />
+      )}
+
+      {importListingsOpen && (
+        <CatalogListingsImportModal
+          onClose={() => setImportListingsOpen(false)}
+          onImported={(msg) => {
+            setImportListingsOpen(false);
+            setStatus(msg);
+            setError("");
+            setRevision((n) => n + 1);
+          }}
+        />
       )}
     </section>
   );

@@ -83,4 +83,6 @@ type CustomDomainView struct {
 	CNAMETarget       string              `json:"cname_target,omitempty"`
 	DailyMicrocredits int64               `json:"daily_microcredits"`
 	GraceDays         int                 `json:"grace_days"`
+	Notice            string              `json:"notice,omitempty"`
+	Placeholder       string              `json:"placeholder,omitempty"`
 }
