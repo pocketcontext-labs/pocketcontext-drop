@@ -179,7 +179,7 @@ const glossaryEntries = {
     name: "Needs attention, Retry & AI prompt",
     question: "How do I recover a paused or failed workflow run?",
     what: "Needs attention means a run paused safely (for example on an input schema mismatch) to avoid duplicate side effects; Failed means a step errored after retries. Retry from Step resumes from the failing step while reusing completed earlier steps.",
-    action: "Click Copy prompt to copy a secret-redacted investigation prompt with Flow and Drop MCP tool hints straight into your AI assistant, or Retry from Step once the underlying issue is fixed.",
+    action: "Click Copy prompt to copy a secret-redacted, provenance-tagged investigation prompt (with untrusted customer/runtime data isolated) and Flow/Drop MCP tool hints straight into your AI assistant, or Retry from Step once the underlying issue is fixed.",
   },
   "app-usage": {
     name: "App usage & storage",
