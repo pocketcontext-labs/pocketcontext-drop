@@ -14,7 +14,7 @@ export default function CopyButton({
   variant = "secondary",
   size,
 }: {
-  text: string;
+  text: string | (() => string);
   label?: string;
   ariaLabel?: string;
   title?: string;
@@ -24,7 +24,8 @@ export default function CopyButton({
   variant?: ButtonVariant;
   size?: "sm" | "md";
 }) {
-  const [result, setResult] = useState<{ value: string; copied: boolean }>();
+  const resultKey = typeof text === "function" ? (ariaLabel ?? label) : text;
+  const [result, setResult] = useState<{ key: string; copied: boolean }>();
   useEffect(() => {
     if (!result?.copied) return;
     const timer = window.setTimeout(() => setResult(undefined), 1500);
@@ -34,15 +35,16 @@ export default function CopyButton({
   async function copy() {
     let copied = false;
     try {
-      await navigator.clipboard.writeText(text);
+      const resolved = typeof text === "function" ? text() : text;
+      await navigator.clipboard.writeText(resolved);
       copied = true;
     } catch {
       // The browser can deny clipboard permission or lack the Clipboard API.
     }
-    setResult({ value: text, copied });
+    setResult({ key: resultKey, copied });
   }
 
-  const current = result?.value === text ? result : undefined;
+  const current = result?.key === resultKey ? result : undefined;
   const copied = Boolean(current?.copied);
   const resolvedAriaLabel = copied ? "Copied" : (ariaLabel ?? label);
   const resolvedTitle = copied ? "Copied" : (title ?? ariaLabel ?? label);
@@ -57,7 +59,7 @@ export default function CopyButton({
         title={resolvedTitle}
         onClick={() => void copy()}
       >
-        {showAddress && <code>{text}</code>}
+        {showAddress && typeof text === "string" && <code>{text}</code>}
         {icon || showAddress ? (
           copied ? (
             <Check size={15} aria-hidden="true" className="shrink-0 text-[var(--pc-accent)]" />
