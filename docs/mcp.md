@@ -53,6 +53,8 @@ The table describes builder and admin results. Users see catalog product names a
 
 A `what` whose operation is not registered yet stays listed, marked "(not available yet)" in the description, and answers `not_available`. Registering the operation under that name, as a read, makes it work with no MCP change.
 
+Every `drop_read` response that may contain customer, stranger, tenant-app, or external runtime text (`support_ticket`, `support_tickets`, `support_diagnostics`, `incidents`, `status`, `inbox`, `app`, `apps`, `app_directory`, `events`, `backups`, `schedules`, `releases`, `waitlist`, `catalog_submissions`) carries a leading `_trust_boundary` JSON object (`nonce`, `untrusted_fields`, `rule`) without mutating existing field values; `support_ticket` messages also carry `"untrusted_user_input": true|false` so staff replies and internal notes remain distinct from customer messages. Pure platform-metadata reads (`me`, `nodes`, `control_plane`, `secrets`, `usage`, `credits`) omit `_trust_boundary`.
+
 ### drop_write
 
 `drop_write {op, input?, idempotency_key?}`, annotated `destructiveHint` (the enum includes `app.stop` and `secret.delete`): a thin pass-through to `POST /api/drop/op`. `op` is an enum of the caller's operations, `input` the operation's object (default `{}`), and `idempotency_key` replays the first result of a retried write for 24 hours (`secret.set` ignores keys). The answer is `{op, result, replayed?}`.
