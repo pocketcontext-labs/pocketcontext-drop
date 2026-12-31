@@ -87,9 +87,11 @@ export function Size({
   onChange: (n: number) => void;
 }) {
   return (
-    <div>
-      <label className="size-label" htmlFor="workspace-size">Resources</label>{" "}
-      <Help topic="compute-size" />
+    <div className="size-field">
+      <div className="size-label-row">
+        <label className="size-label" htmlFor="workspace-size">Resources</label>
+        <Help topic="compute-size" />
+      </div>
       <select id="workspace-size" aria-describedby="workspace-rate" value={value} onChange={(e) => onChange(Number(e.target.value))}>
         {Array.from({ length: 8 }, (_, i) => i + 1).map((n) => (
           <option value={n} key={n}>
@@ -288,7 +290,7 @@ export function CreateWorkspace({
   return (
     <section className={privateBuild ? "wide official-page private-create" : showCreateForm ? "panel wide official-page" : "wide official-page catalog-page"}>
       {privateBuild && <a className="private-back" href="#/apps">← Your apps</a>}
-      <div className="flex items-center gap-1.5">
+      <div className="official-page-heading">
         <h2>
           {privateBuild ? "Create custom app" : headingProduct ? (`Create ${/^[aeiou]/i.test(headingProduct) ? "an" : "a"} ${productName(headingProduct)} app`) : "Catalog"}
         </h2>

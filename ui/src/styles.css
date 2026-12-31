@@ -155,12 +155,17 @@
     width: 100%;
     min-width: 0;
     padding: 0.45rem 0.75rem;
-    background: var(--pc-surface);
+    background-color: var(--pc-surface);
     color: var(--pc-text);
     border: 1px solid var(--pc-border-strong);
     border-radius: 8px;
     font-size: 0.875rem;
     line-height: 1.4;
+  }
+
+  input:not([type="checkbox"]):not([type="radio"]):not([type="file"]),
+  select {
+    min-height: 2.35rem;
   }
 
   input:not([type="checkbox"]):not([type="radio"]):not([type="file"]):focus,
@@ -171,12 +176,28 @@
     border-color: var(--pc-accent);
   }
 
-  select {
+  select:not([multiple]) {
+    appearance: none;
+    -webkit-appearance: none;
     max-width: 100%;
     overflow: hidden;
     white-space: nowrap;
     text-overflow: ellipsis;
-    min-height: 2.35rem;
+    padding-right: 2.25rem;
+    background-image:
+      linear-gradient(45deg, transparent 50%, var(--pc-text-muted) 50%),
+      linear-gradient(135deg, var(--pc-text-muted) 50%, transparent 50%);
+    background-position:
+      calc(100% - 16px) 50%,
+      calc(100% - 12px) 50%;
+    background-size: 4px 4px, 4px 4px;
+    background-repeat: no-repeat;
+    cursor: pointer;
+  }
+
+  select:disabled {
+    opacity: 0.6;
+    cursor: not-allowed;
   }
 
   textarea {
@@ -394,7 +415,7 @@
     min-width: 0;
     border-radius: 8px;
     border: 1px solid var(--pc-border-strong);
-    background: var(--pc-surface);
+    background-color: var(--pc-surface);
     color: var(--pc-text);
     padding: 0.45rem 0.75rem;
     font-size: 0.875rem;
@@ -404,6 +425,9 @@
   .pc-input,
   .pc-select {
     min-height: 2.25rem;
+  }
+  .pc-select {
+    padding-right: 2.25rem;
   }
 
   .pc-tabs-list {
@@ -2136,6 +2160,18 @@
   /* =========================================================================
    * Catalog & New App Pages
    * ========================================================================= */
+  .official-page-heading {
+    display: flex;
+    align-items: center;
+    gap: 0.375rem;
+    margin-bottom: 0.75rem;
+  }
+  .official-page-heading h2 {
+    margin: 0;
+  }
+  .official-page-heading .drop-help {
+    margin-inline-start: 0;
+  }
   .official-page h2 {
     font-size: clamp(1.35rem, 2.5vw, 1.75rem);
     font-weight: 700;
@@ -2144,7 +2180,21 @@
   .official-page .drop-page-explainer {
     margin-block: 0.875rem;
   }
-  .official-page label.size-label {
+  .size-field {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 5px;
+    min-width: 0;
+  }
+  .size-label-row {
+    display: flex;
+    align-items: center;
+    gap: 0.375rem;
+  }
+  .size-label-row .drop-help {
+    margin-inline-start: 0;
+  }
+  label.size-label {
     display: inline;
   }
   .official-page input[type="file"] {
@@ -2175,7 +2225,7 @@
     max-width: 62ch;
   }
   .catalog-selected-summary {
-    margin: -0.25rem 0 1rem;
+    margin: 0 0 1.25rem;
     color: var(--pc-text-muted);
     max-width: 66ch;
     font-size: 0.875rem;
@@ -2369,12 +2419,18 @@
     line-height: 1;
   }
 
+  .app-create-form {
+    margin-bottom: 0;
+  }
   .app-create-form,
   .app-create-form > label {
     grid-template-columns: minmax(0, 1fr);
   }
   .app-create-form > * {
     min-width: 0;
+  }
+  .app-create-form > .stack {
+    margin-bottom: 0;
   }
   .app-create-form select {
     width: 100%;
@@ -2383,10 +2439,10 @@
   }
   .app-create-form #workspace-rate {
     display: block;
-    margin-top: 4px;
   }
   .app-create-form .row {
     flex-wrap: wrap;
+    margin-top: 0.25rem;
   }
 
   .new-app-page {
@@ -2671,10 +2727,12 @@
     line-height: 1;
     box-sizing: border-box;
   }
+  .node-card-actions select {
+    padding-right: 2.1rem;
+  }
   .node-state-control select {
     width: auto;
     min-width: 108px;
-    padding-right: 30px;
   }
   .node-btn-danger {
     border-color: var(--pc-danger);
@@ -3168,12 +3226,14 @@
   .official-page select {
     height: 38px;
     max-width: 100%;
-    background: var(--pc-surface);
+    background-color: var(--pc-surface);
     color: var(--pc-text);
     border: 1px solid var(--pc-border-strong);
     border-radius: 8px;
-    padding: 4px 8px;
-    font: inherit;
+    padding: 0.45rem 2.25rem 0.45rem 0.75rem;
+    font-size: 0.875rem;
+    font-weight: 400;
+    line-height: 1.4;
   }
   @media (min-width: 761px) {
     .official-page .directory-filters:has(input[type="file"]) {
