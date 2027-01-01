@@ -14,7 +14,7 @@ RuntimeDirectory=drop-control-litestream
 # socket before external effects: the durability barrier in docs/hosting.md.
 Environment=DROP_REPLICA_SOCKET=/run/drop-control-litestream/litestream.sock
 ExecStartPre=/usr/bin/test -s ${DROP_CONTROL_LIVE_DB}
-ExecStartPre=/usr/bin/curl --silent --fail --retry 15 --retry-connrefused --retry-delay 1 --output /dev/null http://127.0.0.1:8100/up
+ExecStartPre=/bin/sh -c 'i=0; while [ "$i" -lt 200 ]; do /usr/bin/curl --silent --fail --max-time 1 --output /dev/null http://127.0.0.1:8100/up && exit 0; i=$((i+1)); /usr/bin/sleep 0.1; done; exit 1'
 ExecStart=/usr/local/bin/litestream replicate -config /usr/local/share/drop/control-litestream.yml
 Restart=on-failure
 RestartSec=5

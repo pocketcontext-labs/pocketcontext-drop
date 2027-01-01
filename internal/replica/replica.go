@@ -38,13 +38,20 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"os"
 	"path/filepath"
 	"sync"
+	"syscall"
 	"time"
 )
 
 // DefaultTimeout bounds one wait when the configuration names none.
 const DefaultTimeout = 5 * time.Second
+
+// transientRetryDelay pauses between retries when the Litestream Unix socket
+// is not listening yet or reports 409 while opening the database (for example
+// during a drop.service + drop-control-litestream.service restart).
+const transientRetryDelay = 100 * time.Millisecond
 
 // Barrier waits until the replica holds every commit made before Wait was
 // called. Wait never runs inside a database transaction.
@@ -187,45 +194,71 @@ func (s *Socket) sync(path string) error {
 	if path == "" {
 		return fmt.Errorf("%w: no database path bound", ErrUnavailable)
 	}
-	seconds := int((s.timeout + time.Second - 1) / time.Second)
-	body, err := json.Marshal(syncRequest{Path: path, Wait: true, Timeout: seconds})
-	if err != nil {
-		return fmt.Errorf("%w: %v", ErrUnavailable, err)
-	}
 	ctx, cancel := context.WithTimeout(context.Background(), s.timeout)
 	defer cancel()
+	deadline, _ := ctx.Deadline()
+	for {
+		err, retryable := s.syncOnce(ctx, deadline, path)
+		if err == nil || !retryable {
+			return err
+		}
+		if time.Until(deadline) <= transientRetryDelay {
+			return err
+		}
+		timer := time.NewTimer(transientRetryDelay)
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			return err
+		case <-timer.C:
+		}
+	}
+}
+
+func (s *Socket) syncOnce(ctx context.Context, deadline time.Time, path string) (error, bool) {
+	remaining := time.Until(deadline)
+	seconds := max(int((remaining+time.Second-1)/time.Second), 1)
+	body, err := json.Marshal(syncRequest{Path: path, Wait: true, Timeout: seconds})
+	if err != nil {
+		return fmt.Errorf("%w: %v", ErrUnavailable, err), false
+	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, "http://localhost/sync", bytes.NewReader(body))
 	if err != nil {
-		return fmt.Errorf("%w: %v", ErrUnavailable, err)
+		return fmt.Errorf("%w: %v", ErrUnavailable, err), false
 	}
 	req.Header.Set("Content-Type", "application/json")
 	resp, err := s.client.Do(req)
 	if err != nil {
-		return fmt.Errorf("%w: %v", ErrUnavailable, err)
+		return fmt.Errorf("%w: %w", ErrUnavailable, err), isTransientDialError(err)
 	}
 	defer resp.Body.Close()
 	raw, err := io.ReadAll(io.LimitReader(resp.Body, 64<<10))
 	if err != nil {
-		return fmt.Errorf("%w: read answer: %v", ErrUnavailable, err)
+		return fmt.Errorf("%w: read answer: %v", ErrUnavailable, err), false
 	}
 	if resp.StatusCode != http.StatusOK {
+		retryable := resp.StatusCode == http.StatusConflict
 		var e errorResponse
 		if json.Unmarshal(raw, &e) == nil && e.Error != "" {
-			return fmt.Errorf("%w: litestream answered %d: %s", ErrUnavailable, resp.StatusCode, clip(e.Error))
+			return fmt.Errorf("%w: litestream answered %d: %s", ErrUnavailable, resp.StatusCode, clip(e.Error)), retryable
 		}
-		return fmt.Errorf("%w: litestream answered %d", ErrUnavailable, resp.StatusCode)
+		return fmt.Errorf("%w: litestream answered %d", ErrUnavailable, resp.StatusCode), retryable
 	}
 	var out syncResponse
 	if err := json.Unmarshal(raw, &out); err != nil {
-		return fmt.Errorf("%w: unreadable answer", ErrUnavailable)
+		return fmt.Errorf("%w: unreadable answer", ErrUnavailable), false
 	}
 	if out.Status != "synced" && out.Status != "no_change" {
-		return fmt.Errorf("%w: litestream status %q", ErrUnavailable, clip(out.Status))
+		return fmt.Errorf("%w: litestream status %q", ErrUnavailable, clip(out.Status)), false
 	}
 	if out.TXID == nil || out.ReplicatedTXID == nil || *out.ReplicatedTXID < *out.TXID {
-		return fmt.Errorf("%w: replica position behind the database", ErrUnavailable)
+		return fmt.Errorf("%w: replica position behind the database", ErrUnavailable), false
 	}
-	return nil
+	return nil, false
+}
+
+func isTransientDialError(err error) bool {
+	return errors.Is(err, os.ErrNotExist) || errors.Is(err, syscall.ENOENT) || errors.Is(err, syscall.ECONNREFUSED)
 }
 
 func clip(s string) string {

@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -32,7 +33,12 @@ func newFake(t *testing.T) *fakeLitestream {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { os.RemoveAll(dir) })
-	f := &fakeLitestream{socket: filepath.Join(dir, "ls.sock")}
+	return newFakeAt(t, filepath.Join(dir, "ls.sock"))
+}
+
+func newFakeAt(t *testing.T, socket string) *fakeLitestream {
+	t.Helper()
+	f := &fakeLitestream{socket: socket}
 	l, err := net.Listen("unix", f.socket)
 	if err != nil {
 		t.Fatal(err)
@@ -260,4 +266,196 @@ func TestCallerContextEndsWait(t *testing.T) {
 	if err := b.Wait(ctx); !errors.Is(err, ErrUnavailable) {
 		t.Fatalf("err %v", err)
 	}
+}
+
+func TestWaitRetriesMissingSocketUntilLitestreamStarts(t *testing.T) {
+	dir, err := os.MkdirTemp("", "rb")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.RemoveAll(dir) })
+	sockDir := filepath.Join(dir, "run")
+	socket := filepath.Join(sockDir, "ls.sock")
+
+	type startedServer struct {
+		srv *http.Server
+		err error
+	}
+	done := make(chan startedServer, 1)
+	go func() {
+		time.Sleep(250 * time.Millisecond)
+		if err := os.MkdirAll(sockDir, 0o700); err != nil {
+			done <- startedServer{err: err}
+			return
+		}
+		l, err := net.Listen("unix", socket)
+		if err != nil {
+			done <- startedServer{err: err}
+			return
+		}
+		mux := http.NewServeMux()
+		mux.HandleFunc("POST /sync", func(w http.ResponseWriter, r *http.Request) {
+			var req syncRequest
+			if json.NewDecoder(r.Body).Decode(&req) != nil {
+				w.WriteHeader(http.StatusBadRequest)
+				return
+			}
+			synced(w, req)
+		})
+		srv := &http.Server{Handler: mux}
+		go srv.Serve(l)
+		done <- startedServer{srv: srv}
+	}()
+
+	b := NewSocket(socket, 2*time.Second, "")
+	b.BindPath("/db")
+	started := time.Now()
+	waitErr := b.Wait(context.Background())
+	res := <-done
+	if res.srv != nil {
+		t.Cleanup(func() { res.srv.Close() })
+	}
+	if res.err != nil {
+		t.Fatal(res.err)
+	}
+	if waitErr != nil {
+		t.Fatalf("Wait failed while socket was starting: %v", waitErr)
+	}
+	if took := time.Since(started); took < 200*time.Millisecond {
+		t.Fatalf("returned too early (%v); expected wait for delayed socket", took)
+	}
+}
+
+func TestWaitRetriesRefusedSocketUntilLitestreamListens(t *testing.T) {
+	dir, err := os.MkdirTemp("", "rb")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.RemoveAll(dir) })
+	socket := filepath.Join(dir, "ls.sock")
+
+	// Leave a stale socket file so initial dials return ECONNREFUSED.
+	stale, err := net.Listen("unix", socket)
+	if err != nil {
+		t.Fatal(err)
+	}
+	stale.(*net.UnixListener).SetUnlinkOnClose(false)
+	stale.Close()
+
+	type startedServer struct {
+		srv *http.Server
+		err error
+	}
+	done := make(chan startedServer, 1)
+	go func() {
+		time.Sleep(250 * time.Millisecond)
+		if err := os.Remove(socket); err != nil {
+			done <- startedServer{err: err}
+			return
+		}
+		l, err := net.Listen("unix", socket)
+		if err != nil {
+			done <- startedServer{err: err}
+			return
+		}
+		mux := http.NewServeMux()
+		mux.HandleFunc("POST /sync", func(w http.ResponseWriter, r *http.Request) {
+			var req syncRequest
+			if json.NewDecoder(r.Body).Decode(&req) != nil {
+				w.WriteHeader(http.StatusBadRequest)
+				return
+			}
+			synced(w, req)
+		})
+		srv := &http.Server{Handler: mux}
+		go srv.Serve(l)
+		done <- startedServer{srv: srv}
+	}()
+
+	b := NewSocket(socket, 2*time.Second, "")
+	b.BindPath("/db")
+	waitErr := b.Wait(context.Background())
+	res := <-done
+	if res.srv != nil {
+		t.Cleanup(func() { res.srv.Close() })
+	}
+	if res.err != nil {
+		t.Fatal(res.err)
+	}
+	if waitErr != nil {
+		t.Fatalf("Wait failed on stale/restarting socket: %v", waitErr)
+	}
+}
+
+func TestWaitRetriesConflictUntilDatabaseOpens(t *testing.T) {
+	f := newFake(t)
+	var attempts atomic.Int32
+	f.set(func(w http.ResponseWriter, req syncRequest) {
+		if attempts.Add(1) <= 2 {
+			w.WriteHeader(http.StatusConflict)
+			json.NewEncoder(w).Encode(map[string]any{"error": "database not open"})
+			return
+		}
+		synced(w, req)
+	})
+	b := NewSocket(f.socket, 2*time.Second, "")
+	b.BindPath("/db")
+	if err := b.Wait(context.Background()); err != nil {
+		t.Fatalf("Wait failed on transient 409: %v", err)
+	}
+	if got := f.calls.Load(); got != 3 {
+		t.Fatalf("calls %d, want 3", got)
+	}
+}
+
+func TestWaitTransientTimeoutPreservesCauseAndPermanentErrorsDoNotRetry(t *testing.T) {
+	t.Run("missing socket times out preserving ENOENT", func(t *testing.T) {
+		b := NewSocket(filepath.Join(t.TempDir(), "absent.sock"), 350*time.Millisecond, "")
+		b.BindPath("/db")
+		started := time.Now()
+		err := b.Wait(context.Background())
+		took := time.Since(started)
+		if !errors.Is(err, ErrUnavailable) || !errors.Is(err, os.ErrNotExist) {
+			t.Fatalf("err = %v, want ErrUnavailable wrapping os.ErrNotExist", err)
+		}
+		if took < 200*time.Millisecond {
+			t.Fatalf("returned too early (%v); expected retry until timeout", took)
+		}
+	})
+	t.Run("409 times out preserving status", func(t *testing.T) {
+		f := newFake(t)
+		f.set(func(w http.ResponseWriter, _ syncRequest) {
+			w.WriteHeader(http.StatusConflict)
+			json.NewEncoder(w).Encode(map[string]any{"error": "database not open"})
+		})
+		b := NewSocket(f.socket, 250*time.Millisecond, "")
+		b.BindPath("/db")
+		err := b.Wait(context.Background())
+		if !errors.Is(err, ErrUnavailable) || !strings.Contains(err.Error(), "409") {
+			t.Fatalf("err = %v, want ErrUnavailable with 409", err)
+		}
+		if got := f.calls.Load(); got < 2 {
+			t.Fatalf("calls = %d, want retries", got)
+		}
+	})
+	t.Run("404 does not retry", func(t *testing.T) {
+		f := newFake(t)
+		f.set(func(w http.ResponseWriter, _ syncRequest) {
+			w.WriteHeader(http.StatusNotFound)
+			json.NewEncoder(w).Encode(map[string]any{"error": "database not found"})
+		})
+		b := NewSocket(f.socket, 2*time.Second, "")
+		b.BindPath("/db")
+		started := time.Now()
+		err := b.Wait(context.Background())
+		if !errors.Is(err, ErrUnavailable) {
+			t.Fatalf("err = %v, want ErrUnavailable", err)
+		}
+		if got := f.calls.Load(); got != 1 {
+			t.Fatalf("calls = %d, want 1 (no retries on 404)", got)
+		}
+		if took := time.Since(started); took > 500*time.Millisecond {
+			t.Fatalf("404 took %v; should fail immediately", took)
+		}
+	})
 }
