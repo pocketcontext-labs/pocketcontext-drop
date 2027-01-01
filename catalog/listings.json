@@ -147,6 +147,22 @@
       "icon": "brand:mail",
       "sort_order": 90,
       "public_deeplink": true
+    },
+    {
+      "product": "tape",
+      "display_name": "PocketContext Tape",
+      "category": "Mirror · YouTube",
+      "tagline": "Your YouTube watch history & transcripts, searchable by AI.",
+      "description": "Passively archive every YouTube video and Short you watch with full timestamped transcripts, faceted SQLite FTS5 search, customizable Copy Prompt templates, and Executive Summaries saved back over OAuth 2.1 MCP.",
+      "highlights": [
+        "100% passive Chrome extension captures watched videos, Shorts (optional), chapters, and transcripts",
+        "Faceted SQLite FTS5 search with clickable [MM:SS] YouTube timestamp jumps",
+        "Customizable Copy Prompt studio plus read/write OAuth 2.1 MCP for saving Executive Summaries"
+      ],
+      "docs_url": "https://www.pocketcontext.com/tape/",
+      "icon": "brand:tape",
+      "sort_order": 100,
+      "public_deeplink": true
     }
   ]
 }

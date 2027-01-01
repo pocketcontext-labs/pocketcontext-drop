@@ -2305,6 +2305,25 @@ func TestMCPCatalogListingsParityAndUserView(t *testing.T) {
 		t.Fatalf("admin what=catalog_apps = %+v", adminApps)
 	}
 
+	// Admin can also switch an existing listing to brand:tape via MCP.
+	tapeSet := mustTool(t, h, ownerTok, "drop_write", map[string]any{
+		"op": "catalog.listing_set",
+		"input": map[string]any{
+			"product": "echo",
+			"icon":    "brand:tape",
+		},
+	})
+	if dig(tapeSet, "result", "resolved", "icon") != "brand:tape" {
+		t.Fatalf("catalog.listing_set brand:tape MCP result = %+v", tapeSet)
+	}
+	mustTool(t, h, ownerTok, "drop_write", map[string]any{
+		"op": "catalog.listing_set",
+		"input": map[string]any{
+			"product": "echo",
+			"icon":    "brand:echo",
+		},
+	})
+
 	// Admin can batch import via catalog.listings_import with safe defaults.
 	impOut := mustTool(t, h, ownerTok, "drop_write", map[string]any{
 		"op": "catalog.listings_import",

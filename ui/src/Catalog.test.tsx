@@ -1099,3 +1099,18 @@ it("lets admins edit a catalog card with live preview and import listings JSON",
     "Imported catalog listings: 1 applied, 0 skipped.",
   );
 });
+
+it("renders the brand:tape SVG preset instead of a Lucide fallback", async () => {
+  const { BRAND_ICON_PRESETS, CatalogAppIcon } = await import("./CatalogIcons");
+  expect(BRAND_ICON_PRESETS).toContainEqual({
+    id: "brand:tape",
+    label: "Tape",
+    group: "brand",
+  });
+  const { container } = render(<CatalogAppIcon kind="brand:tape" />);
+  const wrapper = container.querySelector(".catalog-icon");
+  expect(wrapper).not.toBeNull();
+  expect(wrapper).not.toHaveClass("catalog-icon--preset");
+  expect(wrapper?.querySelector("svg")).toHaveAttribute("viewBox", "0 0 32 32");
+  expect(wrapper?.querySelectorAll("circle")).toHaveLength(2);
+});

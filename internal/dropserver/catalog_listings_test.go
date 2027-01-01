@@ -305,13 +305,17 @@ func TestCatalogListingsBundleMatchesServerValidation(t *testing.T) {
 	if err := json.Unmarshal(raw, &bundle); err != nil {
 		t.Fatalf("unmarshal catalog/listings.json: %v", err)
 	}
-	if bundle.Schema != dropapi.CatalogListingsSchema || len(bundle.Listings) < 9 {
+	if bundle.Schema != dropapi.CatalogListingsSchema || len(bundle.Listings) < 10 {
 		t.Fatalf("unexpected bundle: schema=%q count=%d", bundle.Schema, len(bundle.Listings))
+	}
+	if !dropapi.ValidCatalogIcon("brand:tape") {
+		t.Fatalf("brand:tape must be allowed in CatalogIconPresets")
 	}
 	h := droptest.NewHosted(t, droptest.Options{})
 	admin := h.Token(h.Owner())
 	seedPublishedCatalogProduct(t, h, "sites", "0.3.10", "PocketContext Sites", "Static sites", 100)
 	seedPublishedCatalogProduct(t, h, "echo", "0.6.0", "PocketContext Echo", "WhatsApp mirror", 200)
+	seedPublishedCatalogProduct(t, h, "tape", "0.1.2", "PocketContext Tape", "YouTube mirror", 300)
 
 	// Importing the real shipped bundle applies to published products and skips others cleanly.
 	var payload map[string]any
@@ -319,7 +323,11 @@ func TestCatalogListingsBundleMatchesServerValidation(t *testing.T) {
 		t.Fatal(err)
 	}
 	res := h.MustOp(admin, "catalog.listings_import", payload)
-	if int(res["applied_count"].(float64)) != 2 || int(res["skipped_count"].(float64)) != len(bundle.Listings)-2 {
+	if int(res["applied_count"].(float64)) != 3 || int(res["skipped_count"].(float64)) != len(bundle.Listings)-3 {
 		t.Fatalf("unexpected shipped bundle import result: %+v", res)
+	}
+	tapeApps := h.MustOp(admin, "catalog.apps", map[string]any{"search": "tape"})
+	if rows, _ := tapeApps["apps"].([]any); len(rows) != 1 || rows[0].(map[string]any)["icon"] != "brand:tape" {
+		t.Fatalf("expected tape listing to resolve brand:tape, got %+v", tapeApps)
 	}
 }

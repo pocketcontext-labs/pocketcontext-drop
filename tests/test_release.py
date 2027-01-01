@@ -54,7 +54,10 @@ class AssembleTest(unittest.TestCase):
         self.assertEqual(names, {"drop_1.2.3_linux_amd64.tar.gz", "drop_1.2.3_linux_arm64.tar.gz", "install.sh", "catalog-listings.json", "checksums.txt"})
         listings = json.loads((self.output / "catalog-listings.json").read_text(encoding="utf-8"))
         self.assertEqual(listings["schema"], "drop.catalog-listings/v1")
-        self.assertGreaterEqual(len(listings["listings"]), 9)
+        self.assertGreaterEqual(len(listings["listings"]), 10)
+        by_product = {item["product"]: item for item in listings["listings"]}
+        self.assertEqual(by_product["tape"]["icon"], "brand:tape")
+        self.assertEqual(by_product["tape"]["sort_order"], 100)
         text = (self.output / "install.sh").read_text(encoding="utf-8")
         self.assertNotIn("darwin", text.lower())
         self.assertNotIn("macos", text.lower())

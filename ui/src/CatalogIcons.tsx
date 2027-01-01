@@ -59,6 +59,7 @@ export const BRAND_ICON_PRESETS: CatalogIconPreset[] = [
   { id: "brand:wire", label: "Wire", group: "brand" },
   { id: "brand:pulse", label: "Pulse", group: "brand" },
   { id: "brand:mail", label: "Mail", group: "brand" },
+  { id: "brand:tape", label: "Tape", group: "brand" },
 ];
 
 type LucideIconComponent = ComponentType<{ size?: number; strokeWidth?: number }>;
@@ -248,6 +249,37 @@ export function CatalogAppIcon({ kind }: { kind?: string }) {
             fill="none"
             stroke="var(--pc-accent)"
             strokeWidth="2.1"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+          />
+        </svg>
+      </span>
+    );
+  }
+  if (normalized === "brand:tape") {
+    return (
+      <span className="catalog-icon" aria-hidden="true">
+        <svg width="34" height="34" viewBox="0 0 32 32">
+          <rect x="2" y="2" width="28" height="28" rx="8" fill="var(--pc-accent)" />
+          <rect
+            x="6.25"
+            y="9"
+            width="19.5"
+            height="14"
+            rx="2.6"
+            fill="none"
+            stroke="var(--pc-accent-text)"
+            strokeWidth="2"
+            strokeLinejoin="round"
+          />
+          <circle cx="11.75" cy="15.25" r="2.2" fill="none" stroke="var(--pc-accent-text)" strokeWidth="1.8" />
+          <circle cx="20.25" cy="15.25" r="2.2" fill="none" stroke="var(--pc-accent-text)" strokeWidth="1.8" />
+          <line x1="11.75" y1="17.45" x2="20.25" y2="17.45" stroke="var(--pc-accent-text)" strokeWidth="1.6" strokeLinecap="round" />
+          <path
+            d="M10.5 23l1.3-2.5h8.4L21.5 23"
+            fill="none"
+            stroke="var(--pc-accent-text)"
+            strokeWidth="1.7"
             strokeLinecap="round"
             strokeLinejoin="round"
           />

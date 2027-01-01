@@ -10,7 +10,7 @@ const (
 )
 
 // CatalogIconPresets is the server-enforced allowlist of safe named icon
-// presets for catalog cards (9 PocketContext brand glyphs + curated Lucide
+// presets for catalog cards (10 PocketContext brand glyphs + curated Lucide
 // icons). Keeping icons strictly preset-based prevents XSS and preserves
 // light/dark theme alignment.
 var CatalogIconPresets = []string{
@@ -22,6 +22,7 @@ var CatalogIconPresets = []string{
 	"brand:mail",
 	"brand:pulse",
 	"brand:sites",
+	"brand:tape",
 	"brand:wire",
 	"lucide:activity",
 	"lucide:archive",
