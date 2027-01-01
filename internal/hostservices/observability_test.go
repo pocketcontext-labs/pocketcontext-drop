@@ -477,3 +477,195 @@ func TestProxyListInventoryFailuresIncrementObservabilityCounters(t *testing.T) 
 		t.Fatalf("expected list STS error tracked, got %+v", snap.Counters)
 	}
 }
+
+func TestProxyRetriesSmallPutObjectOnStaleConnectionEOF(t *testing.T) {
+	payload := []byte("litestream-ltx-frame-payload-0123456789")
+
+	t.Run("recovers_after_eof_with_zero_transport_errors", func(t *testing.T) {
+		var mu sync.Mutex
+		attempts := 0
+		var gotBody []byte
+
+		upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			mu.Lock()
+			attempts++
+			n := attempts
+			mu.Unlock()
+			if n == 1 {
+				// Simulate AWS S3 abruptly closing an idle keep-alive socket after
+				// receiving PUT headers, returning a raw EOF to Go's http.Client.
+				if hj, ok := w.(http.Hijacker); ok {
+					if conn, _, err := hj.Hijack(); err == nil {
+						_ = conn.Close()
+						return
+					}
+				}
+			}
+			body, err := io.ReadAll(r.Body)
+			if err != nil {
+				t.Errorf("read upstream body: %v", err)
+				w.WriteHeader(http.StatusInternalServerError)
+				return
+			}
+			mu.Lock()
+			gotBody = body
+			mu.Unlock()
+			w.Header().Set("ETag", `"retried-etag"`)
+			w.WriteHeader(http.StatusOK)
+		}))
+		defer upstream.Close()
+
+		usage, err := OpenUsage("")
+		if err != nil {
+			t.Fatal(err)
+		}
+		proxy := &Proxy{Upstream: Upstream{Endpoint: upstream.URL}, Creds: testCreds{}, Usage: usage}
+		app := App{AppID: testApp, DeploymentID: testDep, Bucket: testBucket, Region: "eu-north-1"}
+
+		req := httptest.NewRequest(http.MethodPut, "http://127.0.0.1/"+testBucket+"/"+testApp+"/00000041.ltx", bytes.NewReader(payload))
+		req.ContentLength = int64(len(payload))
+		rec := httptest.NewRecorder()
+		proxy.ServeApp(rec, req, app)
+
+		if rec.Code != http.StatusOK {
+			t.Fatalf("expected 200 after transparent retry, got %d body=%s", rec.Code, rec.Body.String())
+		}
+		mu.Lock()
+		gotAttempts := attempts
+		bodyCopy := append([]byte(nil), gotBody...)
+		mu.Unlock()
+		if gotAttempts != 2 {
+			t.Fatalf("expected 2 upstream attempts, got %d", gotAttempts)
+		}
+		if !bytes.Equal(bodyCopy, payload) {
+			t.Fatalf("upstream payload mismatch: got %q want %q", bodyCopy, payload)
+		}
+		snap, _ := usage.Snapshot(testDep)
+		if snap.Counters.UpstreamTransport != 0 {
+			t.Fatalf("expected 0 UpstreamTransport after successful retry, got %+v", snap.Counters)
+		}
+		if snap.Counters.WriteRequests != 1 || snap.Counters.BytesIn != int64(len(payload)) {
+			t.Fatalf("expected exactly 1 write and %d bytesIn (no double counting), got %+v", len(payload), snap.Counters)
+		}
+	})
+
+	t.Run("conditional_put_is_not_retried", func(t *testing.T) {
+		var mu sync.Mutex
+		attempts := 0
+		upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			mu.Lock()
+			attempts++
+			mu.Unlock()
+			if hj, ok := w.(http.Hijacker); ok {
+				if conn, _, err := hj.Hijack(); err == nil {
+					_ = conn.Close()
+					return
+				}
+			}
+			w.WriteHeader(http.StatusOK)
+		}))
+		defer upstream.Close()
+
+		usage, err := OpenUsage("")
+		if err != nil {
+			t.Fatal(err)
+		}
+		proxy := &Proxy{Upstream: Upstream{Endpoint: upstream.URL}, Creds: testCreds{}, Usage: usage}
+		app := App{AppID: testApp, DeploymentID: testDep, Bucket: testBucket, Region: "eu-north-1"}
+
+		req := httptest.NewRequest(http.MethodPut, "http://127.0.0.1/"+testBucket+"/"+testApp+"/lock", bytes.NewReader(payload))
+		req.ContentLength = int64(len(payload))
+		req.Header.Set("If-None-Match", "*")
+		rec := httptest.NewRecorder()
+		proxy.ServeApp(rec, req, app)
+
+		if rec.Code != http.StatusServiceUnavailable {
+			t.Fatalf("expected 503 for conditional PutObject EOF, got %d", rec.Code)
+		}
+		mu.Lock()
+		gotAttempts := attempts
+		mu.Unlock()
+		if gotAttempts != 1 {
+			t.Fatalf("conditional PutObject must not be retried by proxy, got %d attempts", gotAttempts)
+		}
+		snap, _ := usage.Snapshot(testDep)
+		if snap.Counters.UpstreamTransport != 1 || snap.Counters.LastUpstreamError != "PutObject:transport" {
+			t.Fatalf("expected 1 PutObject:transport error, got %+v", snap.Counters)
+		}
+	})
+
+	t.Run("exhausted_retries_record_single_transport_error", func(t *testing.T) {
+		var mu sync.Mutex
+		attempts := 0
+		upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			mu.Lock()
+			attempts++
+			mu.Unlock()
+			if hj, ok := w.(http.Hijacker); ok {
+				if conn, _, err := hj.Hijack(); err == nil {
+					_ = conn.Close()
+					return
+				}
+			}
+		}))
+		defer upstream.Close()
+
+		usage, err := OpenUsage("")
+		if err != nil {
+			t.Fatal(err)
+		}
+		proxy := &Proxy{Upstream: Upstream{Endpoint: upstream.URL}, Creds: testCreds{}, Usage: usage}
+		app := App{AppID: testApp, DeploymentID: testDep, Bucket: testBucket, Region: "eu-north-1"}
+
+		req := httptest.NewRequest(http.MethodPut, "http://127.0.0.1/"+testBucket+"/"+testApp+"/00000042.ltx", bytes.NewReader(payload))
+		req.ContentLength = int64(len(payload))
+		rec := httptest.NewRecorder()
+		proxy.ServeApp(rec, req, app)
+
+		if rec.Code != http.StatusServiceUnavailable {
+			t.Fatalf("expected 503 when all retries fail, got %d", rec.Code)
+		}
+		mu.Lock()
+		gotAttempts := attempts
+		mu.Unlock()
+		if gotAttempts != 1+maxTransportRetries {
+			t.Fatalf("expected %d attempts, got %d", 1+maxTransportRetries, gotAttempts)
+		}
+		snap, _ := usage.Snapshot(testDep)
+		if snap.Counters.UpstreamTransport != 1 || snap.Counters.LastUpstreamError != "PutObject:transport" {
+			t.Fatalf("expected 1 PutObject:transport after exhausted retries, got %+v", snap.Counters)
+		}
+	})
+
+	t.Run("truncated_guest_body_returns_400_without_upstream_error", func(t *testing.T) {
+		upstreamCalled := false
+		upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			upstreamCalled = true
+			w.WriteHeader(http.StatusOK)
+		}))
+		defer upstream.Close()
+
+		usage, err := OpenUsage("")
+		if err != nil {
+			t.Fatal(err)
+		}
+		proxy := &Proxy{Upstream: Upstream{Endpoint: upstream.URL}, Creds: testCreds{}, Usage: usage}
+		app := App{AppID: testApp, DeploymentID: testDep, Bucket: testBucket, Region: "eu-north-1"}
+
+		req := httptest.NewRequest(http.MethodPut, "http://127.0.0.1/"+testBucket+"/"+testApp+"/short.ltx", bytes.NewReader([]byte("short")))
+		req.ContentLength = 64
+		rec := httptest.NewRecorder()
+		proxy.ServeApp(rec, req, app)
+
+		if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "<Code>IncompleteBody</Code>") {
+			t.Fatalf("expected 400 IncompleteBody, got %d body=%s", rec.Code, rec.Body.String())
+		}
+		if upstreamCalled {
+			t.Fatal("truncated guest PUT should not reach upstream")
+		}
+		snap, _ := usage.Snapshot(testDep)
+		if snap.Counters.UpstreamTransport != 0 {
+			t.Fatalf("expected 0 UpstreamTransport for truncated guest body, got %+v", snap.Counters)
+		}
+	})
+}

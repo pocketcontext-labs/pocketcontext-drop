@@ -1,6 +1,7 @@
 package dropserver
 
 import (
+	"encoding/json"
 	"fmt"
 	"math"
 	"slices"
@@ -41,6 +42,8 @@ const (
 	reconcileDriftMinRequests  = 500
 	reconcileDriftMinRatio     = 0.30
 	cleanupStuckTicksThreshold = 15            // 15 * 60s = 15 minutes continuously pending
+	appS3TransportMinErrors    = 3             // require >= 3 transport-only errors/hr before opening app_s3_upstream_error
+	appS3AutoResolveAfter      = 2 * time.Hour // auto-resolve transport-only app_s3_upstream_error after 2 clean hours online
 	nodeS3TransportMinErrors   = 5             // require >= 5 errors across >= 2 apps/hr for transport-only blips
 	nodeS3AutoResolveAfter     = 2 * time.Hour // auto-resolve node_s3_upstream_error after 2 clean hours online
 )
@@ -88,14 +91,15 @@ var platformAlertKinds = []string{
 }
 
 type hostS3Cursor struct {
-	deploymentID string
-	seq          int64
-	up4xx        int64
-	up5xx        int64
-	upTransport  int64
-	stsErrors    int64
-	hour         int64
-	hourErrors   int64
+	deploymentID     string
+	seq              int64
+	up4xx            int64
+	up5xx            int64
+	upTransport      int64
+	stsErrors        int64
+	hour             int64
+	hourErrors       int64
+	hourNonTransport int64
 }
 
 type nodeErrorWindow struct {
@@ -498,9 +502,12 @@ func observeHostS3Errors(app core.App, node, appRec *core.Record, u *dropapi.Hos
 	if cur.hour != hour {
 		cur.hour = hour
 		cur.hourErrors = 0
+		cur.hourNonTransport = 0
 	}
 	cur.hourErrors += deltaTotal
+	cur.hourNonTransport += d4 + d5 + dSTS
 	hourErrors := cur.hourErrors
+	hourNonTransport := cur.hourNonTransport
 
 	// Track node-level cross-app blast radius in the same hour.
 	nw := st.nodeS3Windows[node.Id]
@@ -539,30 +546,37 @@ func observeHostS3Errors(app core.App, node, appRec *core.Record, u *dropapi.Hos
 	slug := appRec.GetString("slug")
 	appName := appRec.GetString("name")
 	appLabel := appIncidentLabel(appRec)
-	recordIncident(app, incidentInput{
-		DedupKey:       "app_s3_upstream_error:" + appRec.Id,
-		Origin:         origin,
-		Owner:          owner,
-		Kind:           "app_s3_upstream_error",
-		Severity:       sev,
-		App:            appRec.Id,
-		AppSlug:        slug,
-		AppName:        appName,
-		Product:        appRec.GetString("official_product"),
-		ProductVersion: appRec.GetString("official_version"),
-		Node:           node.Id,
-		NodeName:       node.GetString("name"),
-		Summary:        fmt.Sprintf("Host S3 proxy errors for %s (%d this hour; last %s)", appLabel, hourErrors, lastErr),
-		Detail: map[string]any{
-			"hour_errors":         hourErrors,
-			"delta_4xx":           d4,
-			"delta_5xx":           d5,
-			"delta_transport":     dTr,
-			"delta_sts":           dSTS,
-			"last_upstream_error": lastErr,
-			"deployment_id":       u.DeploymentID,
-		},
-	})
+	// Isolated transport-only blips (e.g. a single stale keep-alive EOF) must
+	// reach appS3TransportMinErrors in an hour before opening a per-app incident;
+	// any STS, 4xx, or 5xx error still opens immediately. Node-level aggregation
+	// above still counts every app's transport errors so cross-app issues escalate.
+	if hourNonTransport > 0 || hourErrors >= appS3TransportMinErrors {
+		recordIncident(app, incidentInput{
+			DedupKey:       "app_s3_upstream_error:" + appRec.Id,
+			Origin:         origin,
+			Owner:          owner,
+			Kind:           "app_s3_upstream_error",
+			Severity:       sev,
+			App:            appRec.Id,
+			AppSlug:        slug,
+			AppName:        appName,
+			Product:        appRec.GetString("official_product"),
+			ProductVersion: appRec.GetString("official_version"),
+			Node:           node.Id,
+			NodeName:       node.GetString("name"),
+			Summary:        fmt.Sprintf("Host S3 proxy errors for %s (%d this hour; last %s)", appLabel, hourErrors, lastErr),
+			Detail: map[string]any{
+				"hour_errors":         hourErrors,
+				"delta_4xx":           d4,
+				"delta_5xx":           d5,
+				"delta_transport":     dTr,
+				"delta_sts":           dSTS,
+				"transport_only":      hourNonTransport == 0,
+				"last_upstream_error": lastErr,
+				"deployment_id":       u.DeploymentID,
+			},
+		})
+	}
 
 	// Transport-only blips (e.g. stale S3 keep-alive EOFs on streaming PUTs)
 	// require >= nodeS3TransportMinErrors across >= 2 apps in the hour before
@@ -1467,7 +1481,56 @@ func scanExtendedPlatformIncidents(app core.App, now time.Time) {
 		}
 	}
 
+	// Auto-resolve warning-level, transport-only app_s3_upstream_error incidents
+	// once the app's node has stayed online for 2+ clean hours without new errors.
+	// Non-transport errors (4xx/5xx/STS) and critical incidents stay sticky.
+	var openAppS3 []struct {
+		DedupKey   string `db:"dedup_key"`
+		Node       string `db:"node"`
+		DetailJSON string `db:"detail_json"`
+		LastSeen   int64  `db:"last_seen"`
+	}
+	if err := app.DB().NewQuery("SELECT dedup_key, node, detail_json, last_seen FROM drop_incidents WHERE kind='app_s3_upstream_error' AND severity='warning' AND status != 'resolved'").All(&openAppS3); err == nil {
+		state := agentStateOf(app)
+		for _, inc := range openAppS3 {
+			if inc.LastSeen <= 0 || now.UTC().Unix()-inc.LastSeen < int64(appS3AutoResolveAfter.Seconds()) {
+				continue
+			}
+			if !isTransportOnlyAppS3Detail(inc.DetailJSON) {
+				continue
+			}
+			if inc.Node == "" {
+				resolveIncidentByKey(app, inc.DedupKey, "system")
+				continue
+			}
+			n, nerr := app.FindRecordById(dropapi.NodeCollection, inc.Node)
+			if nerr != nil || n.GetString("state") == dropapi.NodeDisabled || online(state, n, now) {
+				resolveIncidentByKey(app, inc.DedupKey, "system")
+			}
+		}
+	}
+
 	scanControlPlaneIncidents(app)
+}
+
+func isTransportOnlyAppS3Detail(raw string) bool {
+	if strings.TrimSpace(raw) == "" {
+		return false
+	}
+	var d struct {
+		Delta4xx       int64 `json:"delta_4xx"`
+		Delta5xx       int64 `json:"delta_5xx"`
+		DeltaSTS       int64 `json:"delta_sts"`
+		DeltaTransport int64 `json:"delta_transport"`
+		TransportOnly  *bool `json:"transport_only"`
+	}
+	if err := json.Unmarshal([]byte(raw), &d); err != nil {
+		return false
+	}
+	if d.TransportOnly != nil {
+		return *d.TransportOnly
+	}
+	return d.Delta4xx == 0 && d.Delta5xx == 0 && d.DeltaSTS == 0 && d.DeltaTransport > 0
 }
 
 func isStorageAlertKind(kind string) bool {

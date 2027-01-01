@@ -11,6 +11,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
@@ -91,6 +92,11 @@ type Proxy struct {
 const (
 	maxTrackedUploadsPerApp = 64
 	trackedUploadTTL        = 24 * time.Hour
+	// Buffer small PUT/UploadPart payloads (e.g. Litestream .ltx frames) in memory
+	// so the proxy can set GetBody and transparently retry stale keep-alive EOFs
+	// against AWS S3 without surfacing spurious PutObject:transport errors.
+	maxBufferedPutBytes = 4 << 20
+	maxTransportRetries = 2
 )
 
 func (p *Proxy) upstreamClient() *http.Client {
@@ -216,6 +222,7 @@ func (p *Proxy) ServeApp(w http.ResponseWriter, r *http.Request, app App) {
 	pl.body = in
 	var deleted []string
 	var reserved int64
+	var bufferedBody []byte
 	defer func() {
 		if reserved > 0 {
 			p.releaseInFlight(app.AppID, reserved)
@@ -229,6 +236,23 @@ func (p *Proxy) ServeApp(w http.ResponseWriter, r *http.Request, app App) {
 		if e != nil {
 			fail(e)
 			return
+		}
+		if pl.length > 0 && pl.length <= maxBufferedPutBytes {
+			raw, err := io.ReadAll(io.LimitReader(pl.body, pl.length+1))
+			if err != nil {
+				if r.Context().Err() != nil {
+					fail(refuse(http.StatusServiceUnavailable, "ServiceUnavailable", "Request cancelled."))
+					return
+				}
+				fail(refuse(http.StatusBadRequest, "IncompleteBody", "The request body could not be read completely."))
+				return
+			}
+			if int64(len(raw)) != pl.length {
+				fail(refuse(http.StatusBadRequest, "IncompleteBody", "You did not provide the number of bytes specified by the Content-Length HTTP header."))
+				return
+			}
+			bufferedBody = raw
+			pl.body = bytes.NewReader(bufferedBody)
 		}
 	case OpDeleteObjects:
 		xmlBody := pl.body
@@ -245,6 +269,7 @@ func (p *Proxy) ServeApp(w http.ResponseWriter, r *http.Request, app App) {
 			return
 		}
 		deleted = keys
+		bufferedBody = clean
 		pl.body = bytes.NewReader(clean)
 		pl.length = int64(len(clean))
 		pl.decoded = int64(len(clean))
@@ -282,12 +307,28 @@ func (p *Proxy) ServeApp(w http.ResponseWriter, r *http.Request, app App) {
 		fail(refuse(http.StatusServiceUnavailable, "ServiceUnavailable", "Credentials are temporarily unavailable."))
 		return
 	}
-	out, err := p.Upstream.build(r.Context(), r, req, pl, app.Bucket, app.Region, creds, p.now())
-	if err != nil {
-		fail(refuse(http.StatusInternalServerError, "InternalError", "The request could not be signed."))
-		return
+	attempts := 1
+	if canRetryUpstreamTransport(req.op, r, pl.length, bufferedBody != nil) {
+		attempts += maxTransportRetries
 	}
-	resp, err := p.upstreamClient().Do(out)
+	var resp *http.Response
+	for attempt := 0; attempt < attempts; attempt++ {
+		if bufferedBody != nil {
+			pl.body = bytes.NewReader(bufferedBody)
+		}
+		out, buildErr := p.Upstream.build(r.Context(), r, req, pl, app.Bucket, app.Region, creds, p.now())
+		if buildErr != nil {
+			fail(refuse(http.StatusInternalServerError, "InternalError", "The request could not be signed."))
+			return
+		}
+		resp, err = p.upstreamClient().Do(out)
+		if err == nil {
+			break
+		}
+		if r.Context().Err() != nil || attempt+1 >= attempts || !isRetryableTransportErr(err) {
+			break
+		}
+	}
 	if err == nil {
 		usage.request(req.op.Class(), in.n)
 	}
@@ -369,6 +410,47 @@ func (p *Proxy) reservedOut(appID string) int64 {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	return p.inFlightOut[appID]
+}
+
+// canRetryUpstreamTransport reports whether op is an idempotent S3 request
+// whose payload can be replayed safely if an upstream connection drops mid-flight
+// (for example, an AWS S3 stale keep-alive EOF on a small Litestream PutObject).
+func canRetryUpstreamTransport(op Op, r *http.Request, wireLen int64, buffered bool) bool {
+	if wireLen > 0 && !buffered {
+		return false
+	}
+	switch op {
+	case OpPutObject:
+		// Never blindly replay conditional writes (e.g. If-None-Match: * lock/enrollment).
+		if r.Header.Get("If-None-Match") != "" || r.Header.Get("If-Match") != "" {
+			return false
+		}
+		return true
+	case OpUploadPart, OpDeleteObject, OpDeleteObjects, OpGetObject, OpHeadObject, OpListObjectsV2:
+		return true
+	default:
+		return false
+	}
+}
+
+// isRetryableTransportErr matches fast connection-drop errors (stale keep-alive
+// EOF, TCP reset, broken pipe, HTTP/2 GOAWAY) while leaving timeouts, context
+// cancellations, DNS, and TLS errors untouched.
+func isRetryableTransportErr(err error) bool {
+	if err == nil || errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+		return false
+	}
+	if errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) ||
+		errors.Is(err, syscall.ECONNRESET) || errors.Is(err, syscall.EPIPE) || errors.Is(err, syscall.ECONNABORTED) {
+		return true
+	}
+	msg := err.Error()
+	return strings.Contains(msg, "EOF") ||
+		strings.Contains(msg, "connection reset by peer") ||
+		strings.Contains(msg, "broken pipe") ||
+		strings.Contains(msg, "use of closed network connection") ||
+		strings.Contains(msg, "server sent GOAWAY") ||
+		strings.Contains(msg, "client connection lost")
 }
 
 func (p *Proxy) releaseInFlightOut(appID string, n int64) {
